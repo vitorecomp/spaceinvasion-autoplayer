@@ -23,6 +23,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_BROWSER_RESTART, record_runtime_event
+from backend.runtime.bridge._session_relogin import coerce_loss_ages, hydrate_login_history_from_events
 from backend.runtime.bridge.universe_guard import UniverseMismatchError
 from backend.session.auth import AntiBotChallengeError
 
@@ -73,7 +74,7 @@ def _hydrate_from_latest_event(ctx: BridgeContext) -> None:
 
 
 def hydrate_browser_restart_state(ctx: BridgeContext, rt: Mapping[str, object]) -> None:
-    """Hydrate persisted browser-restart schedule anchor, last outcome, and standing-save launch ts."""
+    """Hydrate persisted browser-restart schedule anchor, login age history, and standing-save ts."""
     br = ctx.browser_restart
     anchor_w = safe_api_float(rt.get("browser_restart_timer_anchor_ts", 0.0), 0.0)
     if anchor_w > 0.0:
@@ -84,6 +85,12 @@ def hydrate_browser_restart_state(ctx: BridgeContext, rt: Mapping[str, object]) 
     attempt_w = safe_api_float(rt.get("browser_restart_last_attempt_ts", 0.0), 0.0)
     if attempt_w > 0.0:
         br.last_attempt_ts = attempt_w
+    login_w = safe_api_float(rt.get("browser_restart_last_login_ts", 0.0), 0.0)
+    if login_w > 0.0:
+        br.last_login_ts = login_w
+    ages_w = coerce_loss_ages(rt.get("browser_restart_session_loss_ages"))
+    if ages_w:
+        br.recent_session_loss_ages_s = ages_w
     res_s = rt.get("browser_restart_last_result")
     if isinstance(res_s, str) and res_s.strip():
         br.last_result = bounded_api_str(res_s, default="")[:128]
@@ -102,6 +109,8 @@ def hydrate_browser_restart_state(ctx: BridgeContext, rt: Mapping[str, object]) 
         br.last_standing_save_launch_ts = save_w
     if br.last_attempt_ts <= 0.0:
         _hydrate_from_latest_event(ctx)
+    if br.last_login_ts <= 0.0 or not br.recent_session_loss_ages_s:
+        hydrate_login_history_from_events(ctx)
 
 
 def serialize_browser_restart_payload(ctx: BridgeContext) -> dict[str, object]:
@@ -111,6 +120,8 @@ def serialize_browser_restart_payload(ctx: BridgeContext) -> dict[str, object]:
         "browser_restart_timer_anchor_ts": round(br.timer_anchor_ts, 3) if br.timer_anchor_ts > 0.0 else 0.0,
         "browser_restart_last_ts": round(br.last_restart_ts, 3) if br.last_restart_ts > 0.0 else 0.0,
         "browser_restart_last_attempt_ts": round(br.last_attempt_ts, 3) if br.last_attempt_ts > 0.0 else 0.0,
+        "browser_restart_last_login_ts": round(br.last_login_ts, 3) if br.last_login_ts > 0.0 else 0.0,
+        "browser_restart_session_loss_ages": [round(float(x), 3) for x in br.recent_session_loss_ages_s[-6:]],
         "browser_restart_last_result": str(br.last_result or "")[:128],
         "browser_restart_last_reason": str(br.last_reason or "")[:64],
         "browser_restart_last_elapsed_seconds": br.last_elapsed_seconds,
@@ -147,6 +158,7 @@ def record_restart_outcome(
     br.last_error = err_msg[:256]
     if result in (RESULT_RESTARTED, RESULT_RELAUNCHED_OLD_ENTRYPOINT):
         br.last_restart_ts = attempt_ts
+        br.last_login_ts = attempt_ts
         br.last_error = ""
     eff_login_s = round(max(0.0, float(login_seconds)), 3) if login_seconds is not None else None
     details: dict[str, object] = {

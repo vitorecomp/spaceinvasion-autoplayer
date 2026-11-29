@@ -1739,6 +1739,7 @@
      "utc_time": "22:03 UTC"
     }
    ],
+   "effective_interval_seconds": 28800.0,
    "enabled": true,
    "fresh_login_on_restart": false,
    "gate_probation_active": false,
@@ -1747,11 +1748,13 @@
    "last_attempt_ts": null,
    "last_elapsed_seconds": null,
    "last_error": null,
+   "last_login_ts": null,
    "last_pages_loaded": 0,
    "last_reason": null,
    "last_restart_ts": null,
    "last_result": null,
    "manual_eligible": false,
+   "measured_session_lifetime_seconds": null,
    "next_restart_ts": 1700028199.0,
    "nominal_due_ts": 1700028199.0,
    "paused": false,
@@ -1762,6 +1765,7 @@
    "restart_in_quiet_hours": true,
    "scheduled_due": false,
    "scheduled_ready": false,
+   "session_age_seconds": null,
    "standing_save": {
     "active": false,
     "in_flight_count": 0,
