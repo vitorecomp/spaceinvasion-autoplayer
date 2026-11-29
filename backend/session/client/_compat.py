@@ -104,6 +104,30 @@ class ClientCompatMixin:
         self._state.last_home_daily_bonus_info = value
 
     @property
+    def last_observed_urplasma_balance(self) -> int | None:
+        return self._state.last_observed_urplasma_balance
+
+    @property
+    def last_observed_urplasma_source(self) -> str | None:
+        return self._state.last_observed_urplasma_source
+
+    @property
+    def last_building_upgrades(self) -> dict[int, dict[str, object]] | None:
+        return self._state.last_building_upgrades
+
+    @last_building_upgrades.setter
+    def last_building_upgrades(self, value: dict[int, dict[str, object]] | None) -> None:
+        self._state.last_building_upgrades = value
+
+    @property
+    def _dom_healthy_epoch(self) -> int:
+        return self._state.dom_healthy_epoch
+
+    @_dom_healthy_epoch.setter
+    def _dom_healthy_epoch(self, value: int) -> None:
+        self._state.dom_healthy_epoch = value
+
+    @property
     def main_window_handle(self) -> str:
         return self._state.main_window_handle
 
@@ -151,6 +175,15 @@ class ClientCompatMixin:
         nav_token: str | None = None,
     ) -> str:
         return self._frames.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
+
+    def _try_read_landed_frame(
+        self,
+        frame_id: str,
+        expected_action: str | None = None,
+        *,
+        nav_token: str | None = None,
+    ) -> str | None:
+        return self._frames.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
 
     def _open_frame_url_with_retry(
         self,
@@ -264,6 +297,10 @@ class ClientCompatMixin:
     @staticmethod
     def extract_selected_planet_id(html: str, url: str = "") -> int | None:
         return extract_selected_planet_id(html, url)
+
+    @property
+    def last_economy_stacking_reading(self) -> dict[str, object] | None:
+        return self._state.last_economy_stacking_reading
 
     @staticmethod
     def _extract_selected_planet_id(html: str, url: str = "") -> int | None:

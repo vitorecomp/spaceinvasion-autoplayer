@@ -313,8 +313,7 @@
      "source": "act_10",
      "target": "act_11",
      "types": [
-      "queue_order",
-      "execution_order"
+      "queue_order"
      ]
     },
     {
@@ -324,8 +323,7 @@
      "source": "act_11",
      "target": "act_12",
      "types": [
-      "queue_order",
-      "execution_order"
+      "queue_order"
      ]
     },
     {
@@ -335,8 +333,7 @@
      "source": "act_12",
      "target": "act_13",
      "types": [
-      "queue_order",
-      "execution_order"
+      "queue_order"
      ]
     },
     {
@@ -1032,8 +1029,8 @@
      "duration_seconds": 0.0,
      "duration_text": "Instant",
      "eta_bottleneck": null,
-     "exec_rank": 11,
-     "executable_now": true,
+     "exec_rank": null,
+     "executable_now": false,
      "ga_step": null,
      "id": "act_11",
      "in_degree": 1,
@@ -1052,7 +1049,7 @@
      "planet_name": "Golden Prime",
      "priority": "P2",
      "reason": "Harvest ~25,000 est. rubble at 03:120:09 with 2 Recycler(s) (1h 42m RT \u00b7 14,697 res/h)",
-     "status": "ready",
+     "status": "queued",
      "target_id": 11,
      "target_level": 2,
      "target_name": "Rubble -> 03:120:09 (Spacia)",
@@ -1073,8 +1070,8 @@
      "duration_seconds": 0.0,
      "duration_text": "Instant",
      "eta_bottleneck": null,
-     "exec_rank": 12,
-     "executable_now": true,
+     "exec_rank": null,
+     "executable_now": false,
      "ga_step": null,
      "id": "act_12",
      "in_degree": 1,
@@ -1093,7 +1090,7 @@
      "planet_name": "Golden Prime",
      "priority": "P2",
      "reason": "Harvest ~25,000 est. rubble at 03:121:12 with 2 Recycler(s) (2h 54m RT \u00b7 8,645 res/h)",
-     "status": "ready",
+     "status": "queued",
      "target_id": 11,
      "target_level": 2,
      "target_name": "Rubble -> 03:121:12 (Spacia)",
@@ -1114,8 +1111,8 @@
      "duration_seconds": 0.0,
      "duration_text": "Instant",
      "eta_bottleneck": null,
-     "exec_rank": 13,
-     "executable_now": true,
+     "exec_rank": null,
+     "executable_now": false,
      "ga_step": null,
      "id": "act_13",
      "in_degree": 1,
@@ -1134,7 +1131,7 @@
      "planet_name": "Golden Prime",
      "priority": "P2",
      "reason": "Harvest ~25,000 est. rubble at 03:122:05 with 2 Recycler(s) (3h 04m RT \u00b7 8,165 res/h)",
-     "status": "ready",
+     "status": "queued",
      "target_id": 11,
      "target_level": 2,
      "target_name": "Rubble -> 03:122:05 (SleeperThree)",
@@ -1290,8 +1287,8 @@
     "lane_count": 4,
     "max_layer": 9,
     "primary_bottleneck": null,
-    "queued_count": 3,
-    "ready_count": 14,
+    "queued_count": 6,
+    "ready_count": 11,
     "total_edges": 18,
     "total_nodes": 17,
     "waiting_count": 0

@@ -1165,6 +1165,7 @@ export interface NotificationItem {
   created_ts?: number;
   updated_ts?: number;
   details?: Record<string, any>;
+  requires_action?: boolean;
   [key: string]: any;
 }
 
@@ -1500,6 +1501,8 @@ export interface GateLedgerEventData {
   command_kind?: string | null;
   requested_page?: string | null;
   seconds_since_previous_gate_cleared?: number | null;
+  seconds_since_api_boot?: number | null;
+  spy_opens_last_60m?: number | null;
   page_views_last_60s?: number;
   pages_last_hour?: number | null;
   pages_since_previous_gate?: number | null;
@@ -1578,6 +1581,12 @@ export interface GateProbationData {
   label?: string;
   reason?: string;
   hostile_override_planet_ids?: number[];
+  gate_active?: boolean;
+  boot_active?: boolean;
+  boot_minutes?: number;
+  boot_ts?: number | null;
+  boot_until_ts?: number | null;
+  seconds_since_api_boot?: number | null;
   [key: string]: any;
 }
 
@@ -2471,7 +2480,9 @@ export interface MissionsInspectPayload {
   card_picked_or_changed?: boolean;
   confirm_controls?: MissionConfirmControlPayload[];
   raw_redacted_html?: string;
+  top_raw_redacted_html?: string;
   cleanup_ok?: boolean;
+  overlay_gone?: boolean;
   cleanup_method?: string;
   planet_switch_verified?: boolean;
   cleanup_error?: string;
@@ -2530,7 +2541,9 @@ export interface ShopClaimFreePayload {
   confirm_text?: string;
   received?: ShopClaimReceivedPayload | null;
   raw_redacted_html?: string;
+  top_raw_redacted_html?: string;
   cleanup_ok?: boolean;
+  overlay_gone?: boolean;
   cleanup_method?: string;
   planet_switch_verified?: boolean;
   cleanup_error?: string;
@@ -2563,6 +2576,8 @@ export interface InventoryStockRowPayload {
   control_target: string;
   at_max: boolean;
   raw_cells?: string[];
+  subsection: string;
+  action_param: string;
   [key: string]: any;
 }
 
@@ -2600,6 +2615,94 @@ export interface InventoryInspectPayload {
   critical_alert?: boolean;
   action_recorded?: boolean;
   notification_id?: number | null;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface InventoryActivatePayload {
+  ok?: boolean;
+  command?: string;
+  item?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  would_click?: boolean;
+  matched_row?: InventoryStockRowPayload | null;
+  control_text?: string;
+  control_target?: string;
+  action_param?: string;
+  count_before?: number | null;
+  count_after?: number | null;
+  consumed_or_decremented?: boolean;
+  timer_started?: boolean;
+  activated_or_changed?: boolean;
+  confirm_handled?: string;
+  confirm_text?: string;
+  eco_overview_before?: EcoOverviewTimersPayload | null;
+  eco_overview_after?: EcoOverviewTimersPayload | null;
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  critical_alert?: boolean;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface SynthUpgradePlanItemPayload {
+  tier: number;
+  cost: number;
+}
+
+export interface SynthUpgradeStepPayload {
+  tier: number;
+  cost: number;
+  energy_before: number;
+  energy_after: number;
+  control_target: string;
+  confirm_handled: string;
+  confirm_text: string;
+  [key: string]: any;
+}
+
+export interface SynthUpgradePayload {
+  ok?: boolean;
+  command?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  would_click?: boolean;
+  max_tiers?: number;
+  current_tier_before?: number;
+  current_tier_after?: number;
+  energy_before?: number;
+  energy_after?: number;
+  deleted?: boolean;
+  over_budget_before?: number;
+  over_budget_after?: number;
+  next_tier?: number | null;
+  next_cost?: number | null;
+  affordable?: boolean;
+  planned_tiers?: SynthUpgradePlanItemPayload[];
+  tiers_bought?: number;
+  purchased_tiers?: SynthUpgradeStepPayload[];
+  placed_nodes?: boolean;
+  placed_node_ids?: number[];
+  place_message?: string;
+  balances_before?: ShopBalanceSnapshotPayload | null;
+  balances_after?: ShopBalanceSnapshotPayload | null;
+  balance_unchanged?: boolean;
+  raw_redacted_html?: string;
+  cleanup_ok?: boolean;
+  cleanup_method?: string;
+  planet_switch_verified?: boolean;
+  cleanup_error?: string;
+  warning?: string;
+  action_recorded?: boolean;
+  notification_id?: number | null;
+  critical_alert?: boolean;
   message?: string;
   [key: string]: any;
 }

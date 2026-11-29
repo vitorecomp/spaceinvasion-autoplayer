@@ -1,0 +1,61 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "inventory_activate",
+   "item": "Alien Spice Cap +10%"
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action_param": "enableAlienBonus=2898",
+  "action_recorded": false,
+  "activated_or_changed": false,
+  "command": "inventory_activate",
+  "confirm_handled": "none",
+  "confirm_text": "",
+  "consumed_or_decremented": false,
+  "control_target": "location.href='indexInternal.es?sid=REDACTED&action=internalEconomy&enableAlienBonus=2898';",
+  "control_text": "activate",
+  "count_after": null,
+  "count_before": 1,
+  "critical_alert": false,
+  "dry_run": true,
+  "eco_overview_after": null,
+  "eco_overview_before": {
+   "event_left": null,
+   "found": true,
+   "global_time": 60,
+   "prod_left": null,
+   "raw_redacted_js": "SI_TPL.ecoOverview={globalTime:60,sid:\"REDACTED\",prodLeft:null,eventLeft:null}"
+  },
+  "enemy_spy_watch_active": false,
+  "executed": false,
+  "item": "Alien Spice Cap +10%",
+  "matched_row": {
+   "action_param": "enableAlienBonus=2898",
+   "at_max": false,
+   "control_target": "location.href='indexInternal.es?sid=REDACTED&action=internalEconomy&enableAlienBonus=2898';",
+   "control_text": "activate",
+   "factor": null,
+   "hours": null,
+   "kind": "alien_bonus",
+   "percent": 10,
+   "quantity": 1,
+   "raw_cells": [
+    "1",
+    "+10%"
+   ],
+   "subsection": "Alien Spice Cap",
+   "timer_text": "",
+   "title": "Alien Spice Cap: 1 +10%"
+  },
+  "message": "Dry run: would click 'activate' (enableAlienBonus=2898) on 'Alien Spice Cap: 1 +10%'.",
+  "notification_id": null,
+  "ok": true,
+  "seconds_since_last_valid_home_observation": 0.0,
+  "timer_started": false,
+  "would_click": true
+ }
+}

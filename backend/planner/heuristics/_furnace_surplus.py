@@ -10,6 +10,11 @@ from backend.core.model import PlanetState
 from backend.planner._merchant_pig_reserve import PlanetPigLookahead
 from backend.planner.heuristics._cargo_helpers import _inbound_resource_value
 from backend.planner.heuristics._common import _safe_strategy_int
+from backend.planner.heuristics._furnace_jit_value import (
+    DEFAULT_JIT_VALUE_CTX,
+    JitValueContext,
+    evaluate_surplus_mode_pig_save,
+)
 from backend.planner.heuristics._types import (
     AI_SURPLUS_SMELT_REASON_PREFIX,
     EMPIRE_SMELT_MIN_SPARE_PIG,
@@ -228,32 +233,6 @@ def _surplus_local_metal_decision(
     return True, need.active_step, need.local_metal_gap, need.pig_gap, msg, p01_met
 
 
-def _surplus_unprofitable_decision(
-    need: _ColonyNeed,
-    *,
-    cur_b2_pct: int,
-    local_b2_metal_per_hour: float,
-    p01_emg: bool,
-) -> tuple[bool, PlannedAction | None, int, int, str | None, bool]:
-    step, lmg, pg = need.active_step, need.local_metal_gap, need.pig_gap
-    if pg > 0:
-        msg = f"AI-Planner: {need.step_lbl} waits for {pg:,} Pig iron while 2*w0 >= w1 — disable Blast furnace"
-        return False, step, lmg, pg, msg, p01_emg
-    loc = _surplus_local_metal_decision(
-        need, cur_b2_pct=cur_b2_pct, local_b2_metal_per_hour=local_b2_metal_per_hour, stay_note=""
-    )
-    if loc is not None:
-        return loc
-    return (
-        False,
-        step,
-        lmg,
-        pg,
-        "AI-Planner: Pig iron smelting unprofitable (2*w0 >= w1) — disable Blast furnace",
-        False,
-    )
-
-
 def _surplus_empire_or_ahead(
     planet: PlanetState,
     need: _ColonyNeed,
@@ -328,24 +307,33 @@ def _surplus_mode_decision(
     donor_hold: bool,
     donor_gap: int,
     empire_pig_tight: bool,
+    jit_ctx: JitValueContext = DEFAULT_JIT_VALUE_CTX,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None, bool]:
-    """Rule #472: ON whenever smelting pays (`w_1 > 2*w_0`) and Pig + mine covers planned steps."""
+    """Rule #472 + `furnace-duty`: no blanket `2*w0 >= w1` stop; Starbase-plan Pig saves must pass `1.5x`."""
+    _ = pig_unprofitable
     bf_pig_hr = 2.0 * max(0.0, float(local_b2_metal_per_hour))
     net_pig_hr_on = max(0.0, float(pig_mined_per_hour)) - bf_pig_hr
     step, lmg, pg = need.active_step, need.local_metal_gap, need.pig_gap
     p01_emg = bool(step is not None and step.priority in ("P0", "P1") and need.eff_rem_h <= 0.0)
-
-    if pig_unprofitable:
-        return _surplus_unprofitable_decision(
-            need, cur_b2_pct=cur_b2_pct, local_b2_metal_per_hour=local_b2_metal_per_hour, p01_emg=p01_emg
-        )
+    held_reason = ""
 
     if need.need_pig > 0 and (
         float(need.have_pig) + (net_pig_hr_on * need.eff_rem_h if need.eff_rem_h > 0.0 else 0.0)
     ) < float(need.need_pig):
-        msg = f"AI-Planner: {need.step_lbl} needs {max(1, need.need_pig - need.have_pig):,} more Pig iron — disable Blast furnace"
-        return False, step, lmg, pg, msg, p01_emg
-    if empire_pig_short:
+        allow_off, held_reason = evaluate_surplus_mode_pig_save(
+            planet.planet_id,
+            step,
+            gap_pig=need.need_pig - need.have_pig,
+            gross_pig_hr=pig_mined_per_hour,
+            net_pig_on=net_pig_hr_on,
+            local_b2_metal_per_hour=local_b2_metal_per_hour,
+            rem_h=need.eff_rem_h,
+            jit_ctx=jit_ctx,
+        )
+        if allow_off:
+            msg = f"AI-Planner: {need.step_lbl} needs {max(1, need.need_pig - need.have_pig):,} more Pig iron — disable Blast furnace"
+            return False, step, lmg, pg, msg, p01_emg
+    if empire_pig_short and not held_reason:
         return (
             False,
             step,
@@ -372,6 +360,8 @@ def _surplus_mode_decision(
             "AI-Planner: insufficient free energy for Blast furnace — disable Blast furnace",
             False,
         )
+    if held_reason and not metal_is_full:
+        return True, step, lmg, pg, f"{AI_SURPLUS_SMELT_REASON_PREFIX} {held_reason}", False
 
     return _surplus_empire_or_ahead(
         planet,

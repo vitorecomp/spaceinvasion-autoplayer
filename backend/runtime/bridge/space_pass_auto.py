@@ -6,11 +6,13 @@ from collections.abc import Mapping, Sequence
 import logging
 import time
 
+from backend.core.economy_stacking import parse_multi_production_win_text
 from backend.core.merchant_status import parse_assistant_duration_seconds, shortest_duration_for_source
 from backend.parsing import extract_menu_action_links
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._space_pass import get_space_pass_status, record_space_pass_observed
+from backend.runtime.bridge._stacking_check import note_multi_production_detected
 from backend.runtime.bridge.merchant_status import record_merchant_activation, record_merchant_menu_refresh
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -72,6 +74,39 @@ def _maybe_record_assistant_claim_activation(
         record_merchant_activation(ctx, source="space_pass", now_ts=eff_now, started_ts=eff_now, duration_seconds=dur)
 
 
+def _maybe_record_multi_prod_claim_detection(
+    ctx: BridgeContext,
+    res: ExecutionResult,
+    details: Mapping[str, object],
+    *,
+    eff_now: float,
+) -> None:
+    texts: list[str] = []
+    for c in (details, details.get("task"), details.get("after_task")):
+        if not isinstance(c, Mapping):
+            continue
+        raw_rews = c.get("free_rewards") or c.get("rewards")
+        rew_list = raw_rews if isinstance(raw_rews, Sequence) and not isinstance(raw_rews, (str, bytes)) else [raw_rews]
+        for item in rew_list:
+            if isinstance(item, str) and item.strip():
+                texts.append(item.strip())
+    if res.message:
+        texts.append(str(res.message))
+    for txt in texts:
+        matched, fac, hrs = parse_multi_production_win_text(txt)
+        if matched:
+            note_multi_production_detected(
+                ctx,
+                source="space_pass",
+                reward_text=txt,
+                factor=fac,
+                duration_hours=hrs,
+                started_ts=eff_now,
+                ts=eff_now,
+            )
+            return
+
+
 def record_space_pass_claim_outcome(
     ctx: BridgeContext,
     client: GameBrowserClient | None,
@@ -112,6 +147,7 @@ def record_space_pass_claim_outcome(
 
     if not dry_run and bool(res.executed):
         _maybe_record_assistant_claim_activation(ctx, res, details, eff_now=eff_now)
+        _maybe_record_multi_prod_claim_detection(ctx, res, details, eff_now=eff_now)
     if not dry_run and bool(res.executed) and client is not None:
         from backend.runtime.bridge._intel_messages import is_real_client_method
 

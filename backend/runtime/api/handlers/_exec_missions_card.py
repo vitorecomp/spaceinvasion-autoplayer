@@ -18,11 +18,11 @@ from backend.parsing import (
 )
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._exec_missions_card_log import (
+    build_card_response_payload,
     format_card_outcome_message,
     record_card_probe_telemetry,
 )
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._missions_cleanup import MissionPageCleanupResult
 from backend.session.client._universe_missions import MissionCardClickResult, MissionsCardClickError
@@ -183,15 +183,21 @@ def _click_card_or_capture(
     *,
     card_target: str,
     loaded_html: str,
-) -> tuple[str, str, ApiRequestError | None]:
+) -> tuple[str, str, str, str, ApiRequestError | None]:
     try:
         click_res = live_client.open_universe_mission_card(card_target, loaded_html)
-        return click_res.after_html, click_res.alert_text, None
+        return (
+            click_res.after_html,
+            click_res.before_top_html,
+            click_res.after_top_html,
+            click_res.alert_text,
+            None,
+        )
     except MissionsCardClickError as exc:
         if not exc.clicked:
             raise ApiRequestError(str(exc), status_code=exc.status_code, error_code=exc.error_code) from exc
         err = ApiRequestError(str(exc), status_code=exc.status_code, error_code=exc.error_code)
-        return exc.after_html, exc.alert_text, err
+        return exc.after_html, "", exc.after_top_html, exc.alert_text, err
 
 
 def _finalize_card_finally(
@@ -201,11 +207,13 @@ def _finalize_card_finally(
     card_target: str,
     before_counter: str,
     raw_after_html: str,
+    raw_after_top_html: str,
     preferred_pid: int | None,
     state_box: dict[str, object],
     exc_cur: BaseException | None,
 ) -> None:
     raw_redacted_html = _safe_redacted_raw_html(raw_after_html)
+    top_raw_redacted_html = _safe_redacted_raw_html(raw_after_top_html)
     cleanup_res, cleanup_gate_exc = _run_finally_cleanup(
         bridge, live_client, preferred_pid=preferred_pid, caught_exc=exc_cur
     )
@@ -231,6 +239,7 @@ def _finalize_card_finally(
         panel_changed=bool(state_box["panel_changed"]),
         confirm_count=ctrl_count,
         raw_redacted_html=raw_redacted_html,
+        top_raw_redacted_html=top_raw_redacted_html,
         cleanup_res=cleanup_res,
         severity=severity,
         message=summary_msg,
@@ -239,6 +248,7 @@ def _finalize_card_finally(
     state_box.update(
         {
             "raw_redacted_html": raw_redacted_html,
+            "top_raw_redacted_html": top_raw_redacted_html,
             "cleanup_res": cleanup_res,
             "action_recorded": act_rec,
             "notification_id": notif_id,
@@ -250,7 +260,7 @@ def _finalize_card_finally(
     if (
         exc_cur is not None
         and not isinstance(exc_cur, _GATE_EXCEPTIONS)
-        and (not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified)
+        and (not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified or not cleanup_res.overlay_gone)
     ):
         if isinstance(exc_cur, ApiRequestError):
             raise ApiRequestError(
@@ -283,7 +293,7 @@ def open_and_audit_mission_card(
     fallback_pid = bridge.ctx.last_state.active_planet_id if bridge.ctx.last_state is not None else None
     preferred_pid = next((o.planet_id for o in hdr_opts if o.selected), None) or fallback_pid
     before_counter = parse_daily_missions_counter(loaded_html).raw_text
-    raw_after_html, raw_alert_text, pre_raised_err = _click_card_or_capture(
+    raw_after_html, raw_before_top_html, raw_after_top_html, raw_alert_text, pre_raised_err = _click_card_or_capture(
         live_client, card_target=card_target, loaded_html=loaded_html
     )
     state_box: dict[str, object] = {
@@ -292,6 +302,7 @@ def open_and_audit_mission_card(
         "panel_changed": False,
         "confirm_count": 0,
         "raw_redacted_html": "",
+        "top_raw_redacted_html": "",
         "cleanup_res": None,
         "action_recorded": False,
         "notification_id": None,
@@ -305,7 +316,12 @@ def open_and_audit_mission_card(
         if pre_raised_err is not None:
             raise pre_raised_err
         opened_ext = extract_opened_mission_content(
-            loaded_html, raw_after_html, card_title=card_target, alert_text=raw_alert_text
+            loaded_html,
+            raw_after_html,
+            card_title=card_target,
+            alert_text=raw_alert_text,
+            before_top_html=raw_before_top_html,
+            after_top_html=raw_after_top_html,
         )
         state_box["after_counter"] = opened_ext.daily_counter_after.raw_text or before_counter
         state_box["opened_detected"] = opened_ext.opened_detected
@@ -331,33 +347,20 @@ def open_and_audit_mission_card(
             card_target=card_target,
             before_counter=before_counter,
             raw_after_html=raw_after_html,
+            raw_after_top_html=raw_after_top_html,
             preferred_pid=preferred_pid,
             state_box=state_box,
             exc_cur=sys.exc_info()[1],
         )
 
-    final_cleanup = state_box["cleanup_res"]
-    assert isinstance(final_cleanup, MissionPageCleanupResult)
-    all_ok = bool(final_cleanup.cleanup_ok and final_cleanup.planet_switch_verified)
-    return sanitize_json_dict(
-        {
-            **base_payload,
-            **extra,
-            "ok": all_ok,
-            "redacted_tokens": sorted({*base_tokens, *new_tokens}),
-            "redacted_count": base_redacted_count + redacted_delta,
-            "panel_after_html": str(extra.get("panel_after_html") or base_payload["panel_html"]),
-            "panel_after_text": str(extra.get("panel_after_text") or base_payload["panel_text"]),
-            "raw_redacted_html": state_box["raw_redacted_html"],
-            "cleanup_ok": final_cleanup.cleanup_ok,
-            "cleanup_method": final_cleanup.cleanup_method,
-            "planet_switch_verified": final_cleanup.planet_switch_verified,
-            "cleanup_error": final_cleanup.cleanup_error,
-            "warning": str(state_box["message"]) if not all_ok else "",
-            "action_recorded": state_box["action_recorded"],
-            "notification_id": state_box["notification_id"],
-            "message": state_box["message"],
-        }
+    return build_card_response_payload(
+        base_payload=base_payload,
+        extra=extra,
+        base_tokens=base_tokens,
+        new_tokens=new_tokens,
+        base_redacted_count=base_redacted_count,
+        redacted_delta=redacted_delta,
+        state_box=state_box,
     )
 
 

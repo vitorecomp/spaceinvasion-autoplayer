@@ -223,6 +223,7 @@ def test_queued_transport_batch_pauses_at_once_while_in_flight_action_finishes_e
         allow_free_building_upgrades=False,
     )
     with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+        h.clock.advance(601.0)
         h.api.get_state(include_buildings=True)
         pre_plan = h.api.send_command({"command": "plan", "refresh": False})
         queued_transports = [a for a in pre_plan["actions"] if a.get("kind") == "TRANSPORT" and a.get("executable_now")]

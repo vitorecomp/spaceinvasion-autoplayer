@@ -14,6 +14,7 @@ from weakref import WeakKeyDictionary
 
 from backend.core.redaction import redact_text
 from backend.core.research_queue_state import is_research_slot_busy
+from backend.runtime.bridge._boot_probation import serialize_boot_and_limiter_payload
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_page_floor import (
     arm_galaxy_views_since_gate,
@@ -24,19 +25,9 @@ from backend.runtime.bridge._gate_page_floor import (
     query_prior_boots_pages_db,
     serialize_galaxy_views_since_gate,
 )
-from backend.runtime.bridge._helpers import (
-    bounded_api_str,
-    safe_api_float,
-    safe_api_int,
-)
-from backend.runtime.bridge._message_hygiene import (
-    hydrate_message_hygiene_state,
-    serialize_message_hygiene_state,
-)
-from backend.runtime.bridge._state_freshness import (
-    hydrate_state_freshness,
-    serialize_state_freshness,
-)
+from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._message_hygiene import hydrate_message_hygiene_state, serialize_message_hygiene_state
+from backend.runtime.bridge._state_freshness import hydrate_state_freshness, serialize_state_freshness
 
 POST_GATE_SWEEP_COOLDOWN_SECONDS: float = 600.0
 POST_GATE_DEFERRED_SYNC_ORDER: tuple[str, ...] = ("research", "shipyard", "merchant", "space_pass")
@@ -284,6 +275,12 @@ def normalize_recent_action_kinds(raw: object) -> list[str]:
     return out
 
 
+def _opt_nonneg_float(raw: object) -> float | None:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(float(raw)):
+        return round(max(0.0, float(raw)), 3)
+    return None
+
+
 def format_gate_ledger_entry(
     *,
     ts: float,
@@ -299,14 +296,13 @@ def format_gate_ledger_entry(
     cmd_val = bounded_api_str(raw_cmd, default="").strip() if isinstance(raw_cmd, str) else ""
     raw_page = det.get("requested_page")
     page_val = redact_text(bounded_api_str(raw_page, default="").strip()) if isinstance(raw_page, str) else ""
-    raw_since = det.get("seconds_since_previous_gate_cleared")
-    since_val: float | None = None
-    if isinstance(raw_since, (int, float)) and not isinstance(raw_since, bool) and math.isfinite(float(raw_since)):
-        since_val = round(max(0.0, float(raw_since)), 3)
+    since_val = _opt_nonneg_float(det.get("seconds_since_previous_gate_cleared"))
     pv_val = max(0, safe_api_int(det.get("page_views_last_60s"), 0))
     hour_val = parse_optional_gate_count(det.get("pages_last_hour"))
     since_pages_val = parse_optional_gate_count(det.get("pages_since_previous_gate"))
     gal_views_val = parse_optional_gate_count(det.get("galaxy_views_since_gate"))
+    since_boot_val = _opt_nonneg_float(det.get("seconds_since_api_boot"))
+    spy_60m_val = parse_optional_gate_count(det.get("spy_opens_last_60m"))
     kinds = normalize_recent_action_kinds(det.get("last_executed_action_kinds"))
     return {
         "ts": round(max(0.0, safe_api_float(ts, 0.0)), 3),
@@ -316,6 +312,8 @@ def format_gate_ledger_entry(
         "command_kind": cmd_val or None,
         "requested_page": page_val or None,
         "seconds_since_previous_gate_cleared": since_val,
+        "seconds_since_api_boot": since_boot_val,
+        "spy_opens_last_60m": spy_60m_val,
         "page_views_last_60s": pv_val,
         "pages_last_hour": hour_val,
         "pages_since_previous_gate": since_pages_val,
@@ -351,11 +349,12 @@ def resolve_dashboard_sync_plan(ctx: BridgeContext, *, fast_resume: bool) -> tup
 
 
 def build_hygiene_runtime_payload(ctx: BridgeContext, *, now_wall: float, now_mono: float) -> dict[str, object]:
-    """Assemble combined persisted runtime payload for gate, message, and planet-freshness hygiene."""
+    """Assemble combined persisted runtime payload for gate, message, limiter, and freshness hygiene."""
     return {
         **serialize_gate_hygiene_state(ctx, now_wall=now_wall),
         **serialize_message_hygiene_state(ctx, now_wall=now_wall, now_mono=now_mono),
         **serialize_state_freshness(ctx, now_wall=now_wall, now_mono=now_mono),
+        **serialize_boot_and_limiter_payload(ctx, now_wall=now_wall, now_mono=now_mono),
     }
 
 

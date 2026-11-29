@@ -90,16 +90,19 @@ from backend.runtime.api.payloads.intel import (
     ShipLedgerSummary,
     UniverseResearchMaxRow,
 )
+from backend.runtime.api.payloads.inventory import (
+    EcoOverviewTimersPayload,
+    InventoryActivatePayload,
+    InventoryInspectPayload,
+    InventoryStockRowPayload,
+    InventoryStockSectionPayload,
+)
 from backend.runtime.api.payloads.merchant import (
     MerchantStatusData,
     MerchantTradeResponse,
 )
 from backend.runtime.api.payloads.navigate import (
-    EcoOverviewTimersPayload,
     HomeCheckPayload,
-    InventoryInspectPayload,
-    InventoryStockRowPayload,
-    InventoryStockSectionPayload,
     MenuLinkItem,
     MenuRefreshPayload,
     MissionConfirmControlPayload,
@@ -181,6 +184,11 @@ from backend.runtime.api.payloads.statistics import (
     RaidStatsPayload,
     RaidTargetPayload,
 )
+from backend.runtime.api.payloads.synth import (
+    SynthUpgradePayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
+)
 from backend.runtime.api.payloads.teleporter import (
     TeleporterCandidateData,
     TeleporterInspectResponse,
@@ -258,6 +266,7 @@ __all__ = [
     "HomeCheckPayload",
     "HourlyProductionPoint",
     "InstanceEntryData",
+    "InventoryActivatePayload",
     "InventoryInspectPayload",
     "InventoryStockRowPayload",
     "InventoryStockSectionPayload",
@@ -338,6 +347,9 @@ __all__ = [
     "StarbaseShipyardQueueData",
     "StarbaseStatusData",
     "StrategyConfigData",
+    "SynthUpgradePayload",
+    "SynthUpgradePlanItemPayload",
+    "SynthUpgradeStepPayload",
     "TeleporterCandidateData",
     "TeleporterInspectResponse",
     "TeleporterJumpResponse",

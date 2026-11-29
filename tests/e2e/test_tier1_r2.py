@@ -461,6 +461,7 @@ class TestTier1R2(unittest.TestCase):
         srv = FakeSpaceInvasionServer(planets=planets, spy_reports=spy_reports)
         cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True)
         with E2ETestHarness(server=srv, config=cfg) as h:
+            h.clock.advance(601.0)
             h.api.get_state(include_buildings=True)
             h.api.send_command({"command": "scan_galaxy", "galaxy": 2, "system": 380, "dry_run": False})
 

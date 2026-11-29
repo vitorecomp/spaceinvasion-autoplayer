@@ -18,6 +18,8 @@ from backend.core.config import StrategyConfig, load_strategy_config
 from backend.core.gate_probation import compute_gate_probation_status
 from backend.core.model import GameState
 from backend.core.quiet_hours import is_quiet_hours_utc
+from backend.runtime import reloader as _reloader
+from backend.runtime.commander import wakeup as _wakeup
 from backend.runtime.commander._browser_restart import maybe_trigger_scheduled_browser_restart
 from backend.runtime.commander._loop_recovery import (
     handle_api_tick_error,
@@ -42,13 +44,7 @@ from backend.runtime.commander.summary import (
     next_full_buildings_at_after_tick,
     summarize_and_log_tick,
 )
-from backend.runtime.commander.wakeup import resolve_snapshot_last_gate_cleared_ts, resolve_wake_bounds
 from backend.runtime.commander_client import GameApiClient, GameApiError
-from backend.runtime.reloader import (
-    current_python_cmd,
-    should_spawn_reloader,
-    watch_and_run,
-)
 
 LOGGER = logging.getLogger("backend.runtime.commander")
 
@@ -148,7 +144,8 @@ def _execute_and_summarize_tick(
     rt_state.fast_recovery_after_timeout = False
     need_buildings = False if fast_recovery else _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
     effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
-    eff_cleared_ts = resolve_snapshot_last_gate_cleared_ts(snapshot)
+    eff_cleared_ts = _wakeup.resolve_snapshot_last_gate_cleared_ts(snapshot)
+    eff_boot_ts = _wakeup.resolve_snapshot_api_boot_ts(snapshot)
     control_stops: list[str] = []
     state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
         api,
@@ -173,6 +170,7 @@ def _execute_and_summarize_tick(
         seconds_since_last_valid_home_observation=snapshot.seconds_since_last_valid_home_observation,
         home_observation_known=snapshot.home_observation_known,
         last_gate_cleared_ts=eff_cleared_ts,
+        api_boot_ts=eff_boot_ts,
         logger=logger,
         on_control_stop=control_stops.append,
     )
@@ -182,6 +180,7 @@ def _execute_and_summarize_tick(
         state=state if isinstance(state, GameState) else None,
         captcha_blocked=snapshot.captcha_blocked,
         login_blocked=snapshot.login_blocked,
+        api_boot_ts=eff_boot_ts,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
@@ -240,7 +239,7 @@ def _run_tick_cycle(
     eff_min_interval_s = cli_interval_s if has_cli_interval else 120.0
     try:
         strategy_cfg = config_loader(opts.config)
-        eff_min_interval_s, eff_max_idle_s = resolve_wake_bounds(
+        eff_min_interval_s, eff_max_idle_s = _wakeup.resolve_wake_bounds(
             strategy_cfg, has_cli_interval=has_cli_interval, cli_interval_s=cli_interval_s
         )
         snapshot, strategy_cfg, effective_live, paused_via_ui, gate_sleep = poll_control_and_resolve_config(
@@ -258,7 +257,7 @@ def _run_tick_cycle(
         if paused_via_ui:
             maybe_report_sweep_gate_deferral(api, snapshot, run_loop=run_loop, gate_sleep=gate_sleep)
             return None, gate_sleep, eff_min_interval_s
-        eff_min_interval_s, eff_max_idle_s = resolve_wake_bounds(
+        eff_min_interval_s, eff_max_idle_s = _wakeup.resolve_wake_bounds(
             strategy_cfg, has_cli_interval=has_cli_interval, cli_interval_s=cli_interval_s
         )
         loop_sleep = _execute_and_summarize_tick(
@@ -385,14 +384,14 @@ def run_commander_main(
 ) -> int:
     """Top-level CLI entrypoint supporting ``--reload`` and delegating to ``run_commander_loop``."""
     opts = parse_commander_options(argv)
-    if should_spawn_reloader(opts.reload):
+    if _reloader.should_spawn_reloader(opts.reload):
         resolved_entry = (entrypoint or Path(__file__)).resolve()
         resolved_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
         raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
         return int(
-            watch_and_run(
+            _reloader.watch_and_run(
                 label="CMD",
-                cmd=current_python_cmd(resolved_entry, raw_argv),
+                cmd=_reloader.current_python_cmd(resolved_entry, raw_argv),
                 watch_paths=discover_commander_watch_paths(resolved_root, resolved_entry),
             )
         )

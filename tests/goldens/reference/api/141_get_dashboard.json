@@ -1661,13 +1661,19 @@
    "window": ""
   },
   "bot_control": {
+   "api_boot_ts": 1699999399.0,
    "captcha_blocked": false,
    "captcha_message": null,
    "gate_probation": {
     "active": false,
+    "boot_active": false,
+    "boot_minutes": 10,
+    "boot_ts": 1699999399.0,
+    "boot_until_ts": 1699999999.0,
     "cleared_ts": null,
     "elapsed_seconds": null,
     "enabled": true,
+    "gate_active": false,
     "hostile_override_planet_ids": [
      20001
     ],
@@ -1675,51 +1681,52 @@
     "minutes": 45,
     "reason": "",
     "remaining_seconds": 0.0,
-    "until_hhmm_utc": "",
-    "until_ts": null
+    "seconds_since_api_boot": 661.0,
+    "until_hhmm_utc": "22:13",
+    "until_ts": 1699999999.0
    },
    "last_gate_cleared_ts": null,
    "mode_override": null,
    "paused": false,
+   "seconds_since_api_boot": 661.0,
    "seconds_since_gate_cleared": null
   },
   "browser_restart": {
    "all_conditions_hold": false,
    "blockers": [
-    "active hostile attack (03:120:07)",
-    "API boot cooldown (540s remaining)"
+    "active hostile attack (03:120:07)"
    ],
-   "boot_ts": 1700000000.0,
+   "boot_ts": 1699999399.0,
    "conditions": {
-    "cooldown_and_interval_safe": false,
+    "cooldown_and_interval_safe": true,
     "no_browser_work_or_sweep": true,
     "no_hostile_or_p0_due": false,
     "no_open_gates": true
    },
    "daily_schedule_preview": [
     {
-     "effective_ts": 1700028800.0,
+     "effective_ts": 1700028199.0,
      "in_quiet_window": false,
-     "nominal_ts": 1700028800.0,
+     "nominal_ts": 1700028199.0,
      "note": "",
      "quiet_shifted": false,
-     "utc_time": "06:13 UTC"
+     "utc_time": "06:03 UTC"
     },
     {
-     "effective_ts": 1700057600.0,
+     "effective_ts": 1700056999.0,
      "in_quiet_window": false,
-     "nominal_ts": 1700057600.0,
+     "nominal_ts": 1700056999.0,
      "note": "",
      "quiet_shifted": false,
-     "utc_time": "14:13 UTC"
+     "utc_time": "14:03 UTC"
     },
     {
-     "effective_ts": 1700086400.0,
+     "effective_ts": 1700085799.0,
      "in_quiet_window": false,
-     "nominal_ts": 1700086400.0,
+     "nominal_ts": 1700085799.0,
      "note": "",
      "quiet_shifted": false,
-     "utc_time": "22:13 UTC"
+     "utc_time": "22:03 UTC"
     }
    ],
    "enabled": true,
@@ -1733,8 +1740,8 @@
    "last_restart_ts": null,
    "last_result": null,
    "manual_eligible": false,
-   "next_restart_ts": 1700028800.0,
-   "nominal_due_ts": 1700028800.0,
+   "next_restart_ts": 1700028199.0,
+   "nominal_due_ts": 1700028199.0,
    "paused": false,
    "quiet_hours_active_now": false,
    "quiet_note": "",
@@ -1751,9 +1758,9 @@
     "soonest_returning_seconds": null,
     "waiting_to_relaunch": false
    },
-   "standing_save_deadline_ts": 1700032400.0,
+   "standing_save_deadline_ts": 1700031799.0,
    "standing_save_deferring": false,
-   "timer_anchor_ts": 1700000000.0
+   "timer_anchor_ts": 1699999399.0
   },
   "building_resource_requests": [
    {
@@ -11844,6 +11851,12 @@
      "respy": 0,
      "unspied": 1
     },
+    "spy_hygiene": {
+     "raids_24h": 0,
+     "recent_spy_launches": {
+      "03:120:03": 1700000000.0
+     }
+    },
     "starbase_station_cooldowns": {},
     "starbase_value_weights": {
      "kryptonite": 0.072588,
@@ -12163,12 +12176,14 @@
      "activations_today": 0,
      "activations_today_day": "",
      "best_14d_multiplier": 1,
+     "consecutive_failures": 0,
      "daily_bonus_available": false,
      "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
      "daily_spin_cap": 10,
      "due": true,
+     "failure_cooldown_until_ts": 0.0,
      "free_spins_remaining": null,
      "gift_pool_note": "",
      "held_spins": 0,
@@ -12806,12 +12821,14 @@
    "activations_today": 0,
    "activations_today_day": "",
    "best_14d_multiplier": 1,
+   "consecutive_failures": 0,
    "daily_bonus_available": false,
    "daily_bonus_available_day": "",
    "daily_bonus_checked_day": "",
    "daily_bonus_collected_day": "",
    "daily_spin_cap": 10,
    "due": true,
+   "failure_cooldown_until_ts": 0.0,
    "free_spins_remaining": null,
    "gift_pool_note": "",
    "held_spins": 0,

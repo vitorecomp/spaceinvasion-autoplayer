@@ -6,11 +6,12 @@ from collections.abc import Mapping, Sequence
 
 from backend.combat.flight import normalize_coords
 from backend.combat.fuel import compute_planet_escape_fuel_floor
-from backend.combat.slot_yardstick import SlotYardstickSnapshot, summarize_slot_yardstick
+from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
+from backend.core.hub_drain import colony_has_ready_harvest_debris
 from backend.core.model import GameState, PlanetState, Resources, is_undersized_fresh_colony
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner._starbase_gather import plan_starbase_gather_actions
@@ -19,15 +20,15 @@ from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy
 from backend.planner.heuristics._end_date import filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
-from backend.planner.heuristics._rubble_fleet_avail import effective_recycler_reserve, ready_rubble_rph_by_pid
-from backend.planner.heuristics._rubble_spread import (
-    compute_spread_keep_by_pid,
-    is_rubble_spread_active,
-    own_planet_debris_by_pid,
-    resolve_rubble_spread_target_s11,
+from backend.planner.heuristics._hub_raid_s3_station import plan_hub_raid_s3_stationing
+from backend.planner.heuristics._rubble_fleet_avail import configured_recycler_reserve, ready_rubble_rph_by_pid
+from backend.planner.heuristics._rubble_spread import compute_spread_keep_by_pid
+from backend.planner.heuristics._station_dispatch import (
+    pick_station_donor,
+    resolve_station_spread_context,
+    select_station_recipients_and_donors,
 )
-from backend.planner.heuristics._station_dispatch import pick_station_donor, select_station_recipients_and_donors
-from backend.planner.heuristics._station_rules import build_station_pools, station_combat_keys
+from backend.planner.heuristics._station_rules import build_station_pools, planet_rec_count, station_combat_keys
 from backend.planner.heuristics._transport_dispatch import _plan_pass1_trips, _top_up_trip_cargo
 from backend.planner.heuristics._transport_format import format_station_action, format_transport_action
 from backend.planner.heuristics._transport_helpers import (
@@ -78,6 +79,20 @@ def _prepare_transport_pools(
         state, cfg, p01_reserved, planned_research_rows=planned_research_rows, existing_plan=eff_plan, now_ts=now_ts
     )
     reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
+    cfg_rec = configured_recycler_reserve(cfg)
+    hub_p = select_hub_planet(state)
+    hub_pid = int(hub_p.planet_id) if hub_p is not None else None
+    rubble_map = ready_rubble or {}
+    rec_resv_by_pid = {
+        p.planet_id: (
+            max(cfg_rec, planet_rec_count(p))
+            if hub_pid is not None
+            and p.planet_id != hub_pid
+            and (rubble_map.get(p.planet_id, 0.0) > 0.0 or colony_has_ready_harvest_debris(state, p))
+            else cfg_rec
+        )
+        for p in normal_planets
+    }
     return _build_donor_pools(
         normal_planets,
         p01_reserved,
@@ -90,12 +105,7 @@ def _prepare_transport_pools(
         },
         exclude_pids=hostile_locked_pids,
         reserved_s3_by_pid={p.planet_id: reserve_plan.reserved_docked_on(p.planet_id) for p in normal_planets},
-        recycler_reserve_by_pid={
-            p.planet_id: effective_recycler_reserve(
-                state, cfg, p.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts
-            )
-            for p in normal_planets
-        },
+        recycler_reserve_by_pid=rec_resv_by_pid,
     )
 
 
@@ -312,19 +322,21 @@ def plan_interplanet_stationing(
     if any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ())):
         return [*gather_actions, *esc_stations]
 
-    ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts)
-    eff_ys = yardstick or (
-        summarize_slot_yardstick(state, cfg) if getattr(cfg, "slot_yardstick_enabled", True) else None
+    ready_rubble, eff_ys, own_debris, spread_active, hub_pid, hub, target_wave = resolve_station_spread_context(
+        state, cfg, existing_plan=existing_plan, yardstick=yardstick, now_ts=now_ts
     )
-    own_debris = own_planet_debris_by_pid(state)
-    spread_active = is_rubble_spread_active(
-        state, cfg, ready_rubble=ready_rubble, yardstick=eff_ys, own_debris=own_debris, now_ts=now_ts
-    )
-    hub_proto = select_hub_planet(state)
-    hub_pid = int(hub_proto.planet_id) if hub_proto is not None else None
-    hub = next((p for p in (state.planets or ()) if hub_pid is not None and int(p.planet_id) == hub_pid), None)
-    target_wave = resolve_rubble_spread_target_s11(state, hub_planet=hub) if spread_active else 0
 
+    gather_pids = {a.planet_id for a in gather_actions}
+    esc_dest_pids = {a.target_id for a in esc_stations if a.target_id is not None}
+    raid_s3_stations = plan_hub_raid_s3_stationing(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        exclude_dest_pids=esc_dest_pids,
+        gather_pids=gather_pids,
+        yardstick=eff_ys,
+        now_ts=now_ts,
+    )
     combat_keys = station_combat_keys(cfg)
     recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
         state,
@@ -334,13 +346,13 @@ def plan_interplanet_stationing(
         spread_active=spread_active,
         target_wave=target_wave,
         own_debris_by_pid=own_debris,
+        ready_rubble_by_pid=ready_rubble,
         yardstick=eff_ys,
         hub_pid=hub_pid,
     )
-    gather_pids = {a.planet_id for a in gather_actions}
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
-        return [*gather_actions, *esc_stations]
+        return [*gather_actions, *esc_stations, *raid_s3_stations]
 
     spread_keep = (
         compute_spread_keep_by_pid(
@@ -369,4 +381,4 @@ def plan_interplanet_stationing(
         spread_keep=spread_keep,
         rem_end_h=rem_end_h,
     )
-    return [*gather_actions, *esc_stations, *out_stations]
+    return [*gather_actions, *esc_stations, *raid_s3_stations, *out_stations]

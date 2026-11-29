@@ -8,7 +8,8 @@ import time
 
 from backend.combat.flight import format_flight_duration
 from backend.combat.fuel import estimate_escape_fuel_spice
-from backend.core._inflight import parse_ship_counts_text
+from backend.core._standing_save_inspect import inspect_in_flight_starbase_saves, resolve_standing_save_plan_leg
+from backend.core._standing_save_sync import STANDING_SAVE_SYNC_FUEL_ONLY_MARKER
 from backend.core.coercion import coerce_finite_float, coerce_int, fmt_compact_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
@@ -29,13 +30,10 @@ from backend.core.standing_save import (
     STANDING_SAVE_REASON_PREFIX,
     STARBASE_SAVE_DEFAULT_MIN_DOCKED,
     STARBASE_SAVE_DEFAULT_RT_HOURS,
-    choose_standing_save_speed_decision,
-    estimate_starbase_round_trip_seconds,
     format_escape_ships_note,
     format_escape_speed_note,
     pick_nearest_own_save_target,
 )
-from backend.core.wave_predict import predict_next_hostile_wave_timestamps
 from backend.planner.eta import estimate_planet_hourly_economy
 
 STANDING_SAVE_MAX_SLOTS_PER_PLANET: int = 2
@@ -43,14 +41,10 @@ STANDING_SAVE_MERGE_WINDOW_SECONDS: float = 600.0
 
 
 def _resolve_now_ts(state: GameState, now_ts: float | None) -> float:
-    if now_ts is not None:
-        val = coerce_finite_float(now_ts, 0.0)
-        if val > 0.0:
-            return val
+    if now_ts is not None and (val := coerce_finite_float(now_ts, 0.0)) > 0.0:
+        return val
     st_ts = coerce_finite_float(getattr(state, "timestamp", 0.0), 0.0)
-    if st_ts > 0.0:
-        return st_ts
-    return time.time()
+    return st_ts if st_ts > 0.0 else time.time()
 
 
 def _prepared_save_planet_ids(
@@ -59,15 +53,13 @@ def _prepared_save_planet_ids(
     *,
     ref_now: float,
 ) -> set[int]:
-    prepared: set[int] = {
+    prepared = {
         int(act.planet_id)
         for act in (existing_plan or ())
         if str(act.kind or "").strip().upper() == "ESCAPE_FLIGHT" and int(act.planet_id) > 0
     }
     p0_targets, _has_attack = plan_ready_escape_targets(state, now_ts=ref_now)
-    for target_planet, _alert, launch_now in p0_targets:
-        if launch_now:
-            prepared.add(int(target_planet.planet_id))
+    prepared.update(int(tp.planet_id) for tp, _al, launch_now in p0_targets if launch_now)
     return prepared
 
 
@@ -81,45 +73,6 @@ def _resolve_phys_slots(
     from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
 
     return max(1, fleet_slot_limit(state, planet))
-
-
-def _in_flight_starbase_saves_for_planet(
-    state: GameState,
-    planet: PlanetState,
-    *,
-    ref_now: float,
-) -> tuple[int, float | None]:
-    """Return `(active_save_count, soonest_returning_seconds)` for `s16` SAVE flights from `planet`."""
-    p_coords = normalize_coords(str(planet.coords or ""))
-    if not p_coords:
-        return 0, None
-    count = 0
-    soonest_ret: float | None = None
-    for q in state.active_queues or ():
-        if str(q.category or "").strip().lower() != "fleet" or bool(getattr(q, "hostile", False)):
-            continue
-        if normalize_coords(str(q.origin_coords or "")) != p_coords:
-            continue
-        name_l = str(q.name or "").strip().lower()
-        det = str(q.detail or "")
-        det_l = det.strip().lower()
-        if det_l.startswith(("shipyard", "weapons factory")):
-            continue
-        if "save" not in name_l and "escape" not in name_l:
-            continue
-        if parse_ship_counts_text(det).get("s16", 0) <= 0:
-            continue
-        count += 1
-        is_returning = "↩" in str(q.name or "") or det_l.startswith("returning")
-        if is_returning:
-            rem_s: float | None = None
-            if q.finish_ts is not None and coerce_finite_float(q.finish_ts, 0.0) > 0.0:
-                rem_s = max(0.0, float(q.finish_ts) - ref_now)
-            elif q.remaining_seconds is not None:
-                rem_s = max(0.0, coerce_finite_float(q.remaining_seconds, 0.0))
-            if rem_s is not None and (soonest_ret is None or rem_s < soonest_ret):
-                soonest_ret = rem_s
-    return count, soonest_ret
 
 
 def _format_standing_save_hold_suffix(
@@ -159,42 +112,12 @@ def _format_standing_save_hold_suffix(
         )
     if not has_normal_slot:
         if normal_max < phys_max and used_slots < phys_max:
-            res_n = phys_max - normal_max
             return (
                 f" [Hold: Fleet slot reserved for {hold_target_label} ({used_slots}/{phys_max} in flight, "
-                f"{res_n} reserved)]"
+                f"{phys_max - normal_max} reserved)]"
             )
         return f" [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
     return ""
-
-
-def _resolve_standing_save_speed(
-    state: GameState,
-    planet: PlanetState,
-    *,
-    p_coords: str,
-    t_coords: str,
-    in_flight_saves: int,
-    warp_lvl: int,
-    target_rt_h: float,
-    quiet_window: str,
-    ref_now: float,
-) -> tuple[int, float, str]:
-    if in_flight_saves > 0:
-        return 100, estimate_starbase_round_trip_seconds(p_coords, t_coords, warp_level=warp_lvl, speed_pct=100), ""
-    predicted_waves, _cadence_s = predict_next_hostile_wave_timestamps(
-        state, planet, now_ts=ref_now, horizon_seconds=48.0 * 3600.0
-    )
-    speed_dec = choose_standing_save_speed_decision(
-        p_coords,
-        t_coords,
-        warp_level=warp_lvl,
-        target_rt_hours=target_rt_h,
-        quiet_hours_utc=quiet_window,
-        now_ts=ref_now,
-        predicted_wave_ts=predicted_waves,
-    )
-    return speed_dec.speed_pct, speed_dec.est_rt_seconds, speed_dec.wave_note
 
 
 def _compute_standing_save_fuel_wait(
@@ -204,18 +127,125 @@ def _compute_standing_save_fuel_wait(
     eff_min_spice: int,
     res_spice: int,
 ) -> tuple[bool, Resources, float | None]:
-    has_fuel = res_spice >= eff_min_spice
-    if has_fuel:
+    if res_spice >= eff_min_spice:
         return True, Resources(), None
     miss_s = max(0, eff_min_spice - res_spice)
-    wait_s: float | None = None
-    if miss_s > 0:
-        spice_rate_hr = max(
-            0.0, coerce_finite_float(estimate_planet_hourly_economy(state, planet).get("spice_per_hr"), 0.0)
-        )
-        if spice_rate_hr > 0.0:
-            wait_s = round(max(1.0, min(86_400.0 * 30.0, math.ceil(miss_s / (spice_rate_hr / 3600.0)))), 1)
+    spice_rate_hr = max(
+        0.0, coerce_finite_float(estimate_planet_hourly_economy(state, planet).get("spice_per_hr"), 0.0)
+    )
+    wait_s = (
+        round(max(1.0, min(86_400.0 * 30.0, math.ceil(miss_s / (spice_rate_hr / 3600.0)))), 1)
+        if (miss_s > 0 and spice_rate_hr > 0.0)
+        else None
+    )
     return False, Resources(spice=miss_s), wait_s
+
+
+def _format_standing_save_reason(
+    *,
+    docked_s16: int,
+    t_coords: str,
+    speed_pct: int,
+    est_rt_s: float,
+    sync_fuel_only: bool,
+    wave_note: str,
+    hold_suffix: str,
+) -> str:
+    sync_tag = f" {STANDING_SAVE_SYNC_FUEL_ONLY_MARKER}" if sync_fuel_only else ""
+    note_tag = f" [{wave_note}]" if wave_note else ""
+    return (
+        f"{STANDING_SAVE_REASON_PREFIX} {docked_s16}x Imperial starbase -> [{t_coords}] "
+        f"at {speed_pct}% (~{format_flight_duration(est_rt_s)} RT, fuel only) "
+        f"{STANDING_SAVE_MARKER}{sync_tag} {format_escape_ships_note({'s16': docked_s16})} "
+        f"{format_escape_speed_note(speed_pct)} {format_save_rt_note(est_rt_s)}{note_tag}{hold_suffix}"
+    )
+
+
+def _assemble_standing_save_action(
+    state: GameState,
+    planet: PlanetState,
+    target: PlanetState,
+    *,
+    p_coords: str,
+    near_coords: str,
+    docked_s16: int,
+    speed_pct: int,
+    est_rt_s: float,
+    wave_note: str,
+    sync_fuel_only: bool,
+    in_flight_saves: int,
+    soonest_ret_s: float | None,
+    min_spice: int,
+    res_spice: int,
+    allow_save: bool,
+    allow_multi: bool,
+    fleet_slot_limits: Mapping[int, int] | None,
+    colony_escape_reserved: int,
+) -> PlannedAction:
+    pid = int(planet.planet_id)
+    t_coords = normalize_coords(str(target.coords or "")) or near_coords
+    phys_max = _resolve_phys_slots(state, planet, fleet_slot_limits)
+    normal_max = effective_non_escape_slots(phys_max, planet, state=state, colony_reserved=colony_escape_reserved)
+    used_slots = count_in_flight_fleets_for_planet(state, planet)
+    save_cap_reached = in_flight_saves >= STANDING_SAVE_MAX_SLOTS_PER_PLANET
+    merging_soon = (
+        in_flight_saves > 0 and soonest_ret_s is not None and soonest_ret_s <= STANDING_SAVE_MERGE_WINDOW_SECONDS
+    )
+    req_fuel = estimate_escape_fuel_spice(
+        {"s16": docked_s16}, origin_coords=p_coords, dest_coords=t_coords, researches=state.researches
+    )
+    eff_min_spice = max(min_spice, req_fuel)
+    has_fuel, missing_res, wait_s = _compute_standing_save_fuel_wait(
+        state, planet, eff_min_spice=eff_min_spice, res_spice=res_spice
+    )
+    allow_planet = allow_multi or state.active_planet_id is None or pid == int(state.active_planet_id)
+    can_exec = (
+        allow_save
+        and allow_planet
+        and used_slots < normal_max
+        and has_fuel
+        and not save_cap_reached
+        and not merging_soon
+    )
+    hold_suffix = _format_standing_save_hold_suffix(
+        allow_save=allow_save,
+        allow_planet=allow_planet,
+        save_cap_reached=save_cap_reached,
+        in_flight_saves=in_flight_saves,
+        merging_soon=merging_soon,
+        soonest_ret_s=soonest_ret_s,
+        has_fuel=has_fuel,
+        res_spice=res_spice,
+        min_spice=eff_min_spice,
+        has_normal_slot=used_slots < normal_max,
+        used_slots=used_slots,
+        normal_max=normal_max,
+        phys_max=phys_max,
+        hold_target_label=escape_hold_target_label(planet, state=state, physical_slots=phys_max),
+    )
+    reason = _format_standing_save_reason(
+        docked_s16=docked_s16,
+        t_coords=t_coords,
+        speed_pct=speed_pct,
+        est_rt_s=est_rt_s,
+        sync_fuel_only=sync_fuel_only,
+        wave_note=wave_note,
+        hold_suffix=hold_suffix,
+    )
+    return PlannedAction(
+        priority="P1",
+        kind="ESCAPE_FLIGHT",
+        planet_id=pid,
+        planet_coords=p_coords,
+        target_id=int(target.planet_id),
+        target_level=speed_pct,
+        target_name=f"Save -> {t_coords} [{docked_s16}x s16 @ {speed_pct}%]",
+        cost=Resources(),
+        missing=missing_res,
+        wait_seconds=wait_s,
+        reason=reason,
+        executable_now=can_exec,
+    )
 
 
 def _build_planet_standing_save_action(
@@ -237,85 +267,49 @@ def _build_planet_standing_save_action(
     docked_s16 = starbase_count(planet)
     if docked_s16 < min_docked:
         return None
-    target = pick_nearest_own_save_target(state, planet, excluded_planet_ids=locked_planet_ids)
-    if target is None:
+    nearest_target = pick_nearest_own_save_target(state, planet, excluded_planet_ids=locked_planet_ids)
+    if nearest_target is None:
         return None
-    t_coords = normalize_coords(str(target.coords or "")) or str(target.coords or "").strip()
     p_coords = normalize_coords(str(planet.coords or "")) or str(planet.coords or "").strip()
-    if not t_coords:
+    near_coords = normalize_coords(str(nearest_target.coords or "")) or str(nearest_target.coords or "").strip()
+    if not near_coords:
         return None
-
-    pid = int(planet.planet_id)
-    in_flight_saves, soonest_ret_s = _in_flight_starbase_saves_for_planet(state, planet, ref_now=ref_now)
-    speed_pct, est_rt_s, wave_note = _resolve_standing_save_speed(
+    res_spice = max(0, coerce_int(planet.resources.spice, 0))
+    in_flight = inspect_in_flight_starbase_saves(state, planet, ref_now=ref_now)
+    leg = resolve_standing_save_plan_leg(
         state,
         planet,
+        nearest_target,
         p_coords=p_coords,
-        t_coords=t_coords,
-        in_flight_saves=in_flight_saves,
+        docked_s16=docked_s16,
+        in_flight=in_flight,
         warp_lvl=warp_lvl,
         target_rt_h=target_rt_h,
         quiet_window=quiet_window,
         ref_now=ref_now,
-    )
-    phys_max = _resolve_phys_slots(state, planet, fleet_slot_limits)
-    normal_max = effective_non_escape_slots(phys_max, planet, state=state, colony_reserved=colony_escape_reserved)
-    used_slots = count_in_flight_fleets_for_planet(state, planet)
-    has_normal_slot = used_slots < normal_max
-    hold_target_label = escape_hold_target_label(planet, state=state, physical_slots=phys_max)
-    save_cap_reached = in_flight_saves >= STANDING_SAVE_MAX_SLOTS_PER_PLANET
-    merging_soon = (
-        in_flight_saves > 0 and soonest_ret_s is not None and soonest_ret_s <= STANDING_SAVE_MERGE_WINDOW_SECONDS
-    )
-    req_fuel = estimate_escape_fuel_spice(
-        {"s16": docked_s16}, origin_coords=p_coords, dest_coords=t_coords, researches=state.researches
-    )
-    eff_min_spice = max(min_spice, req_fuel)
-    res_spice = max(0, coerce_int(planet.resources.spice, 0))
-    has_fuel, missing_res, wait_s = _compute_standing_save_fuel_wait(
-        state, planet, eff_min_spice=eff_min_spice, res_spice=res_spice
-    )
-    allow_planet = allow_multi or state.active_planet_id is None or pid == int(state.active_planet_id)
-    can_exec = (
-        allow_save and allow_planet and has_normal_slot and has_fuel and not save_cap_reached and not merging_soon
-    )
-
-    reason = (
-        f"{STANDING_SAVE_REASON_PREFIX} {docked_s16}x Imperial starbase -> [{t_coords}] "
-        f"at {speed_pct}% (~{format_flight_duration(est_rt_s)} RT, fuel only) "
-        f"{STANDING_SAVE_MARKER} {format_escape_ships_note({'s16': docked_s16})} "
-        f"{format_escape_speed_note(speed_pct)} {format_save_rt_note(est_rt_s)}"
-        + (f" [{wave_note}]" if wave_note else "")
-    ) + _format_standing_save_hold_suffix(
-        allow_save=allow_save,
-        allow_planet=allow_planet,
-        save_cap_reached=save_cap_reached,
-        in_flight_saves=in_flight_saves,
-        merging_soon=merging_soon,
-        soonest_ret_s=soonest_ret_s,
-        has_fuel=has_fuel,
+        locked_planet_ids=locked_planet_ids,
         res_spice=res_spice,
-        min_spice=eff_min_spice,
-        has_normal_slot=has_normal_slot,
-        used_slots=used_slots,
-        normal_max=normal_max,
-        phys_max=phys_max,
-        hold_target_label=hold_target_label,
+        min_spice=min_spice,
     )
-
-    return PlannedAction(
-        priority="P1",
-        kind="ESCAPE_FLIGHT",
-        planet_id=pid,
-        planet_coords=p_coords,
-        target_id=int(target.planet_id),
-        target_level=speed_pct,
-        target_name=f"Save -> {t_coords} [{docked_s16}x s16 @ {speed_pct}%]",
-        cost=Resources(),
-        missing=missing_res,
-        wait_seconds=wait_s,
-        reason=reason,
-        executable_now=can_exec,
+    return _assemble_standing_save_action(
+        state,
+        planet,
+        leg[0],
+        p_coords=p_coords,
+        near_coords=near_coords,
+        docked_s16=docked_s16,
+        speed_pct=leg[1],
+        est_rt_s=leg[2],
+        wave_note=leg[3],
+        sync_fuel_only=leg[4],
+        in_flight_saves=in_flight.count,
+        soonest_ret_s=in_flight.soonest_ret_s,
+        min_spice=min_spice,
+        res_spice=res_spice,
+        allow_save=allow_save,
+        allow_multi=allow_multi,
+        fleet_slot_limits=fleet_slot_limits,
+        colony_escape_reserved=colony_escape_reserved,
     )
 
 

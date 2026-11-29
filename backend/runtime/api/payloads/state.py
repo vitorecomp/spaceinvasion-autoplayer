@@ -294,6 +294,7 @@ class NotificationItem:
     created_ts: float = field(default=0.0, metadata=OPT)
     updated_ts: float = field(default=0.0, metadata=OPT)
     details: JsonDict = field(default_factory=dict, metadata=OPT)
+    requires_action: bool = field(default=False, metadata=OPT)
 
 
 @dataclass(frozen=True)

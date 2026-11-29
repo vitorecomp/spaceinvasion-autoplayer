@@ -375,6 +375,8 @@ def test_raid_planet_ignored_by_hub_starbase_shipyard_lender_furnace_merchant_an
 
 
 def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots() -> None:
+    # Daytime baseline (10:13 UTC): a ~1h12m colony-to-hub convoy lands ~11:25 UTC outside the 23:00-06:00 night lull.
+    day_ts = BASE_TS - 12 * 3600.0
     spacia_near_raid = {
         "coords": "02:289:11",
         "owner": "Spacia",
@@ -382,7 +384,7 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
         "is_spacia": True,
         "status_color": "purple",
         "has_spy_intel": True,
-        "last_spied_ts": BASE_TS - 120.0,
+        "last_spied_ts": day_ts - 120.0,
         "resources": {"pig_iron": 200_000, "metal": 400_000, "kryptonite": 200_000, "spice": 100_000},
         "fleet": {},
         "defense": {},
@@ -396,6 +398,7 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
         origin_coords="02:289:08",
     )
     st_free = _make_14_normal_plus_1_raid_state(
+        now_ts=day_ts,
         raid_buildings={"b7": 2, "b10": 2},
         raid_resources=Resources(5_000_000, 1_200_000, 800_000, 400_000),
         raid_ships={"s3": 20},
@@ -414,7 +417,7 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
     disc_origins, _ref_ships = raid_origins_and_reference_ships(st_free)
     assert "02:289:08" in disc_origins
 
-    acts_free = plan_actions(st_free, config=cfg, now_ts=BASE_TS)
+    acts_free = plan_actions(st_free, config=cfg, now_ts=day_ts)
     raid_attacks = [a for a in acts_free if a.kind == "ATTACK" and a.planet_id == RAID_PID and a.executable_now]
     assert len(raid_attacks) == 1
     assert "02:289:11" in raid_attacks[0].target_name
@@ -431,9 +434,9 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
     assert raid_convoys[0].executable_now is True
     # Keeps 100k Spice floor, ignores Pig iron, collects M + K + excess S!
     assert raid_convoys[0].cost == Resources(pig_iron=0, metal=1_200_000, kryptonite=800_000, spice=300_000)
-    convoy_summary_before = summarize_hub_convoy(st_free, cfg, actions=())
+    convoy_summary_before = summarize_hub_convoy(st_free, cfg, actions=(), now_ts=day_ts)
     assert int(convoy_summary_before["waiting_colonies"]) >= 1
-    convoy_summary_after = summarize_hub_convoy(st_free, cfg, actions=acts_free)
+    convoy_summary_after = summarize_hub_convoy(st_free, cfg, actions=acts_free, now_ts=day_ts)
     assert int(convoy_summary_after["waiting_colonies"]) == 0
 
     # Now saturate ALL 3 slots on the raid planet (1 + b10 = 3/3 used) while all 14 normal planets have free slots.
@@ -461,7 +464,7 @@ def test_raid_planet_hub_convoy_collects_loot_and_raids_launch_using_own_slots()
         ),
     )
     st_full = replace(st_free, active_queues=three_flights)
-    acts_full = plan_actions(st_full, config=cfg, now_ts=BASE_TS)
+    acts_full = plan_actions(st_full, config=cfg, now_ts=day_ts)
     # Zero executable raids may start from RAID_PID when its own 1+b10=3 slots are full!
     assert not any(a.kind == "ATTACK" and a.planet_id == RAID_PID and a.executable_now for a in acts_full)
 

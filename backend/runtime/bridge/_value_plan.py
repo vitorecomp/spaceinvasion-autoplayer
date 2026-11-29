@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import logging
+from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float
+from backend.core.event_income_horizon import (
+    EventIncomeWindow,
+    extract_event_income_windows,
+)
 from backend.core.hostile_alerts import effective_now_ts
 from backend.core.model import GameState, normalize_planet_type
 from backend.core.starbase_value_plan import (
+    VALUE_PLAN_FORWARD_HOURS,
     VALUE_PLAN_HALF_LIFE_HOURS,
     VALUE_PLAN_LOOKBACK_HOURS,
     VALUE_PLAN_META_KEY,
@@ -23,6 +29,44 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 from backend.runtime.bridge._hub_truth import hub_truth_enabled
 
 _LOG = logging.getLogger(__name__)
+
+
+@runtime_checkable
+class _HubEventInflowsDb(Protocol):
+    def get_hub_event_inflows(
+        self,
+        *,
+        hub_planet_id: int,
+        since_ts: float,
+        until_ts: float,
+        windows: Sequence[EventIncomeWindow],
+    ) -> dict[int, list[dict[str, object]]]: ...
+
+
+def _resolve_value_plan_event_windows(
+    ctx: BridgeContext,
+    state: GameState,
+    *,
+    now_ts: float,
+) -> tuple[EventIncomeWindow, ...]:
+    rs = state.raid_stats if isinstance(state.raid_stats, Mapping) else {}
+    ev_cal = rs.get("event_calendar")
+    if not isinstance(ev_cal, Mapping) or not ev_cal:
+        uni = rs.get("universe_status")
+        ev_cal = uni.get("event_calendar") if isinstance(uni, Mapping) else None
+    if (not isinstance(ev_cal, Mapping) or not ev_cal) and isinstance(ctx.universe_status, Mapping):
+        ev_cal = ctx.universe_status.get("event_calendar")
+    tx_state = rs.get("transmitter_status")
+    if (not isinstance(tx_state, Mapping) or not tx_state) and ctx.db is not None:
+        try:
+            raw_tx = ctx.db.load_meta_json("transmitter_state")
+            if isinstance(raw_tx, Mapping):
+                tx_state = raw_tx
+        except BRIDGE_RUNTIME_ERRORS:
+            tx_state = None
+    return extract_event_income_windows(
+        ev_cal, transmitter_state=tx_state, now_ts=now_ts, lookback_hours=VALUE_PLAN_LOOKBACK_HOURS
+    )
 
 
 def _hub_planet_id(state: GameState) -> int | None:
@@ -57,6 +101,7 @@ def build_value_plan_context_for_ai(
     state: GameState,
     *,
     now_ts: float | None = None,
+    payback_window_days: float | None = None,
 ) -> dict[str, object] | None:
     """Build transient `value_plan_context` for `run_ai_planner`; `None` keeps E1 baseline on cold start."""
     cfg = ctx.strategy_config
@@ -72,7 +117,28 @@ def build_value_plan_context_for_ai(
     except BRIDGE_RUNTIME_ERRORS as exc:
         _LOG.warning("[VALUE-PLAN] 7-day hub inflow query failed: %s", exc)
         return None
-    target = compute_slow_hub_target_w123(series.hours, now_ts=wall)
+    windows = _resolve_value_plan_event_windows(ctx, state, now_ts=wall)
+    event_inflows: dict[int, list[dict[str, object]]] = {}
+    if isinstance(ctx.db, _HubEventInflowsDb):
+        try:
+            event_inflows = ctx.db.get_hub_event_inflows(
+                hub_planet_id=hub_pid, since_ts=since_ts, until_ts=wall, windows=windows
+            )
+        except BRIDGE_RUNTIME_ERRORS as exc:
+            _LOG.warning("[VALUE-PLAN] 7-day hub event inflows query failed: %s", exc)
+            event_inflows = {}
+    pb_days = (
+        max(0.0, coerce_finite_float(payback_window_days, 14.0))
+        if payback_window_days is not None
+        else max(0.0, coerce_finite_float(cfg.payback_window_days, 14.0))
+    )
+    ev_horizon_h = max(VALUE_PLAN_FORWARD_HOURS, pb_days * 24.0) if pb_days > 0.0 else VALUE_PLAN_FORWARD_HOURS
+    target = compute_slow_hub_target_w123(
+        series.hours,
+        now_ts=wall,
+        event_inflows_by_bucket=event_inflows or None,
+        event_horizon_hours=ev_horizon_h if event_inflows else None,
+    )
     if target is None:
         return None
 
@@ -93,7 +159,7 @@ def build_value_plan_context_for_ai(
         _LOG.warning("[VALUE-PLAN] realized furnace duty query failed: %s", exc)
 
     persisted = _load_persisted_payload(ctx)
-    return {
+    vp_out: dict[str, object] = {
         "target_w123": list(target.w123),
         "binding": target.binding,
         "supply_units": dict(target.supply_units),
@@ -106,6 +172,13 @@ def build_value_plan_context_for_ai(
         "half_life_hours": VALUE_PLAN_HALF_LIFE_HOURS,
         "now_ts": wall,
     }
+    if windows or event_inflows:
+        vp_out["event_income_horizon"] = {
+            "horizon_hours": round(ev_horizon_h, 2),
+            "event_buckets": len(event_inflows),
+            "windows": [w.to_dict(now_ts=wall) for w in windows],
+        }
+    return vp_out
 
 
 _TRANSIENT_AI_PARAM_KEYS: frozenset[str] = frozenset(
@@ -127,7 +200,13 @@ def attach_value_plan_context(
 ) -> dict[str, object]:
     """Return a shallow copy of `params` enriched with `value_plan_context` when hub ledger history suffices."""
     out = dict(params)
-    if (vp_ctx := build_value_plan_context_for_ai(ctx, state, now_ts=now_ts)) is not None:
+    raw_pb = params.get("payback_window_days")
+    pb_override = coerce_finite_float(raw_pb, -1.0) if raw_pb is not None else -1.0
+    if (
+        vp_ctx := build_value_plan_context_for_ai(
+            ctx, state, now_ts=now_ts, payback_window_days=pb_override if pb_override >= 0.0 else None
+        )
+    ) is not None:
         out[VALUE_PLAN_CONTEXT_PARAM_KEY] = vp_ctx
     return out
 

@@ -19,6 +19,11 @@ MESSAGE_DELETE_MAX_CLICKS: int = 20
 MESSAGE_SYNC_MAX_SECONDS: float = 18.0
 OVERDUE_FLEET_CATCHUP_MAX_SECONDS: float = 12.0
 RECENT_RECYCLE_GRACE_SECONDS: float = 3600.0
+SYNC_MESSAGES_DEFAULT_MAX_SECONDS: float = 45.0
+SYNC_MESSAGES_MAX_SECONDS_CAP: float = 120.0
+SYNC_MESSAGES_DEFAULT_MAX_PAGES: int = 2
+SYNC_MESSAGES_MAX_PAGES_CAP: int = 20
+SYNC_MESSAGES_HOME_OBS_YIELD_SECONDS: float = 150.0
 
 _OVERDUE_FLEET_CATCHUP: ContextVar[bool] = ContextVar("overdue_fleet_catchup", default=False)
 _RECENT_RECYCLE_LOCK = threading.Lock()
@@ -149,6 +154,24 @@ def create_message_sync_budget(
     )
 
 
+def create_interactive_message_sync_budget(
+    *,
+    deadline_mono: float,
+    clock_fn: Callable[[], float] | None = None,
+) -> MessageSyncBudget:
+    """Build a per-pass budget for interactive `sync_messages` sharing a bounded deadline."""
+    now_fn = time.monotonic if clock_fn is None else clock_fn
+    return MessageSyncBudget(
+        spio_urgent=True,
+        battle_urgent=True,
+        max_non_urgent_folders=100,
+        remaining_expands=MESSAGE_EXPAND_MAX_FETCHES,
+        remaining_checkbox_clicks=MESSAGE_DELETE_MAX_CLICKS,
+        deadline_mono=float(deadline_mono),
+        clock_fn=now_fn,
+    )
+
+
 __all__ = [
     "MESSAGE_DELETE_MAX_CLICKS",
     "MESSAGE_EXPAND_MAX_FETCHES",
@@ -157,6 +180,12 @@ __all__ = [
     "MessageSyncBudget",
     "OVERDUE_FLEET_CATCHUP_MAX_SECONDS",
     "RECENT_RECYCLE_GRACE_SECONDS",
+    "SYNC_MESSAGES_DEFAULT_MAX_PAGES",
+    "SYNC_MESSAGES_DEFAULT_MAX_SECONDS",
+    "SYNC_MESSAGES_HOME_OBS_YIELD_SECONDS",
+    "SYNC_MESSAGES_MAX_PAGES_CAP",
+    "SYNC_MESSAGES_MAX_SECONDS_CAP",
+    "create_interactive_message_sync_budget",
     "create_message_sync_budget",
     "has_active_recycle_fleet",
     "is_overdue_fleet_catchup_active",

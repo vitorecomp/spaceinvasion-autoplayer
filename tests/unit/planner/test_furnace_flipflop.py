@@ -463,7 +463,7 @@ def test_own_metal_satisfied_or_idle_never_disables_when_profitable_and_covered(
         == []
     )
 
-    # When 2*w_0 >= w_1 (unprofitable) with idle Pig / K-bound -> turns OFF cleanly.
+    # Under furnace-duty, an empire-wide 2*w_0 >= w_1 weight comparison never blanket-stops a covered running furnace.
     ai_unprof = {
         "created_ts": BASE_TS,
         "summary": {
@@ -475,7 +475,7 @@ def test_own_metal_satisfied_or_idle_never_disables_when_profitable_and_covered(
     off_acts = plan_ai_blast_furnace_throttles(
         st, [own_met_ok], [], cfg, enable_surplus_smelting=True, ai_plan_result=ai_unprof, now_ts=BASE_TS
     )
-    assert len(off_acts) == 1 and off_acts[0].target_level == 0 and "2*w0 >= w1" in off_acts[0].reason
+    assert off_acts == []
 
 
 def test_ai_rollout_starbase_valuation_keeps_smelting_without_flipflop() -> None:

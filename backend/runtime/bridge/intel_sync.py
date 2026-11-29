@@ -39,6 +39,10 @@ from backend.runtime.bridge._intel_sectors import (
 from backend.runtime.bridge._intel_sectors_view import build_scanned_sectors_payload
 from backend.runtime.bridge._intel_spio_sync import sync_spio_if_unread_for_ctx
 from backend.runtime.bridge._intel_sync_ops import ingest_messages_for_ctx
+from backend.runtime.bridge._message_budget import (
+    SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+    SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+)
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
 from backend.session.executor import ExecutionResult
@@ -203,11 +207,14 @@ class IntelSyncService:
     def ingest_messages_locked(
         self,
         client: GameBrowserClient,
-        state: GameState,
+        state: GameState | None,
         *,
         include_folders: bool = True,
         delete_processed: bool = False,
         priority: str = "interactive",
+        max_seconds: float = SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+        max_pages: int = SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+        clock_fn: Callable[[], float] | None = None,
     ) -> dict[str, object]:
         """Run interactive multi-folder message archival (`sync_messages` command implementation)."""
         return ingest_messages_for_ctx(
@@ -218,6 +225,9 @@ class IntelSyncService:
             include_folders=include_folders,
             delete_processed=delete_processed,
             priority=priority,
+            max_seconds=max_seconds,
+            max_pages=max_pages,
+            clock_fn=clock_fn,
             on_transport_delivery_fn=self._on_transport_delivery_fn,
             on_publish_snapshot=self._on_publish_snapshot,
         )

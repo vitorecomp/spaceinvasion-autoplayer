@@ -22,6 +22,8 @@ from backend.combat.harvest_floor import (
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.hub_drain import incoming_s11_within_window
+from backend.core.hub_slot_pricing import priced_slot_rph
 from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
@@ -127,8 +129,11 @@ def _evaluate_debris_work_items(
             rec_cands.append(
                 _RecycleCandidate(rp, rec_qty_rp, exp_rubble_rp, rec_flight_rp, rec_rph_rp, can_exec_rp, hold_rec_rp)
             )
-            if rec_rph_rp > best_rph_d:
-                best_rph_d = rec_rph_rp
+            priced_r = priced_slot_rph(
+                rec_rph_rp, state=state, planet_id=rp.planet_id, duration_h=rec_flight_rp / 3600.0
+            )
+            if priced_r > best_rph_d:
+                best_rph_d = priced_r
         if rec_cands:
             has_own_same_exec = any(
                 c.can_exec and not c.hold_inflight and is_same_planet_coords(c.planet, entry.norm_coords)
@@ -222,6 +227,8 @@ def _assign_recycle_item(
     debris_count: int,
     remaining_by_coord: dict[str, int],
     waves_by_coord: dict[str, int],
+    incoming_1h_by_pid: Mapping[int, int],
+    docked_s11_by_pid: Mapping[int, int],
 ) -> tuple[tuple[_HarvestSortKey, PlannedAction] | None, float | None]:
     ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
 
@@ -261,6 +268,8 @@ def _assign_recycle_item(
         debris_count=debris_count,
         remaining_by_coord=remaining_by_coord,
         waves_by_coord=waves_by_coord,
+        incoming_1h_by_pid=incoming_1h_by_pid,
+        docked_s11_by_pid=docked_s11_by_pid,
     )
 
 
@@ -286,7 +295,7 @@ def _assign_attack_item(
                 rph=c.rph,
                 is_priority=c.large,
             ),
-            -c.rph,
+            -c.priced_rph,
             -c.total_res,
             c.flight_s,
             c.planet.planet_id,
@@ -317,6 +326,7 @@ def _assign_attack_item(
         tutorial_fight_pending=ctx.tutorial_fight_pending,
         has_attack_fleet=ctx.pools.has_attack_fleet,
         gate_suffix=gate_suffix,
+        sort_rph=best_ac.priced_rph,
     )
 
 
@@ -334,6 +344,8 @@ def _plan_unified_harvest(
     soft_free_slots = {p.planet_id: slots.free_harvest_slots(ctx, p) for p in state.planets}
     soft_low_slots = {p.planet_id: r for p in state.planets if (r := slots.free_low_slots(ctx, p)) is not None}
     soft_s11 = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s11", 0), 0)) for p in ctx.pools.recycler_planets}
+    docked_s11_by_pid = dict(soft_s11)
+    incoming_1h_by_pid = {p.planet_id: incoming_s11_within_window(state, p) for p in ctx.pools.recycler_planets}
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
     cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
@@ -343,7 +355,7 @@ def _plan_unified_harvest(
         if raid_payloads is not None
         else plan_raid_pairs(state, cfg, ctx, attack_entries, slots=slots)
     )
-    work_items.extend(_HarvestWorkItem(-p.candidates[0].rph, "ATTACK", attack=p) for p in resolved_raids)
+    work_items.extend(_HarvestWorkItem(-p.candidates[0].priced_rph, "ATTACK", attack=p) for p in resolved_raids)
 
     heap: list[tuple[float, str, int, _HarvestWorkItem]] = [
         (item.neg_best_rph, item.kind, idx, item) for idx, item in enumerate(work_items)
@@ -373,19 +385,14 @@ def _plan_unified_harvest(
                 debris_count=len(debris_entries),
                 remaining_by_coord=remaining_by_coord,
                 waves_by_coord=waves_by_coord,
+                incoming_1h_by_pid=incoming_1h_by_pid,
+                docked_s11_by_pid=docked_s11_by_pid,
             )
             if action_entry is not None:
                 recycle_actions.append(action_entry)
             if followup_rph is not None:
-                heapq.heappush(
-                    heap,
-                    (
-                        -followup_rph,
-                        "RECYCLE",
-                        next_seq,
-                        _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris),
-                    ),
-                )
+                f_item = _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris)
+                heapq.heappush(heap, (-followup_rph, "RECYCLE", next_seq, f_item))
                 next_seq += 1
         elif item.attack is not None:
             scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack))

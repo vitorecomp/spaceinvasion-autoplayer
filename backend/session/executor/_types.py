@@ -266,3 +266,18 @@ TARGET_ID_REQUIRED_KINDS: frozenset[str] = frozenset(
         "ACTIVATE_BUILDING_UPGRADE",
     }
 )
+
+
+def is_dry_inspect_dispatch(dry_run: bool, action: PlannedAction, state: GameState, *, has_client: bool) -> bool:
+    """Return True when a dry-run action should still inspect the live page without clicking."""
+    if not (dry_run and has_client):
+        return False
+    if action.kind in DRY_INSPECT_KINDS:
+        return True
+    if action.kind == "ACTIVATE_TRANSMITTER":
+        req = state.raid_stats.get("transmitter_request") if isinstance(state.raid_stats, Mapping) else None
+        if isinstance(req, Mapping):
+            play = req.get("play_count", 1)
+            inc_fr = bool(req.get("include_frames", False))
+            return (isinstance(play, int) and not isinstance(play, bool) and play in (5, 10)) or inc_fr
+    return False

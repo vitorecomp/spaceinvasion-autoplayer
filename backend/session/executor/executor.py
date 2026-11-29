@@ -23,13 +23,11 @@ from backend.session.executor._protocols import (
 from backend.session.executor._space_pass import SpacePassOps
 from backend.session.executor._teleporter import execute_teleporter_action_impl
 from backend.session.executor._types import (
-    DRY_INSPECT_KINDS as _DRY_INSPECT_KINDS,
-)
-from backend.session.executor._types import (
     SUPPORTED_EXECUTOR_KINDS,
     TARGET_ID_REQUIRED_KINDS,
     ExecutionResult,
     format_dry_run_suffix,
+    is_dry_inspect_dispatch,
     safe_str,
 )
 from backend.session.executor.build import BuildOps
@@ -255,14 +253,16 @@ class ActionExecutor(ExecutorCompatMixin):
     def _skip(self, action: PlannedAction, message: str, *, dry: bool) -> ExecutionResult:
         return ExecutionResult(executed=False, dry_run=dry, action=action, message=message)
 
-    def _check_pre_dispatch_guards(self, action: PlannedAction, *, has_client: bool = False) -> ExecutionResult | None:
+    def _check_pre_dispatch_guards(
+        self, action: PlannedAction, state: GameState, *, has_client: bool = False
+    ) -> ExecutionResult | None:
         if not action.executable_now:
             return self._skip(action, "Skipped: action is not currently executable.", dry=self.dry_run)
         if action.kind not in SUPPORTED_EXECUTOR_KINDS:
             return self._skip(action, f"Skipped: unsupported live action kind {action.kind}.", dry=self.dry_run)
         if action.kind in TARGET_ID_REQUIRED_KINDS and action.target_id is None:
             return self._skip(action, f"Skipped: {action.kind} action missing target_id.", dry=self.dry_run)
-        if self.dry_run and not (action.kind in _DRY_INSPECT_KINDS and has_client):
+        if self.dry_run and not is_dry_inspect_dispatch(self.dry_run, action, state, has_client=has_client):
             suffix = format_dry_run_suffix(action)
             msg = (
                 f"[DRY-RUN] Would execute {action.kind}: "
@@ -288,7 +288,7 @@ class ActionExecutor(ExecutorCompatMixin):
         if (
             self.enforce_hourly_cap
             and action.kind != "SCAN_GALAXY"
-            and not (self.dry_run and action.kind in _DRY_INSPECT_KINDS)
+            and not is_dry_inspect_dispatch(self.dry_run, action, state, has_client=has_client)
             and self.remaining_hourly_budget() <= 0
         ):
             return self._skip(action, "Paused: hourly action rate cap reached.", dry=False)
@@ -305,7 +305,7 @@ class ActionExecutor(ExecutorCompatMixin):
         """Execute one approved action with rate, permission, and active-planet guards."""
         self._ctx.reset_observed_planet()
         act = coerce_planned_action(action)
-        guarded = self._check_pre_dispatch_guards(act, has_client=client is not None)
+        guarded = self._check_pre_dispatch_guards(act, state, has_client=client is not None)
         if guarded is not None:
             return guarded
         if client is None:
@@ -315,7 +315,7 @@ class ActionExecutor(ExecutorCompatMixin):
         if kind == "CLAIM_TUTORIAL":
             res = self._build_ops.execute_claim_tutorial(client, act, state=state)
         elif kind == "ACTIVATE_TRANSMITTER":
-            res = self._transmitter_ops.execute_activate_transmitter(client, state, act)
+            res = self._transmitter_ops.execute_activate_transmitter(client, state, act, dry_run=self.dry_run)
         elif kind == "ACTIVATE_BUILDING_UPGRADE":
             res = self._building_upgrade_ops.execute_activate_building_upgrade(client, state, act)
         elif kind == "SYNTH_PLACE_NODES":

@@ -13,11 +13,14 @@ as the attack's cost, and the state it reads at the start of a tick counts as `s
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
+import math
 import re
 import threading
+import time
 
 UNTAGGED: str = "untagged"
 RANK_COMMAND: int = 0  # the API command that started the work, for example `tick_once`
@@ -125,6 +128,50 @@ class PageLedger:
         self._pages: dict[str, int] = {}
         self._galaxy_views: int = 0
         self._galaxy_views_by_purpose: dict[str, int] = {}
+        self._spy_fleet_opens: deque[float] = deque()
+
+    def _prune_spy_opens_locked(self, now: float) -> None:
+        cutoff = now - 3600.0
+        while self._spy_fleet_opens and self._spy_fleet_opens[0] <= cutoff:
+            self._spy_fleet_opens.popleft()
+
+    def add_spy_fleet_open(self, ts: float | None = None) -> None:
+        eff = float(ts) if ts is not None else time.time()
+        if not math.isfinite(eff) or eff <= 0.0:
+            return
+        with self._lock:
+            self._prune_spy_opens_locked(eff)
+            self._spy_fleet_opens.append(eff)
+
+    def spy_fleet_opens_since(self, since_ts: float, *, now_ts: float | None = None) -> int:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        lo = max(float(since_ts), eff_now - 3600.0)
+        with self._lock:
+            self._prune_spy_opens_locked(eff_now)
+            return sum(1 for ts in self._spy_fleet_opens if lo <= ts <= eff_now + 1.0)
+
+    def export_spy_fleet_opens(self, *, now_ts: float | None = None) -> list[float]:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._lock:
+            self._prune_spy_opens_locked(eff_now)
+            return [round(float(ts), 3) for ts in self._spy_fleet_opens if ts <= eff_now + 1.0]
+
+    def seed_spy_fleet_opens(self, timestamps: Sequence[object], *, now_ts: float | None = None) -> None:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        cutoff = eff_now - 3600.0
+        loaded: list[float] = []
+        for raw in timestamps:
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                continue
+            val = float(raw)
+            if math.isfinite(val) and cutoff < val <= eff_now + 5.0:
+                loaded.append(val)
+        if not loaded:
+            return
+        with self._lock:
+            self._prune_spy_opens_locked(eff_now)
+            merged = sorted((*loaded, *self._spy_fleet_opens))
+            self._spy_fleet_opens = deque(merged[-2000:])
 
     def add(self, count: int, purpose: str) -> None:
         if count <= 0:
@@ -164,14 +211,38 @@ class PageLedger:
             self._pages.clear()
             self._galaxy_views = 0
             self._galaxy_views_by_purpose.clear()
+            self._spy_fleet_opens.clear()
 
 
 PAGE_LEDGER = PageLedger()
 
 
-def note_page_views(count: int = 1) -> None:
+def note_page_views(count: int = 1, *, now_wall: float | None = None) -> None:
     """Add `count` page loads to the ledger under the purpose active in this thread."""
-    PAGE_LEDGER.add(count, current_page_purpose())
+    purpose = current_page_purpose()
+    PAGE_LEDGER.add(count, purpose)
+    if count > 0 and purpose == "spy" and current_requested_page().strip().lower().startswith("internalfleet"):
+        PAGE_LEDGER.add_spy_fleet_open(now_wall)
+
+
+def note_spy_fleet_open(*, ts: float | None = None) -> None:
+    """Record one `internalFleet` page open triggered during a `SPY` action."""
+    PAGE_LEDGER.add_spy_fleet_open(ts)
+
+
+def spy_fleet_opens_since(since_ts: float, *, now_ts: float | None = None) -> int:
+    """Return recorded `SPY` `internalFleet` opens in `[since_ts, now_ts]` (capped at 60m)."""
+    return PAGE_LEDGER.spy_fleet_opens_since(since_ts, now_ts=now_ts)
+
+
+def export_spy_fleet_opens(*, now_ts: float | None = None) -> list[float]:
+    """Return persisted rolling 60m timestamps of `SPY` `internalFleet` opens."""
+    return PAGE_LEDGER.export_spy_fleet_opens(now_ts=now_ts)
+
+
+def seed_spy_fleet_opens(timestamps: Sequence[object], *, now_ts: float | None = None) -> None:
+    """Restore persisted rolling 60m timestamps of `SPY` `internalFleet` opens across boot."""
+    PAGE_LEDGER.seed_spy_fleet_opens(timestamps, now_ts=now_ts)
 
 
 def note_galaxy_views(count: int = 1, *, kind: str | None = None) -> None:
@@ -200,10 +271,14 @@ __all__ = [
     "current_command_kind",
     "current_page_purpose",
     "current_requested_page",
+    "export_spy_fleet_opens",
     "galaxy_views_snapshot",
     "note_galaxy_views",
     "note_page_views",
     "note_requested_page",
+    "note_spy_fleet_open",
     "page_purpose",
+    "seed_spy_fleet_opens",
+    "spy_fleet_opens_since",
     "total_galaxy_views",
 ]

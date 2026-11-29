@@ -363,6 +363,7 @@ class TestTier2R2(unittest.TestCase):
         srv = FakeSpaceInvasionServer(planets=planets, clock=clock)
         cfg = StrategyConfig(auto_throttle_blast_furnace=True)
         with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+            h.clock.advance(601.0)
             # Load initial internalEconomy rates into the bridge without touching throttle_cooldowns
             h.api.send_command({"command": "navigate", "action": "internalEconomy"})
             h.api.get_state(include_buildings=True)
@@ -593,7 +594,12 @@ class TestTier2R2(unittest.TestCase):
                 "is_spacia": True,
             },
         }
-        srv = FakeSpaceInvasionServer(clock=clock, spy_reports=spy_reports)
+        srv = FakeSpaceInvasionServer(
+            clock=clock,
+            spy_reports=spy_reports,
+            newbie_protection=False,
+            account_points=50_000,
+        )
         srv.planets[12476]["buildings"]["b10"] = 20
         cfg = StrategyConfig(allow_raids=True, allow_pvp_in_az=True)
         with E2ETestHarness(
@@ -827,7 +833,12 @@ class TestTier2R2(unittest.TestCase):
             "02:380:08": {"owner": "Mate", "resources": spy_loot, "fleet": {}, "defense": {}},
             "02:380:10": {"owner": "Titan", "resources": spy_loot, "fleet": {}, "defense": {}},
         }
-        srv = FakeSpaceInvasionServer(galaxy_systems=gal, spy_reports=spy_reports)
+        srv = FakeSpaceInvasionServer(
+            galaxy_systems=gal,
+            spy_reports=spy_reports,
+            newbie_protection=False,
+            account_points=50_000,
+        )
         cfg = StrategyConfig(allow_raids=True, allow_pvp_in_az=False)
         with E2ETestHarness(server=srv, config=cfg) as h:
             h.api.get_state(include_buildings=True)

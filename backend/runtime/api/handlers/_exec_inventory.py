@@ -9,33 +9,26 @@ from typing import Protocol, runtime_checkable
 
 from selenium.common.exceptions import NoSuchElementException
 
-from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.redaction import redact_text
-from backend.parsing import (
-    BonusInventoryPanelState,
-    parse_bonus_inventory_panel,
-    redact_mission_panel_content,
-    truncate_redacted_html,
-)
+from backend.parsing import BonusInventoryPanelState, parse_bonus_inventory_panel, redact_mission_panel_content
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._exec_inventory_log import (
+    GATE_EXCEPTIONS,
     build_inventory_inspect_response,
+    ensure_inventory_allowed,
     format_inventory_outcome_message,
     record_inventory_inspect_telemetry,
+    run_inventory_finally_cleanup,
+    safe_redacted_inventory_html,
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
-from backend.runtime.bridge.universe_guard import raise_if_automation_blocked
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import extract_selected_planet_id
 from backend.session.client._inventory_inspect import INVENTORY_WAIT_TIMEOUT_SECONDS, InventoryInspectError
 from backend.session.client._missions_cleanup import MissionPageCleanupResult
-from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
-_GATE_EXCEPTIONS = (AntiBotChallengeError, SpaceInvasionAuthError, RateLimitError)
 
 
 @dataclass(frozen=True)
@@ -52,97 +45,6 @@ class _InventoryInspectClient(Protocol):
     def open_economy_bonus_inventory_tab(self, *, timeout_seconds: float = INVENTORY_WAIT_TIMEOUT_SECONDS) -> str: ...
 
 
-@runtime_checkable
-class _InventoryCleanupClient(Protocol):
-    """Optional post-inspect cleanup and planet-switch verification surface."""
-
-    def cleanup_economy_inventory_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult: ...
-
-
-def _ensure_inventory_inspect_allowed(bridge: BrowserBridgeFacade) -> None:
-    ctx = bridge.ctx
-    raise_if_automation_blocked(ctx)
-    if bool(ctx.bot_control.get("login_blocked")):
-        msg = str(ctx.bot_control.get("login_message") or "").strip()
-        raise SpaceInvasionAuthError(msg or "Login gate is open; resolve authentication in the browser and retry.")
-    if bool(ctx.bot_control.get("paused")):
-        raise ApiRequestError(
-            "Automation is paused; resume before running 'inventory_inspect'.",
-            status_code=409,
-            error_code="automation_paused",
-        )
-    now_wall = resolve_bridge_now_wall(ctx, ctx.last_state)
-    has_active_attack = ctx.last_state is not None and has_active_hostile_attack(ctx.last_state, now_ts=now_wall)
-    if has_active_attack or bool(get_carried_hostile_alerts(ctx, ctx.last_state, now_ts=now_wall)):
-        raise ApiRequestError(
-            "Hostile attack alert active; 'inventory_inspect' is deferred until the threat clears.",
-            status_code=409,
-            error_code="hostile_alert_active",
-        )
-
-
-def _safe_redacted_inventory_html(raw_html: str) -> str:
-    if not raw_html:
-        return ""
-    scrubbed = redact_mission_panel_content(raw_html).html or redact_text(raw_html)
-    return truncate_redacted_html(scrubbed, max_chars=32768)
-
-
-def _run_inventory_finally_cleanup(
-    bridge: BrowserBridgeFacade,
-    live_client: object,
-    *,
-    preferred_pid: int | None,
-    caught_exc: BaseException | None,
-) -> tuple[MissionPageCleanupResult, BaseException | None]:
-    if isinstance(caught_exc, _GATE_EXCEPTIONS):
-        res = MissionPageCleanupResult(
-            False, "skipped_gate", False, False, False, 0, preferred_pid, None, preferred_pid, type(caught_exc).__name__
-        )
-        return res, None
-    if isinstance(live_client, _InventoryCleanupClient):
-        try:
-            res = live_client.cleanup_economy_inventory_page(preferred_planet_id=preferred_pid)
-        except _GATE_EXCEPTIONS as gate_exc:
-            if bridge.ctx.last_state is not None:
-                bridge.state_cache.sync_observed_active_planet_state(
-                    bridge.ctx.last_state, obs_pid=preferred_pid, obs_confirmed=False
-                )
-            res = MissionPageCleanupResult(
-                False,
-                "cleanup_gate_interrupted",
-                False,
-                False,
-                False,
-                0,
-                preferred_pid,
-                None,
-                preferred_pid,
-                redact_text(f"{type(gate_exc).__name__}: {gate_exc}"),
-            )
-            return res, gate_exc
-        if bridge.ctx.last_state is not None:
-            bridge.state_cache.sync_observed_active_planet_state(
-                bridge.ctx.last_state,
-                obs_pid=res.final_planet_id,
-                obs_confirmed=bool(res.planet_switch_verified),
-            )
-        return res, None
-    res = MissionPageCleanupResult(
-        False,
-        "cleanup_unavailable",
-        False,
-        False,
-        False,
-        0,
-        preferred_pid,
-        None,
-        preferred_pid,
-        "Client lacks cleanup_economy_inventory_page.",
-    )
-    return res, None
-
-
 def _finalize_inventory_finally(
     bridge: BrowserBridgeFacade,
     live_client: object,
@@ -150,10 +52,10 @@ def _finalize_inventory_finally(
     state_box: dict[str, object],
     exc_cur: BaseException | None,
 ) -> None:
-    raw_redacted_html = _safe_redacted_inventory_html(str(state_box["raw_html"] or ""))
+    raw_redacted_html = safe_redacted_inventory_html(str(state_box["raw_html"] or ""))
     pref_raw = state_box["preferred_pid"]
     preferred_pid = pref_raw if isinstance(pref_raw, int) and not isinstance(pref_raw, bool) else None
-    cleanup_res, cleanup_gate_exc = _run_inventory_finally_cleanup(
+    cleanup_res, cleanup_gate_exc = run_inventory_finally_cleanup(
         bridge, live_client, preferred_pid=preferred_pid, caught_exc=exc_cur
     )
     post_err_str = redact_text(f"{type(exc_cur).__name__}: {exc_cur}") if exc_cur is not None else ""
@@ -198,7 +100,7 @@ def _finalize_inventory_finally(
         raise cleanup_gate_exc
     if (
         exc_cur is not None
-        and not isinstance(exc_cur, _GATE_EXCEPTIONS)
+        and not isinstance(exc_cur, GATE_EXCEPTIONS)
         and (not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified)
     ):
         if isinstance(exc_cur, ApiRequestError):
@@ -291,7 +193,7 @@ def cmd_inventory_inspect(bridge: BrowserBridgeFacade, _params: InventoryInspect
     """Read-only inspect of ``internalEconomy`` Bonus Inventory (``#setting-multi`` + ``SI_TPL.ecoOverview``)."""
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
-        _ensure_inventory_inspect_allowed(bridge)
+        ensure_inventory_allowed(bridge, command_name="inventory_inspect")
         live_client = session.get_client()
         if not isinstance(live_client, _InventoryInspectClient):
             raise ApiRequestError(

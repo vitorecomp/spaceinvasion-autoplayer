@@ -4,18 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
+from backend.planner._starbase_prices import PriceVec4
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._furnace_ai_adaptive import (
     _adaptive_colony_smelt_decision,
     _AdaptiveEmpireContext,
     _build_adaptive_empire_context,
 )
+from backend.planner.heuristics._furnace_jit_value import JitValueContext, annotate_held_save_step
 from backend.planner.heuristics._furnace_starbase_pig import finalize_ai_furnace_decision
 from backend.planner.heuristics._furnace_surplus import _sum_action_cost
 from backend.planner.heuristics._types import BLAST_FURNACE, METAL_OVERFLOW_RESUME_PCT, PlannedAction
@@ -96,6 +98,7 @@ def _resolve_colony_smelt_intent(
         empire_energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
         proj_e = adaptive_ctx.projected_energy_net_by_pid.get(planet.planet_id)
         projected_energy_ok = proj_e is not None and proj_e > (e_prod - e_used) and proj_e >= extra_energy
+        energy_throttled = bool(prod_ratio < 1.0 - 1e-6 or (e_prod > 0 and e_prod < e_used))
         want_smelt, active_step, metal_gap, pig_gap, decision_reason, p01_blocked = _adaptive_colony_smelt_decision(
             planet,
             waiting_ai=waiting_ai,
@@ -121,6 +124,7 @@ def _resolve_colony_smelt_intent(
             lookahead=adaptive_ctx.pig_lookahead_by_pid.get(planet.planet_id),
             empire_horizon_covered=adaptive_ctx.empire_horizon_covered,
             lookahead_hours=adaptive_ctx.lookahead_hours,
+            jit_ctx=replace(adaptive_ctx.jit_ctx, energy_throttled=energy_throttled),
         )
         return want_smelt, active_step, metal_gap, pig_gap, decision_reason, "", p01_blocked
 
@@ -173,9 +177,10 @@ def _format_binary_ai_intent(
 
     if cur_b2_pct == 0:
         return 0, "P2", None
+    tail = f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
     if intent_reason:
         prio = "P1" if (pig_gap > 0 or "needs " in intent_reason or "waits for" in intent_reason) else "P2"
-        return 0, prio, f"{intent_reason} ({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
+        return 0, prio, f"{intent_reason} {tail}"
     if active_step is not None:
         if pig_gap > 0:
             why_m = (
@@ -183,30 +188,13 @@ def _format_binary_ai_intent(
                 if metal_gap > 0
                 else f"already has enough {scope_lbl}Metal and needs {pig_gap:,} more Pig iron"
             )
-            return (
-                0,
-                "P1",
-                (
-                    f"AI-Planner: {active_step.target_name} {why_m} — disable Blast furnace "
-                    f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
-                ),
-            )
+            return 0, "P1", f"AI-Planner: {active_step.target_name} {why_m} — disable Blast furnace {tail}"
         return (
             0,
             "P2",
-            (
-                f"AI-Planner: {active_step.target_name} already has enough {scope_lbl}Metal — "
-                f"disable Blast furnace ({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
-            ),
+            f"AI-Planner: {active_step.target_name} already has enough {scope_lbl}Metal — disable Blast furnace {tail}",
         )
-    return (
-        0,
-        "P2",
-        (
-            f"AI-Planner: no waiting step requires Metal (idle) — disable Blast furnace "
-            f"({cur_b2_pct}% -> 0%, saves +{bf_pig_used_full:.0f} Pig iron/h)"
-        ),
-    )
+    return 0, "P2", f"AI-Planner: no waiting step requires Metal (idle) — disable Blast furnace {tail}"
 
 
 def _plan_single_colony_ai_throttle(
@@ -333,6 +321,7 @@ def _run_ai_colony_throttles(
     pig_unprofitable: bool,
     starbase_value_saturated: bool = False,
     starbase_pig_weight: float = 0.0,
+    value_weights: PriceVec4 = (0.0, 1.0, 1.0, 0.2),
     toggles_24h_map: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
     adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
@@ -347,6 +336,8 @@ def _run_ai_colony_throttles(
         ready_ai if use_empire_pool else (),
         (waiting_ai[0] if waiting_ai else None) if use_empire_pool else None,
     )
+    held_save_sink: dict[int, tuple[PlannedAction | None, str]] = {}
+    jit_ctx = JitValueContext(value_weights, ai_plan_result, False, pig_unprofitable, held_save_sink)
     adaptive_ctx = (
         _build_adaptive_empire_context(
             state,
@@ -364,29 +355,35 @@ def _run_ai_colony_throttles(
             pig_unprofitable=pig_unprofitable,
             starbase_value_saturated=starbase_value_saturated,
             starbase_pig_weight=starbase_pig_weight,
+            jit_ctx=jit_ctx,
         )
         if adaptive
         else None
     )
-    out: list[PlannedAction] = []
-    for planet in target_planets:
-        act = _plan_single_colony_ai_throttle(
-            planet,
-            speedup=speedup,
-            ref_now=ref_now,
-            cooldown_map=cooldown_map,
-            events_map=events_map,
-            overflow_paused_set=overflow_paused_set,
-            cleared_overflow_pids=cleared_overflow_pids,
-            adaptive=adaptive,
-            use_empire_pool=use_empire_pool,
-            empire_ctx=empire_ctx,
-            adaptive_ctx=adaptive_ctx,
-            waiting_ai=waiting_ai,
-            ready_ai=ready_ai,
-            idle_complete_pids=idle_complete_set,
-            toggles_24h_map=toggles_24h_map,
+    out = [
+        act
+        for planet in target_planets
+        if (
+            act := _plan_single_colony_ai_throttle(
+                planet,
+                speedup=speedup,
+                ref_now=ref_now,
+                cooldown_map=cooldown_map,
+                events_map=events_map,
+                overflow_paused_set=overflow_paused_set,
+                cleared_overflow_pids=cleared_overflow_pids,
+                adaptive=adaptive,
+                use_empire_pool=use_empire_pool,
+                empire_ctx=empire_ctx,
+                adaptive_ctx=adaptive_ctx,
+                waiting_ai=waiting_ai,
+                ready_ai=ready_ai,
+                idle_complete_pids=idle_complete_set,
+                toggles_24h_map=toggles_24h_map,
+            )
         )
-        if act is not None:
-            out.append(act)
+        is not None
+    ]
+    for held_step, held_reason in held_save_sink.values():
+        annotate_held_save_step(ai_actions, held_step, held_reason)
     return out

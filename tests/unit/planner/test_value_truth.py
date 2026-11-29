@@ -476,7 +476,8 @@ def test_all_three_operational_consumers_follow_hub_truth_weights() -> None:
         state_m, (), (), cfg, now_ts=BASE_TS, enable_surplus_smelting=True, idle_complete_pids=(12470,)
     )
     assert any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k)
-    assert not any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k_scarce)
+    # Under furnace-duty, an empire-wide 2*w0 >= w1 ratio never keeps an idle colony's furnace off.
+    assert any(a.planet_id == 12470 and a.target_level == 100 for a in furn_k_scarce)
     assert any(a.planet_id == 12470 and a.target_level == 100 for a in furn_m)
 
 

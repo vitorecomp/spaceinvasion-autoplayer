@@ -52,7 +52,7 @@ def scroll_into_view(driver: WebDriverLike, el: WebElementLike) -> None:
         driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
 
 
-def first_visible_element(driver: WebDriverLike, *selectors: str) -> WebElementLike | None:
+def first_visible_element(driver: WebDriverLike | WebElementLike, *selectors: str) -> WebElementLike | None:
     """Return the first displayed element matching any CSS selector in `selectors`."""
     for css in selectors:
         if not css:
