@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup, Tag
 from backend.core.coercion import coerce_bounded_int, parse_game_int
 from backend.core.model import BuildingOffer, ResearchOffer, Resources, UnitOffer
 from backend.parsing._common import attr_opt_str, attr_str, attr_tokens, safe_text, tag_text
+from backend.parsing._economy_stacking import parse_economy_stacking_reading
 from backend.parsing._economy_upgrades import (
     BUY_UPGRADE_CALL_RE,
     extract_economy_page_text,
@@ -287,6 +288,7 @@ __all__ = [
     "parse_building_upgrades",
     "parse_buildings_page",
     "parse_economy_rates",
+    "parse_economy_stacking_reading",
     "parse_research_page",
     "parse_research_queue_timer",
     "parse_running_research_row",

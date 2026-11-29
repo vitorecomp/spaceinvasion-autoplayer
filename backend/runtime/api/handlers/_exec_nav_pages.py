@@ -205,6 +205,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
+        from backend.runtime.bridge._stacking_check import observe_economy_html
+
+        observe_economy_html(ctx, html, planet_id=obs_nav_pid, state=ctx.last_state)
         upgrades = parse_building_upgrades(html)
         if upgrades is not None:
             bridge.record_building_upgrades_observed_locked(upgrades)
@@ -225,12 +228,9 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
                     p_coords = next((p.coords for p in ctx.last_state.planets if p.planet_id == target_pid), "")
                     ctx.db.save_economy_rates(target_pid, p_coords, rates)
                 switched = valid_pid is not None and ctx.last_state.active_planet_id != valid_pid
+                offers = () if len(ctx.last_state.planets) > 1 else ctx.last_state.research_offers
                 st_econ = (
-                    replace(
-                        ctx.last_state,
-                        active_planet_id=valid_pid,
-                        research_offers=() if len(ctx.last_state.planets) > 1 else ctx.last_state.research_offers,
-                    )
+                    replace(ctx.last_state, active_planet_id=valid_pid, research_offers=offers)
                     if switched
                     else ctx.last_state
                 )

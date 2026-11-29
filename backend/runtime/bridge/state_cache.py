@@ -25,6 +25,7 @@ from backend.runtime.bridge._lock_timing import (
     timed_state_phase,
 )
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
+from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
 from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
@@ -150,6 +151,7 @@ class StateCacheService:
             if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
                 self._on_note_building_upgrades(bu_seen)
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)
+            maybe_record_client_stacking_reading(self._ctx, client, state=raw_snap)
             sync_urplasma_client_balance(self._ctx, client)
         with timed_state_phase("post_syncs_s"):
             run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
