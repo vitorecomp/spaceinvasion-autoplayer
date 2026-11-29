@@ -14,7 +14,7 @@ from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
 from backend.db.models import ActionHistory, PlanEvalSample
 from backend.db.queries._slot_sat_helpers import (
-    _MIN_MARGINAL_SAMPLES,
+    MIN_PLANET_MARGINAL_SAMPLES,
     MIN_SLOT_SAT_SAMPLES,
     _build_empty_eval_entry,
     _collect_action_history_events,
@@ -193,7 +193,11 @@ def query_slot_saturation(
     by_planet_out: dict[str, dict[str, object]] = {}
     for pid, entry in sorted(by_pid.items()):
         p_rec = rec_rphs_by_pid.get(pid, [])
-        p_marg = float(statistics.median(p_rec)) if len(p_rec) >= _MIN_MARGINAL_SAMPLES else marginal_rph
+        if len(p_rec) >= MIN_PLANET_MARGINAL_SAMPLES:
+            p_med = float(statistics.median(p_rec))
+            p_marg = min(p_med, marginal_rph) if marginal_rph > 0.0 else p_med
+        else:
+            p_marg = marginal_rph
         payload: dict[str, object] = {**entry, "marginal_rph": round(p_marg, 2)}
         by_planet_out[str(pid)] = payload
         if pid in coords_by_pid and coords_by_pid[pid] not in by_planet_out:
@@ -234,4 +238,4 @@ def query_slot_saturation_48h(
     )
 
 
-__all__ = ["MIN_SLOT_SAT_SAMPLES", "query_slot_saturation", "query_slot_saturation_48h"]
+__all__ = ["MIN_PLANET_MARGINAL_SAMPLES", "MIN_SLOT_SAT_SAMPLES", "query_slot_saturation", "query_slot_saturation_48h"]

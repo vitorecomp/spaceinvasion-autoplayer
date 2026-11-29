@@ -18,7 +18,9 @@ from backend.db.models import LatestStateHot, LootRecycleHourly, StrategyConfigS
 from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
 MIN_SLOT_SAT_SAMPLES: int = 60
+MIN_PLANET_MARGINAL_SAMPLES: int = 20
 _MIN_MARGINAL_SAMPLES: int = 3
+_EXCLUDED_MARGINAL_PLAN_TAGS: frozenset[str] = frozenset({"event_rubble", "manual_queue"})
 
 
 def _parse_json_obj(raw: object, *, expect_list: bool = False) -> object:
@@ -171,6 +173,20 @@ def _resolve_current_limit(
     return last_sample_lim, last_sample_lvl
 
 
+def _is_excluded_marginal_flight(det: Mapping[str, object]) -> bool:
+    plan_raw = det.get("plan")
+    plan_map = plan_raw if isinstance(plan_raw, Mapping) else {}
+    tag = str(plan_map.get("tag") or det.get("plan_tag") or det.get("tag") or "").strip().lower()
+    if tag in _EXCLUDED_MARGINAL_PLAN_TAGS:
+        return True
+    if det.get("manual_queue_id") is not None or plan_map.get("manual_queue_id") is not None:
+        return True
+    if bool(det.get("rubble_event")) or bool(det.get("is_rubble_event")) or bool(det.get("manual")):
+        return True
+    reason = str(plan_map.get("reason") or det.get("reason") or "").strip()
+    return reason.startswith(("Rubblefields event:", "User Queue #"))
+
+
 def _collect_action_history_events(
     act_rows: Sequence[tuple[object, ...]],
     since_ts: float,
@@ -201,7 +217,7 @@ def _collect_action_history_events(
             or (kind_u == "ATTACK" and cls_raw != "low")
         )
         events_by_pid[pid].append((ts_f, ts_f + dur_s, is_hi))
-        if ts_f >= since_ts:
+        if ts_f >= since_ts and not _is_excluded_marginal_flight(det):
             rph = to_float(det.get("value_per_slot_hour"), 0.0)
             if rph > 0.0:
                 if kind_u == "RECYCLE" or cls_raw == "low":
@@ -274,6 +290,7 @@ def _build_empty_eval_entry(
 
 
 __all__ = [
+    "MIN_PLANET_MARGINAL_SAMPLES",
     "MIN_SLOT_SAT_SAMPLES",
     "_MIN_MARGINAL_SAMPLES",
     "_build_empty_eval_entry",
