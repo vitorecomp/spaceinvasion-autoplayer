@@ -36,13 +36,10 @@ export const AppSidebar: React.FC = () => {
   const {
     setActivePage,
     setUiPref,
-    beginGaCalc,
-    endGaCalc,
     loadDashboard,
     apiCommand,
     resumeFromGate,
     showFeedback,
-    getSnapshot,
   } = useConsoleActions();
 
   const health = dashboard?.health || {};
@@ -169,56 +166,6 @@ export const AppSidebar: React.FC = () => {
         : "#—"
       : rnkCur.attack_zone?.label || "#—";
 
-  const onSync = async () => {
-    if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
-      showFeedback(
-        dashboard?.bot_control?.captcha_blocked
-          ? "Page refresh is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
-          : String(
-              dashboard?.bot_control?.login_message ||
-                "Log in / join universe in the browser, then Resume."
-            ),
-        "warn"
-      );
-      return;
-    }
-    const useAi =
-      String(
-        dashboard?.config?.planner_mode ||
-          dashboard?.planner_mode ||
-          dashboard?.effective_planner_mode ||
-          ""
-      ).toLowerCase() === "ai_planner" ||
-      String(dashboard?.config?.planner_mode || "").toLowerCase() === "ga_nn";
-    if (useAi) beginGaCalc();
-    try {
-      showFeedback("Syncing live snapshot from Chrome...", "ok");
-      const ok = await loadDashboard({ refresh: true, preserveConfig: true, force: true });
-      if (ok) {
-        const latestDash = getSnapshot().dashboard || dashboard;
-        if ((latestDash as any)?.sweep_deferred_refresh) {
-          showFeedback(
-            String(
-              (latestDash as any).sweep_message ||
-                "Galaxy scan in progress — live browser refresh deferred until scan finishes."
-            ),
-            "warn"
-          );
-        } else if (latestDash?.health?.rate_limited) {
-          const rem = Math.ceil(safeFiniteNumber(latestDash.health.retry_after, 0) ?? 0);
-          showFeedback(
-            `Synced cached state — SpaceInvasion rate-limit cooldown active (${rem > 0 ? `${rem}s` : "wait"}).`,
-            "warn"
-          );
-        } else {
-          showFeedback("Synced with live Chrome session.", "ok");
-        }
-      }
-    } finally {
-      if (useAi) endGaCalc();
-    }
-  };
-
   const onEnsureSession = async () => {
     if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
@@ -266,29 +213,6 @@ export const AppSidebar: React.FC = () => {
       );
     } catch (err: any) {
       showFeedback(`Pause update failed: ${err.message}`, feedbackKindForError(err));
-    }
-  };
-
-  const onTickNow = async () => {
-    const useAi =
-      String(
-        dashboard?.config?.planner_mode ||
-          dashboard?.planner_mode ||
-          dashboard?.effective_planner_mode ||
-          ""
-      ).toLowerCase() === "ai_planner" ||
-      String(dashboard?.config?.planner_mode || "").toLowerCase() === "ga_nn";
-    if (useAi) beginGaCalc();
-    try {
-      const dryRun = modeVal === "dry-run";
-      showFeedback(`Running 1 ${dryRun ? "dry-run" : "live"} tick...`, "ok");
-      const res = await apiCommand({ command: "tick_once", dry_run: dryRun });
-      showFeedback(res.message || "Tick finished.", "ok");
-      await loadDashboard({ refresh: false, force: true });
-    } catch (err: any) {
-      showFeedback(`Tick failed: ${err.message}`, feedbackKindForError(err));
-    } finally {
-      if (useAi) endGaCalc();
     }
   };
 
@@ -456,25 +380,12 @@ export const AppSidebar: React.FC = () => {
           <div className="stack-actions">
             <button
               type="button"
-              className={`btn btn-secondary btn-sm${paused ? " btn-warning" : ""}`}
+              className={`btn btn-sm btn-span${paused ? " btn-warning" : " btn-secondary"}`}
               id="btn-pause-toggle"
               aria-pressed={paused ? "true" : "false"}
               onClick={onPauseToggle}
             >
-              <span id="pause-label">{paused ? "Resume Auto" : "Pause Auto"}</span>
-            </button>
-
-            <button type="button" className="btn btn-secondary btn-sm" id="btn-sync" onClick={onSync}>
-              <span>Sync</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-primary btn-sm btn-span"
-              id="btn-tick-now"
-              onClick={onTickNow}
-            >
-              <span>Run 1 Tick</span>
+              <span id="pause-label">{paused ? "Unpause" : "Pause"}</span>
             </button>
           </div>
         </section>
