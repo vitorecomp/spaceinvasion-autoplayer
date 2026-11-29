@@ -8,6 +8,7 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import normalize_planet_type
 from backend.planner._starbase_pig_value import compute_hub_metal_reserve_shortfall
+from backend.planner.ai._event_horizon import resolve_problem_event_income_horizon
 from backend.planner.ai._payback_expand import (
     expand_payback_candidates,
     expand_starbase_capacity_target,
@@ -319,6 +320,7 @@ def build_path_problem(
         merged_planet_names=merged_names,
     )
     central_planet, lab_planet = _select_central_and_lab_planets(problem_planets)
+    event_ctx = resolve_problem_event_income_horizon(state, attack_telemetry)
     sat_payload = build_problem_slot_saturation_payload(
         state,
         attack_telemetry,
@@ -327,7 +329,10 @@ def build_path_problem(
         slot_income=slot_income,
         slot_saturation_enabled=slot_saturation_enabled,
         expand_targets=expand_economy_beyond_targets,
+        event_ctx=event_ctx,
     )
+    if event_ctx is not None:
+        sat_payload["event_income_horizon"] = event_ctx
     base_hours = _make_base_hours_fn()
     in_prog_builds, in_prog_res, in_flight = _extract_live_in_progress_state(
         state,

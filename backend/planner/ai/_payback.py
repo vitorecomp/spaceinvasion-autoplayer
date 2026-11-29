@@ -19,11 +19,11 @@ from backend.planner._starbase_prices import (
     prices_dict,
 )
 from backend.planner.ai._end_date import effective_payback_window_hours
+from backend.planner.ai._event_horizon import capped_won_loot_24h_vec, sim_effective_horizon_hours
 from backend.planner.ai._sim_types import SimulatorView, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.config_optimizer import (
     PRODUCTION_FLOW_KEYS,
-    RESOURCE_KEYS,
     building_level_flows,
     solar_cell_energy_per_unit,
     technology_multiplier,
@@ -102,11 +102,7 @@ def compute_problem_starbase_prices(
         b2_cap += totals[1] * pwr
         kry_hr += totals[2] * pwr
         spice_hr += totals[3] * pwr - totals[5]
-    won_24h: Vec4 = (0.0, 0.0, 0.0, 0.0)
-    if isinstance(attack_telemetry, Mapping):
-        raw_wl = attack_telemetry.get("won_loot_24h_per_hour")
-        if isinstance(raw_wl, Mapping):
-            won_24h = tuple(max(0.0, coerce_finite_float(raw_wl.get(rk), 0.0)) for rk in RESOURCE_KEYS)  # type: ignore[assignment]
+    won_24h = capped_won_loot_24h_vec(problem, attack_telemetry, payback_window_hours=payback_window_hours)
     eff_pig_build = (
         bool(pig_build_value_enabled)
         if pig_build_value_enabled is not None
@@ -200,6 +196,8 @@ def starbase_adjusted_planet_gain(
             int(changes["b10"]),
             slot_attack=sim.slot_attack,
             fixed_cc=sim.fleet_command_center_level,
+            horizon_hours=sim_effective_horizon_hours(sim),
+            clock_hours=sim.clock,
         )
         if "b10" in changes
         else (0.0, 0.0, 0.0, 0.0)
@@ -348,9 +346,11 @@ def pig_build_value_effective_key(source: object) -> bool:
     if isinstance(source, PigValueConfigLike):
         return bool(source.ai_pig_build_value_enabled)
     if isinstance(source, Mapping):
-        if "ai_pig_build_value_enabled" not in source:
-            return False
-        return safe_cfg_bool(source.get("ai_pig_build_value_enabled"), True)
+        return (
+            safe_cfg_bool(source.get("ai_pig_build_value_enabled"), True)
+            if "ai_pig_build_value_enabled" in source
+            else False
+        )
     return False
 
 
@@ -358,9 +358,7 @@ def dispatch_delay_settings_effective_key(source: object) -> float:
     """Return canonical ``transport_dispatch_delay_minutes`` (legacy missing key -> ``120.0``)."""
     if isinstance(source, PigValueConfigLike):
         return round(min(1440.0, max(0.0, coerce_finite_float(source.transport_dispatch_delay_minutes, 30.0))), 2)
-    if isinstance(source, Mapping):
-        if "transport_dispatch_delay_minutes" not in source:
-            return 120.0
+    if isinstance(source, Mapping) and "transport_dispatch_delay_minutes" in source:
         return round(
             min(1440.0, max(0.0, coerce_finite_float(source.get("transport_dispatch_delay_minutes"), 120.0))), 2
         )
