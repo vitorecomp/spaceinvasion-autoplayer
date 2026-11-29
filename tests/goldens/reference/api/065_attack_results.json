@@ -63,6 +63,59 @@
     "loot_by_origin_48h": {}
    },
    "hub_lender_resource_locks": {},
+   "open_price_economics": {
+    "avg_battle_loot_raw": 0.0,
+    "avg_battle_loot_wtd": 0.0,
+    "day_stop_hours": 0.25,
+    "day_stop_samples": 0,
+    "fleet_gates": {
+     "day_ordinary": 0,
+     "day_spy": 0,
+     "night_ordinary": 0,
+     "night_spy": 0
+    },
+    "gates_used": 0,
+    "hazard": {
+     "day_ordinary": 0.001,
+     "day_spy": 0.004,
+     "night_ordinary": 0.003,
+     "night_spy": 0.015
+    },
+    "lookback_days": 14,
+    "lull_window_utc": "23:00-06:00",
+    "night_stop_hours": 1.5,
+    "night_stop_samples": 0,
+    "normal_running_hours": 0.0,
+    "open_check_elapsed_hours": 0.0,
+    "open_checks_included": 0,
+    "open_price_wtd": {
+     "day_ordinary": 0,
+     "day_spy": 0,
+     "night_ordinary": 0,
+     "night_spy": 0
+    },
+    "opens": {
+     "day_ordinary": 0,
+     "day_spy": 1,
+     "night_ordinary": 0,
+     "night_spy": 0
+    },
+    "rate_source": "none",
+    "spy_conversion": {
+     "respy": 0.5,
+     "unspied": 0.4
+    },
+    "starbase_orders": 0,
+    "stop_hour_rate_raw": 0.0,
+    "stop_hour_rate_wtd": 0.0,
+    "using_default_open_price": true,
+    "weights": {
+     "kryptonite": 1.0,
+     "metal": 1.0,
+     "pig_iron": 1.0,
+     "spice": 1.0
+    }
+   },
    "overall": {
     "attack_losses": 0,
     "attack_success_rate": 0.0,

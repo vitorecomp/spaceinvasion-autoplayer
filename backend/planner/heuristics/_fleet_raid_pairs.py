@@ -79,7 +79,8 @@ def _pick_unlaunched_raid_pair(
             option.hold_cargo_floor > 0
             or option.hold_page_cost > 0.0
             or option.hold_recycle_floor > 0.0
-            or option.hold_hub_slot_cost is not None,
+            or option.hold_hub_slot_cost is not None
+            or bool(option.hold_open_price),
             _rank(option, target, tutorial_fight=tut_fight_active),
         ),
     )
@@ -88,6 +89,7 @@ def _pick_unlaunched_raid_pair(
         and best.hold_page_cost <= 0.0
         and best.hold_recycle_floor <= 0.0
         and best.hold_hub_slot_cost is None
+        and not best.hold_open_price
     )
     if not (has_fleet and passes_thresholds):
         return best
@@ -126,7 +128,9 @@ def plan_raid_pairs(
                 scored[target] = (
                     cand
                     if has_fleet
-                    else replace(cand, hold_page_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None)
+                    else replace(
+                        cand, hold_page_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None, hold_open_price=""
+                    )
                 )
         return scored
 
@@ -138,6 +142,7 @@ def plan_raid_pairs(
             and cand.hold_page_cost <= 0.0
             and cand.hold_recycle_floor <= 0.0
             and cand.hold_hub_slot_cost is None
+            and not cand.hold_open_price
         }
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}

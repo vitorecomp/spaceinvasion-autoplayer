@@ -24,8 +24,10 @@ from backend.combat.target_discovery import (
     order_spy_system_clusters_with_budget,
     raid_origins_and_reference_ships,
 )
+from backend.core._open_price_missions import evaluate_spy_open_price
 from backend.core.config import StrategyConfig
 from backend.core.model import Resources
+from backend.core.open_price import OpenPriceVerdict, has_open_price_hold_marker
 from backend.core.page_cost import (
     enforcement_view_price_res,
     extract_attack_page_cost_params,
@@ -112,6 +114,8 @@ def _enqueue_raid_spy_action(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     target_list: list[_RawSpyEntry],
+    *,
+    open_price_verdict: OpenPriceVerdict | None = None,
 ) -> None:
     probe_planet = ctx.pools.probe_planet
     if probe_planet is None:
@@ -126,7 +130,10 @@ def _enqueue_raid_spy_action(
         researches=ctx.state.researches,
         round_trip=True,
     )
-    can_exec_spy = bool(cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_spy_slots)
+    open_blocked = bool(open_price_verdict is not None and not open_price_verdict.allowed)
+    can_exec_spy = bool(
+        cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_spy_slots and not open_blocked
+    )
     spy_reason = (
         f"{'Tutorial spy: ' if ctx.tutorial_spy_pending else ''}Send Spy probe (s10) to scout {tag} {coords}"
         + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else " before raiding")
@@ -137,6 +144,8 @@ def _enqueue_raid_spy_action(
         spy_reason += f" [Hold: Fleet slots full ({used_spy}/{max_spy_slots} in flight)]"
     elif not cfg.allow_galaxy_scan:
         spy_reason += " [Hold: allow_galaxy_scan=false in Config]"
+    if open_blocked and open_price_verdict is not None and open_price_verdict.hold_reason:
+        spy_reason += f" {open_price_verdict.hold_reason}"
     target_list.append(
         (
             0 if can_exec_spy else 1,
@@ -246,6 +255,38 @@ def _merge_spy_actions_with_budget(
     ]
 
 
+def _resolve_spy_open_price_verdict(
+    raw: Mapping[str, object],
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+    *,
+    is_respy: bool,
+    spied_res: Resources | None = None,
+    res: Resources | None = None,
+) -> OpenPriceVerdict:
+    probe_pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
+    avg_loot = raw.get("avg_attack_loot")
+    exp_plunder: Resources | None = None
+    if is_respy and res is not None and spied_res is not None:
+        pct = max(0.0, float(meta.plunder_pct)) / 100.0
+        eff_stock = res if not res.is_zero() else spied_res
+        exp_plunder = Resources(
+            pig_iron=round(max(0, eff_stock.pig_iron) * pct),
+            metal=round(max(0, eff_stock.metal) * pct),
+            kryptonite=round(max(0, eff_stock.kryptonite) * pct),
+            spice=round(max(0, eff_stock.spice) * pct),
+        )
+    return evaluate_spy_open_price(
+        ctx.state,
+        planet_id=probe_pid,
+        is_respy=is_respy,
+        target_plunder_res=exp_plunder,
+        target_avg_loot=avg_loot if isinstance(avg_loot, Mapping) else None,
+        is_tutorial=ctx.tutorial_spy_pending,
+        now_ts=ctx.ref_now,
+    )
+
+
 def _handle_occupied_spy(
     raw: Mapping[str, object],
     coords: str,
@@ -306,6 +347,7 @@ def _handle_occupied_spy(
         _, rt_s = min_flight_times_seconds(
             meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
         )
+        op_verdict = _resolve_spy_open_price_verdict(raw, ctx, meta, is_respy=False)
         _enqueue_raid_spy_action(
             coords,
             norm_coords,
@@ -316,6 +358,7 @@ def _handle_occupied_spy(
             cfg,
             ctx,
             unspied_spies,
+            open_price_verdict=op_verdict,
         )
         return True
     if stale_intel:
@@ -323,7 +366,19 @@ def _handle_occupied_spy(
             raw, slot, spied_ts, spied_res, res, clean_fleet, clean_defense, cfg, ctx, meta
         )
         if respy_rph is not None:
-            _enqueue_raid_spy_action(coords, norm_coords, tag, target_label, True, respy_rph, cfg, ctx, respy_spies)
+            op_verdict = _resolve_spy_open_price_verdict(raw, ctx, meta, is_respy=True, spied_res=spied_res, res=res)
+            _enqueue_raid_spy_action(
+                coords,
+                norm_coords,
+                tag,
+                target_label,
+                True,
+                respy_rph,
+                cfg,
+                ctx,
+                respy_spies,
+                open_price_verdict=op_verdict,
+            )
     return False
 
 
@@ -335,6 +390,8 @@ def _spy_demand_planet_ids(
     """Colonies needing the reserved Spy slot (only probes permitted by scan/colonize flags)."""
     raid_scout_ok = bool(cfg.allow_galaxy_scan)
     colony_probe_ok = bool(cfg.allow_galaxy_scan or cfg.allow_colonize)
-    return {sa.planet_id for _, sa in spy_actions if sa.executable_now or raid_scout_ok} | {
-        sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or colony_probe_ok
-    }
+    return {
+        sa.planet_id
+        for _, sa in spy_actions
+        if sa.executable_now or (raid_scout_ok and not has_open_price_hold_marker(sa.reason))
+    } | {sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or colony_probe_ok}

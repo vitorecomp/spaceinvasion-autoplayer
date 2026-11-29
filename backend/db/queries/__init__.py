@@ -15,6 +15,7 @@ from backend.db.queries._furnace_queries import (
     query_last_throttle_timestamps,
 )
 from backend.db.queries._hub_event_inflows import query_hub_event_inflows_hourly
+from backend.db.queries._open_price import query_open_price_economics
 from backend.db.queries._spy_hygiene import (
     query_raids_24h_count,
     query_recent_spy_launches,
@@ -155,6 +156,7 @@ __all__ = [
     "query_latest_runtime_event",
     "query_needs_loot_recycle_backfill",
     "query_newest_snapshot_universe",
+    "query_open_price_economics",
     "query_planner_raid_targets",
     "query_raid_stats",
     "query_raid_stats_detailed",

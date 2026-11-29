@@ -312,4 +312,10 @@ def build_attack_gate_note(
         gates.append(
             f"Hub slot-hour priced {fmt(round(hub_sc[0]), grouped=True)} below {fmt(round(hub_sc[1]), grouped=True)} res/h slot cost"
         )
-    return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
+    open_note = str(getattr(best_ac, "hold_open_price", "") or "").strip()
+    if open_note and not gates:
+        return f" {open_note}"
+    suffix = f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
+    if open_note:
+        suffix += f" {open_note}"
+    return suffix

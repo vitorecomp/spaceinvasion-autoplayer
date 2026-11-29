@@ -9,12 +9,12 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.combat.fuel import compute_planet_escape_fuel_floor
+from backend.core._open_price_missions import resolve_convoy_open_price_or_launch
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
-from backend.core.hub_convoy_policy import resolve_convoy_launch_reason
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE
 from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
@@ -192,8 +192,8 @@ def _build_colony_convoy(
         rph=flight_slot_value_per_hour(load_tot, flight_s),
     )
     capped_relief = convoy_relieves_capped_storage(planet, load_res, storage_warn_ratio)
-    exec_now, reason = resolve_convoy_launch_reason(
-        reason, now_ts, getattr(state, "timestamp", None), flight_s, load_tot, capped_relief
+    exec_now, reason = resolve_convoy_open_price_or_launch(
+        state, planet.planet_id, load_res, load_tot, flight_s, reason, capped_relief, now_ts
     )
     return PlannedAction(
         priority="P2",
