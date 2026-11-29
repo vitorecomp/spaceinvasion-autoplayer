@@ -47,14 +47,16 @@ export const AppSidebar: React.FC = () => {
   const novncUrl =
     dashboard?.novnc_url || health.novnc_url || dashboard?.bot_control?.novnc_url || null;
   const novncPort = resolveNovncPortLabel(novncUrl, dashboard?.instance_meta);
+  const novncPortTag = novncPort ? ` (:${novncPort})` : "";
   const port = resolveApiPortLabel(dashboard?.instance_meta);
+  const apiPortTag = port ? ` :${port}` : "";
 
   const apiPipClass = apiOnline ? "status-pip online" : "status-pip offline";
   const apiStatusText = apiOnline
-    ? `API :${port} ONLINE · HOT`
+    ? `API${apiPortTag} ONLINE · HOT`
     : reconnectAttempts > 0
-      ? `API :${port} RECONNECTING (#${reconnectAttempts})`
-      : `API :${port} CONNECTING...`;
+      ? `API${apiPortTag} RECONNECTING (#${reconnectAttempts})`
+      : `API${apiPortTag} CONNECTING...`;
 
   const cdSec = Math.ceil(safeFiniteNumber(health.retry_after, 0) ?? 0);
   const cdTag =
@@ -68,13 +70,18 @@ export const AppSidebar: React.FC = () => {
     : health.debug_port_open
       ? "status-pip"
       : "status-pip offline";
+  const dbgPort = safeFiniteNumber(health.debug_port, null);
+  const chromePortTag =
+    dbgPort && dbgPort > 0 ? ` :${dbgPort}` : novncPort ? ` (noVNC :${novncPort})` : "";
   const chromeStatusText = dashboard
     ? health.in_game
-      ? `CHROME :${health.debug_port || 9222} ONLINE${cdTag}`
+      ? `CHROME${chromePortTag} ONLINE${cdTag}`
       : health.debug_port_open
-        ? `CHROME :${health.debug_port || 9222} STANDBY`
-        : `CHROME :${health.debug_port || 9222} OFFLINE`
-    : "Connecting Chrome :9222...";
+        ? `CHROME${chromePortTag} STANDBY`
+        : `CHROME${chromePortTag} OFFLINE`
+    : "Connecting game browser...";
+  const browserTarget =
+    novncUrl && novncPort ? `the Game Browser (:${novncPort})` : "the game browser";
   const showEnsureBtn = Boolean(dashboard && !health.in_game);
 
   const spdVal = safeFiniteNumber(gs.speedup_factor, null);
@@ -170,7 +177,7 @@ export const AppSidebar: React.FC = () => {
     if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
         dashboard?.bot_control?.captcha_blocked
-          ? "Page refresh is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
+          ? `Page refresh is frozen while CAPTCHA is active — solve it in ${browserTarget} and click 'Solved in Chrome — Resume Bot'.`
           : String(
               dashboard?.bot_control?.login_message ||
                 "Log in / join universe in the browser, then Resume."
@@ -220,7 +227,7 @@ export const AppSidebar: React.FC = () => {
     if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
         dashboard?.bot_control?.captcha_blocked
-          ? "Browser attachment is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
+          ? `Browser attachment is frozen while CAPTCHA is active — solve it in ${browserTarget} and click 'Solved in Chrome — Resume Bot'.`
           : String(
               dashboard?.bot_control?.login_message ||
                 "Log in / join universe in the browser, then Resume."
@@ -396,9 +403,9 @@ export const AppSidebar: React.FC = () => {
                 className="btn btn-secondary btn-sm"
                 id="btn-open-novnc"
                 style={{ textAlign: "center", textDecoration: "none" }}
-                title={`Open live container browser via noVNC (:${novncPort}) to log in or solve CAPTCHA`}
+                title={`Open live container browser via noVNC${novncPortTag} to log in or solve CAPTCHA`}
               >
-                Open Game Browser (:{novncPort})
+                Open Game Browser{novncPortTag}
               </a>
             ) : null}
           </div>

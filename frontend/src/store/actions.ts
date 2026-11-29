@@ -145,7 +145,7 @@ export function createConsoleActions(
       const recovered = !wasOnline && rt.reconnectAttempts > 0;
       store.setRuntime({ reconnectAttempts: 0 });
       if (recovered) {
-        showFeedback(`Reconnected to Game API :${port}.`, "ok", { autoHideMs: 3200 });
+        showFeedback(`Reconnected to Game API${port ? ` :${port}` : ""}.`, "ok", { autoHideMs: 3200 });
       }
     } else {
       store.setRuntime({ reconnectAttempts: rt.reconnectAttempts + 1 });

@@ -22,7 +22,10 @@ import time
 from typing import Any, Optional
 import urllib.request
 
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 _SCRIPTS_DIR = str(Path(__file__).resolve().parent)
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 if _SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, _SCRIPTS_DIR)
 
@@ -69,6 +72,8 @@ from _validate_adaptive_summary import (  # noqa: E402
     report_summary,
 )
 
+from backend.core.instances import resolve_api_port, resolve_cache_dir  # noqa: E402
+
 T_CODE_LANDED = dt.datetime(2026, 11, 19, 12, 56, 58, tzinfo=UTC).timestamp()
 T_SWITCH_ON = dt.datetime(2026, 11, 19, 14, 36, 33, tzinfo=UTC).timestamp()
 T_FOLLOWUP_LANDED = dt.datetime(2026, 11, 19, 18, 26, 36, tzinfo=UTC).timestamp()
@@ -87,7 +92,7 @@ FURNACE_CAPACITY_READINGS: tuple[tuple[float, float], ...] = (
     (dt.datetime(2026, 11, 20, 8, 39, tzinfo=UTC).timestamp(), 476_620.0),
     (dt.datetime(2026, 11, 20, 8, 53, tzinfo=UTC).timestamp(), 512_440.0),
 )
-CAPACITY_LOG = Path.home() / ".cache" / "spaceinvasion-autoplayer" / "furnace_capacity_readings.jsonl"
+CAPACITY_LOG = resolve_cache_dir() / "furnace_capacity_readings.jsonl"
 
 _fmt = fmt_ts
 _num = coerce_num
@@ -252,8 +257,13 @@ def _report_progress_and_capacity(
 def main() -> int:
     desc = (__doc__ or "").splitlines()[0]
     parser = argparse.ArgumentParser(description=desc)
-    parser.add_argument("--api-url", default="http://127.0.0.1:8787")
-    parser.add_argument("--capacity-log", type=Path, default=CAPACITY_LOG, help="furnace capacity reading log")
+    parser.add_argument("--api-url", default=f"http://127.0.0.1:{resolve_api_port()}")
+    parser.add_argument(
+        "--capacity-log",
+        type=Path,
+        default=resolve_cache_dir() / "furnace_capacity_readings.jsonl",
+        help="furnace capacity reading log",
+    )
     parser.add_argument("--no-record", action="store_true", help="do not append this run's furnace capacity")
     args = parser.parse_args()
     base, now = args.api_url.rstrip("/"), time.time()

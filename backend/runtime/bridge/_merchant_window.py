@@ -37,7 +37,7 @@ def notify_merchant_trade_failure(
             message=error,
             help_prompt=(
                 f"Live MERCHANT_TRADE ({amount:,} {from_lbl} -> {to_lbl}) failed and paused automatic "
-                "Merchant trades for 30 minutes. Inspect internalTrade in Chrome (:9222) or acknowledge."
+                "Merchant trades for 30 minutes. Inspect internalTrade in the game browser or acknowledge."
             ),
             severity="warning",
             category="merchant",

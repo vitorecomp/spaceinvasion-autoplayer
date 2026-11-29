@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from backend.core.config import StrategyConfig, load_strategy_config
+from backend.core.instances import build_novnc_url_for_port, resolve_novnc_port
 from backend.db import config_store as _config_store
 from backend.db.dsn import (
     ResolvedDatabaseConfig,
@@ -286,13 +288,18 @@ def resolve_initial_strategy_config(
     return StrategyConfig()
 
 
-def resolve_novnc_url(novnc_url: str | None, debug_host: str) -> str | None:
-    """Resolve optional noVNC viewer URL for container or remote Chrome sessions."""
+def resolve_novnc_url(
+    novnc_url: str | None,
+    debug_host: str,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> str | None:
+    """Resolve optional noVNC viewer URL for container or remote browser sessions."""
     cleaned = (novnc_url or "").strip()
     if cleaned:
         return cleaned
-    if is_container_runtime() or debug_host not in ("127.0.0.1", "localhost", "::1"):
-        return "http://127.0.0.1:7900/vnc.html?autoconnect=true&resize=scale"
+    if is_container_runtime(environ) or debug_host not in ("127.0.0.1", "localhost", "::1"):
+        return build_novnc_url_for_port(resolve_novnc_port(None, environ))
     return None
 
 
