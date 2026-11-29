@@ -523,6 +523,7 @@ def test_commander_autonomously_claims_space_pass_and_unlocks_merchant_in_one_ti
         space_pass_auto_claim=True,
     )
     with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
+        h.clock.advance(601.0)
         _get_json(h.base_url, "/state?refresh=1")
         rc = run_commander_loop(
             CommanderOptions(api_url=h.base_url, live=True, once=True, max_actions=2, log_dir=None),

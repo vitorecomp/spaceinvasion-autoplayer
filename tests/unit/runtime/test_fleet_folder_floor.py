@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
+import time
 from typing import Any
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
@@ -29,12 +30,13 @@ def _make_bridge(tmp_path: Path, client: object) -> GameApiBridge:
             ),
             cfg_path,
         )
-    return GameApiBridge(
-        client_factory=lambda _port: client,  # type: ignore[arg-type,return-value]
-        config_path=cfg_path,
-        db_path=tmp_path / "state.db",
-        log_dir=None,
-    )
+    with patch("time.time", return_value=time.time() - 601.0):
+        return GameApiBridge(
+            client_factory=lambda _port: client,  # type: ignore[arg-type,return-value]
+            config_path=cfg_path,
+            db_path=tmp_path / "state.db",
+            log_dir=None,
+        )
 
 
 def _state_with(
@@ -303,6 +305,7 @@ def test_slow_light_get_state_runs_bounded_fleet_catchup_respects_buildings_and_
         return [u for _f, u in items if "internalMessages" in u]
 
     with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+        h.clock.advance(601.0)
         # Initial fast read opens both `spio` (urgent) and `fleet` (stalest non-urgent at cold start 0.0).
         h.api.get_state(include_buildings=True)
         assert any("type=fleet" in u for u in _msg_urls(visited))
