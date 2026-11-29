@@ -6,49 +6,35 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import re
 
-from selenium.common.exceptions import NoAlertPresentException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support.ui import Select
 
 from backend.core.redaction import redact_text
 from backend.parsing.missions import (
-    DialogCloseInspection,
     HeaderPlanetOption,
-    has_visible_mission_modal,
-    inspect_dialog_close_candidates,
     parse_header_planet_options,
 )
 from backend.session.client._messages_dom import hover_element, scroll_into_view
+from backend.session.client._missions_overlay_cleanup import (
+    context_has_visible_modal,
+    dismiss_leftover_alert,
+    is_displayed_safe,
+    reload_top_document,
+    try_close_dialog_stack,
+)
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
     WebElementLike,
-    client_monotonic,
-    client_sleep,
 )
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 
-_CLOSE_CTRL_CSS = (
-    '.bmu-q-modal button, .bmu-q-modal a, .bmu-q-modal [role="button"], .bmu-q-modal [data-dismiss], '
-    '.bmu-modal button, .bmu-modal a, [role="dialog"] button, [role="dialog"] a, [role="dialog"] [role="button"], '
-    ".se-modal button, .se-modal [data-close], .se-modal [data-oddsclose], "
-    ".ui-dialog button, .ui-dialog .ui-dialog-titlebar-close, .modal button, .modal [data-dismiss]"
-)
-_FORBIDDEN_CLICK_RE = re.compile(
-    r"(?:\b(?:confirm|start|accept|pick|choose|submit|ok|yes|ja|buy|price|cost|urplasma|bits|weekly|spend|claim)\b|[€$£])",
-    re.IGNORECASE | re.ASCII,
-)
-_CLOSE_LABELS: frozenset[str] = frozenset(
-    {"close", "schließen", "schliessen", "cancel", "abbrechen", "abort", "dismiss", "×", "✕", "✖", "x"}
-)
-_CLEANUP_NAV_ERRORS: tuple[type[BaseException], ...] = (NoAlertPresentException, AttributeError, *SELENIUM_NAV_ERRORS)
-
 
 @dataclass(frozen=True)
 class MissionPageCleanupResult:
-    """Recorded cleanup outcome and verified live planet-switch proof."""
+    """Recorded cleanup outcome, overlay-gone proof, and verified live planet-switch proof."""
 
     cleanup_ok: bool
     cleanup_method: str
@@ -60,91 +46,8 @@ class MissionPageCleanupResult:
     probe_planet_to: int | None
     final_planet_id: int | None
     cleanup_error: str
-
-
-def _dismiss_leftover_alert(driver: WebDriverLike) -> None:
-    try:
-        driver.switch_to.alert.dismiss()
-    except _CLEANUP_NAV_ERRORS:
-        pass
-
-
-def _is_displayed_safe(el: WebElementLike) -> bool:
-    try:
-        return bool(el.is_displayed())
-    except SELENIUM_NAV_ERRORS:
-        return False
-
-
-def _matching_close_element(driver: WebDriverLike, spec: DialogCloseInspection) -> WebElementLike | None:
-    try:
-        candidates = list(driver.find_elements(By.CSS_SELECTOR, _CLOSE_CTRL_CSS) or ())
-    except SELENIUM_NAV_ERRORS:
-        return None
-    matched: list[WebElementLike] = []
-    for el in candidates:
-        if not _is_displayed_safe(el):
-            continue
-        txt = " ".join(str(el.text or "").split()).lower()
-        aria = " ".join(str(el.get_attribute("aria-label") or "").split()).lower()
-        title = " ".join(str(el.get_attribute("title") or "").split()).lower()
-        cls = str(el.get_attribute("class") or "").lower()
-        href = str(el.get_attribute("href") or "")
-        onclick = str(el.get_attribute("onclick") or "")
-        dismiss = str(
-            el.get_attribute("data-dismiss")
-            or el.get_attribute("data-bs-dismiss")
-            or el.get_attribute("data-close")
-            or el.get_attribute("data-oddsclose")
-            or ""
-        )
-        if _FORBIDDEN_CLICK_RE.search(" ".join((txt, aria, title, href, onclick))):
-            continue
-        if (
-            (spec.close_id and str(el.get_attribute("id") or "") == spec.close_id)
-            or (spec.dismiss_attr and dismiss == spec.dismiss_attr)
-            or (spec.close_label and txt == spec.close_label.lower())
-            or txt in _CLOSE_LABELS
-            or aria in _CLOSE_LABELS
-            or "close" in cls
-            or "dismiss" in cls
-        ):
-            matched.append(el)
-    return matched[0] if len(matched) == 1 else None
-
-
-def _try_close_dialog_in_context(driver: WebDriverLike, frames: FrameNavigator, *, in_top: bool) -> tuple[bool, bool]:
-    """Return `(dialog_was_present, closed_cleanly)` using only an unambiguous visible close control."""
-    if in_top:
-        driver.switch_to.default_content()
-    else:
-        frames.switch_frame("F_Hauptframe")
-    html = str(driver.page_source or "")
-    spec = inspect_dialog_close_candidates(html)
-    if not spec.modal_present:
-        return False, True
-    if not spec.unambiguous:
-        return True, False
-    ctrl = _matching_close_element(driver, spec)
-    if ctrl is None:
-        return True, False
-    try:
-        driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", ctrl)
-    except SELENIUM_NAV_ERRORS:
-        pass
-    try:
-        ctrl.click()
-    except SELENIUM_NAV_ERRORS:
-        return True, False
-    deadline = client_monotonic() + 1.2
-    while True:
-        after_html = str(driver.page_source or "")
-        if not has_visible_mission_modal(after_html):
-            return True, True
-        now = client_monotonic()
-        if now >= deadline:
-            return True, False
-        client_sleep(min(0.15, max(0.01, deadline - now)))
+    overlay_gone: bool = True
+    top_reloaded: bool = False
 
 
 def _active_option_pid(opts: tuple[HeaderPlanetOption, ...]) -> int | None:
@@ -187,7 +90,7 @@ def _open_and_pick_chooser_cell(driver: WebDriverLike, target_pid: int) -> WebEl
         hover_element(driver, triggers[0])
     matching = _find_matching_chooser_cells(driver, target_pid)
     preferred = [c for c in matching if str(c.text or "").strip()] or matching
-    visible = [c for c in preferred if _is_displayed_safe(c)]
+    visible = [c for c in preferred if is_displayed_safe(c)]
     return visible[0] if visible else None
 
 
@@ -212,7 +115,7 @@ def _locate_header_select(driver: WebDriverLike) -> WebElementLike | None:
         valid = [c for c in cands if not require_newplanet or _select_has_newplanet_option(c)]
         if not valid:
             continue
-        displayed = [c for c in valid if _is_displayed_safe(c)]
+        displayed = [c for c in valid if is_displayed_safe(c)]
         return displayed[0] if displayed else valid[0]
     return None
 
@@ -237,7 +140,7 @@ def _switch_header_planet_once(
         select_el = _locate_header_select(driver)
         if select_el is None:
             return False, None, "Header planet chooser and select[name='planet'] not found."
-        if not _is_displayed_safe(select_el):
+        if not is_displayed_safe(select_el):
             msg = (
                 "Header #planet-chooser not visible after hover and select[name='planet'] is hidden."
                 if has_chooser
@@ -307,39 +210,69 @@ def cleanup_and_verify_mission_page_impl(
     preferred_planet_id: int | None = None,
     menu_action: str = "internalUniverse",
 ) -> MissionPageCleanupResult:
-    """Leave `F_Hauptframe` clean (dialog close or frame reload) and verify planet switching works."""
+    """Leave top + `F_Hauptframe` free of overlays/modals and verify planet switching works."""
     driver = state.driver
-    _dismiss_leftover_alert(driver)
+    dismiss_leftover_alert(driver)
     methods: list[str] = []
     dialog_closed = False
     frame_reloaded = False
+    top_reloaded = False
 
     try:
-        modal_hf, closed_hf = _try_close_dialog_in_context(driver, frames, in_top=False)
-        modal_top, closed_top = _try_close_dialog_in_context(driver, frames, in_top=True)
+        modal_hf, closed_hf = try_close_dialog_stack(driver, frames, in_top=False)
+        modal_top, closed_top = try_close_dialog_stack(driver, frames, in_top=True)
         frames.switch_frame("F_Hauptframe")
         if (modal_hf and closed_hf) or (modal_top and closed_top):
             methods.append("dialog_close")
             dialog_closed = True
-        need_reload = (modal_hf and not closed_hf) or (modal_top and not closed_top) or (not modal_hf and not modal_top)
-        if need_reload:
+        if (modal_hf and not closed_hf) or (not modal_hf and not modal_top):
             navigate_menu_fn(menu_action, priority="interactive")
             methods.append("frame_reload")
             frame_reloaded = True
+        if (modal_top and not closed_top) or context_has_visible_modal(driver, frames, in_top=True):
+            reload_top_document(state, driver, frames)
+            methods.append("top_reload")
+            top_reloaded = True
 
         verified, n_opts, p_from, p_to, p_final, sw_err = _verify_planet_switch_cycle(
             state, frames, preferred_planet_id=preferred_planet_id
         )
-        if not verified and not frame_reloaded:
-            navigate_menu_fn(menu_action, priority="interactive")
-            methods.append("frame_reload")
-            frame_reloaded = True
+        if not verified:
+            top_still = context_has_visible_modal(driver, frames, in_top=True)
+            if top_still and not top_reloaded:
+                reload_top_document(state, driver, frames)
+                methods.append("top_reload")
+                top_reloaded = True
+            elif not frame_reloaded and not top_reloaded:
+                navigate_menu_fn(menu_action, priority="interactive")
+                methods.append("frame_reload")
+                frame_reloaded = True
             verified, n_opts, p_from, p_to, p_final, sw_err = _verify_planet_switch_cycle(
                 state, frames, preferred_planet_id=preferred_planet_id
             )
+
+        overlay_gone = (not context_has_visible_modal(driver, frames, in_top=True)) and (
+            not context_has_visible_modal(driver, frames, in_top=False)
+        )
+        if not overlay_gone and not top_reloaded:
+            reload_top_document(state, driver, frames)
+            methods.append("top_reload")
+            top_reloaded = True
+            overlay_gone = (not context_has_visible_modal(driver, frames, in_top=True)) and (
+                not context_has_visible_modal(driver, frames, in_top=False)
+            )
+            if overlay_gone and not verified:
+                verified, n_opts, p_from, p_to, p_final, sw_err = _verify_planet_switch_cycle(
+                    state, frames, preferred_planet_id=preferred_planet_id
+                )
+
         frames.switch_frame("F_Hauptframe")
+        err_out = sw_err
+        if not overlay_gone:
+            ov_err = "Quest overlay/modal still visible after cleanup."
+            err_out = f"{ov_err} {sw_err}".strip() if sw_err else ov_err
         return MissionPageCleanupResult(
-            cleanup_ok=verified,
+            cleanup_ok=bool(overlay_gone and verified),
             cleanup_method="+".join(methods) or "none",
             dialog_closed=dialog_closed,
             frame_reloaded=frame_reloaded,
@@ -348,7 +281,9 @@ def cleanup_and_verify_mission_page_impl(
             probe_planet_from=p_from,
             probe_planet_to=p_to,
             final_planet_id=p_final,
-            cleanup_error=sw_err,
+            cleanup_error=err_out,
+            overlay_gone=overlay_gone,
+            top_reloaded=top_reloaded,
         )
     except SELENIUM_NAV_ERRORS as exc:
         err_msg = redact_text(f"{type(exc).__name__}: {exc}")
@@ -363,6 +298,8 @@ def cleanup_and_verify_mission_page_impl(
             probe_planet_to=None,
             final_planet_id=preferred_planet_id,
             cleanup_error=err_msg,
+            overlay_gone=False,
+            top_reloaded=top_reloaded,
         )
 
 

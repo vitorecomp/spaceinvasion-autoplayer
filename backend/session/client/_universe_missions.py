@@ -7,10 +7,9 @@ from dataclasses import dataclass
 import re
 from urllib.parse import urlparse
 
-from selenium.common.exceptions import NoAlertPresentException, UnexpectedAlertPresentException
+from selenium.common.exceptions import UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
 
-from backend.core.redaction import redact_text
 from backend.parsing.missions import (
     extract_opened_mission_content,
     inspect_missions_card_target,
@@ -18,6 +17,12 @@ from backend.parsing.missions import (
     text_has_mission_price_or_currency,
 )
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client._missions_overlay_cleanup import (
+    dismiss_js_alert_if_present,
+    is_displayed_safe,
+    read_top_document_html,
+    safe_capture_mission_htmls,
+)
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -61,6 +66,7 @@ class MissionsCardClickError(RuntimeError):
         clicked: bool = False,
         after_html: str = "",
         alert_text: str = "",
+        after_top_html: str = "",
     ) -> None:
         super().__init__(message)
         self.error_code = error_code
@@ -68,21 +74,17 @@ class MissionsCardClickError(RuntimeError):
         self.clicked = clicked
         self.after_html = after_html
         self.alert_text = alert_text
+        self.after_top_html = after_top_html
 
 
 @dataclass(frozen=True)
 class MissionCardClickResult:
-    """Raw post-click frame HTML and dismissed JS alert text (if any)."""
+    """Raw post-click `F_Hauptframe` + top `default_content()` HTML and dismissed JS alert text."""
 
     after_html: str
     alert_text: str
-
-
-def _is_visible_element(el: WebElementLike) -> bool:
-    try:
-        return bool(el.is_displayed())
-    except SELENIUM_NAV_ERRORS:
-        return False
+    before_top_html: str = ""
+    after_top_html: str = ""
 
 
 def _find_visible_missions_tab_button(driver: WebDriverLike) -> WebElementLike:
@@ -92,7 +94,7 @@ def _find_visible_missions_tab_button(driver: WebDriverLike) -> WebElementLike:
         except SELENIUM_NAV_ERRORS:
             candidates = []
         for cand in candidates:
-            if _is_visible_element(cand):
+            if is_displayed_safe(cand):
                 return cand
     try:
         menu_buttons = list(driver.find_elements(By.CSS_SELECTOR, "#spaceinvasion-menu button") or ())
@@ -103,7 +105,7 @@ def _find_visible_missions_tab_button(driver: WebDriverLike) -> WebElementLike:
             label = " ".join(str(cand.text or "").split()).lower()
         except SELENIUM_NAV_ERRORS:
             label = ""
-        if label == "missions" and _is_visible_element(cand):
+        if label == "missions" and is_displayed_safe(cand):
             return cand
     raise MissionsTabNotFoundError("Visible 'Missions' tab button was not found on internalUniverse.")
 
@@ -165,16 +167,6 @@ def open_universe_missions_tab_impl(
         client_sleep(min(eff_poll, max(0.01, deadline - now_mono)))
 
 
-def _dismiss_js_alert_if_present(driver: WebDriverLike) -> str | None:
-    try:
-        alert = driver.switch_to.alert
-    except (NoAlertPresentException, AttributeError):
-        return None
-    raw_txt = redact_text(str(alert.text or ""))
-    alert.dismiss()
-    return raw_txt
-
-
 def _live_card_title(el: WebElementLike) -> str:
     try:
         title_els = list(el.find_elements(By.CSS_SELECTOR, ".bmu-q-strip-t") or ())
@@ -199,7 +191,7 @@ def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElemen
     except SELENIUM_NAV_ERRORS:
         weekly_els = []
     for w_el in weekly_els:
-        if _is_visible_element(w_el) and card_title.lower() in str(w_el.text or "").lower():
+        if is_displayed_safe(w_el) and card_title.lower() in str(w_el.text or "").lower():
             raise MissionsCardClickError(
                 "Refused: matching element sits inside the weekly mission bar.",
                 error_code="weekly_bar_forbidden",
@@ -216,7 +208,7 @@ def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElemen
 
     matched: list[WebElementLike] = []
     for cand in candidates:
-        if not _is_visible_element(cand):
+        if not is_displayed_safe(cand):
             continue
         cls_txt = str(cand.get_attribute("class") or "").lower()
         if "bmu-q-strip-w" in cls_txt or "bmu-q-bar" in cls_txt or cand.get_attribute("data-weekly") is not None:
@@ -248,6 +240,65 @@ def _locate_live_daily_card(driver: WebDriverLike, card_title: str) -> WebElemen
     return matched[0]
 
 
+def _finish_card_alert(
+    driver: WebDriverLike,
+    guards: PageGuardChecker,
+    switch_frame_fn: Callable[[str], None],
+    *,
+    alert_text: str,
+    before_top_html: str,
+) -> MissionCardClickResult:
+    switch_frame_fn("F_Hauptframe")
+    last_html = str(driver.page_source or "")
+    last_top_html = read_top_document_html(driver)
+    switch_frame_fn("F_Hauptframe")
+    _check_frame_stays_on_universe(driver, guards, last_html)
+    return MissionCardClickResult(
+        after_html=last_html, alert_text=alert_text, before_top_html=before_top_html, after_top_html=last_top_html
+    )
+
+
+def _poll_until_card_opened(
+    driver: WebDriverLike,
+    guards: PageGuardChecker,
+    switch_frame_fn: Callable[[str], None],
+    *,
+    card_title: str,
+    before_html: str,
+    before_top_html: str,
+    eff_timeout: float,
+    eff_poll: float,
+    snap_state: dict[str, str],
+) -> MissionCardClickResult:
+    deadline = client_monotonic() + eff_timeout
+    while True:
+        if (maybe_alert := dismiss_js_alert_if_present(driver)) is not None:
+            snap_state["alert"] = maybe_alert
+            return _finish_card_alert(
+                driver, guards, switch_frame_fn, alert_text=maybe_alert, before_top_html=before_top_html
+            )
+        switch_frame_fn("F_Hauptframe")
+        last_html = str(driver.page_source or "")
+        snap_state["html"] = last_html
+        _check_frame_stays_on_universe(driver, guards, last_html)
+        last_top_html = read_top_document_html(driver)
+        snap_state["top_html"] = last_top_html
+        if last_top_html:
+            guards.check_page_guards(last_top_html)
+        switch_frame_fn("F_Hauptframe")
+        panel_state = parse_missions_panel_state(last_html)
+        opened = extract_opened_mission_content(
+            before_html, last_html, card_title=card_title, before_top_html=before_top_html, after_top_html=last_top_html
+        )
+        if (not panel_state.is_loading and (opened.opened_detected or opened.panel_changed)) or (
+            client_monotonic() >= deadline
+        ):
+            return MissionCardClickResult(
+                after_html=last_html, alert_text="", before_top_html=before_top_html, after_top_html=last_top_html
+            )
+        client_sleep(min(eff_poll, max(0.01, deadline - client_monotonic())))
+
+
 def click_universe_mission_card_impl(
     state: ClientSessionState,
     guards: PageGuardChecker,
@@ -258,23 +309,23 @@ def click_universe_mission_card_impl(
     timeout_seconds: float = MISSIONS_CARD_CLICK_WAIT_SECONDS,
     poll_interval_seconds: float = MISSIONS_POLL_INTERVAL_SECONDS,
 ) -> MissionCardClickResult:
-    """Click one pre-verified daily mission card once and wait cleanly for dialog or panel updates."""
+    """Click one pre-verified daily mission card once and capture both `F_Hauptframe` and top overlay."""
     pre = inspect_missions_card_target(before_html, card_title)
     if pre.blocked_code is not None:
-        status = (
+        st = (
             400
             if pre.blocked_code
             in ("weekly_bar_forbidden", "urplasma_mission_forbidden", "unsupported_mission_open_card")
             else 409
         )
         raise MissionsCardClickError(
-            pre.blocked_reason or "Mission card refused.", error_code=pre.blocked_code, status_code=status
+            pre.blocked_reason or "Mission card refused.", error_code=pre.blocked_code, status_code=st
         )
 
     driver = state.driver
     eff_timeout = safe_positive_timeout(timeout_seconds, MISSIONS_CARD_CLICK_WAIT_SECONDS, min_val=0.05, max_val=20.0)
     eff_poll = safe_positive_timeout(poll_interval_seconds, MISSIONS_POLL_INTERVAL_SECONDS, min_val=0.01, max_val=1.0)
-
+    before_top_html = read_top_document_html(driver)
     switch_frame_fn("F_Hauptframe")
     target_el = _locate_live_daily_card(driver, pre.requested_title)
     try:
@@ -282,67 +333,52 @@ def click_universe_mission_card_impl(
     except SELENIUM_NAV_ERRORS:
         pass
     clicked = False
-    last_html = ""
-    last_alert = ""
+    snap_state = {"html": "", "top_html": "", "alert": ""}
     try:
         try:
             target_el.click()
             clicked = True
         except UnexpectedAlertPresentException:
             clicked = True
-            last_alert = _dismiss_js_alert_if_present(driver) or ""
-            last_html = str(driver.page_source or "")
-            _check_frame_stays_on_universe(driver, guards, last_html)
-            return MissionCardClickResult(after_html=last_html, alert_text=last_alert)
-
-        deadline = client_monotonic() + eff_timeout
-        while True:
-            maybe_alert = _dismiss_js_alert_if_present(driver)
-            if maybe_alert is not None:
-                last_alert = maybe_alert
-                last_html = str(driver.page_source or "")
-                _check_frame_stays_on_universe(driver, guards, last_html)
-                return MissionCardClickResult(after_html=last_html, alert_text=last_alert)
-
-            switch_frame_fn("F_Hauptframe")
-            last_html = str(driver.page_source or "")
-            _check_frame_stays_on_universe(driver, guards, last_html)
-            panel_state = parse_missions_panel_state(last_html)
-            opened = extract_opened_mission_content(before_html, last_html, card_title=pre.requested_title)
-            if not panel_state.is_loading and (opened.opened_detected or opened.panel_changed):
-                return MissionCardClickResult(after_html=last_html, alert_text="")
-            now_mono = client_monotonic()
-            if now_mono >= deadline:
-                return MissionCardClickResult(after_html=last_html, alert_text="")
-            client_sleep(min(eff_poll, max(0.01, deadline - now_mono)))
+            snap_state["alert"] = dismiss_js_alert_if_present(driver) or ""
+            return _finish_card_alert(
+                driver, guards, switch_frame_fn, alert_text=snap_state["alert"], before_top_html=before_top_html
+            )
+        return _poll_until_card_opened(
+            driver,
+            guards,
+            switch_frame_fn,
+            card_title=pre.requested_title,
+            before_html=before_html,
+            before_top_html=before_top_html,
+            eff_timeout=eff_timeout,
+            eff_poll=eff_poll,
+            snap_state=snap_state,
+        )
     except (AntiBotChallengeError, SpaceInvasionAuthError, RateLimitError):
         raise
-    except MissionsCardClickError as exc:
-        if clicked and not exc.clicked:
-            raise MissionsCardClickError(
-                str(exc),
-                error_code=exc.error_code,
-                status_code=exc.status_code,
-                clicked=True,
-                after_html=last_html,
-                alert_text=last_alert,
-            ) from exc
-        raise
     except _CARD_CLICK_ERRORS as exc:
+        if isinstance(exc, MissionsCardClickError) and (not clicked or exc.clicked):
+            raise
         if clicked:
-            snap_html = last_html
-            if not snap_html:
-                try:
-                    snap_html = str(driver.page_source or "")
-                except SELENIUM_NAV_ERRORS:
-                    snap_html = ""
+            snap_html, snap_top_html = safe_capture_mission_htmls(
+                driver, switch_frame_fn, last_html=snap_state["html"], last_top_html=snap_state["top_html"]
+            )
+            err_code = exc.error_code if isinstance(exc, MissionsCardClickError) else "mission_post_click_error"
+            status_code = exc.status_code if isinstance(exc, MissionsCardClickError) else 500
+            msg = (
+                str(exc)
+                if isinstance(exc, MissionsCardClickError)
+                else (f"Post-click error after clicking {pre.requested_title!r}: {type(exc).__name__}: {exc}")
+            )
             raise MissionsCardClickError(
-                f"Post-click error after clicking {pre.requested_title!r}: {type(exc).__name__}: {exc}",
-                error_code="mission_post_click_error",
-                status_code=500,
+                msg,
+                error_code=err_code,
+                status_code=status_code,
                 clicked=True,
                 after_html=snap_html,
-                alert_text=last_alert,
+                alert_text=snap_state["alert"],
+                after_top_html=snap_top_html,
             ) from exc
         raise
 
