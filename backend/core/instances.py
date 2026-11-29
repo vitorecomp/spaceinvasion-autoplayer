@@ -6,6 +6,33 @@ from collections.abc import Mapping
 from pathlib import Path
 from urllib.parse import urlparse
 
+from backend.core._instances_isolation import (
+    DEFAULT_POSTGRES_CONTAINER_NAME as DEFAULT_POSTGRES_CONTAINER_NAME,
+)
+from backend.core._instances_isolation import (
+    build_compose_postgres_up_cmd as build_compose_postgres_up_cmd,
+)
+from backend.core._instances_isolation import (
+    compute_webhook_fingerprint as compute_webhook_fingerprint,
+)
+from backend.core._instances_isolation import (
+    normalize_instance_data_dir as normalize_instance_data_dir,
+)
+from backend.core._instances_isolation import (
+    resolve_cache_dir as resolve_cache_dir,
+)
+from backend.core._instances_isolation import (
+    resolve_data_dir as resolve_data_dir,
+)
+from backend.core._instances_isolation import (
+    resolve_log_dir as resolve_log_dir,
+)
+from backend.core._instances_isolation import (
+    resolve_postgres_container_name as resolve_postgres_container_name,
+)
+from backend.core._instances_isolation import (
+    validate_instance_registry_conflicts as validate_instance_registry_conflicts,
+)
 from backend.core._instances_registry import (
     DEFAULT_API_PORT as DEFAULT_API_PORT,
 )
@@ -22,9 +49,10 @@ from backend.core._instances_registry import (
     DEFAULT_REGISTRY_PATH as DEFAULT_REGISTRY_PATH,
 )
 from backend.core._instances_registry import (
-    INSTANCE_NAME_RE,
-    RESERVED_DEFAULT_NAMES,
-    env_lookup,
+    INSTANCE_NAME_RE as INSTANCE_NAME_RE,
+)
+from backend.core._instances_registry import (
+    RESERVED_DEFAULT_NAMES as RESERVED_DEFAULT_NAMES,
 )
 from backend.core._instances_registry import (
     build_novnc_url_for_port as build_novnc_url_for_port,
@@ -34,6 +62,9 @@ from backend.core._instances_registry import (
 )
 from backend.core._instances_registry import (
     detect_expected_universe_conflict as detect_expected_universe_conflict,
+)
+from backend.core._instances_registry import (
+    env_lookup as env_lookup,
 )
 from backend.core._instances_registry import (
     load_instance_registry as load_instance_registry,
