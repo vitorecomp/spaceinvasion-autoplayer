@@ -6,6 +6,7 @@ import { FeedbackBanner } from "../../components/layout/FeedbackBanner";
 import { ConsoleProvider } from "../../store";
 import { BuildingsView } from "../buildings";
 import { OperationsView } from "../operations";
+import { AppSidebar } from "../../components/layout/AppSidebar";
 import { DashboardView } from "./DashboardView";
 import {
   SeededConsole,
@@ -320,12 +321,13 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(sel.options.length).toBe(2);
     });
 
-    expect(container.querySelector("#hud-bf-pill")?.textContent).not.toContain("0% PAUSED");
+    expect(container.querySelector("#hud-bf-pill")).toBeNull();
+    expect(container.querySelector("#btn-hud-scan-toggle")).not.toBeNull();
+    expect(container.querySelector("#btn-notifications")).not.toBeNull();
     const sel = container.querySelector("#planet-select") as HTMLSelectElement;
     fireEvent.change(sel, { target: { value: "102" } });
 
     await waitFor(() => {
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("0% PAUSED");
       expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(true);
       expect((container.querySelector("#btn-b2-resume") as HTMLButtonElement).disabled).toBe(false);
     });
@@ -342,14 +344,14 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     fireEvent.click(nextBtn);
     await waitFor(() => {
       expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("101");
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("B2: 100%");
+      expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(false);
     });
 
     // From Alpha (101) -> Previous wraps around to BetaPaused (102)
     fireEvent.click(prevBtn);
     await waitFor(() => {
       expect((container.querySelector("#planet-select") as HTMLSelectElement).value).toBe("102");
-      expect(container.querySelector("#hud-bf-pill")?.textContent).toContain("0% PAUSED");
+      expect((container.querySelector("#btn-b2-pause") as HTMLButtonElement).disabled).toBe(true);
     });
   });
 
@@ -454,8 +456,8 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     });
 
     expect(container.querySelector("#tutorial-title")?.textContent).toContain("2/11");
-    expect(container.querySelector("#hud-alert-beacon")?.className).toContain("is-alert");
-    expect(container.querySelector("#hud-alert-beacon")?.textContent).toContain("HOSTILE ALERT (1)");
+    expect(container.querySelector("#hud-alert-beacon")).toBeNull();
+    expect(container.querySelector("#dash-attacks-card-tbody")?.textContent).toContain("Hostile inbound");
 
     expect(container.querySelector("#rate-pig")?.textContent).toBe("0/h");
     expect(container.querySelector("#rate-pig")?.className).not.toContain("is-neg");
@@ -708,12 +710,14 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
 
     const { container, unmount } = render(
       <SeededConsole page="dashboard" dashboard={dashWithSpecial}>
+        <AppSidebar />
         <DashboardView />
       </SeededConsole>
     );
 
     await waitFor(() => {
-      const strip = container.querySelector("#special-events-strip") as HTMLElement;
+      expect(container.querySelector("#view-dashboard #special-events-strip")).toBeNull();
+      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLElement;
       expect(strip).not.toBeNull();
       expect(container.querySelector("#special-events-badge")?.textContent).toContain(
         "SPECIAL EVENT · ACTIVE"
@@ -747,6 +751,7 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
 
     const { container: rotContainer } = render(
       <SeededConsole page="dashboard" dashboard={dashRotationOnly}>
+        <AppSidebar />
         <DashboardView />
       </SeededConsole>
     );
@@ -1146,9 +1151,15 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#dash-planner-mode-badge")).toBeNull();
     expect(container.querySelector("#dash-builders-summary-badge")).toBeNull();
 
-    // Fleet Queue has Expand button, used/total fleet slots pill, and no + Queue or Fleet -> buttons
+    // Building Queue has no + Queue or Buildings -> header buttons
+    const bldCard = container.querySelector("#dash-queue-card-building") as HTMLElement;
+    expect(bldCard.querySelector("#btn-dash-add-queue")).toBeNull();
+    expect(bldCard.querySelector('[data-goto-page="buildings"]')).toBeNull();
+
+    // Fleet Queue has Expand button, combined count/total fleet slots pill (no duplicate count badge), and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
-    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
+    expect(fleetCard.querySelector("#dash-fleet-q-count")).toBeNull();
+    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("4/14 SLOTS");
     expect(fleetCard.querySelector("#btn-dash-add-fleet-queue")).toBeNull();
     expect(fleetCard.querySelector('[data-goto-page="combat"]')).toBeNull();
     expect(fleetCard.querySelector("#btn-dash-fleet-expand")).not.toBeNull();

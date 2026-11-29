@@ -13,6 +13,23 @@ import {
   resetConsoleTestEnv,
 } from "../../test/consoleTestHelpers";
 
+const TestSyncTrigger: React.FC = () => {
+  const { loadDashboard, showFeedback } = useConsoleActions();
+  return (
+    <button
+      type="button"
+      data-testid="test-sync-trigger"
+      onClick={() => {
+        void loadDashboard({ refresh: true, preserveConfig: true, force: true }).then((ok) => {
+          if (ok) showFeedback("Synced with live Chrome session.", "ok");
+        });
+      }}
+    >
+      Trigger Sync
+    </button>
+  );
+};
+
 describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilience, and hot-reload", () => {
   beforeEach(() => {
     resetConsoleTestEnv();
@@ -49,9 +66,15 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
         <AppSidebar />
         <AppHeader />
         <FeedbackBanner />
+        <TestSyncTrigger />
         <ConfigView />
       </ConsoleProvider>
     );
+
+    // Sidebar autopilot renders only the Pause/Unpause button (no Sync or Run 1 Tick)
+    expect(container.querySelector("#btn-pause-toggle")?.textContent).toBe("Pause");
+    expect(container.querySelector("#btn-sync")).toBeNull();
+    expect(container.querySelector("#btn-tick-now")).toBeNull();
 
     await waitFor(() => {
       expect(container.querySelector("#cfg-planner_mode")).not.toBeNull();
@@ -69,7 +92,7 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
     const merchantBox = container.querySelector("#cfg-merchant_mode") as HTMLInputElement;
     fireEvent.click(merchantBox);
 
-    fireEvent.click(container.querySelector("#btn-sync")!);
+    fireEvent.click(container.querySelector('[data-testid="test-sync-trigger"]')!);
     await waitFor(() => {
       expect(container.querySelector("#feedback-banner")?.textContent).toContain("Synced");
     });
@@ -345,11 +368,11 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       expect(container.querySelector("#btn-profile-autonomous")).not.toBeNull();
     });
 
-    // Login gate banner & beacon visible until Resume is clicked
+    // Login gate banner visible until Resume is clicked
     const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toContain("Log in / join universe RETRO in the browser, then Resume.");
-    expect(container.querySelector("#val-alerts")?.textContent).toContain("LOGIN REQUIRED");
+    expect(container.querySelector("#hud-alert-beacon")).toBeNull();
 
     fireEvent.click(container.querySelector("#btn-captcha-resume")!);
     await waitFor(() => {
@@ -412,9 +435,15 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
         <AppSidebar />
         <AppHeader />
         <FeedbackBanner />
+        <TestSyncTrigger />
         <ConfigView />
       </ConsoleProvider>
     );
+
+    // Sidebar autopilot renders only the Pause/Unpause button (no Sync or Run 1 Tick)
+    expect(container.querySelector("#btn-pause-toggle")?.textContent).toBe("Pause");
+    expect(container.querySelector("#btn-sync")).toBeNull();
+    expect(container.querySelector("#btn-tick-now")).toBeNull();
 
     await waitFor(() => {
       expect(container.querySelector("#cfg-operator-alerts-status")?.textContent).toContain("not configured");
@@ -433,7 +462,7 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
     serverDash = createBaseDashboard({
       operator_alerts: { configured: true, format: "ntfy", last_sent_ts: null, last_error: null },
     });
-    fireEvent.click(container.querySelector("#btn-sync")!);
+    fireEvent.click(container.querySelector('[data-testid="test-sync-trigger"]')!);
     await waitFor(() => {
       expect(container.querySelector("#cfg-operator-alerts-status")?.textContent).toContain("configured (ntfy");
       expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("CONFIGURED");

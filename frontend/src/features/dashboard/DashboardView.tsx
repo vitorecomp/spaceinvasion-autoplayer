@@ -26,7 +26,6 @@ import {
   computeScopedEcon,
   computeScopedFleetSlotUsage,
   deriveBuildingResourceRequests,
-  deriveSpecialEventsForDashboard,
   partitionActiveQueues,
   sumOptionalFinite,
 } from "./dashboardDerivations";
@@ -207,13 +206,6 @@ export const DashboardView: React.FC = () => {
   const dashSpiceHrText = dashboard
     ? `${spiceEqRate !== null ? fmtInt(Math.round(spiceEqRate)) : "—"} SpiceEq/h`
     : "0 SpiceEq/h";
-
-  // Non-rotation special events parsed from daily internalUniverse calendar
-  const specialEvents = useMemo(
-    () => deriveSpecialEventsForDashboard(dashboard?.universe_status?.event_calendar, effNowSec),
-    [dashboard?.universe_status?.event_calendar, effNowSec]
-  );
-  const hasActiveSpecialEvent = specialEvents.some((ev) => ev.active);
 
   // Tutorial banner
   const tut = gs?.tutorial || null;
@@ -425,30 +417,6 @@ export const DashboardView: React.FC = () => {
       aria-label="Dashboard overview"
       hidden={activePage !== "dashboard"}
     >
-      {/* Special Non-Rotation Event Alert Bar */}
-      {specialEvents.length > 0 ? (
-        <div
-          className="special-events-banner"
-          id="special-events-strip"
-          role="status"
-          aria-live="polite"
-        >
-          <div className="special-events-copy">
-            <span className="module-code tabular special-events-badge" id="special-events-badge">
-              {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
-            </span>
-            <span id="special-events-list" className="tabular">
-              {specialEvents
-                .map((ev) => (ev.datesLabel ? `${ev.name} (${ev.datesLabel})` : ev.name))
-                .join(" · ")}
-            </span>
-          </div>
-          <span className="special-events-note tabular" id="special-events-note">
-            No bot action taken
-          </span>
-        </div>
-      ) : null}
-
       {/* Tutorial Alert Bar */}
       <div className="tutorial-banner" id="tutorial-strip" hidden={!tut}>
         <div className="tutorial-copy">
@@ -530,7 +498,6 @@ export const DashboardView: React.FC = () => {
         onSelectAllScope={() => setUiPref("dashQueuePlanetScope", "all")}
         onSelectPlanetScope={handleSelectPlanetScope}
         onOpenComposerWithKind={openComposerWithKind}
-        onGotoBuildings={() => setActivePage("buildings")}
         onGotoFleetControl={handleGotoFleetControl}
         onDispatch={handleDispatch}
         onUpdateQueue={handleUpdateQueue}

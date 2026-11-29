@@ -8,7 +8,6 @@ import {
   useActiveHelpNotif,
   useActivePage,
   useActivePlanet,
-  useBuildingsEtaData,
   useConsoleActions,
   useDashboard,
   useGateResumeState,
@@ -42,35 +41,16 @@ function formatColonyOptionLabel(
   return `${planet.coords} ${resolvedName}`;
 }
 
-export function computeSelectedBlastFurnacePct(
-  dash: Record<string, any> | null | undefined,
-  activePlanet: Record<string, any> | null | undefined,
-  buildingsEtaData?: Record<string, any> | null
-): number {
-  const eta =
-    buildingsEtaData &&
-    activePlanet &&
-    buildingsEtaData.planet?.planet_id === activePlanet.planet_id
-      ? buildingsEtaData
-      : dash?.buildings_eta || null;
-  const r2 = safeFiniteNumber(activePlanet?.economy_rates?.resource2, null);
-  const etaPct = safeFiniteNumber(eta?.planet_economy?.blast_furnace_pct, null);
-  const pct = r2 !== null ? r2 : etaPct !== null ? etaPct : 100;
-  return Math.max(0, Math.min(100, Math.round(pct)));
-}
-
 export const AppHeader: React.FC = () => {
   const dashboard = useDashboard();
   const activePage = useActivePage();
   const activePlanet = useActivePlanet();
-  const buildingsEtaData = useBuildingsEtaData();
   const notifications = useNotifications();
   const notifCenterOpen = useNotifCenterOpen();
   const activeHelpNotif = useActiveHelpNotif();
   const gateResume = useGateResumeState();
   const {
     setDashboard,
-    setActivePage,
     setSelectedPlanetId,
     openNotificationCenter,
     resumeFromGate,
@@ -108,50 +88,6 @@ export const AppHeader: React.FC = () => {
   const specsText = activePlanet
     ? `TEMP ${tempVal === null ? "—" : tempVal}°C · FIELDS ${fUsedVal === null ? "—" : fUsedVal}/${fMaxVal === null ? "—" : fMaxVal}`
     : "TEMP --°C · FIELDS --/--";
-
-  const b2Pct = computeSelectedBlastFurnacePct(dashboard, activePlanet, buildingsEtaData);
-  const bfText = b2Pct === 0 ? "B2: 0% PAUSED" : `B2: ${b2Pct}%`;
-
-  const galSweep = dashboard?.galaxy_sweep || null;
-  const galTotal = Math.max(0, Math.round(safeFiniteNumber(galSweep?.total_systems, 0) ?? 0));
-  const galExplored = Math.max(
-    0,
-    Math.round(safeFiniteNumber(galSweep?.explored_systems, 0) ?? 0)
-  );
-  const galCovRaw = safeFiniteNumber(galSweep?.coverage_pct, null);
-  const galCovPct =
-    galCovRaw !== null
-      ? Math.max(0, Math.min(100, galCovRaw))
-      : galTotal > 0
-        ? Math.max(0, Math.min(100, (galExplored / galTotal) * 100))
-        : null;
-  const uniTotal = Math.max(1, Math.round(safeFiniteNumber(galSweep?.universe_total_systems, 5600) ?? 5600));
-  const uniExplored = Math.max(
-    0,
-    Math.round(safeFiniteNumber(galSweep?.universe_explored_systems, galExplored) ?? galExplored)
-  );
-  const uniCovRaw = safeFiniteNumber(galSweep?.universe_coverage_pct, null);
-  const uniCovPct =
-    uniCovRaw !== null
-      ? Math.max(0, Math.min(100, uniCovRaw))
-      : galCovPct !== null
-        ? Math.max(0, Math.min(100, (uniExplored / uniTotal) * 100))
-        : null;
-  const galPhaseLabel =
-    String(galSweep?.scan_phase || "").toLowerCase() === "targeted_refresh"
-      ? "Targeted Refresh"
-      : "Exploratory";
-  const galList = Array.isArray(galSweep?.scan_galaxies) && galSweep!.scan_galaxies!.length > 0
-    ? galSweep!.scan_galaxies!.map((g) => `G${g}`).join(",")
-    : "Galaxy";
-  const galCovText =
-    galCovPct !== null
-      ? `GAL ${galCovPct.toFixed(1)}% · UNI ${(uniCovPct ?? 0).toFixed(1)}%`
-      : "GAL --% · UNI --%";
-  const galCovTitle =
-    galCovPct !== null
-      ? `${galList} explored: ${galExplored}/${galTotal} systems (${galCovPct.toFixed(1)}%) · Universe: ${uniExplored}/${uniTotal} (${(uniCovPct ?? 0).toFixed(2)}%) · Phase: ${galPhaseLabel}${galSweep?.in_progress ? " · Sweeping..." : ""}`
-      : "Galaxy & Universe exploration progress — click to open Espionage & Galaxy Scanner";
 
   const hasDashboard = Boolean(dashboard);
   const scansAllowed = Boolean(dashboard?.config?.allow_galaxy_scan);
@@ -207,9 +143,6 @@ export const AppHeader: React.FC = () => {
     }
   };
 
-  const hostileCount = Array.isArray(gs.fleet_alerts)
-    ? gs.fleet_alerts.filter((a) => a?.hostile).length
-    : 0;
   const bellSummary = summarizeUnreadBell(notifications.unread_count, notifications.items);
   const unreadCnt = bellSummary.unreadCount;
   const bellClassName =
@@ -367,15 +300,6 @@ export const AppHeader: React.FC = () => {
         <div className="ruler-cluster">
           <button
             type="button"
-            className={`gal-cov-pill tabular${galCovPct !== null && galCovPct >= 100 ? " is-complete" : ""}`}
-            id="hud-galaxy-coverage"
-            title={galCovTitle}
-            onClick={() => setActivePage("espionage")}
-          >
-            {galCovText}
-          </button>
-          <button
-            type="button"
             className={`scan-toggle-pill tabular${hasDashboard && !scansAllowed ? " is-suspended" : ""}`}
             id="btn-hud-scan-toggle"
             aria-pressed={hasDashboard && !scansAllowed ? "true" : "false"}
@@ -384,15 +308,6 @@ export const AppHeader: React.FC = () => {
             onClick={onToggleScans}
           >
             {scanToggleText}
-          </button>
-          <button
-            type="button"
-            className={`bf-pill tabular${b2Pct === 0 ? " is-paused" : ""}`}
-            id="hud-bf-pill"
-            title="Blast furnace rate on selected planet — click to open Buildings & ETAs"
-            onClick={() => setActivePage("buildings")}
-          >
-            {bfText}
           </button>
           <button
             type="button"
@@ -409,24 +324,6 @@ export const AppHeader: React.FC = () => {
               {unreadCnt > 99 ? "99+" : String(unreadCnt)}
             </span>
           </button>
-          <div
-            className={`beacon-pill tabular${hostileCount > 0 || gateBlocked ? " is-alert" : ""}`}
-            id="hud-alert-beacon"
-            role="status"
-          >
-            <span className="beacon-mark" aria-hidden="true" />
-            <span id="val-alerts">
-              {captchaBlocked
-                ? "CAPTCHA PAUSE · SOLVE IN CHROME"
-                : loginBlocked
-                  ? "LOGIN REQUIRED · OPEN BROWSER"
-                  : isResumingAfterGate
-                    ? "RESUMING · READING GAME"
-                    : hostileCount > 0
-                      ? `HOSTILE ALERT (${hostileCount})`
-                      : "SECTOR CLEAR · 0 HOSTILES"}
-            </span>
-          </div>
         </div>
       </header>
 

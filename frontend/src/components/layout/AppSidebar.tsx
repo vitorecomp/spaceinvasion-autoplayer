@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
@@ -9,11 +9,13 @@ import { useActivePage,
   useConsoleActions,
   useDashboard,
   useEspData,
+  useNowEpochSec,
   useRecData,
   useSectorsData,
   useShipLogData,
   useUiPrefs,
 } from "../../store";
+import { deriveSpecialEventsForDashboard } from "../../features/dashboard/dashboardDerivations";
 import { isOngoingFleetFlight } from "../../features/operations/planActions";
 import { PageKey } from "../../types/api";
 import { FeedbackBanner } from "./FeedbackBanner";
@@ -23,6 +25,7 @@ export const AppSidebar: React.FC = () => {
   const dashboard = useDashboard();
   const activePage = useActivePage();
   const uiPrefs = useUiPrefs();
+  const nowEpochSec = useNowEpochSec();
   const sectorsData = useSectorsData();
   const espData = useEspData();
   const colonyData = useColonyData();
@@ -33,13 +36,10 @@ export const AppSidebar: React.FC = () => {
   const {
     setActivePage,
     setUiPref,
-    beginGaCalc,
-    endGaCalc,
     loadDashboard,
     apiCommand,
     resumeFromGate,
     showFeedback,
-    getSnapshot,
   } = useConsoleActions();
 
   const health = dashboard?.health || {};
@@ -166,56 +166,6 @@ export const AppSidebar: React.FC = () => {
         : "#—"
       : rnkCur.attack_zone?.label || "#—";
 
-  const onSync = async () => {
-    if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
-      showFeedback(
-        dashboard?.bot_control?.captcha_blocked
-          ? "Page refresh is frozen while CAPTCHA is active — solve it in Chrome (:9222) and click 'Solved in Chrome — Resume Bot'."
-          : String(
-              dashboard?.bot_control?.login_message ||
-                "Log in / join universe in the browser, then Resume."
-            ),
-        "warn"
-      );
-      return;
-    }
-    const useAi =
-      String(
-        dashboard?.config?.planner_mode ||
-          dashboard?.planner_mode ||
-          dashboard?.effective_planner_mode ||
-          ""
-      ).toLowerCase() === "ai_planner" ||
-      String(dashboard?.config?.planner_mode || "").toLowerCase() === "ga_nn";
-    if (useAi) beginGaCalc();
-    try {
-      showFeedback("Syncing live snapshot from Chrome...", "ok");
-      const ok = await loadDashboard({ refresh: true, preserveConfig: true, force: true });
-      if (ok) {
-        const latestDash = getSnapshot().dashboard || dashboard;
-        if ((latestDash as any)?.sweep_deferred_refresh) {
-          showFeedback(
-            String(
-              (latestDash as any).sweep_message ||
-                "Galaxy scan in progress — live browser refresh deferred until scan finishes."
-            ),
-            "warn"
-          );
-        } else if (latestDash?.health?.rate_limited) {
-          const rem = Math.ceil(safeFiniteNumber(latestDash.health.retry_after, 0) ?? 0);
-          showFeedback(
-            `Synced cached state — SpaceInvasion rate-limit cooldown active (${rem > 0 ? `${rem}s` : "wait"}).`,
-            "warn"
-          );
-        } else {
-          showFeedback("Synced with live Chrome session.", "ok");
-        }
-      }
-    } finally {
-      if (useAi) endGaCalc();
-    }
-  };
-
   const onEnsureSession = async () => {
     if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
@@ -266,29 +216,6 @@ export const AppSidebar: React.FC = () => {
     }
   };
 
-  const onTickNow = async () => {
-    const useAi =
-      String(
-        dashboard?.config?.planner_mode ||
-          dashboard?.planner_mode ||
-          dashboard?.effective_planner_mode ||
-          ""
-      ).toLowerCase() === "ai_planner" ||
-      String(dashboard?.config?.planner_mode || "").toLowerCase() === "ga_nn";
-    if (useAi) beginGaCalc();
-    try {
-      const dryRun = modeVal === "dry-run";
-      showFeedback(`Running 1 ${dryRun ? "dry-run" : "live"} tick...`, "ok");
-      const res = await apiCommand({ command: "tick_once", dry_run: dryRun });
-      showFeedback(res.message || "Tick finished.", "ok");
-      await loadDashboard({ refresh: false, force: true });
-    } catch (err: any) {
-      showFeedback(`Tick failed: ${err.message}`, feedbackKindForError(err));
-    } finally {
-      if (useAi) endGaCalc();
-    }
-  };
-
   const resCount =
     Array.isArray(dashboard?.buildings_eta?.researches) &&
     dashboard.buildings_eta.researches.length > 0
@@ -317,6 +244,14 @@ export const AppSidebar: React.FC = () => {
           )
         )
       : ownedShipTotal;
+
+  const effNowSec =
+    nowEpochSec != null && nowEpochSec > 0 ? nowEpochSec : Math.floor(Date.now() / 1000);
+  const specialEvents = useMemo(
+    () => deriveSpecialEventsForDashboard(dashboard?.universe_status?.event_calendar, effNowSec),
+    [dashboard?.universe_status?.event_calendar, effNowSec]
+  );
+  const hasActiveSpecialEvent = specialEvents.some((ev) => ev.active);
 
   const navItems: Array<{ page: PageKey; code: string; title: string; badgeId?: string; badgeText?: string; badgeExtraCls?: string }> = [
     { page: "dashboard", code: "DSH", title: "Dashboard" },
@@ -445,30 +380,37 @@ export const AppSidebar: React.FC = () => {
           <div className="stack-actions">
             <button
               type="button"
-              className={`btn btn-secondary btn-sm${paused ? " btn-warning" : ""}`}
+              className={`btn btn-sm btn-span${paused ? " btn-warning" : " btn-secondary"}`}
               id="btn-pause-toggle"
               aria-pressed={paused ? "true" : "false"}
               onClick={onPauseToggle}
             >
-              <span id="pause-label">{paused ? "Resume Auto" : "Pause Auto"}</span>
-            </button>
-
-            <button type="button" className="btn btn-secondary btn-sm" id="btn-sync" onClick={onSync}>
-              <span>Sync</span>
-            </button>
-
-            <button
-              type="button"
-              className="btn btn-primary btn-sm btn-span"
-              id="btn-tick-now"
-              onClick={onTickNow}
-            >
-              <span>Run 1 Tick</span>
+              <span id="pause-label">{paused ? "Unpause" : "Pause"}</span>
             </button>
           </div>
         </section>
 
         <div className="sidebar-bottom">
+          {specialEvents.length > 0 ? (
+            <div
+              className="special-events-banner sidebar-special-events"
+              id="special-events-strip"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="module-code tabular special-events-badge" id="special-events-badge">
+                {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
+              </span>
+              <span id="special-events-list" className="special-events-copy tabular">
+                {specialEvents
+                  .map((ev) => (ev.datesLabel ? `${ev.name} (${ev.datesLabel})` : ev.name))
+                  .join(" · ")}
+              </span>
+              <span className="special-events-note tabular" id="special-events-note">
+                No bot action taken
+              </span>
+            </div>
+          ) : null}
           <FeedbackBanner />
           <div className="sidebar-foot tabular">
             <span>WIN // VIEWS</span>

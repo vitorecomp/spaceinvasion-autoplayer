@@ -264,7 +264,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     await waitFor(() => {
       expect(container.querySelectorAll(".config-group").length).toBeGreaterThanOrEqual(5);
     });
-    expect(container.querySelector("#hud-galaxy-coverage")?.textContent).toBe("GAL 52.0% · UNI 3.7%");
+    expect(container.querySelector("#hud-galaxy-coverage")).toBeNull();
     expect(container.querySelector("#cfg-galaxy-coverage")?.textContent).toContain("GAL 52.0% (208/400) · UNI 3.7% (208/5600)");
 
     const configItems = container.querySelectorAll(".config-item");
@@ -906,7 +906,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       expect(bldRows.length).toBe(11);
       expect(container.querySelector("#dash-plan-tbody")?.textContent).toContain("02:380:11");
       // All Planets Fleet Queue shows both empire flights
-      expect(container.querySelector("#dash-fleet-q-count")?.textContent).toBe("2");
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("2/11 SLOTS");
       expect(container.querySelectorAll("#dash-exec-fleet-tbody tr").length).toBe(2);
     });
 
@@ -914,14 +914,14 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     fireEvent.click(container.querySelector('[data-dash-planet-scope="13011"]')!);
     await waitFor(() => {
       expect(container.querySelector("#dash-bld-q-count")?.textContent).toBe("1");
-      expect(container.querySelector("#dash-fleet-q-count")?.textContent).toBe("0");
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("0/1 SLOTS");
       expect(container.querySelectorAll("#dash-exec-fleet-tbody tr").length).toBe(0);
     });
 
     // 3. Clicking Planet 1 (02:380:01, which has 1 returning recycle flight) shows only its 1 flight + Harvest cargo!
     fireEvent.click(container.querySelector('[data-dash-planet-scope="13001"]')!);
     await waitFor(() => {
-      expect(container.querySelector("#dash-fleet-q-count")?.textContent).toBe("1");
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("1/1 SLOTS");
       expect(container.querySelectorAll("#dash-exec-fleet-tbody tr").length).toBe(1);
       const fleetTxt = container.querySelector("#dash-exec-fleet-tbody")?.textContent || "";
       expect(fleetTxt).toContain("02:379:01");

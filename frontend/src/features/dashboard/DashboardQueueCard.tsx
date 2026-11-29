@@ -20,13 +20,13 @@ export interface DashboardQueueCardProps {
   title: string;
   scopeBadge?: string;
   countId: string;
-  addBtnId: string;
-  addBtnAriaLabel: string;
-  onAddQueueClick: () => void;
-  gotoLabel: string;
+  addBtnId?: string;
+  addBtnAriaLabel?: string;
+  onAddQueueClick?: () => void;
+  gotoLabel?: string;
   gotoBtnId?: string;
   gotoPageAttr?: string;
-  onGotoClick: () => void;
+  onGotoClick?: () => void;
   execTbodyId: string;
   planTbodyId: string;
   execJobs: QueueJobData[];
@@ -104,26 +104,32 @@ export const DashboardQueueCard: React.FC<DashboardQueueCardProps> = ({
             <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
           ) : null}
         </div>
-        <div className="inline-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            id={addBtnId}
-            aria-label={addBtnAriaLabel}
-            onClick={onAddQueueClick}
-          >
-            + Queue
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            id={gotoBtnId}
-            data-goto-page={gotoPageAttr}
-            onClick={onGotoClick}
-          >
-            {gotoLabel}
-          </button>
-        </div>
+        {onAddQueueClick || (gotoLabel && onGotoClick) ? (
+          <div className="inline-actions">
+            {onAddQueueClick ? (
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                id={addBtnId}
+                aria-label={addBtnAriaLabel}
+                onClick={onAddQueueClick}
+              >
+                + Queue
+              </button>
+            ) : null}
+            {gotoLabel && onGotoClick ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                id={gotoBtnId}
+                data-goto-page={gotoPageAttr}
+                onClick={onGotoClick}
+              >
+                {gotoLabel}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       <div className="table-wrap table-scroll">
