@@ -228,7 +228,7 @@ def plan_colony_escape_build_actions(
     by_pid = {p.planet_id: p for p in (state.planets or ())}
     hub = by_pid.get(plan.hub_planet_id) if plan.hub_planet_id is not None else None
     deficits, unbacked_by_pid = compute_unbacked_escape_deficits(
-        state, cfg, plan, hub=hub, locked_pids=locked_pids, waiting_by_pid=waiting_by_pid
+        state, cfg, plan, hub=hub, locked_pids=locked_pids, waiting_by_pid=waiting_by_pid, hub_committed_s3=_hub_p1
     )
     if not deficits:
         return []
@@ -357,7 +357,7 @@ def plan_colony_escape_station_actions(
         )
         out.append(
             PlannedAction(
-                priority="P1",
+                priority="P1" if q1 > 0 else "P2",
                 kind="STATION",
                 planet_id=hub.planet_id,
                 planet_coords=_safe_strategy_str(hub.coords),

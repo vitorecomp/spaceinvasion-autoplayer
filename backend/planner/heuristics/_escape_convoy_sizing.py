@@ -136,9 +136,7 @@ def allocate_escape_and_cargo_stationing(
     uncommitted_hub = max(0, hub_docked_s3 - max(0, hub_committed_s3))
     esc_alloc: dict[int, int] = {}
     cargo_alloc: dict[int, int] = {}
-    rem_pass1 = min(
-        hub_docked_s3, max(plan.hub_staged_s3, uncommitted_hub), plan.ledger_staged_s3 + plan.hub_idle_surplus_s3
-    )
+    rem_pass1 = min(hub_docked_s3, max(plan.hub_staged_s3, uncommitted_hub), plan.hub_staged_s3)
     for entry in sorted(
         (e for e in eligible if e.deficit > 0),
         key=lambda e: (-waiting_by_pid.get(e.planet_id, 0), -e.cur_kryptonite, -e.deficit, -e.target, e.planet_id),
@@ -174,6 +172,7 @@ def compute_unbacked_escape_deficits(
     hub: PlanetState | None,
     locked_pids: AbstractSet[int],
     waiting_by_pid: Mapping[int, int],
+    hub_committed_s3: int = 0,
 ) -> tuple[list[ColonyReserveEntry], dict[int, int]]:
     """Sort colony deficits by waiting cargo + Kryptonite and subtract Hub staged coverage."""
     deficits = sorted(
@@ -188,7 +187,9 @@ def compute_unbacked_escape_deficits(
         and max(0, _safe_strategy_int(hub.resources.spice, 0)) >= 200
         and not any(is_hostile_attack_alert(fa) for fa in (state.fleet_alerts or ()))
     )
-    rem_hub = plan.hub_staged_s3 if hub_can_station else 0
+    hub_docked = max(0, _safe_strategy_int(hub.ships.get("s3", 0), 0)) if hub is not None else 0
+    hub_avail = max(0, hub_docked - max(0, hub_committed_s3))
+    rem_hub = min(plan.hub_staged_s3, max(plan.ledger_staged_s3, hub_avail)) if hub_can_station else 0
     unbacked_by_pid: dict[int, int] = {}
     for entry in deficits:
         if rem_hub > 0 and entry.planet_id not in locked_pids and entry.coords:

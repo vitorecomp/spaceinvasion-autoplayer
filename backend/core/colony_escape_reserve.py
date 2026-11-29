@@ -274,8 +274,10 @@ def compute_colony_escape_reserves(
     hub_raid_keep_s3, hub_idle_surplus_s3 = extract_hub_raid_keep_s3(
         state, hub_planet, ledger_staged_s3=ledger_staged_s3, hub_docked_s3=hub_docked_s3
     )
+    untagged_above_floor = max(0, (hub_docked_s3 - ledger_staged_s3) - HUB_RAID_KEEP_FLOOR_S3)
+    hub_escape_draw_s3 = ledger_staged_s3 + max(hub_idle_surplus_s3, untagged_above_floor)
     total_deficit = sum(e.deficit for e in entries)
-    hub_staged_s3 = min(hub_docked_s3, total_deficit, ledger_staged_s3 + hub_idle_surplus_s3)
+    hub_staged_s3 = min(hub_docked_s3, total_deficit, hub_escape_draw_s3)
     return ColonyEscapeReservePlan(
         enabled=True,
         cap_per_planet=cap_max,
@@ -345,9 +347,19 @@ class _KindReasonLike(Protocol):
     def reason(self) -> str: ...
 
 
+class _PriorityKindReasonLike(_KindReasonLike, Protocol):
+    @property
+    def priority(self) -> str: ...
+
+
 def is_colony_escape_reserve_station(action: _KindReasonLike) -> bool:
     """Return True when `action` is a `[Colony escape reserve]` `STATION` deployment."""
     return str(action.kind or "").strip().upper() == "STATION" and COLONY_ESCAPE_RESERVE_TAG in str(action.reason or "")
+
+
+def is_p1_colony_escape_reserve_station(action: _PriorityKindReasonLike) -> bool:
+    """Return True when `action` is a `P1` deficit `[Colony escape reserve]` `STATION` deployment."""
+    return str(action.priority or "").strip().upper() == "P1" and is_colony_escape_reserve_station(action)
 
 
 __all__ = [
@@ -369,6 +381,7 @@ __all__ = [
     "compute_reserves_for_planets",
     "extract_colony_peak_mks",
     "is_colony_escape_reserve_station",
+    "is_p1_colony_escape_reserve_station",
     "reserved_s3_for_planet",
     "resolve_colony_reserve_hub_planet_id",
     "station_has_unreserved_hull",
