@@ -39,7 +39,7 @@ from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics import plan_actions
 from backend.session.executor._fleet_step2_escape import plan_escape_step2_cargo
 
-_BASE_TS: float = datetime(2026, 11, 29, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+_BASE_TS: float = datetime(2026, 11, 29, 14, 0, 0, tzinfo=timezone.utc).timestamp()
 
 
 def _hub(

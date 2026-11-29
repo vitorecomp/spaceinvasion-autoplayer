@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from backend.core._inflight import parse_ship_counts_text
+from backend.core._standing_save_night import choose_standing_save_night_decision
 from backend.core._standing_save_sync import (
     STANDING_SAVE_SYNC_MERGE_WINDOW_SECONDS,
     choose_standing_save_sync_decision,
@@ -139,6 +140,25 @@ def resolve_standing_save_plan_leg(
             note,
             bool(sync_dec.synced and sync_dec.longer_than_normal),
         )
+    night_dec = choose_standing_save_night_decision(
+        state,
+        planet,
+        nearest_target,
+        docked_s16_count=docked_s16,
+        warp_level=warp_lvl,
+        max_rt_hours=target_rt_h,
+        quiet_hours_utc=quiet_window,
+        now_ts=ref_now,
+        excluded_planet_ids=locked_planet_ids,
+        available_spice=res_spice,
+        reserve_floor_spice=min_spice,
+        predicted_wave_ts=predicted_waves,
+    )
+    if night_dec is not None:
+        note = night_dec.note
+        if not night_dec.wave_avoided:
+            note = f"{note}; no wave-safe step in range" if note else "no wave-safe step in range"
+        return night_dec.target_planet, night_dec.speed_pct, night_dec.est_rt_seconds, note, False
     speed_dec = choose_standing_save_speed_decision(
         p_coords,
         near_coords,

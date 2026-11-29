@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 import datetime as dt
 import re
 import time
 
 _QUIET_WINDOW_RE = re.compile(r"^(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})$", re.ASCII)
+NIGHT_CHECK_LULL_WINDOW_UTC: str = "23:00-06:00"
+NIGHT_SAVE_LEAD_SECONDS: float = 2.0 * 3600.0
+_DAY_MINUTES: int = 1440
+_DAY_SECONDS: float = 86_400.0
 
 
 def parse_quiet_window_minutes(raw: object) -> tuple[int, int] | None:
@@ -89,8 +94,90 @@ def seconds_until_quiet_window_ends(window: object, *, now_ts: float | None = No
     return round(rem_s, 3)
 
 
+def _utc_second_of_day(ts: float | None) -> float:
+    eff_ts = float(ts) if ts is not None else time.time()
+    utc_dt = dt.datetime.fromtimestamp(eff_ts, tz=dt.timezone.utc)
+    return (utc_dt.hour * 3600.0) + (utc_dt.minute * 60.0) + float(utc_dt.second) + (utc_dt.microsecond / 1_000_000.0)
+
+
+def merged_utc_minute_intervals(windows: Sequence[object] | object) -> tuple[tuple[int, int], ...]:
+    """Merge valid `'HH:MM-HH:MM'` UTC windows into circular `[start_min, end_min)` intervals."""
+    raw_list = [windows] if isinstance(windows, (str, bytes)) or not isinstance(windows, Sequence) else list(windows)
+    pieces: list[tuple[int, int]] = []
+    for item in raw_list:
+        try:
+            parsed = parse_quiet_window_minutes(item)
+        except ValueError:
+            continue
+        if parsed is None:
+            continue
+        s, e = parsed
+        if s < e:
+            pieces.append((s, e))
+        else:
+            pieces.append((s, _DAY_MINUTES))
+            if e > 0:
+                pieces.append((0, e))
+    if not pieces:
+        return ()
+    pieces.sort()
+    merged: list[tuple[int, int]] = [pieces[0]]
+    for s, e in pieces[1:]:
+        prev_s, prev_e = merged[-1]
+        if s <= prev_e:
+            merged[-1] = (prev_s, max(prev_e, e))
+        else:
+            merged.append((s, e))
+    if len(merged) >= 2 and merged[0][0] == 0 and merged[-1][1] == _DAY_MINUTES:
+        tail_s, _ = merged.pop()
+        merged[0] = (tail_s, _DAY_MINUTES + merged[0][1])
+    elif len(merged) == 1 and merged[0] == (0, _DAY_MINUTES):
+        return ((0, _DAY_MINUTES),)
+    return tuple(sorted(merged))
+
+
+def is_timestamp_in_utc_windows(windows: Sequence[object] | object, *, ts: float) -> bool:
+    """Return True iff UTC clock time `ts` falls inside any merged interval of `windows`."""
+    intervals = merged_utc_minute_intervals(windows)
+    if not intervals:
+        return False
+    cur_s = _utc_second_of_day(ts)
+    for a_m, b_m in intervals:
+        a_s, b_s = float(a_m) * 60.0, float(b_m) * 60.0
+        if a_s <= cur_s < b_s or a_s <= (cur_s + _DAY_SECONDS) < b_s:
+            return True
+    return False
+
+
+def is_in_night_save_window(
+    windows: Sequence[object] | object,
+    *,
+    now_ts: float | None = None,
+    lead_seconds: float = NIGHT_SAVE_LEAD_SECONDS,
+) -> bool:
+    """Return True iff `now_ts` falls in `windows` or within `lead_seconds` before any interval start."""
+    intervals = merged_utc_minute_intervals(windows)
+    if not intervals:
+        return False
+    lead = max(0.0, float(lead_seconds))
+    cur_s = _utc_second_of_day(now_ts)
+    for a_m, b_m in intervals:
+        if b_m - a_m >= _DAY_MINUTES:
+            return True
+        a_s, b_s = float(a_m) * 60.0 - lead, float(b_m) * 60.0
+        for probe in (cur_s, cur_s + _DAY_SECONDS, cur_s - _DAY_SECONDS):
+            if a_s <= probe < b_s:
+                return True
+    return False
+
+
 __all__ = [
+    "NIGHT_CHECK_LULL_WINDOW_UTC",
+    "NIGHT_SAVE_LEAD_SECONDS",
+    "is_in_night_save_window",
     "is_quiet_hours_utc",
+    "is_timestamp_in_utc_windows",
+    "merged_utc_minute_intervals",
     "minute_in_quiet_window",
     "normalize_quiet_hours_utc",
     "parse_quiet_window_minutes",
