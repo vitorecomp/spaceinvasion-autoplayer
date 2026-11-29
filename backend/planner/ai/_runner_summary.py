@@ -309,6 +309,7 @@ def build_summary_payload(
     return {
         "strategy": best_strategy_name,
         "status": str(best_run.get("status") or ""),
+        "speedup_factor": round(float(simulator.speedup), 4),
         "reward_weeks": int(simulator.reward_weeks),
         "weekly_discount": float(simulator.weekly_discount),
         "horizon_hours": float(simulator.horizon_hours),

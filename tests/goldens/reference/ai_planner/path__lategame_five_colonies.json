@@ -405,6 +405,7 @@
   "scarcity_focus": 1.0,
   "search_tolerance": 0.01,
   "speed_weight": 1.5,
+  "speedup_factor": 5.0,
   "transport_dispatch_delay_minutes": 30.0,
   "weekly_discount": 0.9
  },
@@ -2537,6 +2538,7 @@
    "pig_iron": 10.0,
    "spice": 10.0
   },
+  "speedup_factor": 5.0,
   "starbase_shipyards": {
    "bottleneck": "shipyard",
    "colony_docked": 0,

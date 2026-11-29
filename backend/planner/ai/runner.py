@@ -283,7 +283,7 @@ def _assemble_final_payload(
             "config_generated_at": str(target_config.get("generated_at") or ""),
             "allow_demolition": bool(problem.get("allow_demolition", False)),
             "demolish_targets": dict(raw_demo) if isinstance(raw_demo, Mapping) else {},
-            "meta_parameters": cfg,
+            "meta_parameters": {**cfg, "speedup_factor": round(float(simulator.speedup), 4)},
             "attack_telemetry": enriched_tel,
             "summary": summary,
             "search": search_summary,
