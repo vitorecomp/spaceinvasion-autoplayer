@@ -380,6 +380,10 @@ def sync_hostile_lifecycle_on_record(
         from backend.runtime.bridge._escape_fuel_runtime import invalidate_recent_hostile_alert_cache
 
         invalidate_recent_hostile_alert_cache(ctx)
+    if any(k in {"hostile_alert_detected", "hostile_alert_resolved"} for k, _, _ in events_to_log):
+        from backend.runtime.bridge._hostile_history import invalidate_hostile_attack_history_cache
+
+        invalidate_hostile_attack_history_cache(ctx)
     if expired_unseen or suppressed_keys:
         finalize_expired_unseen_effects(
             ctx, expired_unseen, eff_now=ttl_now, expired_keys=suppressed_keys, dispatch_phone=True

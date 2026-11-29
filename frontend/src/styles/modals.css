@@ -538,13 +538,66 @@
     flex-wrap: wrap;
   }
 
+  .track-list {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
   .track-row {
+    grid-column: auto;
     grid-template-columns: 1fr;
     gap: 4px;
   }
 
+  .track-bar-group {
+    padding-right: 0;
+  }
+
   .track-values {
+    display: flex;
+    grid-column: auto;
+    grid-template-columns: none;
     justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .track-rate {
+    min-width: 0;
+  }
+
+  .dash-telemetry-modal-backdrop {
+    padding: 8px;
+  }
+
+  .dash-telemetry-modal-card {
+    width: calc(100vw - 16px);
+    height: calc(100vh - 16px);
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+  }
+
+  .dash-telemetry-modal-body,
+  .dash-telemetry-modal-grid {
+    padding: 12px;
+  }
+
+  .dash-telemetry-modal-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dash-attacks-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gann-modal-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-attacks-search {
+    min-width: 0;
+    flex: 1 1 100%;
   }
 
   .digital-readout-row,
@@ -581,6 +634,7 @@
   .gann-hud.is-active .gann-core-pulse,
   .gann-hud.is-calculating .gann-ring-outer,
   .gann-hud.is-calculating .gann-scan-sweep,
+  .gann-chart-expand-btn,
   .notif-bell-btn.has-unread.sev-error {
     animation: none;
   }

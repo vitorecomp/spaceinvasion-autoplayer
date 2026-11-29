@@ -138,4 +138,26 @@ describe("Stylesheet invariants (responsive floors, typography & 3-column dashbo
     expect(queueScrollMatch).not.toBeNull();
     expect(queueScrollMatch![1]).not.toContain("max-height");
   });
+
+  it("lets resource track bars shrink as numbers grow without fixed-width number overflow", () => {
+    expect(cleanDashboardCss).not.toMatch(/\.track-row\s*\{[^}]*256px/);
+    expect(cleanDashboardCss).toMatch(
+      /\.track-row\s*\{[^}]*grid-template-columns\s*:\s*max-content\s+minmax\(\s*0\s*,\s*1fr\s*\)\s+auto/,
+    );
+    expect(cleanDashboardCss).toMatch(
+      /@supports\s*\(\s*grid-template-columns\s*:\s*subgrid\s*\)\s*\{[\s\S]*?\.track-list\s*\{[^}]*grid-template-columns\s*:\s*max-content\s+minmax\(\s*0\s*,\s*1fr\s*\)\s+max-content\s+max-content\s+max-content/,
+    );
+    expect(cleanDashboardCss).toMatch(
+      /\.track-val\s*,\s*\.track-cap\s*,\s*\.track-rate\s*\{[^}]*flex\s*:\s*0\s+0\s+auto/,
+    );
+  });
+
+  it("sizes the dashboard telemetry modal to occupy nearly the full viewport", () => {
+    expect(cleanDashboardCss).toMatch(
+      /\.dash-telemetry-modal-card\s*\{[^}]*width\s*:\s*calc\(\s*100vw\s*-\s*24px\s*\)/,
+    );
+    expect(cleanDashboardCss).toMatch(
+      /\.dash-telemetry-modal-card\s*\{[^}]*height\s*:\s*calc\(\s*100vh\s*-\s*24px\s*\)/,
+    );
+  });
 });

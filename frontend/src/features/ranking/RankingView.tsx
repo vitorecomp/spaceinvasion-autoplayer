@@ -129,7 +129,10 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
     const netResRate = finiteNum(rates.net_resources_per_hr, 0);
     const spdFactor = finiteNum(rates.speedup_factor, 1);
     const cleanSteady = Math.abs(steadyRate) < 0.005 ? 0 : steadyRate;
-    rateHrTxt = `${cleanSteady >= 0 ? "+" : ""}${cleanSteady.toFixed(2)} pts/hr`;
+    rateHrTxt = `${cleanSteady >= 0 ? "+" : ""}${cleanSteady.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })} pts/hr`;
     resHrTxt = `${fmtInt(Math.round(netResRate))} res/hr · x${spdFactor}`;
 
     const estPtsRaw = finiteNum(cur.estimated_points, null);

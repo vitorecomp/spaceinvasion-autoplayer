@@ -18,6 +18,7 @@ from backend.runtime.bridge._event_calendar import attach_combat_planner_summari
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
+from backend.runtime.bridge._hostile_history import get_hostile_attack_history
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._lifecycle_gates import get_latest_gate_event, sync_gate_resuming_state
 from backend.runtime.bridge._research_queue_view import build_research_queue_list
@@ -53,6 +54,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
         "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
         "building_upgrades synth_status universe_status urplasma game_statistics starbases pad_reserve "
         "space_pass_status specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep "
+        "hostile_attack_history "
         "universe_research_max current_hourly_production loot_recycle_summary optimizer_summary "
         "config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h commander_flow combat "
         "ranking db_summary planner_status custom_planet_names browser_restart"
@@ -187,6 +189,8 @@ def _assemble_dashboard_result(
     }
     if pad_reserve is not None:
         res["pad_reserve"] = dict(pad_reserve)
+    if hostile_history := get_hostile_attack_history(ctx, ctx.last_state):
+        res["hostile_attack_history"] = hostile_history
     return res
 
 

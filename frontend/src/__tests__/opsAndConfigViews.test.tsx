@@ -394,7 +394,8 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     });
     expect(container.querySelector("#dash-queue-card-building")).not.toBeNull();
     expect(container.querySelector("#dash-queue-card-fleet")).not.toBeNull();
-    expect(container.querySelector("#dash-queue-card-research")).not.toBeNull();
+    expect(container.querySelector("#dash-queue-card-requests")).not.toBeNull();
+    expect(container.querySelector("#dash-queue-card-research")).toBeNull();
     expect(container.querySelector("#plan-tbody")?.textContent).toContain("Pig iron mine");
     expect(container.querySelector("#view-buildings")?.textContent).toContain("Pig iron mine");
     expect(container.querySelector('[data-page="logs"]')).toBeNull();
@@ -642,8 +643,9 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     expect(
       (dashRender.container.querySelector("#view-action-graph") as HTMLElement | null)?.hidden
     ).toBe(true);
-    expect(dashRender.container.querySelector("#dash-queue-card-research")?.textContent).toContain(
-      "GLOBAL · 1 SLOT"
+    expect(dashRender.container.querySelector("#dash-queue-card-research")).toBeNull();
+    expect(dashRender.container.querySelector("#dash-queue-card-requests")?.textContent).toContain(
+      "ALL · 2 PLANETS"
     );
     // Default "All Planets" scope aggregates resources, storage, hourly rates, and energy across all colonies
     expect(dashRender.container.querySelector("#planet-title")?.textContent).toBe(
@@ -665,10 +667,10 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       const bldBody = dashRender.container.querySelector("#dash-plan-tbody")?.textContent || "";
       expect(bldBody).toContain("Kryptonite mine");
       expect(bldBody).not.toContain("Pig iron mine");
-      // Research stays global even when scoped to Colony 2!
-      const resBody =
-        dashRender.container.querySelector("#dash-plan-research-tbody")?.textContent || "";
-      expect(resBody).toContain("Mining technology");
+      // Resource Requests card scopes to Colony 2 alongside Building Queue
+      expect(
+        dashRender.container.querySelector("#dash-queue-card-requests")?.textContent || ""
+      ).toContain("Colony 2");
       expect(dashRender.container.querySelector("#planet-title")?.textContent).toBe(
         "SECTOR // [02:379:05] COLONY 2"
       );
@@ -1219,7 +1221,13 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       expect(container.querySelector("#dash-building-resource-requests")).not.toBeNull();
     });
 
-    // Building Queue resource requests show both requests under All Planets
+    // Resource Requests sit in their own 3rd-column card (not inside Building Queue)
+    expect(
+      container.querySelector("#dash-queue-card-building #dash-building-resource-requests")
+    ).toBeNull();
+    expect(
+      container.querySelector("#dash-queue-card-requests #dash-building-resource-requests")
+    ).not.toBeNull();
     expect(container.querySelector("#dash-bld-req-count")?.textContent).toBe("2 REQ");
     const reqBox = container.querySelector("#dash-building-resource-requests")!;
     expect(reqBox.textContent).toContain("IN FLIGHT");
@@ -1439,15 +1447,15 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       );
     });
 
-    // 5. Dashboard Research Queue jump button navigates directly to top-level "research" page
+    // 5. Dashboard Resource Requests jump button navigates directly to top-level "fleet-control" page
     fireEvent.click(sidebar.querySelector('[data-page="dashboard"]')!);
     await waitFor(() => {
       expect(header.querySelector("#hud-page-title")?.textContent).toBe("DASHBOARD // OVERVIEW");
     });
-    fireEvent.click(container.querySelector("#btn-dash-goto-research")!);
+    fireEvent.click(container.querySelector("#btn-dash-goto-fleet-control")!);
     await waitFor(() => {
       expect(header.querySelector("#hud-page-title")?.textContent).toBe(
-        "RESEARCH // LEVEL ETAS"
+        "FLEET CONTROL // CURRENT FLIGHTS"
       );
     });
 
