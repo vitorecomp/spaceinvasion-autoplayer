@@ -22,6 +22,10 @@ from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction, Resources
 from backend.planner._starbase_prices import PriceVec4, coerce_price_vector
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._furnace_starvation import (
+    evaluate_starvation_bound,
+    starvation_pause_cap_exceeded,
+)
 from backend.planner.heuristics._types import FUSION_PLANT, THERMOSOLAR_PLANT
 
 JIT_SAVE_VALUE_RATIO: float = 1.5
@@ -41,6 +45,9 @@ class JitValueContext:
     energy_throttled: bool = False
     pig_unprofitable: bool = False
     held_save_sink: dict[int, tuple[PlannedAction | None, str]] | None = None
+    funded_pig_pids: frozenset[int] = frozenset()
+    ref_now: float = 0.0
+    events_map: Mapping[int, object] | None = None
 
 
 DEFAULT_JIT_VALUE_CTX: JitValueContext = JitValueContext()
@@ -58,6 +65,9 @@ class JitSaveVerdict:
     hours_brought_forward: float = 0.0
     metal_forgone: float = 0.0
     held_reason: str = ""
+    starvation_override: bool = False
+    save_hours: float = 0.0
+    off_reason: str = ""
 
 
 def format_held_save_reason(cost_w: float, earn_w: float) -> str:
@@ -206,8 +216,12 @@ def evaluate_jit_save_value(
     ai_plan_result: Mapping[str, object] | None,
     energy_throttled: bool,
     ratio: float = JIT_SAVE_VALUE_RATIO,
+    need_pig: float | None = None,
+    pig_storage: int = 0,
+    externally_funded_pig: bool = False,
+    starvation_cap_exceeded: bool = False,
 ) -> JitSaveVerdict:
-    """Evaluate whether pausing the local Blast furnace for `step` meets the `1.5x` value bar."""
+    """Evaluate whether pausing the local Blast furnace for `step` meets `1.5x` or the 24 h starvation bound."""
     exempt, ex_tag = is_jit_save_exempt(step, energy_throttled=energy_throttled)
     if exempt:
         return JitSaveVerdict(allow_off=True, exempt=True, exempt_reason=ex_tag)
@@ -218,23 +232,42 @@ def evaluate_jit_save_value(
         return JitSaveVerdict(allow_off=True)
 
     pb_h = resolve_step_payback_hours(step, ai_plan_result)
+    gap = max(0.0, float(gap_pig))
+    rem = max(0.0, float(rem_h))
+    bf_pig_hr = 2.0 * b2_m_hr
+    if pb_h is None:
+        ok_s, save_h, off_r = evaluate_starvation_bound(
+            step,
+            gap_pig=gap,
+            need_pig=float(need_pig) if need_pig is not None else gap,
+            gross_pig_hr=gross_pig_hr,
+            net_pig_on=net_pig_on,
+            bf_pig_hr=bf_pig_hr,
+            rem_h=rem,
+            pig_storage=pig_storage,
+            externally_funded_pig=externally_funded_pig,
+            cap_exceeded=starvation_cap_exceeded,
+        )
+        if ok_s:
+            m_forg = b2_m_hr * save_h
+            return JitSaveVerdict(
+                True,
+                cost_w=m_forg * w_metal,
+                metal_forgone=m_forg,
+                starvation_override=True,
+                save_hours=save_h,
+                off_reason=off_r,
+            )
     step_val_hr = (
         (weighted_step_cost(step.cost, weights) / pb_h)
         if (step is not None and pb_h is not None and pb_h > 0.0)
         else 0.0
     )
-    gap = max(0.0, float(gap_pig))
-    rem = max(0.0, float(rem_h))
-    bf_pig_hr = 2.0 * b2_m_hr
 
     if gross_pig_hr <= 0.0:
         cost_w = b2_m_hr * w_metal
         return JitSaveVerdict(
-            allow_off=False,
-            cost_w=cost_w,
-            earn_w=0.0,
-            metal_forgone=b2_m_hr,
-            held_reason=format_held_save_reason(cost_w, 0.0),
+            False, cost_w=cost_w, metal_forgone=b2_m_hr, held_reason=format_held_save_reason(cost_w, 0.0)
         )
 
     if net_pig_on > 0.0:
@@ -247,7 +280,7 @@ def evaluate_jit_save_value(
         earn_w = hrs_fwd * step_val_hr
         allow = True if cost_w <= 0.0 else (earn_w >= cost_w * ratio)
         return JitSaveVerdict(
-            allow_off=allow,
+            allow,
             cost_w=cost_w,
             earn_w=earn_w,
             hours_brought_forward=hrs_fwd,
@@ -257,25 +290,14 @@ def evaluate_jit_save_value(
 
     eff_gap = gap if gap > 0.0 else max(0.0, -net_pig_on * rem)
     off_h = (eff_gap / gross_pig_hr) if gap > 0.0 else (min(rem, eff_gap / bf_pig_hr) if bf_pig_hr > 0.0 else rem)
-    if off_h <= 0.0:
-        off_h = 1.0
-    metal_forgone = b2_m_hr * off_h
+    metal_forgone = b2_m_hr * (off_h if off_h > 0.0 else 1.0)
     cost_w = metal_forgone * w_metal
     if step_val_hr > 0.0:
         return JitSaveVerdict(
-            allow_off=True,
-            cost_w=cost_w,
-            earn_w=math.inf,
-            hours_brought_forward=math.inf,
-            metal_forgone=metal_forgone,
+            True, cost_w=cost_w, earn_w=math.inf, hours_brought_forward=math.inf, metal_forgone=metal_forgone
         )
     return JitSaveVerdict(
-        allow_off=False,
-        cost_w=cost_w,
-        earn_w=0.0,
-        hours_brought_forward=0.0,
-        metal_forgone=metal_forgone,
-        held_reason=format_held_save_reason(cost_w, 0.0),
+        False, cost_w=cost_w, metal_forgone=metal_forgone, held_reason=format_held_save_reason(cost_w, 0.0)
     )
 
 
@@ -289,30 +311,47 @@ def evaluate_surplus_mode_pig_save(
     local_b2_metal_per_hour: float,
     rem_h: float,
     jit_ctx: JitValueContext,
+    cur_b2_pct: int = 100,
+    need_pig: float | None = None,
+    pig_storage: int = 0,
+    require_sb_plan: bool = True,
 ) -> tuple[bool, str]:
-    """Return `(allow_off, held_reason)` for a colony Pig shortfall inside `_surplus_mode_decision`."""
+    """Return `(allow_off, reason)` (`off_reason` if allowed, `held_reason` if held) for colony Pig saves."""
     raw_plan = jit_ctx.ai_plan_result
-    summary = raw_plan.get("summary") if isinstance(raw_plan, Mapping) else None
-    has_sb_plan = bool(
-        isinstance(summary, Mapping)
-        and str(summary.get("valuation") or "starbase").strip().lower() == "starbase"
-        and summary.get("prices") is not None
+    if require_sb_plan:
+        summary = raw_plan.get("summary") if isinstance(raw_plan, Mapping) else None
+        if not (
+            isinstance(summary, Mapping)
+            and str(summary.get("valuation") or "starbase").strip().lower() == "starbase"
+            and summary.get("prices") is not None
+        ):
+            return True, ""
+    g_hr = max(0.0, float(gross_pig_hr))
+    cap_exc = starvation_pause_cap_exceeded(
+        planet_id,
+        step,
+        cur_b2_pct=cur_b2_pct,
+        gross_pig_hr=g_hr,
+        ref_now=jit_ctx.ref_now,
+        events_map=jit_ctx.events_map,
     )
-    if not has_sb_plan:
-        return True, ""
     verdict = evaluate_jit_save_value(
         step,
         gap_pig=max(0.0, float(gap_pig)),
-        gross_pig_hr=max(0.0, float(gross_pig_hr)),
+        gross_pig_hr=g_hr,
         net_pig_on=net_pig_on,
         local_b2_metal_per_hour=local_b2_metal_per_hour,
         rem_h=max(0.0, float(rem_h)),
         weights=jit_ctx.weights,
         ai_plan_result=raw_plan,
         energy_throttled=jit_ctx.energy_throttled,
+        need_pig=need_pig,
+        pig_storage=pig_storage,
+        externally_funded_pig=(planet_id in jit_ctx.funded_pig_pids),
+        starvation_cap_exceeded=cap_exc,
     )
     if verdict.allow_off:
-        return True, ""
+        return True, verdict.off_reason
     if jit_ctx.held_save_sink is not None and verdict.held_reason:
         jit_ctx.held_save_sink[planet_id] = (step, verdict.held_reason)
     return False, verdict.held_reason

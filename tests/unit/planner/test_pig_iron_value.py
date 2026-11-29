@@ -333,9 +333,39 @@ def test_adaptive_furnace_pig_wait_suppression_and_keep_hours_protection() -> No
         ai_plan_result=ai_unprof,
         now_ts=st.timestamp,
     )
-    # Under furnace-duty, neither idle 901 nor unpriced P1 step on 902 is blanket-stopped by 2*w0 >= w1.
-    assert [a for a in throttles if a.target_level == 0] == []
-    assert "[Furnace stays on:" in wait_list[0].reason
+    # Under furnace-duty + Commit 3 starvation bound: idle 901 is never blanket-stopped by 2*w0 >= w1;
+    # unpriced 902 (t_on > 24h, no transport) pauses ONLY under the 24h starvation bound, and stays ON when funded.
+    p1_stops = [a for a in throttles if a.planet_id == 901 and a.target_level == 0]
+    p2_stops = [a for a in throttles if a.planet_id == 902 and a.target_level == 0]
+    assert p1_stops == []
+    assert len(p2_stops) == 1 and "24h starvation bound" in p2_stops[0].reason
+    funded_tr = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=901,
+        planet_coords="02:380:01",
+        target_id=902,
+        target_level=None,
+        target_name="Transport -> 02:380:02 (WaitCol)",
+        cost=Resources(pig_iron=1_000_000),
+        missing=Resources(),
+        reason="Supply WaitCol [02:380:02] for Fusion plant 27",
+        executable_now=True,
+    )
+    wait_funded = [wait_p2]
+    throttles_funded = plan_ai_blast_furnace_throttles(
+        st,
+        wait_funded,
+        [funded_tr],
+        cfg,
+        enable_donor_smelting=True,
+        enable_surplus_smelting=True,
+        idle_complete_pids={901},
+        ai_plan_result=ai_unprof,
+        now_ts=st.timestamp,
+    )
+    assert [a for a in throttles_funded if a.target_level == 0] == []
+    assert "[Furnace stays on:" in wait_funded[0].reason
 
     # Reserve short (2*w_0 < w_1) AND upcoming merchant_pig_keep_hours protects scheduled Pig need from surplus_smelt.
     ai_prof = {
