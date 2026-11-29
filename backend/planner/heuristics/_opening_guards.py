@@ -228,6 +228,7 @@ def build_harvest_attack_entry(
     tutorial_fight_pending: bool,
     has_attack_fleet: bool,
     gate_suffix: str,
+    sort_rph: float | None = None,
 ) -> tuple[tuple[int, float, int, float], PlannedAction]:
     """Build deterministic `(sort_key, PlannedAction)` for unified multi-planet ATTACK assignment."""
     atk_dur_txt = format_flight_duration(flight_s)
@@ -248,10 +249,11 @@ def build_harvest_attack_entry(
     tut_prefix = "Tutorial fight: " if tutorial_fight_pending else ""
     atk_prio = "P1" if (tutorial_fight_pending and safe_to_attack) else "P2"
     ratio_disp: float | str = power_ratio if power_ratio != float("inf") else "INF"
+    eff_sort_rph = rph if sort_rph is None else float(sort_rph)
     sort_key: tuple[int, float, int, float] = (
         (0 if can_exec else 1, 0.0 if undefended else 1.0, int(round(flight_s)), -rph)
         if tutorial_fight_pending
-        else (0 if can_exec else 1, -rph, -total_res, flight_s)
+        else (0 if can_exec else 1, -eff_sort_rph, -total_res, flight_s)
     )
     return (
         sort_key,
@@ -305,5 +307,9 @@ def build_attack_gate_note(
     if (rec_floor := float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)) > 0.0:
         gates.append(
             f"yield {fmt(round(best_ac.rph), grouped=True)} below {fmt(round(rec_floor), grouped=True)} res/h recycle median (48h)"
+        )
+    if (hub_sc := getattr(best_ac, "hold_hub_slot_cost", None)) is not None:
+        gates.append(
+            f"Hub slot-hour priced {fmt(round(hub_sc[0]), grouped=True)} below {fmt(round(hub_sc[1]), grouped=True)} res/h slot cost"
         )
     return f" [Hold: {'; '.join(gates)}]" if gates else " [Safe >=1.4x]"
