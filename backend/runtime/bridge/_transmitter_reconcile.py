@@ -185,7 +185,7 @@ def persist_transmitter_failure(
                     f"{clean_reason} Paused automatic spins until next UTC day ({utc_day} 24:00 UTC) "
                     f"after {coerce_int(fail_cnt, 2)} failures in a row."
                 ),
-                help_prompt=("Check internalTransmitter in Chrome (:9222) and resume/re-enable once verified."),
+                help_prompt=("Check internalTransmitter in the game browser and resume/re-enable once verified."),
                 severity="warning",
                 category="action_aborted",
                 action_kind="ACTIVATE_TRANSMITTER",

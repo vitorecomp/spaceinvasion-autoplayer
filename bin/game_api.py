@@ -25,7 +25,9 @@ maybe_reexec_venv(_REPO_ROOT)
 from backend.core.env import get_env  # noqa: E402
 from backend.core.instances import (  # noqa: E402
     resolve_account_name,
+    resolve_api_port,
     resolve_env_file_path,
+    resolve_log_dir,
     resolve_novnc_port,
 )
 from backend.core.redaction import redact_sensitive  # noqa: E402
@@ -60,7 +62,12 @@ def _build_parser() -> argparse.ArgumentParser:
         description="Expose live SpaceInvasion Classic browser session as a local HTTP JSON API."
     )
     parser.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
-    parser.add_argument("--port", type=int, default=8787, help="API HTTP port (default: 8787).")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=resolve_api_port(),
+        help="API HTTP port (default: SPACEINVASION_API_PORT or 8787).",
+    )
     parser.add_argument(
         "--debug-host",
         default=DEFAULT_DEBUG_HOST,
@@ -109,8 +116,8 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--log-dir",
         type=Path,
-        default=Path("logs"),
-        help="Directory for API command logs (default: logs).",
+        default=resolve_log_dir(),
+        help="Directory for API command logs (default: SPACEINVASION_LOG_DIR, logs/<instance>, or logs).",
     )
     parser.add_argument(
         "--ui-dir",
