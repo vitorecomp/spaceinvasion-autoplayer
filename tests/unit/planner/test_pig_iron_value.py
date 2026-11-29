@@ -244,7 +244,8 @@ def test_kbound_tonight_fixture_vs_71m_idle_pig_and_switch_off() -> None:
     )
     assert [a for a in bf_off if a.target_level == 0] == []
 
-    # After: toggle True + 30m delay -> w_2 == 1.0, 2*w_0 >= w_1, furnaces throttled to 0%.
+    # After: toggle True + 30m delay -> w_2 == 1.0, 2*w_0 >= w_1 in plan prices, while furnace-duty ends
+    # empire-wide blanket 2*w_0 >= w_1 furnace shutoffs (only steps passing the per-colony 1.5x test pause).
     plan_on = ai_mod.run_ai_planner(
         k_st,
         k_tgt,
@@ -266,8 +267,7 @@ def test_kbound_tonight_fixture_vs_71m_idle_pig_and_switch_off() -> None:
         ai_plan_result=plan_on,
         now_ts=k_st.timestamp,
     )
-    assert len(bf_on) == 4
-    assert all(a.target_level == 0 for a in bf_on)
+    assert [a for a in bf_on if a.target_level == 0] == []
 
     # 71M idle Pig still yields w_0 == 0 and 0 b1 upgrades in first 10 steps.
     lg = lategame_five_colonies()
@@ -321,9 +321,10 @@ def test_adaptive_furnace_pig_wait_suppression_and_keep_hours_protection() -> No
         },
         "steps": [],
     }
+    wait_list = [wait_p2]
     throttles = plan_ai_blast_furnace_throttles(
         st,
-        [wait_p2],
+        wait_list,
         [],
         cfg,
         enable_donor_smelting=True,
@@ -332,10 +333,9 @@ def test_adaptive_furnace_pig_wait_suppression_and_keep_hours_protection() -> No
         ai_plan_result=ai_unprof,
         now_ts=st.timestamp,
     )
-    by_pid = {a.planet_id: a for a in throttles}
-    assert by_pid[901].target_level == 0
-    assert by_pid[902].target_level == 0
-    assert "2*w0 >= w1" in by_pid[902].reason
+    # Under furnace-duty, neither idle 901 nor unpriced P1 step on 902 is blanket-stopped by 2*w0 >= w1.
+    assert [a for a in throttles if a.target_level == 0] == []
+    assert "[Furnace stays on:" in wait_list[0].reason
 
     # Reserve short (2*w_0 < w_1) AND upcoming merchant_pig_keep_hours protects scheduled Pig need from surplus_smelt.
     ai_prof = {
