@@ -9,6 +9,7 @@ import secrets
 
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.core.page_purpose import note_requested_page
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
@@ -269,19 +270,14 @@ class MenuRefreshSnapshot:
 
 
 def _switch_to_navi_frame(driver: WebDriverLike) -> bool:
-    driver.switch_to.default_content()
-    for by, value in _MENU_FRAME_SELECTORS:
-        try:
-            el = driver.find_element(by, value)
-            driver.switch_to.frame(el)
-            return True
-        except SELENIUM_NAV_ERRORS:
-            continue
-    try:
-        handles = list(driver.window_handles or ())
-    except _NAV_OR_ATTR_ERRORS:
-        handles = []
-    if len(handles) > 1 and client_find_and_switch_game_tab(driver):
+    for retry_tab in (False, True):
+        if retry_tab:
+            try:
+                handles = list(driver.window_handles or ())
+            except _NAV_OR_ATTR_ERRORS:
+                handles = []
+            if len(handles) <= 1 or not client_find_and_switch_game_tab(driver):
+                return False
         driver.switch_to.default_content()
         for by, value in _MENU_FRAME_SELECTORS:
             try:
@@ -308,15 +304,16 @@ def _wait_navi_reload_ready(
     nav_token: str,
 ) -> str:
     driver = state.driver
-    wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=300.0)
-    deadline = client_monotonic() + wait_budget
-    recovered_timeout = False
-    while True:
+    wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
+    recovered_timeout, skip_sleep = [False], [False]
+
+    def _step() -> tuple[bool, str | None]:
+        skip_sleep[0] = False
         try:
             with state.driver_lock:
                 if _switch_to_navi_frame(driver):
                     ready, cur_token = _probe_navi_reload_state(driver)
-                    is_ready = ready == "complete" or (recovered_timeout and ready == "interactive")
+                    is_ready = ready == "complete" or (recovered_timeout[0] and ready == "interactive")
                     if is_ready and cur_token != nav_token:
                         after_html = str(driver.page_source or "")
                         guards.check_page_guards(after_html)
@@ -324,21 +321,31 @@ def _wait_navi_reload_ready(
                             after_html,
                             context_msg="Browser redirected to BitMeUp portal/login while reloading menu frame.",
                         )
-                        return after_html
+                        return True, after_html
         except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
             raise
         except SELENIUM_NAV_ERRORS as exc:
             if is_renderer_timeout(exc):
-                if recovered_timeout:
+                if recovered_timeout[0]:
                     raise SpaceInvasionAuthError("Renderer timed out while reloading menu frame 'Navi'.") from exc
-                recovered_timeout = True
+                recovered_timeout[0] = True
                 recover_renderer_timeout(state)
-                if client_monotonic() >= deadline:
-                    deadline = client_monotonic() + min(5.0, wait_budget)
-                continue
-        if client_monotonic() >= deadline:
-            break
-        client_sleep(0.2)
+                skip_sleep[0] = True
+        return False, None
+
+    html_out, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=wait_budget,
+        poll_s=0.2,
+        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+        wait_label="navi_reload_ready",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        sleep_step_fn=lambda _v: not skip_sleep[0],
+        emit_timeout_event=True,
+    )
+    if not timed_out and isinstance(html_out, str):
+        return html_out
     raise SpaceInvasionAuthError("Timed out waiting for menu frame 'Navi' reload.")
 
 

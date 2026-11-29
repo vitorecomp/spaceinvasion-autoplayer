@@ -25,6 +25,7 @@ from backend.runtime.bridge._helpers_sig import (
     is_commander_automation_request,
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import (
@@ -348,6 +349,7 @@ def run_browser_command(
 
     def _run_once() -> dict[str, object]:
         with contextlib.ExitStack() as stack:
+            stack.enter_context(bind_bridge_bounded_wait_sink(ctx, command=cmd))
             session = BrowserCommandSession(
                 bridge, cmd=cmd, dry_run=dry_run, force_refresh=force_refresh, now_mono=now_mono, stack=stack
             )

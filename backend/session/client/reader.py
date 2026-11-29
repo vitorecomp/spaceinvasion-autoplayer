@@ -10,6 +10,7 @@ from typing import cast
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.page_purpose import note_requested_page
 from backend.parsing._header import parse_header_unread_counts, parse_header_urplasma_balance
@@ -88,8 +89,8 @@ class StateSnapshotReader:
             else:
                 self._state.driver.execute_script("window.__siReloadPending = 1; location.reload();")
         wait_budget = safe_positive_timeout(self._state.timeout, 12.0, min_val=0.05, max_val=12.0)
-        deadline = client_monotonic() + wait_budget
-        while True:
+
+        def _step() -> tuple[bool, bool]:
             html_to_check: str | None = None
             ready_with_json = False
             with self._state.driver_lock:
@@ -108,10 +109,19 @@ class StateSnapshotReader:
                     context_msg="Browser redirected to BitMeUp portal/login while reading planets overview.",
                 )
                 if ready_with_json:
-                    break
-            if client_monotonic() >= deadline:
-                break
-            client_sleep(0.2)
+                    return True, True
+            return False, False
+
+        run_bounded_poll(
+            _step,
+            timeout_s=wait_budget,
+            poll_s=0.2,
+            max_timeout_s=12.0,
+            wait_label="reload_planets_frame",
+            clock_fn=client_monotonic,
+            sleep_fn=client_sleep,
+            emit_timeout_event=True,
+        )
 
     def _read_json_container_locked(self) -> tuple[str, NoSuchElementException | None, str]:
         try:

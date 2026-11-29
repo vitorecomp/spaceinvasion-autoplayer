@@ -15,6 +15,7 @@ from backend.runtime.bridge._fresh_login import fetch_sweep_step_with_guards
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
@@ -251,26 +252,27 @@ def execute_single_sweep_step(
                 count_as_planned=False,
             )
 
-        fetched = fetch_sweep_step_with_guards(
-            ctx,
-            lifecycle,
-            counters,
-            pure_arrows=batch.pure_arrows,
-            open_client_cm=(
-                client_holder.acquire_locked
-                if client_holder is not None
-                else lambda: ctx.client_factory(ctx.debug_port)
-            ),
-            close_holder_fn=client_holder.close if client_holder is not None else None,
-            fetch_page_fn=fetch_sweep_page_with_client,
-            observe_bounds_fn=intel_sync.observe_galaxy_universe_bounds_locked,
-            step_idx=step_idx,
-            cur_gal=cur_gal,
-            cur_sys=cur_sys,
-            priority=priority,
-            on_intermediate=_on_inter,
-            on_publish_snapshot=on_publish_snapshot,
-        )
+        with bind_bridge_bounded_wait_sink(ctx, command="galaxy_sweep"):
+            fetched = fetch_sweep_step_with_guards(
+                ctx,
+                lifecycle,
+                counters,
+                pure_arrows=batch.pure_arrows,
+                open_client_cm=(
+                    client_holder.acquire_locked
+                    if client_holder is not None
+                    else lambda: ctx.client_factory(ctx.debug_port)
+                ),
+                close_holder_fn=client_holder.close if client_holder is not None else None,
+                fetch_page_fn=fetch_sweep_page_with_client,
+                observe_bounds_fn=intel_sync.observe_galaxy_universe_bounds_locked,
+                step_idx=step_idx,
+                cur_gal=cur_gal,
+                cur_sys=cur_sys,
+                priority=priority,
+                on_intermediate=_on_inter,
+                on_publish_snapshot=on_publish_snapshot,
+            )
         if isinstance(fetched, str):
             return fetched
         html, actual_gal, actual_sys, eff_max_g = fetched
