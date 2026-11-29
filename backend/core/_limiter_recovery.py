@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 import threading
 import time
 from typing import Protocol
@@ -30,12 +32,66 @@ class _RecoveryLimiterHost(Protocol):
     _views: deque[float]
     _cautious_overhead: int
     _cautious_until: float
+    _resume_ramp_until: float
+    _resume_ramp_max_per_min: int
+    _resume_ramp_min_gap: float
     window_seconds: float
     _last_view_at: float | None
 
     def _prune_locked(self, now: float) -> None: ...
     def _effective_cap(self, priority: str, *, now: float | None = None) -> int: ...
     def _compute_target_gap(self, delay_range: tuple[float, float] | None, *, cautious: bool = False) -> float: ...
+
+
+def activate_limiter_resume_ramp(
+    limiter: _RecoveryLimiterHost,
+    *,
+    duration_seconds: float,
+    max_views_per_minute: int,
+    min_gap_seconds: float,
+) -> float:
+    """Arm the post-resume slow page-view ramp on `limiter` and return its remaining seconds."""
+    dur = max(0.0, float(duration_seconds))
+    if dur <= 0.0:
+        return 0.0
+    cap = max(1, int(max_views_per_minute))
+    gap = max(0.0, min(60.0, float(min_gap_seconds)))
+    with limiter._recovery_cond:
+        now = float(limiter._clock())
+        limiter._resume_ramp_until = max(limiter._resume_ramp_until, now + dur)
+        limiter._resume_ramp_max_per_min = cap
+        limiter._resume_ramp_min_gap = gap
+        return max(0.0, limiter._resume_ramp_until - now)
+
+
+def limiter_resume_ramp_remaining(limiter: _RecoveryLimiterHost) -> float:
+    """Return remaining seconds inside `limiter`'s active post-resume slow ramp."""
+    with limiter._recovery_cond:
+        return max(0.0, float(limiter._resume_ramp_until) - float(limiter._clock()))
+
+
+_P0_LIMITER_EXEMPT: ContextVar[bool] = ContextVar("p0_limiter_exempt", default=False)
+_P0_PRIORITY_TOKENS: frozenset[str] = frozenset({"p0", "high", "urgent", "emergency"})
+
+
+def is_p0_limiter_priority(priority: object) -> bool:
+    """Return True when inside a P0 execution scope or `priority` denotes P0/emergency."""
+    if _P0_LIMITER_EXEMPT.get():
+        return True
+    return str(priority or "").strip().lower() in _P0_PRIORITY_TOKENS
+
+
+@contextmanager
+def p0_limiter_exempt_scope(active: bool = True) -> Iterator[None]:
+    """Bypass post-resume page-ramp throttling while executing a P0 action."""
+    if not active:
+        yield
+        return
+    tok = _P0_LIMITER_EXEMPT.set(True)
+    try:
+        yield
+    finally:
+        _P0_LIMITER_EXEMPT.reset(tok)
 
 
 def wait_deadline(wait_timeout: float | None) -> float:
@@ -156,17 +212,23 @@ def compute_limiter_acquire_step(
         err = RateLimitError(msg, retry_after=cd, server_throttle=True)
         err.recorded_limiter_id = id(limiter)
         raise err
-    in_cautious = limiter._cautious_overhead > 0 and now < limiter._cautious_until
+    p0_exempt = is_p0_limiter_priority(priority)
+    ramp_active = (not p0_exempt) and limiter._resume_ramp_until > now
+    in_cautious = (not p0_exempt) and limiter._cautious_overhead > 0 and now < limiter._cautious_until
     eff_cap = limiter._effective_cap(priority, now=now)
+    target_gap = limiter._compute_target_gap(delay_range, cautious=in_cautious)
+    if ramp_active:
+        eff_cap = max(1, min(eff_cap, int(limiter._resume_ramp_max_per_min)))
+        target_gap = max(target_gap, float(limiter._resume_ramp_min_gap))
     wait_s = compute_acquire_wait_seconds(
         limiter._views,
         count=cost,
         eff_cap=eff_cap,
-        cautious_overhead=limiter._cautious_overhead,
-        cautious_until=limiter._cautious_until,
+        cautious_overhead=0 if p0_exempt else limiter._cautious_overhead,
+        cautious_until=0.0 if p0_exempt else limiter._cautious_until,
         in_cautious=in_cautious,
         window_seconds=limiter.window_seconds,
-        target_gap=limiter._compute_target_gap(delay_range, cautious=in_cautious),
+        target_gap=target_gap,
         last_view_at=limiter._last_view_at,
         now=now,
     )
@@ -174,9 +236,13 @@ def compute_limiter_acquire_step(
 
 
 __all__ = [
+    "activate_limiter_resume_ramp",
     "begin_limiter_recovery_or_wait",
     "compute_limiter_acquire_step",
     "finish_limiter_recovery",
+    "is_p0_limiter_priority",
+    "limiter_resume_ramp_remaining",
+    "p0_limiter_exempt_scope",
     "seed_limiter_hour_buckets",
     "wait_limiter_recovery_in_flight",
 ]

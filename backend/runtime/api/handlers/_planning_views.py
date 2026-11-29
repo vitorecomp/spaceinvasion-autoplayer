@@ -268,6 +268,10 @@ def resolve_plan_fetch_flags(
 ) -> tuple[bool, bool, bool, int | None]:
     """Return `(fast_resume, inc_buildings, inc_home, safety_research_pid)` for `plan`."""
     fast_resume = is_post_gate_fast_resume(ctx)
+    from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
+
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono) and not force_refresh:
+        return fast_resume, False, should_fetch_home_page(ctx, now_mono=now_mono), None
     planets_only = fast_resume and not force_refresh and can_use_fast_resume_planets_only(ctx)
     hostile_docked = (
         not force_refresh and ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
@@ -297,6 +301,10 @@ def resolve_tick_once_fetch_flags(
     now_mono: float,
 ) -> tuple[bool, bool, bool, bool]:
     """Return `(inc_buildings, inc_home, inc_research, inc_shipyard)` for `tick_once`."""
+    from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
+
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono):
+        return False, should_fetch_home_page(ctx, now_mono=now_mono), False, False
     planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
     hostile_docked = ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
     inc_b = (

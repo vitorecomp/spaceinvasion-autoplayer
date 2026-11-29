@@ -17,6 +17,7 @@ from backend.runtime.bridge._lifecycle_gates import (
     record_gate_pause,
     resolve_login_gate_message,
 )
+from backend.runtime.bridge._resume_safe import serialize_resume_safe_payload
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, is_universe_mismatch_blocked
 
 
@@ -86,6 +87,7 @@ def build_runtime_state_payload(
         **serialize_hostile_watch_payload(ctx),
         **build_hygiene_runtime_payload(ctx, now_wall=now_wall, now_mono=now_mono),
         **serialize_browser_restart_payload(ctx),
+        **serialize_resume_safe_payload(ctx, now_wall=now_wall),
     }
     if isinstance(ctx.ai_planner_latched, bool):
         payload["ai_planner_latched"] = bool(ctx.ai_planner_latched)

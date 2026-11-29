@@ -157,12 +157,23 @@ def run_post_state_record_syncs(
     include_buildings: bool,
     need_research: bool,
     need_shipyard: bool,
+    fetched_home: bool = False,
+    consume_fast_resume_flag: bool = False,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
     post_gate_permit: PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
     """Run unread-spio & space-pass syncs within tick lock budget, skipping completely during hostile attacks."""
+    from backend.runtime.bridge._lifecycle_gates import consume_post_gate_fast_resume
+    from backend.runtime.bridge._resume_safe import note_stale_resume_home_observed
+
+    if fetched_home:
+        note_stale_resume_home_observed(ctx)
+        if fast_resume and consume_fast_resume_flag:
+            consume_post_gate_fast_resume(ctx)
+            if persist_runtime_fn is not None:
+                persist_runtime_fn()
     if fast_resume:
         return merged
     budget = active_or_new_tick_sync_budget()
@@ -248,6 +259,8 @@ def record_live_snapshot_and_post_syncs(
 ) -> GameState:
     """Record live snapshot using actual fetch flags and run budgeted post-record syncs."""
     from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
+    from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only
+    from backend.runtime.bridge._resume_safe import is_stale_resume_active
 
     obs_active, obs_home = read_client_snapshot_flags(client)
     act_b, act_r, act_s = read_client_snapshot_fetch_flags(
@@ -256,13 +269,19 @@ def record_live_snapshot_and_post_syncs(
         requested_research=requested_research,
         requested_shipyard=requested_shipyard,
     )
+    fetched_home = bool(include_home and obs_home)
+    consume_fast = bool(
+        fetched_home
+        and fast_resume
+        and (is_stale_resume_active(ctx) or (ctx.last_state is not None and not can_use_fast_resume_planets_only(ctx)))
+    )
     with timed_state_phase("record_state_s"):
         merged = record_state_fn(
             raw_snap,
             fetched_buildings=act_b,
             fetched_research=act_r,
             fetched_shipyard=act_s,
-            fetched_home=bool(include_home and obs_home),
+            fetched_home=fetched_home,
             observed_active_planet=obs_active,
         )
     with timed_state_phase("post_syncs_s"):
@@ -274,6 +293,8 @@ def record_live_snapshot_and_post_syncs(
             include_buildings=act_b,
             need_research=act_r,
             need_shipyard=act_s,
+            fetched_home=fetched_home,
+            consume_fast_resume_flag=consume_fast,
             sync_spio_fn=sync_spio_fn,
             record_state_fn=record_state_fn,
             post_gate_permit=permit,

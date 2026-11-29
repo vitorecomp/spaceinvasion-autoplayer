@@ -186,6 +186,8 @@ def parse_bot_control_snapshot(
         api_boot_ts=api_boot_ts,
         seconds_since_api_boot=sec_since_boot,
         gate_probation=gate_probation,
+        stale_resume_observe_only=bool(bot_ctrl.get("stale_resume_observe_only", False)),
+        stale_resume_awaiting_fresh_plan=bool(bot_ctrl.get("stale_resume_awaiting_fresh_plan", False)),
     )
 
 

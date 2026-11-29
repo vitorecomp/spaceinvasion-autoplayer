@@ -11,7 +11,10 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
 from backend.runtime.bridge._helpers import GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
+from backend.runtime.bridge._hostile_lifecycle import (
+    resolve_bridge_now_wall,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
     read_client_snapshot_meta,
@@ -301,6 +304,10 @@ class StateCacheService:
             enriched = self._on_attach_raid_stats(state) if self._on_attach_raid_stats is not None else state
             serialized = self._names.serialize_state_with_custom_names(enriched, custom_names=custom_names)
             serialized["custom_planet_names"] = custom_names
+            serialized["buildings_fetched"] = bool(self._ctx.last_buildings_fetched)
+            serialized["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(
+                self._ctx
+            )
             if sweep_in_progress:
                 serialized["sweep_in_progress"] = True
             return PreSanitizedJsonDict(sanitize_json_dict(serialized))

@@ -47,9 +47,11 @@ def should_refresh_buildings_after_tick(
     need_buildings: bool,
     effective_live: bool,
     outcomes: Sequence[Mapping[str, object]],
+    *,
+    buildings_fetched: bool | None = None,
 ) -> bool:
     """Return True when building state was refreshed during this tick."""
-    if need_buildings:
+    if need_buildings and buildings_fetched is not False:
         return True
     if not effective_live:
         return False
@@ -93,11 +95,22 @@ def next_full_buildings_at_after_tick(
     effective_live: bool,
     outcomes: Sequence[Mapping[str, object]],
     now_mono: float,
+    *,
+    buildings_fetched: bool | None = None,
+    api: object | None = None,
 ) -> float:
     """Return updated `last_full_buildings_at` (0.0 if live RESEARCH cleared active building offers)."""
+    if buildings_fetched is None and api is not None:
+        try:
+            raw_bf: object = api.last_get_state_buildings_fetched  # type: ignore[attr-defined]
+        except AttributeError:
+            raw_bf = None
+        buildings_fetched = raw_bf if isinstance(raw_bf, bool) else None
     if research_invalidated_buildings_after_tick(state, effective_live, outcomes):
         return 0.0
-    if should_refresh_buildings_after_tick(need_buildings, effective_live, outcomes):
+    if should_refresh_buildings_after_tick(
+        need_buildings, effective_live, outcomes, buildings_fetched=buildings_fetched
+    ):
         return now_mono
     return current_ts
 

@@ -327,6 +327,8 @@ class BotControlSnapshot:
     api_boot_ts: float | None = None
     seconds_since_api_boot: float | None = None
     gate_probation: dict[str, object] | None = None
+    stale_resume_observe_only: bool = False
+    stale_resume_awaiting_fresh_plan: bool = False
 
 
 @dataclass
