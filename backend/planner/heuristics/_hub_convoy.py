@@ -111,6 +111,59 @@ def _colony_surplus_and_reserve(
     )
 
 
+def _format_convoy_action(
+    planet: PlanetState,
+    hub_meta: tuple[int, str, str],
+    norm_orig: str,
+    load_res: Resources,
+    load_tot: int,
+    kept_total: int,
+    build_label: str,
+    spice_floor: int,
+    chosen_ships: Mapping[str, int],
+    *,
+    flight_s: float,
+    storage_warn_ratio: float,
+    now_ts: float | None,
+    state_ts: float | None,
+    quiet_hours_utc: str,
+) -> PlannedAction:
+    hub_id, hub_name, norm_hub = hub_meta
+    reason = _build_convoy_reason(
+        load_res,
+        load_tot,
+        norm_orig,
+        kept_total,
+        build_label,
+        spice_floor,
+        chosen_ships,
+        flight_s=flight_s,
+        rph=flight_slot_value_per_hour(load_tot, flight_s),
+    )
+    exec_now, reason = resolve_convoy_launch_reason(
+        reason,
+        now_ts,
+        state_ts,
+        flight_s,
+        load_tot,
+        convoy_relieves_capped_storage(planet, load_res, storage_warn_ratio),
+        quiet_hours_utc=quiet_hours_utc,
+    )
+    return PlannedAction(
+        priority="P2",
+        kind="TRANSPORT",
+        planet_id=planet.planet_id,
+        planet_coords=norm_orig,
+        target_id=hub_id,
+        target_level=None,
+        target_name=f"Transport -> {norm_hub} ({hub_name})",
+        cost=load_res,
+        missing=Resources(),
+        reason=reason,
+        executable_now=exec_now,
+    )
+
+
 def _build_colony_convoy(
     state: GameState,
     planet: PlanetState,
@@ -131,6 +184,7 @@ def _build_colony_convoy(
     max_wait_seconds: float | None = None,
     storage_warn_ratio: float = 0.85,
     reserved_s3: int = 0,
+    quiet_hours_utc: str = "",
     now_ts: float | None = None,
 ) -> PlannedAction | None:
     hub_id, hub_name, norm_hub = hub_meta
@@ -151,18 +205,16 @@ def _build_colony_convoy(
         state=state,
     )
     surp_s = 0 if skip_spice else surp_s
-    eff_min_load = max(1, min_load)
     surp_tot = surp_m + surp_k + surp_s
     if surp_tot <= 0 or (
-        surp_tot < eff_min_load
+        surp_tot < max(1, min_load)
         and not convoy_relieves_capped_storage(planet, Resources(0, surp_m, surp_k, surp_s), storage_warn_ratio)
     ):
         return None
-    uncommitted = _uncommitted_colony_ships(planet, p1_ships, raid_ships)
     picked = select_convoy_load_respecting_rubble(
         state,
         planet,
-        uncommitted,
+        _uncommitted_colony_ships(planet, p1_ships, raid_ships),
         norm_orig=norm_orig,
         norm_hub=norm_hub,
         surp=(surp_m, surp_k, surp_s),
@@ -180,33 +232,21 @@ def _build_colony_convoy(
     load_res, load_tot, chosen_ships, flight_s = picked
     if not arrives_before_end(flight_s, rem_end_h, round_trip=True):
         return None
-    reason = _build_convoy_reason(
+    return _format_convoy_action(
+        planet,
+        hub_meta,
+        norm_orig,
         load_res,
         load_tot,
-        norm_orig,
         kept_total,
         build_label,
         spice_floor,
         chosen_ships,
         flight_s=flight_s,
-        rph=flight_slot_value_per_hour(load_tot, flight_s),
-    )
-    capped_relief = convoy_relieves_capped_storage(planet, load_res, storage_warn_ratio)
-    exec_now, reason = resolve_convoy_launch_reason(
-        reason, now_ts, getattr(state, "timestamp", None), flight_s, load_tot, capped_relief
-    )
-    return PlannedAction(
-        priority="P2",
-        kind="TRANSPORT",
-        planet_id=planet.planet_id,
-        planet_coords=norm_orig,
-        target_id=hub_id,
-        target_level=None,
-        target_name=f"Transport -> {norm_hub} ({hub_name})",
-        cost=load_res,
-        missing=Resources(),
-        reason=reason,
-        executable_now=exec_now,
+        storage_warn_ratio=storage_warn_ratio,
+        now_ts=now_ts,
+        state_ts=getattr(state, "timestamp", None),
+        quiet_hours_utc=quiet_hours_utc,
     )
 
 
@@ -299,6 +339,7 @@ def plan_hub_convoys(
                 max_wait_seconds=reserve_max_wait_s,
                 storage_warn_ratio=warn_ratio,
                 reserved_s3=reserve_plan.reserved_docked_on(planet.planet_id),
+                quiet_hours_utc=str(getattr(cfg, "operator_quiet_hours_utc", "") or ""),
                 now_ts=now_ts,
             )
         ) is not None:

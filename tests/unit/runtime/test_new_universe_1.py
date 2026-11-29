@@ -212,19 +212,25 @@ def test_s1_research_and_starbase_program_use_effective_planet_limit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(time, "time", lambda: 1_795_400_000.0)
-    planets13 = tuple(_make_planet(100 + i, f"02:{100 + i}:05", wf=2) for i in range(13))
+    planets14 = tuple(_make_planet(100 + i, f"02:{100 + i}:05", wf=2) for i in range(14))
+    planets13 = planets14[:13]
     planets9 = tuple(_make_planet(200 + i, f"02:{200 + i}:05", wf=2) for i in range(9))
     planets11 = tuple(_make_planet(300 + i, f"02:{300 + i}:05", wf=2) for i in range(11))
     planets10 = planets13[:10]
     planets3 = planets13[:3]
 
-    # 1. 13 planets with limit 14 and max_planets 11 -> active (min(11, 14) == 11).
+    # 1. With planet_limit_from_universe=True, live universe limit (14) wins over cfg.max_planets (11).
     cfg11 = StrategyConfig(max_planets=11, planet_limit_from_universe=True)
     st_u31 = _make_state(planets13, raid_stats={"universe_status": {"planet_limit": 14}})
-    assert research_program.program_phase_active(st_u31, cfg11) is True
-    assert starbase_program.program_unlock_active(st_u31, cfg11) is True
+    assert research_program.program_phase_active(st_u31, cfg11) is False
+    assert starbase_program.program_unlock_active(st_u31, cfg11) is False
+    st_u31_full = _make_state(planets14, raid_stats={"universe_status": {"planet_limit": 14}})
+    assert research_program.program_phase_active(st_u31_full, cfg11) is True
+    assert starbase_program.program_unlock_active(st_u31_full, cfg11) is True
+    cfg11_manual = StrategyConfig(max_planets=11, planet_limit_from_universe=False)
+    assert research_program.program_phase_active(st_u31, cfg11_manual) is True
 
-    # 2. Limit 9 with 9 planets and max_planets 11 -> active (min(11, 9) == 9).
+    # 2. Limit 9 with 9 planets and max_planets 11 -> active (planet_limit=9).
     st_lim9 = _make_state(planets9, raid_stats={"universe_status": {"planet_limit": 9}})
     assert research_program.program_phase_active(st_lim9, cfg11) is True
     assert starbase_program.program_unlock_active(st_lim9, cfg11) is True
@@ -238,7 +244,7 @@ def test_s1_research_and_starbase_program_use_effective_planet_limit(
     assert research_program.program_phase_active(st_capped, cfg14) is True
     assert starbase_program.program_unlock_active(st_capped, cfg14) is True
 
-    # 3. DB latch: once active (e.g., 13 planets in meta/DB), abandoning down to 10 stays active across restart.
+    # 3. DB latch: 13 planets stays unlatched on a 14p universe; 14 planets latches & persists across abandon to 10.
     cfg_path = tmp_path / "cfg_u31.json"
     cfg_path.write_text('{"max_planets": 11, "planet_limit_from_universe": true}', encoding="utf-8")
     bridge = GameApiBridge(debug_port=0, config_path=cfg_path, db_path=pg_dsn, log_dir=tmp_path / "logs1")
@@ -247,8 +253,11 @@ def test_s1_research_and_starbase_program_use_effective_planet_limit(
         assert bridge.ctx.db.load_meta_json("program_phase_latched") is None
         bridge.ctx.db.save_meta_json("universe_status", {"day": "2026-11-23", "planet_limit": 14, "read_ts": 100.0})
         enriched_13 = bridge.ledgers.attach_raid_stats(_make_state(planets13))
-        assert research_program.program_phase_active(enriched_13, bridge.ctx.strategy_config) is True
-        assert starbase_program.program_unlock_active(enriched_13, bridge.ctx.strategy_config) is True
+        assert research_program.program_phase_active(enriched_13, bridge.ctx.strategy_config) is False
+        assert bridge.ctx.db.load_meta_json("program_phase_latched") is None
+        enriched_14 = bridge.ledgers.attach_raid_stats(_make_state(planets14))
+        assert research_program.program_phase_active(enriched_14, bridge.ctx.strategy_config) is True
+        assert starbase_program.program_unlock_active(enriched_14, bridge.ctx.strategy_config) is True
         assert bridge.ctx.db.load_meta_json("program_phase_latched") is True
     finally:
         bridge.close()

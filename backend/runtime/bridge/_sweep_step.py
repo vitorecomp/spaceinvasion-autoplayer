@@ -14,7 +14,7 @@ from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_ht
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
-from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx, max_systems_for_ctx
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
@@ -48,14 +48,22 @@ def record_sweep_page_locked(
     intel_sync.persist_galaxy_slots(slots, refresh_targets=False)
     if count_as_planned:
         counters.pages_scanned += 1
+    max_s = max_systems_for_ctx(ctx)
     if batch.sweep_mode == "home" and batch.is_chunked_cycle:
-        ctx.galaxy_sweep_mem["home_pages_done"] = 0 if page_sys >= 400 else max(0, int(page_sys))
-        ctx.galaxy_sweep_mem["home_cursor_system"] = 1 if page_sys >= 400 else max(1, int(page_sys) + 1)
+        ctx.galaxy_sweep_mem["home_pages_done"] = 0 if page_sys >= max_s else max(0, int(page_sys))
+        ctx.galaxy_sweep_mem["home_cursor_system"] = 1 if page_sys >= max_s else max(1, int(page_sys) + 1)
     elif batch.sweep_mode == "universe":
         max_g = max_galaxies_for_ctx(ctx)
-        tot_uni = max_g * 400
-        done_idx = min(tot_uni, serpentine_index_of(page_gal, page_sys, max_galaxies=max_g) + 1)
-        nxt = (1, 1) if done_idx >= tot_uni else serpentine_coord_at(done_idx, max_galaxies=max_g)
+        tot_uni = max_g * max_s
+        done_idx = min(
+            tot_uni,
+            serpentine_index_of(page_gal, page_sys, max_galaxies=max_g, systems_per_galaxy=max_s) + 1,
+        )
+        nxt = (
+            (1, 1)
+            if done_idx >= tot_uni
+            else serpentine_coord_at(done_idx, max_galaxies=max_g, systems_per_galaxy=max_s)
+        )
         counters.universe_pages_done, counters.universe_next_coords = done_idx, nxt
         ctx.galaxy_sweep_mem["universe_pages_done"] = done_idx
         ctx.galaxy_sweep_mem["universe_cursor_galaxy"], ctx.galaxy_sweep_mem["universe_cursor_system"] = nxt
@@ -178,11 +186,12 @@ def compute_next_sweep_cursor(
 ) -> tuple[int, int]:
     """Compute the persisted cursor position after a live sweep finishes or aborts."""
     max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
     if not batch.sweep_targets:
-        return max(1, min(max_g, int(batch.cur_gal))), max(1, min(400, int(batch.cur_sys)))
+        return max(1, min(max_g, int(batch.cur_gal))), max(1, min(max_s, int(batch.cur_sys)))
     if batch.sweep_mode == "universe" and counters.universe_next_coords is not None:
         ug, us = counters.universe_next_coords
-        return max(1, min(max_g, int(ug))), max(1, min(400, int(us)))
+        return max(1, min(max_g, int(ug))), max(1, min(max_s, int(us)))
     if batch.selection_mode == "contiguous":
         if counters.pages_scanned < len(batch.sweep_targets):
             cur_gal, cur_sys = batch.sweep_targets[counters.pages_scanned]
@@ -193,10 +202,10 @@ def compute_next_sweep_cursor(
     elif counters.pages_scanned > 0:
         last_g, last_s = counters.prev_browser_coords or batch.sweep_targets[counters.pages_scanned - 1]
         cur_gal = max(1, min(max_g, int(last_g)))
-        cur_sys = 1 if int(last_s) >= 400 else max(1, int(last_s) + 1)
+        cur_sys = 1 if int(last_s) >= max_s else max(1, int(last_s) + 1)
     else:
         cur_gal, cur_sys = batch.sweep_targets[0]
-    return max(1, min(max_g, int(cur_gal))), max(1, min(400, int(cur_sys)))
+    return max(1, min(max_g, int(cur_gal))), max(1, min(max_s, int(cur_sys)))
 
 
 def execute_single_sweep_step(

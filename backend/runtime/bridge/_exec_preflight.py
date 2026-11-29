@@ -178,6 +178,10 @@ def _fetch_live_galaxy_slot(
     intel_sync: IntelSyncService, client: GameBrowserClient, t_gal: int, t_sys: int, norm_target: str
 ) -> tuple[bool, GalaxySlot | None]:
     gal_html = _open_galaxy_live_safe(client, t_gal, t_sys)
+    if gal_html.strip():
+        intel_sync.observe_galaxy_universe_bounds_locked(client=client, html=gal_html)
+    else:
+        intel_sync.observe_galaxy_universe_bounds_locked(client=client)
     live_slots = parse_galaxy_system_html(gal_html, galaxy=t_gal, system=t_sys) if gal_html.strip() else ()
     if not live_slots:
         return False, None

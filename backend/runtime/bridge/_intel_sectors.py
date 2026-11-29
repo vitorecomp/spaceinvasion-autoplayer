@@ -11,7 +11,7 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, normalize_planet_type
 from backend.core.target_blocks import is_attackable_slot_status, is_cant_be_attacked_reason
-from backend.parsing import GalaxySlot
+from backend.parsing import GalaxySlot, extract_galaxy_universe_bounds
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import (
@@ -37,6 +37,14 @@ def max_galaxies_for_ctx(ctx: BridgeContext) -> int:
     return 14
 
 
+def max_systems_for_ctx(ctx: BridgeContext) -> int:
+    """Return observed universe max systems per galaxy, defaulting to 400."""
+    ms = ctx.universe_max_systems
+    if isinstance(ms, int) and not isinstance(ms, bool) and 1 <= ms <= 1000:
+        return ms
+    return 400
+
+
 def get_scanned_systems_for_ctx(ctx: BridgeContext) -> dict[str, float]:
     """Return scanned system timestamps from DB when present or from memory."""
     if ctx.db is not None:
@@ -50,28 +58,46 @@ def observe_galaxy_universe_bounds_for_ctx(
     client: GameBrowserClient | None = None,
     html: str | None = None,
 ) -> int:
-    """Observe `maxGalaxies` from browser client or galaxy HTML and persist changes."""
-    obs: int | None = None
+    """Observe `maxGalaxies` & `maxSystem` from browser client or HTML and persist changes."""
+    obs_g: int | None = None
+    obs_s: int | None = None
     if client is not None:
         try:
             raw_c = client.last_galaxy_max_galaxies
         except AttributeError:
             raw_c = None
         if isinstance(raw_c, int) and not isinstance(raw_c, bool) and 1 <= raw_c <= 14:
-            obs = raw_c
-    if obs is None and isinstance(html, str) and html and "SI_TPL.galaxy" in html:
-        m_mg = _MAX_GALAXIES_RE.search(html)
-        if m_mg:
-            cand = safe_api_int(m_mg.group(1), 0)
-            if 1 <= cand <= 14:
-                obs = cand
-    if obs is not None and obs != ctx.universe_max_galaxies:
-        ctx.universe_max_galaxies = obs
+            obs_g = raw_c
+        try:
+            raw_cs = client.last_galaxy_max_system
+        except AttributeError:
+            raw_cs = None
+        if isinstance(raw_cs, int) and not isinstance(raw_cs, bool) and 1 <= raw_cs <= 1000:
+            obs_s = raw_cs
+    if (obs_g is None or obs_s is None) and isinstance(html, str) and html:
+        html_g, html_s = extract_galaxy_universe_bounds(html)
+        if obs_g is None and html_g is not None and 1 <= html_g <= 14:
+            obs_g = html_g
+        if obs_s is None and html_s is not None and 1 <= html_s <= 1000:
+            obs_s = html_s
+    changed = False
+    if obs_g is not None and obs_g != ctx.universe_max_galaxies:
+        ctx.universe_max_galaxies = obs_g
+        changed = True
         if ctx.db is not None:
             try:
-                ctx.db.save_meta_json("universe_max_galaxies", obs)
+                ctx.db.save_meta_json("universe_max_galaxies", obs_g)
             except BRIDGE_RUNTIME_ERRORS:
-                _LOGGER.warning("Failed to persist universe_max_galaxies=%s", obs, exc_info=True)
+                _LOGGER.warning("Failed to persist universe_max_galaxies=%s", obs_g, exc_info=True)
+    if obs_s is not None and obs_s != ctx.universe_max_systems:
+        ctx.universe_max_systems = obs_s
+        changed = True
+        if ctx.db is not None:
+            try:
+                ctx.db.save_meta_json("universe_max_systems", obs_s)
+            except BRIDGE_RUNTIME_ERRORS:
+                _LOGGER.warning("Failed to persist universe_max_systems=%s", obs_s, exc_info=True)
+    if changed:
         ctx.smart_sweep_summary = {}
         ctx.smart_sweep_summary_ts = 0.0
         ctx.invalidate_dashboard_cache()

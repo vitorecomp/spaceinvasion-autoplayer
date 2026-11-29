@@ -319,6 +319,16 @@ def view_price_res_for_hour(
     return int(coerce_int(econ.get("current_view_price_res", DEFAULT_DAY_VIEW_PRICE_RES), DEFAULT_DAY_VIEW_PRICE_RES))
 
 
+def _resolve_state_speedup(state_or_stats: object) -> float | None:
+    raw_sp = (
+        state_or_stats.get("speedup_factor")
+        if isinstance(state_or_stats, Mapping)
+        else getattr(state_or_stats, "speedup_factor", None)
+    )
+    sp = coerce_finite_float(raw_sp, -1.0) if raw_sp is not None and not isinstance(raw_sp, bool) else -1.0
+    return sp if sp > 0.0 else None
+
+
 def enforcement_view_price_res(
     state_or_stats: object,
     *,
@@ -332,6 +342,17 @@ def enforcement_view_price_res(
         str(econ.get("configured_quiet_hours_utc") or "").strip()
     )
     is_quiet_active = bool(econ["is_quiet_bucket"]) and night_allowed
+    if (
+        state_or_stats is not None
+        and is_quiet_active
+        and bool(econ["using_default_view_price"])
+        and econ.get("fleet_res_per_run_hour") is None
+    ):
+        sp = _resolve_state_speedup(state_or_stats)
+        eff_sp = sp if sp is not None else 20.0
+        cold_scale = max(0.05, min(1.0, eff_sp / 20.0))
+        cold_night = int(round(max(MIN_VIEW_PRICE_RES, min(30_000.0, 20_000.0 * cold_scale))))
+        return cold_night, True
     price = int(
         coerce_int(
             econ["night_view_price_res"] if is_quiet_active else econ["day_view_price_res"],
@@ -483,7 +504,14 @@ def evaluate_sweep_view_price_cadence(
         expected_new_loot = hourly_new_loot * cycle_h
         has_economy = True
     else:
-        expected_new_loot = DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES
+        sp = _resolve_state_speedup(state_or_stats)
+        if sp is not None:
+            expected_new_loot = min(
+                DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES,
+                max(50_000.0, DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES * (max(1.0, sp) / 20.0)),
+            )
+        else:
+            expected_new_loot = DEFAULT_SWEEP_EXPECTED_NEW_LOOT_RES
         hourly_new_loot = expected_new_loot / 24.0
         has_economy = False
 

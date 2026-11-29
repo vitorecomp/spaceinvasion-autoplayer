@@ -26,6 +26,7 @@ from backend.runtime.bridge._lock_timing import (
 )
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
+from backend.runtime.bridge._starbase_payback import maybe_promote_payback_on_starbase_unlock
 from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
@@ -289,6 +290,7 @@ class StateCacheService:
             persist_runtime_fn=self._lifecycle.persist_runtime_state,
         )
         self._lifecycle.sync_speed_bonus_alarm_locked(merged)
+        maybe_promote_payback_on_starbase_unlock(ctx, merged, persist_runtime_fn=self._lifecycle.persist_runtime_state)
         record_hostile_watch_and_alerts(ctx, merged, fetched_home=fetched_home, now_ts=now_wall)
         ctx.snapshot_dirty = True
         mark_snapshot_dirty_for(ctx)

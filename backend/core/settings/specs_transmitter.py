@@ -10,9 +10,9 @@ TRANSMITTER_SPECS: tuple[SettingSpec, ...] = (
         title="Transmitter Gift Spin Hold Deadline (UTC)",
         group="economy",
         kind="str",
-        default="2026-12-06T22:59Z",
+        default="",
         control="text",
-        bounds_label="default: 2026-12-06T22:59Z · ISO UTC",
+        bounds_label='default: "" (off) · ISO UTC',
         summary="UTC deadline before which held gift Transmitter spins flush (<24h) if no matching multiplier occurred.",
         mechanics_help=(
             "ISO-8601 UTC timestamp (or empty to disable deadline flush) marking gift/event Transmitter expiry. "

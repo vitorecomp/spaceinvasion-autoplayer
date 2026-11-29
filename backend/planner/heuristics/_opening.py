@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.model import (
     BuildingOffer,
@@ -62,6 +62,8 @@ def _should_skip_opening(
     now_ts: float | None,
 ) -> bool:
     if not bool(getattr(cfg, "opening_table_enabled", False)):
+        return True
+    if coerce_finite_float(getattr(state, "speedup_factor", 1.0), 1.0) < 20.0 - 1e-9:
         return True
     if state.tutorial is not None:
         if state.tutorial.can_complete:

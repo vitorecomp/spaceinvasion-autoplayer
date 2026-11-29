@@ -51,9 +51,15 @@ def evaluate_hub_convoy_launch_window(
             )
         return HubConvoyLaunchDecision(allowed=True, arrival_ts=arrival_ts)
     if night_windows and is_timestamp_in_utc_windows(night_windows, ts=arrival_ts):
+        win_label = ", ".join(str(w) for w in night_windows if str(w).strip()) or NIGHT_CHECK_LULL_WINDOW_UTC
+        reason_txt = (
+            NIGHT_CONVOY_HOLD_REASON
+            if tuple(str(w) for w in night_windows) == NIGHT_CONVOY_ARRIVAL_WINDOWS_UTC
+            else f"Night lull arrival ({win_label} UTC)"
+        )
         return HubConvoyLaunchDecision(
             allowed=False,
-            hold_reason=NIGHT_CONVOY_HOLD_REASON,
+            hold_reason=reason_txt,
             arrival_ts=arrival_ts,
         )
     return HubConvoyLaunchDecision(allowed=True, arrival_ts=arrival_ts)
@@ -69,9 +75,12 @@ def resolve_convoy_launch_reason(
     *,
     open_cost: float | None = None,
     convoy_value: float | None = None,
+    quiet_hours_utc: str = "",
 ) -> tuple[bool, str]:
     """Return `(executable_now, annotated_reason)` for a colony-to-hub convoy."""
     eff_now = float(now_ts) if now_ts is not None else (float(state_ts) if state_ts is not None else time.time())
+    q_win = str(quiet_hours_utc or "").strip()
+    eff_windows = (q_win,) if q_win else NIGHT_CONVOY_ARRIVAL_WINDOWS_UTC
     decision = evaluate_hub_convoy_launch_window(
         now_ts=eff_now,
         one_way_seconds=(float(round_trip_seconds) / 2.0) if round_trip_seconds > 0.0 else 0.0,
@@ -79,6 +88,7 @@ def resolve_convoy_launch_reason(
         relieves_capped_storage=relieves_capped_storage,
         open_cost=open_cost,
         convoy_value=convoy_value,
+        night_windows=eff_windows,
     )
     if decision.allowed:
         return True, reason

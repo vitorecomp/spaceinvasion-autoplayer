@@ -21,19 +21,21 @@ DOCTRINE_SPECS: tuple[SettingSpec, ...] = (
         enum_values=VALID_AUTONOMY_PROFILES,
         enum_options=(
             SettingOption("autonomous", "autonomous — Full Unattended Play"),
+            SettingOption("new_account", "new_account — Day-1 Cold-Start Profile"),
             SettingOption("safe", "safe — Conservative Defaults"),
             SettingOption("custom", "custom — Manual Overrides"),
         ),
         control="select",
         show_in_config_page=False,
-        bounds_label="default: safe (fresh DB boots autonomous) · safe | autonomous | custom",
-        summary="Named automation capability preset ('safe', 'autonomous', or 'custom').",
+        bounds_label="default: safe (fresh DB boots autonomous) · safe | autonomous | new_account | custom",
+        summary="Named automation capability preset ('safe', 'autonomous', 'new_account', or 'custom').",
         mechanics_help=(
             "Tracks whether strategy toggles follow a built-in profile ('autonomous' for full "
-            "unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). "
-            "A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without "
-            "this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' "
-            "changes on profiled keys flip this label to 'custom' while keeping values."
+            "unattended play, 'new_account' for Day-1 cold starts without combat hull traps, or "
+            "'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL "
+            "database boots as 'autonomous'; existing stored databases without this field load as "
+            "'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys "
+            "flip this label to 'custom' while keeping values."
         ),
     ),
     SettingSpec(

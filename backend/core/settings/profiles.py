@@ -8,7 +8,7 @@ from types import MappingProxyType
 
 from backend.core.settings.schema import DEFAULT_SHIPYARD_TARGETS
 
-VALID_APPLIABLE_PROFILES: tuple[str, ...] = ("safe", "autonomous")
+VALID_APPLIABLE_PROFILES: tuple[str, ...] = ("safe", "autonomous", "new_account")
 
 _SAFE_SHIPYARD_TARGETS: Mapping[str, int] = MappingProxyType(dict(DEFAULT_SHIPYARD_TARGETS))
 _AUTONOMOUS_SHIPYARD_TARGETS: Mapping[str, int] = MappingProxyType(
@@ -16,6 +16,21 @@ _AUTONOMOUS_SHIPYARD_TARGETS: Mapping[str, int] = MappingProxyType(
         **dict(DEFAULT_SHIPYARD_TARGETS),
         "destroyer": 0,
         "stealth-bomber": 0,
+    }
+)
+_NEW_ACCOUNT_SHIPYARD_TARGETS: Mapping[str, int] = MappingProxyType(
+    {
+        "small-fighter": 4,
+        "small-transport": 4,
+        "spy-probe": 4,
+        "colony-ship": 1,
+        "recycler": 2,
+        "transmitter": 0,
+        "starcruiser": 0,
+        "phoenix": 0,
+        "battleship": 0,
+        "stealth-bomber": 0,
+        "destroyer": 0,
     }
 )
 
@@ -77,10 +92,33 @@ AUTONOMOUS_PROFILE_VALUES: Mapping[str, object] = MappingProxyType(
     }
 )
 
+NEW_ACCOUNT_PROFILE_VALUES: Mapping[str, object] = MappingProxyType(
+    {
+        **dict(AUTONOMOUS_PROFILE_VALUES),
+        "research_urplasma_lab_share": 0.0,
+        "shipyard_targets": _NEW_ACCOUNT_SHIPYARD_TARGETS,
+        "opening_table_enabled": False,
+    }
+)
+
+# Day-1 tuning defaults overlaid by `apply_profile("new_account")` without forcing custom-flip on other presets.
+NEW_ACCOUNT_DAY1_OVERRIDES: Mapping[str, object] = MappingProxyType(
+    {
+        "payback_window_days": 14.0,
+        "account_end_utc": "",
+        "transmitter_hold_deadline_utc": "",
+        "recycle_hit_price_enabled": False,
+        "raid_min_loot_spice_eq": 200.0,
+        "recycler_transport_reserve": 0,
+        "operator_alert_loss_min_resources": 50_000,
+    }
+)
+
 AUTONOMY_PROFILES: Mapping[str, Mapping[str, object]] = MappingProxyType(
     {
         "safe": SAFE_PROFILE_VALUES,
         "autonomous": AUTONOMOUS_PROFILE_VALUES,
+        "new_account": NEW_ACCOUNT_PROFILE_VALUES,
     }
 )
 
@@ -108,6 +146,8 @@ def apply_profile_to_dict(base: Mapping[str, object], profile: str) -> dict[str,
     norm = str(profile or "").strip().lower()
     values = profile_values_for(norm)
     out = dict(base)
+    if norm == "new_account":
+        out.update(NEW_ACCOUNT_DAY1_OVERRIDES)
     out.update(values)
     out["autonomy_profile"] = norm
     return out
@@ -158,6 +198,8 @@ def resolve_post_patch_autonomy_profile(
 __all__ = [
     "AUTONOMOUS_PROFILE_VALUES",
     "AUTONOMY_PROFILES",
+    "NEW_ACCOUNT_DAY1_OVERRIDES",
+    "NEW_ACCOUNT_PROFILE_VALUES",
     "PROFILE_MANAGED_KEYS",
     "SAFE_PROFILE_VALUES",
     "VALID_APPLIABLE_PROFILES",

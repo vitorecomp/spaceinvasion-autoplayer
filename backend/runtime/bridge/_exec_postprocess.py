@@ -50,6 +50,7 @@ from backend.runtime.bridge.ledgers import record_throttle_execution
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.urplasma_status import apply_urplasma_postprocess_effects
+from backend.session.client import GameBrowserClient
 from backend.session.executor import ActionExecutor, ExecutionResult
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
@@ -86,6 +87,8 @@ def apply_live_economy_and_galaxy_effects(
     executor: ActionExecutor,
     state: GameState,
     res: ExecutionResult,
+    *,
+    client: GameBrowserClient | None = None,
 ) -> None:
     """Persist observed economy rates and galaxy slots/scans after a live execution."""
     try:
@@ -104,6 +107,8 @@ def apply_live_economy_and_galaxy_effects(
     except AttributeError:
         raw_slots = []
     gal_slots = list(raw_slots or ()) if isinstance(raw_slots, list | tuple) else []
+    if client is not None and ((res.executed and res.action.kind == "SCAN_GALAXY") or gal_slots):
+        intel_sync.observe_galaxy_universe_bounds_locked(client=client)
     if gal_slots:
         intel_sync.persist_galaxy_slots(gal_slots)
         executor.last_galaxy_slots = []

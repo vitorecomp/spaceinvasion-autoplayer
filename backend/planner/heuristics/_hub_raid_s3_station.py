@@ -50,10 +50,9 @@ _MAX_DEPLOYS_PER_TICK: int = 4
 
 
 def _is_daytime_utc(cfg: StrategyConfig, ts: float) -> bool:
-    if is_quiet_hours_utc(HUB_RAID_S3_NIGHT_WINDOW_UTC, now_ts=ts):
-        return False
-    op_q = getattr(cfg, "operator_quiet_hours_utc", "")
-    return not (op_q and is_quiet_hours_utc(op_q, now_ts=ts))
+    op_q = str(getattr(cfg, "operator_quiet_hours_utc", "") or "").strip()
+    eff_win = op_q or HUB_RAID_S3_NIGHT_WINDOW_UTC
+    return not is_quiet_hours_utc(eff_win, now_ts=ts)
 
 
 def _inflight_s3_by_pid(state: GameState) -> dict[int, int]:

@@ -11,7 +11,7 @@ export interface RuntimeExecutionSectionProps {
   activeDbTarget: string;
   operatorAlerts?: OperatorAlertsStatusData | null;
   onModeChange: (mode: string) => void;
-  onApplyProfile: (profile: "safe" | "autonomous") => void;
+  onApplyProfile: (profile: "safe" | "autonomous" | "new_account") => void;
   onTestOperatorAlert?: () => void;
 }
 
@@ -83,13 +83,13 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
               Autonomy Profile
             </label>
             <code className="config-item-key tabular">autonomy_profile</code>
-            <span className="config-item-bounds tabular">safe | autonomous | custom</span>
+            <span className="config-item-bounds tabular">safe | autonomous | new_account | custom</span>
             <span className="nav-badge tabular" id="badge-autonomy-profile">
               {autonomyProfile.toUpperCase()}
             </span>
           </div>
           <p className="config-item-desc">
-            Apply a complete autopilot preset: Autonomous turns on AI-Planner, raiding, colonization, galaxy scanning, fleetsave, transport, IDT, and merchant automation (with alien/AZ PvP still off); Safe resets automation gates back to conservative defaults. Manual edits to any profiled setting switch the status to Custom without reverting values.
+            Apply a complete autopilot preset: Autonomous turns on AI-Planner, raiding, colonization, galaxy scanning, fleetsave, transport, IDT, and merchant automation (with alien/AZ PvP still off); New Account stages Day-1 cold starts safely until Starbase unlock; Safe resets automation gates back to conservative defaults. Manual edits to any profiled setting switch the status to Custom without reverting values.
           </p>
         </div>
         <div className="config-item-control">
@@ -98,8 +98,9 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
             role="radiogroup"
             aria-labelledby="autonomy-profile-label"
           >
-            {(["autonomous", "safe"] as const).map((prof) => {
+            {(["autonomous", "new_account", "safe"] as const).map((prof) => {
               const isAct = autonomyProfile === prof;
+              const label = prof === "autonomous" ? "Autonomous" : prof === "new_account" ? "New Account" : "Safe";
               return (
                 <button
                   key={prof}
@@ -111,7 +112,7 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
                   data-profile={prof}
                   onClick={() => onApplyProfile(prof)}
                 >
-                  {prof === "autonomous" ? "Autonomous" : "Safe"}
+                  {label}
                 </button>
               );
             })}

@@ -42,9 +42,9 @@ class NightSaveDecision:
 
 
 def effective_night_save_windows(quiet_hours_utc: str = "") -> tuple[str, ...]:
-    """Return `operator_quiet_hours_utc` UNION the `23:00-06:00 UTC` anti-bot check lull."""
+    """Return `operator_quiet_hours_utc` if configured, else default `23:00-06:00 UTC` lull."""
     q = str(quiet_hours_utc or "").strip()
-    return (NIGHT_CHECK_LULL_WINDOW_UTC, q) if q else (NIGHT_CHECK_LULL_WINDOW_UTC,)
+    return (q,) if q else (NIGHT_CHECK_LULL_WINDOW_UTC,)
 
 
 def _unlocked_night_destinations(

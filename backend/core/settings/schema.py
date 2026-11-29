@@ -10,7 +10,7 @@ SettingControlKind = Literal["select", "number", "text", "checkbox", "planet-sel
 SettingDefaultValue = bool | int | float | str | tuple[tuple[str, int], ...]
 
 VALID_PLANNER_MODES: tuple[str, ...] = ("priority", "ai_planner")
-VALID_AUTONOMY_PROFILES: tuple[str, ...] = ("safe", "autonomous", "custom")
+VALID_AUTONOMY_PROFILES: tuple[str, ...] = ("safe", "autonomous", "new_account", "custom")
 VALID_PLANNER_VALUATIONS: tuple[str, ...] = ("merchant", "starbase")
 VALID_PLAYSTYLES: tuple[str, ...] = ("fleeter", "hybrid", "miner")
 VALID_SOLAR_CELLS_MODES: tuple[str, ...] = ("off", "trial", "all")

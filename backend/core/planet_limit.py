@@ -133,11 +133,8 @@ def program_gate_planet_limit(
     *,
     now_ts: float | None = None,
 ) -> int:
-    """Return `min(cfg.max_planets, resolve_effective_max_planets(...))` for program unlock gates."""
-    raw_max = getattr(cfg, "max_planets", DEFAULT_MAX_PLANETS) if cfg is not None else DEFAULT_MAX_PLANETS
-    setting_max = max(1, coerce_int(raw_max, DEFAULT_MAX_PLANETS))
-    eff_limit = effective_max_planets_from_state(state, cfg, now_ts=now_ts)
-    return max(1, min(setting_max, eff_limit))
+    """Return effective normal-planet limit for program unlock gates (trusts universe limit when enabled)."""
+    return max(1, effective_max_planets_from_state(state, cfg, now_ts=now_ts))
 
 
 def is_program_phase_latched_in_state(state: object) -> bool:

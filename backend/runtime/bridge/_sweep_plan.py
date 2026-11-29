@@ -12,6 +12,7 @@ from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, saniti
 from backend.runtime.bridge._intel_sectors import (
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
+    max_systems_for_ctx,
     owned_sweep_galaxies_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
@@ -77,8 +78,10 @@ def resolve_initial_cursor(
     start_system: int | None,
     total_pages: int,
     max_g: int,
+    max_s: int = 400,
 ) -> tuple[int, int]:
     """Resolve initial `(galaxy, system)` cursor before smart or contiguous batch planning."""
+    eff_s = max(1, int(max_s))
     cur_gal = max(
         1,
         min(
@@ -89,7 +92,7 @@ def resolve_initial_cursor(
     if galaxy is None and cur_gal not in owned_gals:
         cur_gal = owned_gals[0]
     if start_system is not None:
-        return cur_gal, max(1, min(400, int(start_system)))
+        return cur_gal, max(1, min(eff_s, int(start_system)))
     if safe_api_int(sw_state.get("total_sweeps"), 0) == 0 and ctx.last_state is not None:
         ap = ctx.last_state.active_planet() or (ctx.last_state.planets[0] if ctx.last_state.planets else None)
         match = _GAL_SYS_RE.search(str(ap.coords if ap is not None else ""))
@@ -98,8 +101,8 @@ def resolve_initial_cursor(
                 cur_gal = int(match.group(1))
             own_sys = int(match.group(2))
             jitter = random.randint(-3, 3)
-            return cur_gal, ((own_sys - 1 - (total_pages // 2) + jitter) % 400) + 1
-    return cur_gal, max(1, min(400, safe_api_int(sw_state.get("cursor_system"), 1)))
+            return cur_gal, ((own_sys - 1 - (total_pages // 2) + jitter) % eff_s) + 1
+    return cur_gal, max(1, min(eff_s, safe_api_int(sw_state.get("cursor_system"), 1)))
 
 
 def _select_smart_targets(
@@ -111,7 +114,9 @@ def _select_smart_targets(
     collect_colonies: bool,
     sweep_started_ts: float,
     max_g: int,
+    max_s: int = 400,
 ) -> tuple[dict[str, object] | None, list[tuple[int, int]]]:
+    eff_s = max(1, int(max_s))
     smart_plan = plan_smart_galaxy_sweep_for_ctx(
         ctx,
         sw_state,
@@ -128,7 +133,7 @@ def _select_smart_targets(
         if not isinstance(sec, Mapping):
             continue
         tg = (safe_api_int(sec.get("galaxy"), 0), safe_api_int(sec.get("system"), 0))
-        if 1 <= tg[0] <= max_g and 1 <= tg[1] <= 400 and tg not in seen_tg:
+        if 1 <= tg[0] <= max_g and 1 <= tg[1] <= eff_s and tg not in seen_tg:
             seen_tg.add(tg)
             targets.append(tg)
     return smart_plan, targets[:total_pages]
@@ -146,10 +151,17 @@ def _build_contiguous_fallback(
     collect_colonies: bool,
     sweep_started_ts: float,
     max_g: int,
+    max_s: int = 400,
     smart_plan: dict[str, object] | None,
 ) -> tuple[list[tuple[int, int]], tuple[int, int] | None, dict[str, object] | None, dict[str, object]]:
     rotate_gals = list(owned_gals) if galaxy is None else []
-    full_seq = contiguous_sweep_targets(cur_gal, cur_sys, total_pages + 1, rotate_galaxies=rotate_gals)
+    full_seq = contiguous_sweep_targets(
+        cur_gal,
+        cur_sys,
+        total_pages + 1,
+        rotate_galaxies=rotate_gals,
+        systems_per_galaxy=max_s,
+    )
     targets = full_seq[:total_pages]
     tail = full_seq[total_pages] if len(full_seq) > total_pages else None
     if smart_plan is None:
@@ -250,6 +262,88 @@ def _prepare_explicit_mode_batch(
     )
 
 
+def _prepare_legacy_mode_batch(
+    ctx: BridgeContext,
+    sw_state: Mapping[str, object],
+    *,
+    pages: int | None,
+    galaxy: int | None,
+    start_system: int | None,
+    sweep_started_ts: float,
+    allocated_normal: int,
+) -> SweepBatchPlan:
+    cfg = ctx.strategy_config
+    max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
+    owned_gals = owned_sweep_galaxies_for_ctx(ctx)
+    max_planets_cap = effective_max_planets(ctx, cfg=cfg)
+    collect_colonies = bool(allocated_normal < max_planets_cap)
+    total_pages = max(1, min(max_s, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
+    cur_gal, cur_sys = resolve_initial_cursor(
+        ctx,
+        sw_state,
+        owned_gals,
+        galaxy=galaxy,
+        start_system=start_system,
+        total_pages=total_pages,
+        max_g=max_g,
+        max_s=max_s,
+    )
+    smart_plan, sweep_targets = (
+        _select_smart_targets(
+            ctx,
+            sw_state,
+            total_pages=total_pages,
+            galaxy=galaxy,
+            collect_colonies=collect_colonies,
+            sweep_started_ts=sweep_started_ts,
+            max_g=max_g,
+            max_s=max_s,
+        )
+        if start_system is None
+        else (None, [])
+    )
+    contiguous_tail: tuple[int, int] | None = None
+    selection_mode = "smart" if sweep_targets else "contiguous"
+    if not sweep_targets:
+        sweep_targets, contiguous_tail, smart_plan, smart_summary = _build_contiguous_fallback(
+            ctx,
+            sw_state,
+            cur_gal=cur_gal,
+            cur_sys=cur_sys,
+            total_pages=total_pages,
+            galaxy=galaxy,
+            owned_gals=owned_gals,
+            collect_colonies=collect_colonies,
+            sweep_started_ts=sweep_started_ts,
+            max_g=max_g,
+            max_s=max_s,
+            smart_plan=smart_plan,
+        )
+    else:
+        smart_summary = store_smart_sweep_summary_for_ctx(
+            ctx, smart_plan, selection_mode="smart", now_ts=sweep_started_ts
+        )
+    known_keys, scan_gal_set = _scan_scope_sets(ctx, smart_summary, owned_gals)
+    return SweepBatchPlan(
+        sweep_targets=sweep_targets,
+        contiguous_tail=contiguous_tail,
+        selection_mode=selection_mode,
+        scan_phase=str(smart_summary.get("scan_phase") or "exploratory"),
+        smart_plan=smart_plan,
+        smart_summary=smart_summary,
+        known_scanned_keys=known_keys,
+        scan_gal_set=scan_gal_set,
+        collect_colonies=collect_colonies,
+        allocated_normal=allocated_normal,
+        max_planets_cap=max_planets_cap,
+        cfg_delay_s=round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3),
+        cfg_jitter_s=round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3),
+        cur_gal=sweep_targets[0][0],
+        cur_sys=sweep_targets[0][1],
+    )
+
+
 def prepare_sweep_batch_locked(
     ctx: BridgeContext,
     sw_state: Mapping[str, object],
@@ -282,65 +376,14 @@ def prepare_sweep_batch_locked(
             sweep_started_ts=sweep_started_ts,
             allocated_normal=allocated_normal,
         )
-    cfg = ctx.strategy_config
-    max_g = max_galaxies_for_ctx(ctx)
-    owned_gals = owned_sweep_galaxies_for_ctx(ctx)
-    max_planets_cap = effective_max_planets(ctx, cfg=cfg)
-    collect_colonies = bool(allocated_normal < max_planets_cap)
-    total_pages = max(1, min(400, int(pages if pages is not None else safe_api_int(cfg.galaxy_sweep_pages, 100))))
-    cur_gal, cur_sys = resolve_initial_cursor(
-        ctx, sw_state, owned_gals, galaxy=galaxy, start_system=start_system, total_pages=total_pages, max_g=max_g
-    )
-    smart_plan, sweep_targets = (
-        _select_smart_targets(
-            ctx,
-            sw_state,
-            total_pages=total_pages,
-            galaxy=galaxy,
-            collect_colonies=collect_colonies,
-            sweep_started_ts=sweep_started_ts,
-            max_g=max_g,
-        )
-        if start_system is None
-        else (None, [])
-    )
-    contiguous_tail: tuple[int, int] | None = None
-    selection_mode = "smart" if sweep_targets else "contiguous"
-    if not sweep_targets:
-        sweep_targets, contiguous_tail, smart_plan, smart_summary = _build_contiguous_fallback(
-            ctx,
-            sw_state,
-            cur_gal=cur_gal,
-            cur_sys=cur_sys,
-            total_pages=total_pages,
-            galaxy=galaxy,
-            owned_gals=owned_gals,
-            collect_colonies=collect_colonies,
-            sweep_started_ts=sweep_started_ts,
-            max_g=max_g,
-            smart_plan=smart_plan,
-        )
-    else:
-        smart_summary = store_smart_sweep_summary_for_ctx(
-            ctx, smart_plan, selection_mode="smart", now_ts=sweep_started_ts
-        )
-    known_keys, scan_gal_set = _scan_scope_sets(ctx, smart_summary, owned_gals)
-    return SweepBatchPlan(
-        sweep_targets=sweep_targets,
-        contiguous_tail=contiguous_tail,
-        selection_mode=selection_mode,
-        scan_phase=str(smart_summary.get("scan_phase") or "exploratory"),
-        smart_plan=smart_plan,
-        smart_summary=smart_summary,
-        known_scanned_keys=known_keys,
-        scan_gal_set=scan_gal_set,
-        collect_colonies=collect_colonies,
+    return _prepare_legacy_mode_batch(
+        ctx,
+        sw_state,
+        pages=pages,
+        galaxy=galaxy,
+        start_system=start_system,
+        sweep_started_ts=sweep_started_ts,
         allocated_normal=allocated_normal,
-        max_planets_cap=max_planets_cap,
-        cfg_delay_s=round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3),
-        cfg_jitter_s=round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3),
-        cur_gal=sweep_targets[0][0],
-        cur_sys=sweep_targets[0][1],
     )
 
 

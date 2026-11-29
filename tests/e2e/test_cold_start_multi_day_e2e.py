@@ -328,7 +328,7 @@ def _make_20x_pre_cap_starbase_server(
         account_points=85_000,
         account_rank=150,
         planets=planets,
-        researches={"r1": 8, "r2": 8, "r3": 8, "r4": 8, "r6": 10, "r7": 4, "r13": 10, "r15": 1},
+        researches={"r1": 8, "r2": 8, "r3": 8, "r4": 8, "r5": 8, "r6": 10, "r7": 4, "r13": 10, "r15": 1},
         tutorial=None,
         galaxy_systems=gal_systems,
         spy_reports=spy_reps,
@@ -442,13 +442,43 @@ def _drive_multi_day_sim(
 
                 last_action_count = len(server.action_log)
                 last_fleet_count = len(server.launched_fleets)
+                next_auto_sweep_ts = 0.0
 
                 def _event_sleep(_dt: float) -> None:
-                    nonlocal last_action_count, last_fleet_count
+                    nonlocal last_action_count, last_fleet_count, next_auto_sweep_ts
                     wait_deadline = _real_time.monotonic() + 5.0
                     while bridge.ctx.browser_restart.in_progress and _real_time.monotonic() < wait_deadline:
                         _real_time.sleep(0.01)
                     now_t = float(clock.time())
+                    tut_raw = server.tutorial or {}
+                    tut_scan_hold = bool(
+                        tut_raw
+                        and not tut_raw.get("can_complete")
+                        and any(
+                            str(t.get("category") or "").strip().lower() == "milestone"
+                            and not t.get("completed")
+                            and any(
+                                w in str(t.get("description") or "").strip().lower()
+                                for w in ("fight", "attack", "combat", "battle", "spy", "espionage")
+                            )
+                            for t in (tut_raw.get("tasks") or ())
+                        )
+                    )
+                    if (
+                        bridge.ctx.strategy_config.allow_galaxy_scan
+                        and not tut_scan_hold
+                        and not bridge.ctx.sweep_in_progress
+                        and now_t >= next_auto_sweep_ts
+                    ):
+                        sw_res = bridge.run_galaxy_sweep(
+                            mode="home",
+                            pages=8,
+                            delay_range=(0.0, 0.0),
+                            automatic=True,
+                        )
+                        sw_map = sw_res.get("galaxy_sweep") if isinstance(sw_res, dict) else None
+                        due_ts = float(sw_map.get("next_home_sweep_due_ts") or 0.0) if isinstance(sw_map, dict) else 0.0
+                        next_auto_sweep_ts = max(now_t + 3600.0, due_ts)
                     milestones["ticks_run"] += 1
                     acted = len(server.action_log) > last_action_count or len(server.launched_fleets) > last_fleet_count
                     last_action_count = len(server.action_log)
@@ -472,9 +502,9 @@ def _drive_multi_day_sim(
 
                     tut_step = int((server.tutorial or {}).get("step", 99)) if server.tutorial else 99
                     if float(server.speedup_factor) <= 1.5:
-                        min_step = 3600.0 if tut_step <= 4 else 18000.0
+                        min_step = 7200.0 if tut_step <= 4 else 21600.0
                     elif tut_step <= 4:
-                        min_step = 2400.0
+                        min_step = 3600.0
                     elif tut_step <= 8:
                         min_step = 5400.0
                     else:
@@ -526,6 +556,16 @@ def _drive_multi_day_sim(
                     milestones["rc"] = 0
 
                 server.step_simulation()
+                jobs_deadline = _real_time.monotonic() + 20.0
+                while _real_time.monotonic() < jobs_deadline:
+                    pj_resp = requests.get(f"{base_url}/dashboard?refresh=0", timeout=10.0)
+                    pj_resp.raise_for_status()
+                    pj_body = pj_resp.json().get("planner_jobs") or {}
+                    co_st = str((pj_body.get("config_optimizer") or {}).get("status") or "")
+                    ai_st = str((pj_body.get("ai_planner") or {}).get("status") or "")
+                    if co_st != "running" and ai_st != "running":
+                        break
+                    _real_time.sleep(0.05)
                 fin_resp = requests.get(f"{base_url}/dashboard?refresh=1", timeout=10.0)
                 fin_resp.raise_for_status()
                 milestones["final_dash"] = fin_resp.json()
@@ -638,7 +678,7 @@ def test_cold_start_20x_cap_to_starbase_and_ai_unlock_e2e(pg_dsn: str, tmp_path:
         pg_dsn,
         tmp_path,
         sim_hours=96.0,
-        max_ticks=14,
+        max_ticks=22,
         max_actions_per_tick=6,
         stop_fn=lambda srv, _ms: (
             sum(1 for p in srv.planets.values() if str(p.get("planet_type", "normal")) == "normal") >= 11
@@ -708,7 +748,14 @@ def test_cold_start_1x_7day_precolony_and_scaling_gates_e2e(pg_dsn: str, tmp_pat
     )
     assert (
         program_gate_planet_limit(
-            GameState(raid_stats={"universe_status": {"planet_limit": 14}}),
+            GameState(
+                universe_id=77,
+                user_id=1,
+                nickname="newcmd",
+                timestamp=start_dt,
+                planets=(),
+                raid_stats={"universe_status": {"planet_limit": 14}},
+            ),
             StrategyConfig(max_planets=11, planet_limit_from_universe=True),
         )
         == 14

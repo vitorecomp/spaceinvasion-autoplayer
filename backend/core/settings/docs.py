@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from backend.core.settings.profiles import (
     AUTONOMOUS_PROFILE_VALUES,
+    NEW_ACCOUNT_DAY1_OVERRIDES,
+    NEW_ACCOUNT_PROFILE_VALUES,
     PROFILE_MANAGED_KEYS,
     SAFE_PROFILE_VALUES,
     VALID_APPLIABLE_PROFILES,
 )
 from backend.core.settings.schema import (
+    DEFAULT_SHIPYARD_TARGETS,
     REMOVED_GA_NN_FIELDS,
     SETTING_GROUPS,
     VALID_AUTONOMY_PROFILES,
@@ -32,9 +37,10 @@ def _format_default(spec: SettingSpec) -> str:
 def _format_profile_val(key: str, val: object) -> str:
     if isinstance(val, bool):
         return "`true`" if val else "`false`"
-    if key == "shipyard_targets" and isinstance(val, dict):
-        zeroed = sorted(str(k) for k, v in val.items() if v == 0)
-        return "`all defaults`" if not zeroed else f"`defaults; {', '.join(f'{k}: 0' for k in zeroed)}`"
+    if key == "shipyard_targets" and isinstance(val, Mapping):
+        defaults = dict(DEFAULT_SHIPYARD_TARGETS)
+        diffs = sorted((str(k), v) for k, v in val.items() if defaults.get(str(k)) != v)
+        return "`all defaults`" if not diffs else f"`defaults; {', '.join(f'{k}: {v}' for k, v in diffs)}`"
     return f"`{val}`"
 
 
@@ -144,24 +150,30 @@ def generate_settings_reference_markdown() -> str:
             "## Autonomy Profiles",
             "",
             (
-                "Named presets (`safe` | `autonomous`) applied via `apply_profile` "
+                "Named presets (`safe` | `autonomous` | `new_account`) applied via `apply_profile` "
                 "(a fresh PostgreSQL database boots as `autonomous`; existing databases without "
-                "`autonomy_profile` load as `custom`). Manual `update_config` edits to any profiled "
-                "key switch `autonomy_profile` to `custom` while preserving values. Safety delays "
-                "(`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code "
-                "defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off "
-                "in every profile."
+                "`autonomy_profile` load as `custom`). `new_account` sets Day-1 cold-start defaults "
+                "(staged payback `14.0 -> 30.0` at Imperial starbase unlock, `opening_table_enabled=false`, "
+                "`raid_min_loot_spice_eq=200.0`, `recycler_transport_reserve=0`, "
+                "`operator_alert_loss_min_resources=50000`, `recycle_hit_price_enabled=false`). Manual "
+                "`update_config` edits to any profiled key switch `autonomy_profile` to `custom` while "
+                "preserving values. Safety delays (`galaxy_scan_click_delay_seconds`, "
+                "`home_galaxy_min_page_delay_seconds`) keep code defaults; `allow_alien_attacks`, "
+                "`allow_pvp_in_az`, and `solar_cells_mode` stay off in every profile."
             ),
             "",
-            "| Setting | `safe` | `autonomous` |",
-            "| :--- | :--- | :--- |",
+            "| Setting | `safe` | `autonomous` | `new_account` |",
+            "| :--- | :--- | :--- | :--- |",
         ]
     )
     for key in PROFILE_MANAGED_KEYS:
         lines.append(
             f"| `{key}` | {_format_profile_val(key, SAFE_PROFILE_VALUES[key])} | "
-            f"{_format_profile_val(key, AUTONOMOUS_PROFILE_VALUES[key])} |"
+            f"{_format_profile_val(key, AUTONOMOUS_PROFILE_VALUES[key])} | "
+            f"{_format_profile_val(key, NEW_ACCOUNT_PROFILE_VALUES[key])} |"
         )
+    for extra_key, extra_val in NEW_ACCOUNT_DAY1_OVERRIDES.items():
+        lines.append(f"| `{extra_key}` (Day-1 overlay) | — | — | {_format_profile_val(extra_key, extra_val)} |")
     lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"

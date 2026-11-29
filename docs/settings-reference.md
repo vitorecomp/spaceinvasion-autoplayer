@@ -10,7 +10,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 
 | Setting | Type | Default | Bounds / Choices | Summary |
 | :--- | :--- | :--- | :--- | :--- |
-| `autonomy_profile` | `enum` | `safe` | `safe` \| `autonomous` \| `custom` | Named automation capability preset ('safe', 'autonomous', or 'custom'). |
+| `autonomy_profile` | `enum` | `safe` | `safe` \| `autonomous` \| `new_account` \| `custom` | Named automation capability preset ('safe', 'autonomous', 'new_account', or 'custom'). |
 | `planner_mode` | `enum` | `priority` | `priority` \| `ai_planner` | Active autonomous planner engine (rule-based P0-P3 vs full-horizon AI-Planner). |
 | `ai_adaptive_execution` | `bool` | `false` | `true` \| `false` | Enable Plan v2 adaptive smelting, remote lab starts, and drift re-tuning. |
 | `ai_resource_spare_pct` | `float` | `10.0` | `0.0` .. `100.0` % | Soft spare resource share allocated to Fleet Planner hulls and tech unlocks. |
@@ -22,7 +22,7 @@ Core planning engine selection, playstyle doctrine weighting, multi-planet sched
 | `min_free_fields_warning` | `int` | `20` | `1` .. `1000` fields | Free-field buffer below which a non-executable colony space advisory fires. |
 | `opening_table_enabled` | `bool` | `false` | `true` \| `false` | Promote replay-calibrated opening_table.json milestones to P1 before planet-limit handoff. |
 
-- **`autonomy_profile` (Autonomy Profile)**: Tracks whether strategy toggles follow a built-in profile ('autonomous' for full unattended play or 'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys flip this label to 'custom' while keeping values.
+- **`autonomy_profile` (Autonomy Profile)**: Tracks whether strategy toggles follow a built-in profile ('autonomous' for full unattended play, 'new_account' for Day-1 cold starts without combat hull traps, or 'safe' for conservative code defaults) or manual edits ('custom'). A fresh PostgreSQL database boots as 'autonomous'; existing stored databases without this field load as 'custom'. Switch via 'apply_profile'; manual 'update_config' changes on profiled keys flip this label to 'custom' while keeping values.
 - **`planner_mode` (Planner Mode)**: Selects between the deterministic rule-based P0–P3 heuristic pipeline (priority) and the full-horizon sequential rollout optimizer (ai_planner, auto-unlocks for live bot execution at 11/11 colonies). Legacy 'ga_nn' profiles normalize to 'priority' on load.
 - **`ai_adaptive_execution` (Adaptive AI-Planner Execution)**: Enables Plan v2 adaptive execution: per-colony Blast furnace (b2) 2:1 smelting control, immediate remote Research lab starts across colonies, in-flight ship hull ownership accounting, plan-sized transport fleet scaling up to 25% of hourly Metal and Kryptonite income, and drift-triggered background path re-tuning. Boolean toggle.
 - **`ai_resource_spare_pct` (AI-Planner Spare Resource Budget (%))**: Percentage of surplus planetary resources (after reserving the next waiting P1 AI-Planner build or research step) that Fleet Planner may spend on shipyard hulls and fleet unlock research. Accepts floats from 0.0 to 100.0.
@@ -53,7 +53,7 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `research_lab_upgrade_defer_hours` | `float` | `24.0` | `0.0` .. `168.0` h | Wait up to N hours for a scheduled higher Research lab level before starting an over-100d research when shorter entries exist. |
 | `allow_shipyard` | `bool` | `true` | `true` \| `false` | Enable P2 Weapons factory (b9) ship builds toward shipyard_targets quotas. |
 | `allow_transmitter` | `bool` | `false` | `true` \| `false` | Claim the daily login bonus and free IDT spins (10/day normal, 40/day on best-multiplier days, <=15/h). |
-| `transmitter_hold_deadline_utc` | `str` | `2026-12-06T22:59Z` | `default: 2026-12-06T22:59Z · ISO UTC` | UTC deadline before which held gift Transmitter spins flush (<24h) if no matching multiplier occurred. |
+| `transmitter_hold_deadline_utc` | `str` | `""` (off) | `default: "" (off) · ISO UTC` | UTC deadline before which held gift Transmitter spins flush (<24h) if no matching multiplier occurred. |
 | `allow_free_building_upgrades` | `bool` | `false` | `true` \| `false` | Activate free +3% slots whenever Industry offers a free slot; stops for the day on failure. |
 | `allow_synth_nodes` | `bool` | `false` | `true` \| `false` | Check the Synth network daily and automatically spend free Synth points on best economy nodes. |
 | `shipyard_targets` | `int_map` | `11 entries` | `0` .. `1000000000` ships | Per-ship-slug target hull counts maintained by autonomous shipyard queues. |
@@ -330,31 +330,38 @@ Autonomous Commander tick cadence, rolling hourly DOM mutation budget, page-view
 
 ## Autonomy Profiles
 
-Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh PostgreSQL database boots as `autonomous`; existing databases without `autonomy_profile` load as `custom`). Manual `update_config` edits to any profiled key switch `autonomy_profile` to `custom` while preserving values. Safety delays (`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off in every profile.
+Named presets (`safe` | `autonomous` | `new_account`) applied via `apply_profile` (a fresh PostgreSQL database boots as `autonomous`; existing databases without `autonomy_profile` load as `custom`). `new_account` sets Day-1 cold-start defaults (staged payback `14.0 -> 30.0` at Imperial starbase unlock, `opening_table_enabled=false`, `raid_min_loot_spice_eq=200.0`, `recycler_transport_reserve=0`, `operator_alert_loss_min_resources=50000`, `recycle_hit_price_enabled=false`). Manual `update_config` edits to any profiled key switch `autonomy_profile` to `custom` while preserving values. Safety delays (`galaxy_scan_click_delay_seconds`, `home_galaxy_min_page_delay_seconds`) keep code defaults; `allow_alien_attacks`, `allow_pvp_in_az`, and `solar_cells_mode` stay off in every profile.
 
-| Setting | `safe` | `autonomous` |
-| :--- | :--- | :--- |
-| `planner_mode` | `priority` | `ai_planner` |
-| `ai_adaptive_execution` | `false` | `true` |
-| `allow_colonize` | `false` | `true` |
-| `allow_galaxy_scan` | `false` | `true` |
-| `allow_raids` | `false` | `true` |
-| `allow_transport` | `false` | `true` |
-| `allow_fleetsave` | `false` | `true` |
-| `allow_transmitter` | `false` | `true` |
-| `allow_free_building_upgrades` | `false` | `true` |
-| `allow_synth_nodes` | `false` | `true` |
-| `research_urplasma_lab_share` | `0.0` | `0.3` |
-| `merchant_auto` | `false` | `true` |
-| `spy_reserved_slots_only` | `false` | `true` |
-| `forbid_planetary_solar` | `false` | `true` |
-| `max_actions_per_hour` | `60` | `2000` |
-| `action_batch_interval_seconds` | `120` | `60` |
-| `shipyard_targets` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 4, 'destroyer': 4}` | `{'small-fighter': 12, 'small-transport': 6, 'spy-probe': 10, 'colony-ship': 1, 'recycler': 4, 'starcruiser': 6, 'phoenix': 10, 'transmitter': 6, 'battleship': 8, 'stealth-bomber': 0, 'destroyer': 0}` |
-| `galaxy_sweep_pages` | `100` | `20` |
-| `home_galaxy_block_interval_minutes` | `5.0` | `10.0` |
-| `strategic_sweep_min_interval_minutes` | `60` | `230` |
-| `allow_alien_attacks` | `false` | `false` |
-| `allow_pvp_in_az` | `false` | `false` |
-| `solar_cells_mode` | `off` | `off` |
-| `opening_table_enabled` | `false` | `true` |
+| Setting | `safe` | `autonomous` | `new_account` |
+| :--- | :--- | :--- | :--- |
+| `planner_mode` | `priority` | `ai_planner` | `ai_planner` |
+| `ai_adaptive_execution` | `false` | `true` | `true` |
+| `allow_colonize` | `false` | `true` | `true` |
+| `allow_galaxy_scan` | `false` | `true` | `true` |
+| `allow_raids` | `false` | `true` | `true` |
+| `allow_transport` | `false` | `true` | `true` |
+| `allow_fleetsave` | `false` | `true` | `true` |
+| `allow_transmitter` | `false` | `true` | `true` |
+| `allow_free_building_upgrades` | `false` | `true` | `true` |
+| `allow_synth_nodes` | `false` | `true` | `true` |
+| `research_urplasma_lab_share` | `0.0` | `0.3` | `0.0` |
+| `merchant_auto` | `false` | `true` | `true` |
+| `spy_reserved_slots_only` | `false` | `true` | `true` |
+| `forbid_planetary_solar` | `false` | `true` | `true` |
+| `max_actions_per_hour` | `60` | `2000` | `2000` |
+| `action_batch_interval_seconds` | `120` | `60` | `60` |
+| `shipyard_targets` | `all defaults` | `defaults; destroyer: 0, stealth-bomber: 0` | `defaults; battleship: 0, destroyer: 0, phoenix: 0, recycler: 2, small-fighter: 4, small-transport: 4, spy-probe: 4, starcruiser: 0, stealth-bomber: 0, transmitter: 0` |
+| `galaxy_sweep_pages` | `100` | `20` | `20` |
+| `home_galaxy_block_interval_minutes` | `5.0` | `10.0` | `10.0` |
+| `strategic_sweep_min_interval_minutes` | `60` | `230` | `230` |
+| `allow_alien_attacks` | `false` | `false` | `false` |
+| `allow_pvp_in_az` | `false` | `false` | `false` |
+| `solar_cells_mode` | `off` | `off` | `off` |
+| `opening_table_enabled` | `false` | `true` | `false` |
+| `payback_window_days` (Day-1 overlay) | — | — | `14.0` |
+| `account_end_utc` (Day-1 overlay) | — | — | `` |
+| `transmitter_hold_deadline_utc` (Day-1 overlay) | — | — | `` |
+| `recycle_hit_price_enabled` (Day-1 overlay) | — | — | `false` |
+| `raid_min_loot_spice_eq` (Day-1 overlay) | — | — | `200.0` |
+| `recycler_transport_reserve` (Day-1 overlay) | — | — | `0` |
+| `operator_alert_loss_min_resources` (Day-1 overlay) | — | — | `50000` |

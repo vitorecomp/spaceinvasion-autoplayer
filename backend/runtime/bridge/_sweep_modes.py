@@ -20,6 +20,7 @@ from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
+    max_systems_for_ctx,
     owned_sweep_galaxies_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import (
@@ -76,6 +77,7 @@ def query_strategic_plan_for_ctx(
     """Build the Strategic Spacia sector selection plan for `ctx`."""
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
     home_gal = resolve_ctx_home_galaxy(ctx, state_override=state_override)
     budget = max(
         0,
@@ -124,20 +126,74 @@ def query_strategic_plan_for_ctx(
         min_spacia=min_spacia,
         current_cursor=ctx.last_galaxy_browser_coords,
         max_galaxies=max_g,
+        systems_per_galaxy=max_s,
         now_ts=now_ts,
     )
-    home_exp, uni_exp = count_scanned_in_galaxy(scanned, home_gal, max_g=max_g)
+    home_exp, uni_exp = count_scanned_in_galaxy(scanned, home_gal, max_g=max_g, max_s=max_s)
     if isinstance(intel, Mapping) and intel.get("universe_explored_systems") is not None:
         uni_exp = max(uni_exp, safe_api_int(intel.get("universe_explored_systems"), 0))
-    uni_tot = max_g * 400
+    uni_tot = max_g * max_s
     plan["explored_systems"] = home_exp
-    plan["unscanned_systems"] = max(0, 400 - home_exp)
-    plan["total_systems"] = 400
-    plan["coverage_pct"] = round((home_exp / 400.0) * 100.0, 2)
+    plan["unscanned_systems"] = max(0, max_s - home_exp)
+    plan["total_systems"] = max_s
+    plan["coverage_pct"] = round((home_exp / float(max_s)) * 100.0, 2)
     plan["universe_explored_systems"] = uni_exp
     plan["universe_total_systems"] = uni_tot
-    plan["universe_coverage_pct"] = round(min(100.0, (uni_exp / uni_tot) * 100.0), 2)
+    plan["universe_coverage_pct"] = round(min(100.0, (uni_exp / float(max(1, uni_tot))) * 100.0), 2)
     return dict(plan)
+
+
+def _build_universe_mode_targets(
+    ctx: BridgeContext,
+    sw_state: Mapping[str, object],
+    *,
+    pages: int | None,
+    galaxy: int | None,
+    start_system: int | None,
+    reset_cursor: bool,
+    sweep_started_ts: float,
+    max_g: int,
+    max_s: int,
+    home_exp: int,
+    uni_exp: int,
+    uni_tot: int,
+    block_sz: int,
+) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
+    saved_done = safe_api_int(sw_state.get("universe_pages_done"), 0)
+    if reset_cursor or (saved_done >= uni_tot and galaxy is None and start_system is None):
+        u_gal, u_sys = 1, 1
+    else:
+        u_gal = (
+            max(1, min(max_g, int(galaxy)))
+            if galaxy is not None
+            else safe_api_int(sw_state.get("universe_cursor_galaxy"), 1)
+        )
+        u_sys = (
+            max(1, min(max_s, int(start_system)))
+            if start_system is not None
+            else safe_api_int(sw_state.get("universe_cursor_system"), 1)
+        )
+    targets = build_universe_serpentine_targets(
+        start_galaxy=u_gal,
+        start_system=u_sys,
+        max_pages=pages if pages is not None else block_sz,
+        max_galaxies=max_g,
+        systems_per_galaxy=max_s,
+    )
+    plan_u = make_coverage_plan(
+        phase="universe_serpentine",
+        galaxies=list(range(1, max_g + 1)),
+        home_exp=home_exp,
+        uni_exp=uni_exp,
+        uni_tot=uni_tot,
+        exp_cnt=len(targets),
+        ref_cnt=0,
+        samples=make_sample_targets(targets, "universe_serpentine", "Full universe serpentine arrow walk"),
+        max_s=max_s,
+    )
+    plan_u["universe_start_index"] = serpentine_index_of(u_gal, u_sys, max_galaxies=max_g, systems_per_galaxy=max_s)
+    summary = store_smart_sweep_summary_for_ctx(ctx, plan_u, selection_mode="universe", now_ts=sweep_started_ts)
+    return targets, "universe", "universe_serpentine", True, plan_u, summary
 
 
 def build_mode_sweep_targets_locked(
@@ -155,21 +211,22 @@ def build_mode_sweep_targets_locked(
 ) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
     """Return `(targets, selection_mode, scan_phase, pure_arrows, plan_dict, summary_dict)`."""
     max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
     home_gal = resolve_ctx_home_galaxy(ctx)
-    home_exp, uni_exp = count_scanned_in_galaxy(get_scanned_systems_for_ctx(ctx), home_gal, max_g=max_g)
-    uni_tot = max_g * 400
-    block_sz = max(1, min(400, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
+    home_exp, uni_exp = count_scanned_in_galaxy(get_scanned_systems_for_ctx(ctx), home_gal, max_g=max_g, max_s=max_s)
+    uni_tot = max_g * max_s
+    block_sz = max(1, min(max_s, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
 
     if mode == "home":
         eff_gal = max(1, min(max_g, int(galaxy))) if galaxy is not None else home_gal
         if start_system is not None:
-            eff_start = max(1, min(400, int(start_system)))
+            eff_start = max(1, min(max_s, int(start_system)))
         elif reset_cursor or pages is not None:
             eff_start = 1
         else:
             saved_hgal = safe_api_int(sw_state.get("home_galaxy"), eff_gal)
             saved_hcur = safe_api_int(sw_state.get("home_cursor_system"), 1)
-            eff_start = max(1, min(400, saved_hcur)) if saved_hgal == eff_gal else 1
+            eff_start = max(1, min(max_s, saved_hcur)) if saved_hgal == eff_gal else 1
         targets = resolve_home_sweep_targets_locked(
             ctx,
             eff_gal=eff_gal,
@@ -185,9 +242,10 @@ def build_mode_sweep_targets_locked(
             home_exp=home_exp,
             uni_exp=uni_exp,
             uni_tot=uni_tot,
-            exp_cnt=max(0, 400 - home_exp),
+            exp_cnt=max(0, max_s - home_exp),
             ref_cnt=home_exp,
             samples=make_sample_targets(targets, "home_galaxy", f"Homeworld galaxy G{eff_gal} need-based sweep"),
+            max_s=max_s,
         )
         summary = store_smart_sweep_summary_for_ctx(ctx, plan_d, selection_mode="home", now_ts=sweep_started_ts)
         return targets, "home", "home_galaxy", True, plan_d, summary
@@ -202,42 +260,26 @@ def build_mode_sweep_targets_locked(
             for it in sel_seq
             if isinstance(it, Mapping)
             and 1 <= safe_api_int(it.get("galaxy"), 0) <= max_g
-            and 1 <= safe_api_int(it.get("system"), 0) <= 400
+            and 1 <= safe_api_int(it.get("system"), 0) <= max_s
         ]
         summary = store_smart_sweep_summary_for_ctx(ctx, plan_st, selection_mode="strategic", now_ts=sweep_started_ts)
         return targets, "strategic", "strategic_spacia", False, plan_st, summary
 
-    saved_done = safe_api_int(sw_state.get("universe_pages_done"), 0)
-    if reset_cursor or (saved_done >= uni_tot and galaxy is None and start_system is None):
-        u_gal, u_sys = 1, 1
-    else:
-        u_gal = (
-            max(1, min(max_g, int(galaxy)))
-            if galaxy is not None
-            else safe_api_int(sw_state.get("universe_cursor_galaxy"), 1)
-        )
-        u_sys = (
-            max(1, min(400, int(start_system)))
-            if start_system is not None
-            else safe_api_int(sw_state.get("universe_cursor_system"), 1)
-        )
-    eff_uni_pages = pages if pages is not None else block_sz
-    targets = build_universe_serpentine_targets(
-        start_galaxy=u_gal, start_system=u_sys, max_pages=eff_uni_pages, max_galaxies=max_g
-    )
-    plan_u = make_coverage_plan(
-        phase="universe_serpentine",
-        galaxies=list(range(1, max_g + 1)),
+    return _build_universe_mode_targets(
+        ctx,
+        sw_state,
+        pages=pages,
+        galaxy=galaxy,
+        start_system=start_system,
+        reset_cursor=reset_cursor,
+        sweep_started_ts=sweep_started_ts,
+        max_g=max_g,
+        max_s=max_s,
         home_exp=home_exp,
         uni_exp=uni_exp,
         uni_tot=uni_tot,
-        exp_cnt=len(targets),
-        ref_cnt=0,
-        samples=make_sample_targets(targets, "universe_serpentine", "Full universe serpentine arrow walk"),
+        block_sz=block_sz,
     )
-    plan_u["universe_start_index"] = serpentine_index_of(u_gal, u_sys, max_galaxies=max_g)
-    summary = store_smart_sweep_summary_for_ctx(ctx, plan_u, selection_mode="universe", now_ts=sweep_started_ts)
-    return targets, "universe", "universe_serpentine", True, plan_u, summary
 
 
 def apply_mode_sweep_completion_updates(
@@ -291,11 +333,12 @@ def apply_mode_sweep_completion_updates(
                     (now_done + 120.0) if partial else (sweep_started_ts + (86400.0 / float(runs_day))), 3
                 )
             return
-        eff_start = max(1, min(400, int(start_sys)))
+        max_s = max_systems_for_ctx(ctx)
+        eff_start = max(1, min(max_s, int(start_sys)))
         prev_start = safe_api_float(cur_prev.get("home_cycle_started_ts"), 0.0)
         cycle_start = sweep_started_ts if (eff_start <= 1 or prev_start <= 0.0) else prev_start
         next_sys = eff_start + max(0, int(pages_scanned))
-        if next_sys > 400:
+        if next_sys > max_s:
             updates["home_cursor_system"], updates["home_pages_done"] = 1, 0
             updates["home_cycle_started_ts"], updates["home_manual_active"] = 0.0, False
             updates["last_home_sweep_ts"] = now_done
@@ -324,7 +367,7 @@ def apply_mode_sweep_completion_updates(
             updates["universe_cursor_galaxy"], updates["universe_cursor_system"] = universe_next_coords
         if universe_pages_done is not None:
             updates["universe_pages_done"] = universe_pages_done
-        tot_uni = max_galaxies_for_ctx(ctx) * 400
+        tot_uni = max_galaxies_for_ctx(ctx) * max_systems_for_ctx(ctx)
         done_u = safe_api_int(universe_pages_done, safe_api_int(cur_prev.get("universe_pages_done"), 0))
         if (not is_chunked_cycle) or hard_stop or done_u >= tot_uni:
             updates["universe_manual_active"], updates["next_universe_sweep_due_ts"] = False, 0.0

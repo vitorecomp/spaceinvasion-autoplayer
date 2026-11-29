@@ -14,6 +14,7 @@ from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
+    max_systems_for_ctx,
     own_sweep_coords_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
@@ -53,14 +54,16 @@ def contiguous_sweep_targets(
     count: int,
     *,
     rotate_galaxies: Sequence[int] = (),
+    systems_per_galaxy: int = 400,
 ) -> list[tuple[int, int]]:
-    """Generate legacy contiguous cursor walk `(start_sys..400 -> 1..)`, rotating galaxies on wrap."""
+    """Generate legacy contiguous cursor walk `(start_sys..systems_per_galaxy -> 1..)`, rotating galaxies on wrap."""
+    n_sys = max(1, int(systems_per_galaxy))
     out: list[tuple[int, int]] = []
-    g, s = int(start_gal), max(1, min(400, int(start_sys)))
+    g, s = int(start_gal), max(1, min(n_sys, int(start_sys)))
     gals = list(rotate_galaxies)
     for _ in range(max(0, int(count))):
         out.append((g, s))
-        if s >= 400:
+        if s >= n_sys:
             s = 1
             if len(gals) > 1:
                 idx_g = gals.index(g) if g in gals else 0
@@ -78,16 +81,17 @@ def current_galaxy_cursor_for_ctx(
 ) -> tuple[int, int] | None:
     """Return active `(galaxy, system)` cursor for contiguous arrow-first sweep anchoring."""
     max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
     gal_set = {max(1, min(max_g, safe_api_int(g, 0))) for g in galaxies if safe_api_int(g, 0) > 0}
     live_coords = ctx.last_galaxy_browser_coords
     if live_coords is not None:
         lg, ls = live_coords
-        if 1 <= lg <= max_g and 1 <= ls <= 400 and (not gal_set or lg in gal_set):
+        if 1 <= lg <= max_g and 1 <= ls <= max_s and (not gal_set or lg in gal_set):
             return (lg, ls)
     if safe_api_int(sw_state.get("total_sweeps"), 0) > 0:
         cg = safe_api_int(sw_state.get("cursor_galaxy"), 0)
         cs = safe_api_int(sw_state.get("cursor_system"), 0)
-        if 1 <= cg <= max_g and 1 <= cs <= 400 and (not gal_set or cg in gal_set):
+        if 1 <= cg <= max_g and 1 <= cs <= max_s and (not gal_set or cg in gal_set):
             return (cg, cs)
     return None
 
@@ -97,8 +101,9 @@ def _attach_universe_coverage(
     intel: Mapping[str, object] | None,
     scanned_sys: Mapping[str, float],
     max_g: int,
+    max_s: int = 400,
 ) -> None:
-    uni_tot = max_g * 400
+    uni_tot = max_g * max_s
     if isinstance(intel, Mapping) and intel.get("universe_explored_systems") is not None:
         uni_exp = max(0, safe_api_int(intel.get("universe_explored_systems"), 0))
         uni_tot = max(1, safe_api_int(intel.get("universe_total_systems"), uni_tot))
@@ -110,7 +115,7 @@ def _attach_universe_coverage(
             match = _GAL_SYS_RE.search(str(sk))
             if match:
                 gi_u, si_u = int(match.group(1)), int(match.group(2))
-                if 1 <= gi_u <= max_g and 1 <= si_u <= 400:
+                if 1 <= gi_u <= max_g and 1 <= si_u <= max_s:
                     uni_keys.add((gi_u, si_u))
         uni_exp = max(len(uni_keys), safe_api_int(out_plan.get("explored_systems"), 0))
     out_plan["universe_explored_systems"] = uni_exp
@@ -137,6 +142,7 @@ def plan_smart_galaxy_sweep_for_ctx(
     """Select the next smart sweep batch via DB sector intel + `select_smart_galaxy_scan_batch`."""
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
+    max_s = max_systems_for_ctx(ctx)
     st_ref = state_override if state_override is not None else ctx.last_state
     gal_list = sorted({max(1, min(max_g, safe_api_int(x, 1))) for x in galaxies if safe_api_int(x, 0) > 0})
     eff_cursor = (
@@ -168,13 +174,14 @@ def plan_smart_galaxy_sweep_for_ctx(
             scanned_systems=scanned_sys,
             raid_targets=[r for r in raid_src if isinstance(r, Mapping)],
             raid_stats=raid_stats if isinstance(raid_stats, Mapping) else None,
-            batch_size=max(1, min(400 * max(1, len(gal_list)), int(batch_size))),
+            batch_size=max(1, min(max_s * max(1, len(gal_list)), int(batch_size))),
             explore_first=eff_explore,
             refresh_pct=eff_refresh_pct,
             near_weight=max(0.0, min(20.0, safe_api_float(cfg.galaxy_scan_near_weight, 2.0))),
             attack_weight=max(0.0, min(20.0, safe_api_float(cfg.galaxy_scan_attack_weight, 3.0))),
             collect_colonies=bool(collect_colonies),
             current_cursor=eff_cursor,
+            systems_per_galaxy=max_s,
             now_ts=now_ts,
         )
     except BRIDGE_RUNTIME_ERRORS as exc:
@@ -184,7 +191,7 @@ def plan_smart_galaxy_sweep_for_ctx(
     if not isinstance(plan, Mapping):
         return None
     out_plan: dict[str, object] = dict(plan)
-    _attach_universe_coverage(out_plan, intel, scanned_sys, max_g)
+    _attach_universe_coverage(out_plan, intel, scanned_sys, max_g, max_s)
     return out_plan
 
 
@@ -199,7 +206,7 @@ def store_smart_sweep_summary_for_ctx(
     """Store and return normalized smart-sweep telemetry summary on `ctx`."""
     if not isinstance(plan, Mapping):
         return dict(ctx.smart_sweep_summary or {})
-    default_uni_tot = max_galaxies_for_ctx(ctx) * 400
+    default_uni_tot = max_galaxies_for_ctx(ctx) * max_systems_for_ctx(ctx)
     raw_samples = sample_targets if sample_targets is not None else plan.get("sample_targets")
     samples_seq = raw_samples if isinstance(raw_samples, Sequence) and not isinstance(raw_samples, (str, bytes)) else ()
     raw_gals = plan.get("galaxies")
@@ -230,7 +237,7 @@ def store_smart_sweep_summary_for_ctx(
 def merge_smart_sweep_summary_for_ctx(ctx: BridgeContext, st: dict[str, object]) -> dict[str, object]:
     """Attach cached smart-sweep fields onto a galaxy sweep state dictionary."""
     summary = ctx.smart_sweep_summary or {}
-    default_uni_tot = max_galaxies_for_ctx(ctx) * 400
+    default_uni_tot = max_galaxies_for_ctx(ctx) * max_systems_for_ctx(ctx)
     st.setdefault("scan_phase", summary.get("scan_phase", "exploratory"))
     st.setdefault("selection_mode", summary.get("selection_mode", "smart"))
     st.setdefault("explored_systems", summary.get("explored_systems", 0))

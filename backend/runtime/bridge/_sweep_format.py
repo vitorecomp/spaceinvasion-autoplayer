@@ -24,8 +24,11 @@ from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
 
 
-def count_scanned_in_galaxy(scanned_sys: Mapping[str, float], gal: int, *, max_g: int) -> tuple[int, int]:
+def count_scanned_in_galaxy(
+    scanned_sys: Mapping[str, float], gal: int, *, max_g: int, max_s: int = 400
+) -> tuple[int, int]:
     """Return `(home_galaxy_scanned, universe_scanned)` distinct sector counts."""
+    eff_s = max(1, int(max_s))
     gal_set: set[int] = set()
     uni_set: set[tuple[int, int]] = set()
     for raw_k, raw_v in scanned_sys.items():
@@ -35,7 +38,7 @@ def count_scanned_in_galaxy(scanned_sys: Mapping[str, float], gal: int, *, max_g
         if not match:
             continue
         gi, si = int(match.group(1)), int(match.group(2))
-        if 1 <= gi <= max_g and 1 <= si <= 400:
+        if 1 <= gi <= max_g and 1 <= si <= eff_s:
             uni_set.add((gi, si))
             if gi == gal:
                 gal_set.add(si)
@@ -70,19 +73,21 @@ def make_coverage_plan(
     exp_cnt: int,
     ref_cnt: int,
     samples: list[dict[str, object]],
+    max_s: int = 400,
 ) -> dict[str, object]:
     """Assemble standard coverage summary dict for `home` or `universe` sweep plans."""
+    eff_s = max(1, int(max_s))
     return {
         "phase": phase,
         "scan_phase": phase,
         "galaxies": galaxies,
         "explored_systems": home_exp,
-        "unscanned_systems": max(0, 400 - home_exp),
-        "total_systems": 400,
-        "coverage_pct": round((home_exp / 400.0) * 100.0, 2),
+        "unscanned_systems": max(0, eff_s - home_exp),
+        "total_systems": eff_s,
+        "coverage_pct": round((home_exp / float(eff_s)) * 100.0, 2),
         "universe_explored_systems": uni_exp,
         "universe_total_systems": uni_tot,
-        "universe_coverage_pct": round(min(100.0, (uni_exp / uni_tot) * 100.0), 2),
+        "universe_coverage_pct": round(min(100.0, (uni_exp / float(max(1, uni_tot))) * 100.0), 2),
         "exploratory_count": exp_cnt,
         "refresh_count": ref_cnt,
         "sample_targets": samples,

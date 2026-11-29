@@ -33,6 +33,7 @@ from backend.runtime.bridge._intel_messages import (
 )
 from backend.runtime.bridge._intel_sectors import (
     max_galaxies_for_ctx,
+    max_systems_for_ctx,
     observe_galaxy_universe_bounds_for_ctx,
     persist_galaxy_slots_for_ctx,
 )
@@ -93,12 +94,16 @@ class IntelSyncService:
         """Return observed universe max galaxy count (1..14)."""
         return max_galaxies_for_ctx(self._ctx)
 
+    def max_systems_locked(self) -> int:
+        """Return observed universe max systems per galaxy (1..1000, default 400)."""
+        return max_systems_for_ctx(self._ctx)
+
     def observe_galaxy_universe_bounds_locked(
         self,
         client: GameBrowserClient | None = None,
         html: str | None = None,
     ) -> int:
-        """Observe `maxGalaxies` from client or HTML and update cached universe bounds."""
+        """Observe `maxGalaxies` & `maxSystem` from client or HTML and persist changes."""
         return observe_galaxy_universe_bounds_for_ctx(self._ctx, client=client, html=html)
 
     def persist_galaxy_scan(self, galaxy: int, system: int, slots: Sequence[GalaxySlot] = ()) -> None:
@@ -125,8 +130,9 @@ class IntelSyncService:
     ) -> dict[str, object]:
         """Parse and persist a live `internalGalaxy` HTML document into scan/slot caches."""
         self.observe_galaxy_universe_bounds_locked(html=html)
+        max_sys = max_systems_for_ctx(self._ctx)
         default_gal = max(1, safe_api_int(galaxy, 1)) if galaxy is not None else 1
-        default_sys = max(1, min(400, safe_api_int(system, 1))) if system is not None else 1
+        default_sys = max(1, min(max_sys, safe_api_int(system, 1))) if system is not None else 1
         eff_gal, eff_sys = extract_galaxy_system_coords(html, default=(default_gal, default_sys))
         slots = parse_galaxy_system_html(html, galaxy=eff_gal, system=eff_sys)
         self.persist_galaxy_scan(eff_gal, eff_sys, slots)

@@ -12,6 +12,7 @@ from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.payback_stage import effective_shipyard_targets_for_state
 from backend.core.ship_timing import (
     clamp_ship_quantity_for_end_date,
     max_ship_order_quantity_before_end,
@@ -135,8 +136,10 @@ def resolve_end_date_shipyard_targets(
     now_ts: float | None = None,
     rem_end_h: float | None = None,
 ) -> dict[str, int]:
-    """Stop static ``shipyard_targets`` quotas under ``account_end_utc`` except payback-clearing event hulls."""
-    base = _resolve_shipyard_targets(config.shipyard_targets)
+    """Return effective static `shipyard_targets` respecting pre-unlock filters and `account_end_utc`."""
+    base = effective_shipyard_targets_for_state(
+        state, config, _resolve_shipyard_targets(config.shipyard_targets), now_ts=now_ts
+    )
     eff_rem = rem_end_h if rem_end_h is not None else resolve_remaining_end_hours(state, config, now_ts=now_ts)
     if eff_rem is None:
         return base

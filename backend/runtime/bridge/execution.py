@@ -223,6 +223,7 @@ class ActionExecutionService:
         dry_run: bool,
         manual_queue_id: int | None,
         source: str,
+        client: GameBrowserClient | None = None,
     ) -> None:
         ctx = self._ctx
         self._apply_synth_outcome(executor, res, dry_run=dry_run)
@@ -240,7 +241,7 @@ class ActionExecutionService:
             else None
         )
         if not dry_run:
-            apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res)
+            apply_live_economy_and_galaxy_effects(ctx, self._intel_sync, executor, state, res, client=client)
             apply_transmitter_and_throttle_effects(ctx, self._lifecycle, self._hooks, executor, state, res)
             apply_fleet_and_target_block_effects(ctx, self._state_cache, self._hooks, state, res)
             apply_raid_transport_ship_colony_effects(
@@ -369,6 +370,7 @@ class ActionExecutionService:
             dry_run=dry_run,
             manual_queue_id=manual_queue_id,
             source=source,
+            client=client,
         )
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)

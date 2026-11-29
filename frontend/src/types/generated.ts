@@ -657,7 +657,7 @@ export interface StrategyConfigData {
   ai_slot_saturation_enabled?: boolean;
   ai_accelerator_payback_enabled?: boolean;
   transport_dispatch_delay_minutes?: number;
-  autonomy_profile?: "safe" | "autonomous" | "custom" | string;
+  autonomy_profile?: "safe" | "autonomous" | "new_account" | "custom" | string;
   playstyle?: "fleeter" | "hybrid" | "miner" | string;
   merchant_mode?: boolean;
   auto_throttle_blast_furnace?: boolean;
@@ -2716,11 +2716,13 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "autonomy_profiles": [
     "safe",
     "autonomous",
+    "new_account",
     "custom"
   ],
   "appliable_profiles": [
     "safe",
-    "autonomous"
+    "autonomous",
+    "new_account"
   ],
   "removed_keys": [
     "ga_horizon_steps",
@@ -3001,10 +3003,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "key": "transmitter_hold_deadline_utc",
           "id": "cfg-transmitter_hold_deadline_utc",
           "title": "Transmitter Gift Spin Hold Deadline (UTC)",
-          "boundsLabel": "default: 2026-12-06T22:59Z · ISO UTC",
+          "boundsLabel": "default: \"\" (off) · ISO UTC",
           "description": "ISO-8601 UTC timestamp (or empty to disable deadline flush) marking gift/event Transmitter expiry. On non-multiplier days (or below the 14-day best multiplier), only charges above the gift reserve are spun; while today's last reward matches the 14-day best multiplier (>=2x) or within 24 hours before this deadline (or an earlier page expiry), held gift spins release up to 40/day at <=15/hour.",
           "control": "text",
-          "defaultValue": "2026-12-06T22:59Z"
+          "defaultValue": ""
         },
         {
           "key": "allow_free_building_upgrades",
@@ -4540,7 +4542,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {
-    "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
+    "transmitter_hold_deadline_utc": "",
     "operator_quiet_hours_utc": "",
     "account_end_utc": ""
   }

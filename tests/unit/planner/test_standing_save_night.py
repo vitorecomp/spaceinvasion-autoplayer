@@ -118,14 +118,16 @@ def test_union_window_and_two_hour_lead_boundary() -> None:
     assert is_in_night_save_window(wins, now_ts=_ts(5, 59, 59)) is True
     assert is_in_night_save_window(wins, now_ts=_ts(6, 0, 0)) is False
 
-    # Operator quiet hours union with 23:00-06:00 merges overlapping/disjoint ranges properly.
+    # Explicit operator quiet hours replace default 23:00-06:00 (no forced union).
     wins_ext = effective_night_save_windows("03:00-13:30")
-    assert merged_utc_minute_intervals(wins_ext) == ((1380, 2250),)
+    assert merged_utc_minute_intervals(wins_ext) == ((180, 810),)
+    assert is_timestamp_in_utc_windows(wins_ext, ts=_ts(1, 0, 0)) is False
+    assert is_timestamp_in_utc_windows(wins_ext, ts=_ts(3, 0, 0)) is True
     assert is_timestamp_in_utc_windows(wins_ext, ts=_ts(13, 29, 0)) is True
     assert is_timestamp_in_utc_windows(wins_ext, ts=_ts(13, 30, 0)) is False
 
     wins_day = effective_night_save_windows("14:00-16:00")
-    assert merged_utc_minute_intervals(wins_day) == ((840, 960), (1380, 1800))
+    assert merged_utc_minute_intervals(wins_day) == ((840, 960),)
     assert is_in_night_save_window(wins_day, now_ts=_ts(11, 59, 59)) is False
     assert is_in_night_save_window(wins_day, now_ts=_ts(12, 0, 0)) is True
     assert is_in_night_save_window(wins_day, now_ts=_ts(15, 59, 0)) is True

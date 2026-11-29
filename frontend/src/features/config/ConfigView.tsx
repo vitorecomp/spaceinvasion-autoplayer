@@ -112,8 +112,8 @@ export const ConfigView: React.FC = () => {
     [dashboard, getSnapshot, hydrateFromConfig, setDashboard]
   );
 
-  const onApplyProfile = async (profile: "safe" | "autonomous") => {
-    const isAiProfile = profile === "autonomous";
+  const onApplyProfile = async (profile: "safe" | "autonomous" | "new_account") => {
+    const isAiProfile = profile === "autonomous" || profile === "new_account";
     if (isAiProfile) beginGaCalc();
     bumpDashboardSeq();
     setConfigSaving((c) => c + 1);

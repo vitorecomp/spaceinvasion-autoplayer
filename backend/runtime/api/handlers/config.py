@@ -217,7 +217,7 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
 
 
 def _handle_apply_profile(bridge: BridgeApiFacade, params: ApplyProfileParams) -> dict[str, object]:
-    """Apply a named autonomy profile (`safe` or `autonomous`) and propagate updated settings."""
+    """Apply a named autonomy profile (`safe`, `autonomous`, or `new_account`) and propagate settings."""
     if not isinstance(params.profile, str) or not params.profile.strip():
         raise ApiRequestError(
             f"'apply_profile' field 'profile' must be one of {VALID_APPLIABLE_PROFILES}.",

@@ -136,7 +136,7 @@ class StrategyConfig:
     allow_colonize: bool = False
     allow_transport: bool = False
     allow_transmitter: bool = False
-    transmitter_hold_deadline_utc: str = "2026-12-06T22:59Z"
+    transmitter_hold_deadline_utc: str = ""
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True

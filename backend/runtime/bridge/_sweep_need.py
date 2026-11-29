@@ -16,6 +16,7 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_floa
 from backend.runtime.bridge._intel_sectors import (
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
+    max_systems_for_ctx,
     owned_sweep_galaxies_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import scaled_sweep_max_age_seconds
@@ -98,7 +99,8 @@ def select_stale_home_systems_locked(
 ) -> list[tuple[int, int]]:
     """Select up to `max_count` nearest-to-colonies stale systems in `galaxy`, skipping own-battle-only debris."""
     _ = start_system
-    limit = max(0, min(400, int(max_count)))
+    max_s = max_systems_for_ctx(ctx)
+    limit = max(0, min(max_s, int(max_count)))
     if limit <= 0:
         return []
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
@@ -123,6 +125,7 @@ def select_stale_home_systems_locked(
         max_count=limit,
         colony_systems=colony_systems,
         is_eligible_fn=_eligible,
+        systems_per_galaxy=max_s,
     )
 
 
@@ -241,11 +244,15 @@ def resolve_home_sweep_targets_locked(
             age_multiplier=AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER if overdue_only else 1.0,
             require_previously_scanned=overdue_only,
         )
-    rem_in_gal = max(1, 400 - eff_start + 1)
-    take_home = max(1, min(400, int(pages))) if pages is not None else min(block_sz, rem_in_gal)
-    return build_home_galaxy_sweep_targets(eff_gal, start_system=eff_start, max_galaxies=max_galaxies_for_ctx(ctx))[
-        :take_home
-    ]
+    max_s = max_systems_for_ctx(ctx)
+    rem_in_gal = max(1, max_s - eff_start + 1)
+    take_home = max(1, min(max_s, int(pages))) if pages is not None else min(block_sz, rem_in_gal)
+    return build_home_galaxy_sweep_targets(
+        eff_gal,
+        start_system=eff_start,
+        systems_per_galaxy=max_s,
+        max_galaxies=max_galaxies_for_ctx(ctx),
+    )[:take_home]
 
 
 def resolve_strategic_sweep_budget(
@@ -271,9 +278,10 @@ def apply_auto_home_completion_updates(
     aborted_reason: str | None,
 ) -> None:
     """Persist cursor and `home_galaxy_block_interval_minutes` pacing after an auto home sweep block."""
+    max_s = max_systems_for_ctx(ctx)
     block_iv = home_block_interval_seconds(ctx)
     cooldown_s = max(120.0, block_iv) if aborted_reason else (max(60.0, block_iv) if block_iv > 0.0 else 0.0)
-    updates["home_cursor_system"] = 1 if next_cursor_sys > 400 else max(1, int(next_cursor_sys))
+    updates["home_cursor_system"] = 1 if next_cursor_sys > max_s else max(1, int(next_cursor_sys))
     updates["home_pages_done"] = 0
     updates["home_manual_active"] = False
     if pages_scanned > 0:
