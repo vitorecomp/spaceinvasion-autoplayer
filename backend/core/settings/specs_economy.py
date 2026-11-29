@@ -7,6 +7,7 @@ from backend.core.settings.schema import (
     DEFAULT_SHIPYARD_TARGETS,
     SettingSpec,
 )
+from backend.core.settings.specs_boost import BOOST_PREP_SPECS
 from backend.core.settings.specs_research import RESEARCH_SPECS
 from backend.core.settings.specs_transmitter import TRANSMITTER_SPECS
 
@@ -184,6 +185,7 @@ ECONOMY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     *TRANSMITTER_SPECS,
+    *BOOST_PREP_SPECS,
     SettingSpec(
         key="allow_free_building_upgrades",
         title="Free Building Upgrades (+3% Output)",

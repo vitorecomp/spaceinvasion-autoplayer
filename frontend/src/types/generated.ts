@@ -680,6 +680,7 @@ export interface StrategyConfigData {
   allow_transport?: boolean;
   allow_transmitter?: boolean;
   transmitter_hold_deadline_utc?: string;
+  boost_day_start_utc?: string;
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
@@ -3032,6 +3033,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": "2026-12-06T22:59Z"
         },
         {
+          "key": "boost_day_start_utc",
+          "id": "cfg-boost_day_start_utc",
+          "title": "Boost Day Start (UTC)",
+          "boundsLabel": "default: empty (disabled) · ISO UTC",
+          "description": "ISO-8601 UTC timestamp (empty disables scheduled prep) for a planned x5 24-hour multi-production activation. At T-48h..T-24h surfaces a read-only readiness forecast; at T-24h..T-4h queues dynamic 1.5x one-day-ROI warehouses completing before T (Prep-A or Prep-B from stacking-check verdict; suppressed on Outcome 2); at T-30m..T+24h locks Blast furnaces at 100% (released early after T+1h if post-T+15m economy reads confirm no active timer) and posts one bell-only T-30m readiness notice. Auto-expires at T+24h and never activates any Bonus Inventory item.",
+          "control": "text",
+          "defaultValue": ""
+        },
+        {
           "key": "allow_free_building_upgrades",
           "id": "cfg-allow_free_building_upgrades",
           "title": "Free Building Upgrades (+3% Output)",
@@ -4342,6 +4352,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "transmitter_hold_deadline_utc",
+    "boost_day_start_utc",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
     "shipyard_targets",
@@ -4588,6 +4599,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   },
   "text_defaults": {
     "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
+    "boost_day_start_utc": "",
     "operator_quiet_hours_utc": "",
     "account_end_utc": ""
   }
