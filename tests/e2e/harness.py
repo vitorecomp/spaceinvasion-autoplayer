@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import ExitStack, contextmanager
 import copy
 from html import escape as _html_escape
 import importlib
@@ -53,6 +54,7 @@ import backend.core.teleporter_status as teleporter_status_core_mod
 import backend.db.storage as storage_mod
 import backend.planner.heuristics._fleet_context as fleet_ctx_mod
 import backend.planner.heuristics.blast_furnace as blast_furnace_mod
+from tests.e2e import _multi_day_sim as _sim
 
 
 def _fmt_dot_int(val: int) -> str:
@@ -155,6 +157,16 @@ class _ClockTimeProxy:
 
     def __getattr__(self, name: str) -> Any:
         return getattr(_real_time, name)
+
+
+@contextmanager
+def patch_backend_clocks(clock: FakeClock) -> Iterator[None]:
+    """Patch module-level `time` references across backend packages without touching stdlib I/O loops."""
+    proxy = _ClockTimeProxy(clock)
+    with ExitStack() as stack:
+        for mod in _get_clock_patch_modules():
+            stack.enter_context(patch.object(mod, "time", proxy))
+        yield
 
 
 def _default_planets() -> dict[int, dict[str, Any]]:
@@ -321,6 +333,14 @@ class FakeSpaceInvasionServer:
         space_pass: Optional[dict[str, Any]] = None,
         merchant: Optional[dict[str, Any]] = None,
         specialization: Optional[dict[str, Any]] = None,
+        simulate_economy: bool = False,
+        catalog_timed_research: bool = False,
+        planet_limit: Optional[int] = None,
+        planet_limit_shop_extra: Optional[int] = None,
+        max_galaxies: int = 5,
+        max_systems: int = 400,
+        colony_field_rolls: Optional[list[int]] = None,
+        tutorial_auto_progress: bool = False,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -340,7 +360,9 @@ class FakeSpaceInvasionServer:
         self.active_planet_id: int = (
             active_planet_id if active_planet_id is not None else next(iter(self.planets.keys()), 0)
         )
-        self.researches: dict[str, int] = dict(researches or {"r1": 1, "r2": 2, "r3": 2, "r4": 4, "r7": 2})
+        self.researches: dict[str, int] = (
+            dict(researches) if researches is not None else {"r1": 1, "r2": 2, "r3": 2, "r4": 4, "r7": 2}
+        )
         self.research_offers: Optional[list[dict[str, Any]]] = research_offers
         self.running_research: Optional[dict[str, Any]] = (
             dict(running_research) if running_research is not None else None
@@ -458,6 +480,22 @@ class FakeSpaceInvasionServer:
         self.specialization: Optional[dict[str, Any]] = (
             copy.deepcopy(specialization) if specialization is not None else None
         )
+        self.simulate_economy: bool = bool(simulate_economy)
+        self.catalog_timed_research: bool = bool(catalog_timed_research)
+        self.planet_limit: Optional[int] = int(planet_limit) if planet_limit is not None else None
+        self.planet_limit_shop_extra: Optional[int] = (
+            int(planet_limit_shop_extra) if planet_limit_shop_extra is not None else None
+        )
+        self.max_galaxies: int = max(1, int(max_galaxies))
+        self.max_systems: int = max(1, int(max_systems))
+        self.colony_field_rolls: list[int] = list(colony_field_rolls or [])
+        self.tutorial_auto_progress: bool = bool(tutorial_auto_progress)
+        self.sim_tick_hook: Any = None
+        self._sim_last_ts: float = float(self.clock.time())
+        self._initial_account_points: int = int(account_points)
+        self.spent_resources_total: int = 0
+        self.colonized_planets_history: list[dict[str, Any]] = []
+        self.resolved_attacks_history: list[dict[str, Any]] = []
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
         self.concurrent_render_collisions = 0
@@ -701,10 +739,17 @@ class FakeSpaceInvasionServer:
             )
             self.running_research = None
 
+    def step_simulation(self, target_ts: Optional[float] = None) -> None:
+        """Advance timed research and, when `simulate_economy` is enabled, full multi-day simulation state."""
+        if self.simulate_economy:
+            _sim.advance_server_simulation(self, target_ts=target_ts)
+        else:
+            self._advance_timed_research()
+
     def _render_frame_inner(
         self, frame_id: str, url: str, form_data: Optional[dict[str, Any]] = None
     ) -> tuple[str, str]:
-        self._advance_timed_research()
+        self.step_simulation()
         if self.render_yield_s > 0.0:
             _real_time.sleep(self.render_yield_s)
         parsed = urlparse(url)
@@ -751,6 +796,8 @@ class FakeSpaceInvasionServer:
                 ("internalUniverse", "Overview"),
                 *self.extra_menu_items,
             ]
+            if self.simulate_economy and not any(act == "internalTransmitter" for act, _ in nav_items):
+                nav_items.append(("internalTransmitter", "Transmitter"))
             if self.space_pass is not None and not any(act == "internalSpacePass" for act, _ in nav_items):
                 nav_items.append(("internalSpacePass", "Space-Pass"))
             if self.specialization is not None and not any(act == "internalSpecs" for act, _ in nav_items):
@@ -778,12 +825,16 @@ class FakeSpaceInvasionServer:
         # F_Hauptframe routes
         if action == "internalHome":
             if form_data and "tutorialComplete" in form_data and self.tutorial:
-                self.tutorial["can_complete"] = False
-                self.tutorial["step"] = int(self.tutorial.get("step", 1)) + 1
-                self.tutorial["tasks"] = []
+                claimed_step = int(self.tutorial.get("step", 1))
                 ap = self._active_planet()
                 ap["resources"][0] += 5000
-                self.action_log.append({"action": "claim_tutorial", "step": self.tutorial["step"]})
+                if self.tutorial_auto_progress:
+                    _sim.advance_tutorial_step_after_claim(self)
+                else:
+                    self.tutorial["can_complete"] = False
+                    self.tutorial["step"] = claimed_step + 1
+                    self.tutorial["tasks"] = []
+                self.action_log.append({"action": "claim_tutorial", "step": claimed_step + 1})
 
             ap = self._active_planet()
             newbie_html = (
@@ -815,8 +866,27 @@ class FakeSpaceInvasionServer:
                 )
             q_html = ""
             if ap.get("building_queue"):
+                bq0 = ap["building_queue"][0]
                 q_txt = ", ".join(f"{q['name']} (Level {q['target_level']})" for q in ap["building_queue"])
                 q_html += f'<div id="sp-own-building">{q_txt}</div>'
+                if bq0.get("finish_ts") is not None:
+                    now_t = self.clock.time()
+                    rem_b = max(1, int(math.ceil(float(bq0["finish_ts"]) - now_t)))
+                    tot_b = max(rem_b, int(round(float(bq0.get("duration_s", rem_b)))))
+                    q_html += (
+                        f'<span id="sp-own-building-left" data-left="{rem_b}" '
+                        f'data-start-ts="{int(now_t * 1000)}" data-total="{tot_b}"></span>'
+                    )
+            if ap.get("ship_queue"):
+                sq0 = ap["ship_queue"][0]
+                now_t = self.clock.time()
+                rem_s_q = max(1, int(math.ceil(float(sq0.get("finish_ts", now_t + 60.0)) - now_t)))
+                tot_s_q = max(rem_s_q, int(round(float(sq0.get("duration_s", rem_s_q)))))
+                q_html += f'<div id="sp-own-fleet">{int(sq0.get("remaining", 1))}x {sq0.get("name", "Ship")}</div>'
+                q_html += (
+                    f'<span id="sp-own-fleet-left" data-left="{rem_s_q}" '
+                    f'data-start-ts="{int(now_t * 1000)}" data-total="{tot_s_q}"></span>'
+                )
             if self.running_research is not None:
                 rr = self.running_research
                 rr_name = str(rr.get("name") or f"Research {rr.get('research_id', 1)}")
@@ -831,14 +901,13 @@ class FakeSpaceInvasionServer:
                         f'data-start-ts="{int(now_t * 1000)}" data-total="{tot_i}"></span>'
                     )
             fa_script = ""
+            eff_own_rows = self.own_fadata_rows or (_sim.render_fadata_own_rows(self) if self.simulate_economy else [])
             if isinstance(self.raw_fadata_js, str) and self.raw_fadata_js.strip():
                 fa_script = f"<script>{self.raw_fadata_js}</script>"
-            elif self.own_fadata_rows or self.enemy_fadata_rows:
+            elif eff_own_rows or self.enemy_fadata_rows:
                 fa_sections: list[str] = []
-                if self.own_fadata_rows:
-                    fa_sections.append(
-                        f'{{"title":"Own fleet","type":"own","rows":[{", ".join(self.own_fadata_rows)}]}}'
-                    )
+                if eff_own_rows:
+                    fa_sections.append(f'{{"title":"Own fleet","type":"own","rows":[{", ".join(eff_own_rows)}]}}')
                 if self.enemy_fadata_rows:
                     fa_sections.append(
                         f'{{"title":"Enemy fleet","type":"enemy","rows":[{", ".join(self.enemy_fadata_rows)}]}}'
@@ -860,12 +929,20 @@ class FakeSpaceInvasionServer:
             if "buildingID" in qs:
                 bid = int(qs["buildingID"][0])
                 bkey = f"b{bid}"
-                cur = int(ap["buildings"].get(bkey, 0))
+                q_items = ap.get("building_queue") or []
+                queued_for_bid = (
+                    sum(1 for q in q_items if int(q.get("building_id", -1)) == bid)
+                    if (self.simulate_economy and not self.instant_builds)
+                    else 0
+                )
+                cur = int(ap["buildings"].get(bkey, 0)) + queued_for_bid
                 nxt = cur + 1
                 cost = game_data.building_cost(bid, nxt)
                 res = ap["resources"]
+                can_queue = (not self.simulate_economy) or self.instant_builds or len(q_items) < 5
                 if (
-                    res[0] >= cost.get("pig_iron", 0)
+                    can_queue
+                    and res[0] >= cost.get("pig_iron", 0)
                     and res[1] >= cost.get("metal", 0)
                     and res[2] >= cost.get("kryptonite", 0)
                     and res[3] >= cost.get("spice", 0)
@@ -881,6 +958,12 @@ class FakeSpaceInvasionServer:
                             ap["energy"]["produced"] += edelta
                         else:
                             ap["energy"]["used"] += -edelta
+                        if self.simulate_economy:
+                            if bid in (11, 12, 13, 14):
+                                ap["storage"] = _sim.planet_storage_caps(ap)
+                            _sim.credit_spent_points(self, cost)
+                    elif self.simulate_economy:
+                        _sim.enqueue_building(self, ap, bid, nxt)
                     else:
                         bname = (game_data.BUILDING_BY_ID.get(bid) or {}).get("name", f"Building {bid}")
                         ap.setdefault("building_queue", []).append(
@@ -907,7 +990,8 @@ class FakeSpaceInvasionServer:
                 cur = int(self.researches.get(rkey, 0))
                 nxt = cur + 1
                 info = game_data.RESEARCH_BY_ID.get(rkey) or {}
-                cost = ((info.get("levels") or {}).get(nxt) or {}).get("cost") or {}
+                lvl_stats = (info.get("levels") or {}).get(nxt) or {}
+                cost = lvl_stats.get("cost") or {}
                 res = ap["resources"]
                 if (
                     res[0] >= cost.get("pig_iron", 0)
@@ -921,9 +1005,20 @@ class FakeSpaceInvasionServer:
                     res[3] -= cost.get("spice", 0)
                     if self.instant_builds:
                         self.researches[rkey] = nxt
-                    elif self.timed_research_seconds is not None and self.running_research is None:
+                        if self.simulate_economy:
+                            _sim.credit_spent_points(self, cost)
+                    elif (
+                        self.timed_research_seconds is not None or self.catalog_timed_research
+                    ) and self.running_research is None:
                         now_t = self.clock.time()
-                        dur_s = float(self.timed_research_seconds)
+                        if self.catalog_timed_research:
+                            base_s = float(lvl_stats.get("base_time_s", 10.0) or 10.0)
+                            lab_lvl = int((ap.get("buildings") or {}).get("b8", 0))
+                            dur_s = max(
+                                1.0, game_data.research_seconds(base_s, lab_lvl, float(self.speedup_factor or 1.0))
+                            )
+                        else:
+                            dur_s = float(self.timed_research_seconds or 10.0)
                         self.running_research = {
                             "research_id": rid,
                             "name": str(info.get("name") or rkey),
@@ -956,7 +1051,15 @@ class FakeSpaceInvasionServer:
                     res[1] = max(0, res[1] - int(cost.get("metal", 0)) * qty)
                     res[2] = max(0, res[2] - int(cost.get("kryptonite", 0)) * qty)
                     res[3] = max(0, res[3] - int(cost.get("spice", 0)) * qty)
-                    ap.setdefault("ships", {})[skey] = int(ap["ships"].get(skey, 0)) + qty
+                    if self.simulate_economy and not self.instant_builds:
+                        _sim.enqueue_shipyard_units(self, ap, sid_num, qty)
+                    else:
+                        ap.setdefault("ships", {})[skey] = int(ap["ships"].get(skey, 0)) + qty
+                        if self.simulate_economy:
+                            _sim.credit_spent_points(
+                                self,
+                                {rk: int(cost.get(rk, 0)) * qty for rk in ("pig_iron", "metal", "kryptonite", "spice")},
+                            )
                     self.action_log.append(
                         {"action": "build_ship", "planet_id": ap["planet_id"], "sid": sid_num, "qty": qty}
                     )
@@ -1088,8 +1191,25 @@ class FakeSpaceInvasionServer:
         if action == "internalShop":
             return url, self._render_shop_html()
 
-        if action == "internalUniverse" and self.universe_hub_enabled:
-            return url, self._render_universe_hub_html()
+        if action == "internalTransmitter" and self.simulate_economy:
+            return url, (
+                '<html><body><form id="tm.form" action="indexInternal.es" method="POST">'
+                '<input name="action" type="hidden" value="internalTransmitter"/>'
+                '<input id="tm.play" name="play" type="hidden" value="1"/>'
+                '<input name="idtSrc" type="hidden" value="1"/>'
+                '<table><tr><td data-idt-teil="k-frei">charges: 0</td>'
+                '<td data-idt-teil="k-res">energy reserves: 0</td></tr></table>'
+                '<div data-idt-teil="knoepfe">'
+                '<a class="idt-srcpick__opt is-on" href="indexInternal.es?action=internalTransmitter&amp;idtSrc=1">charges<b>0</b></a>'
+                '<a class="idt-srcpick__opt" href="indexInternal.es?action=internalTransmitter&amp;idtSrc=3">Urplasma<b>0</b></a>'
+                "</div></form></body></html>"
+            )
+
+        if action == "internalUniverse":
+            if self.universe_hub_enabled:
+                return url, self._render_universe_hub_html()
+            if self.planet_limit is not None:
+                return url, f"<html><body>{_sim.render_universe_planets_row_html(self)}</body></html>"
 
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
 
@@ -1166,7 +1286,7 @@ class FakeSpaceInvasionServer:
             '<div id="uni-q-strip" style="display:none;"></div>'
             '<div class="uq__wait" id="uni-q-wait">Loading missions …</div>'
             '<div hidden="" id="uni-q-none">No missions are available for this account right now.</div>'
-            "</div></td></tr></tbody></table></div></body></html>"
+            f"</div></td></tr></tbody></table></div>{_sim.render_universe_planets_row_html(self)}</body></html>"
         )
 
     def _render_shop_html(self) -> str:
@@ -1691,7 +1811,25 @@ class FakeSpaceInvasionServer:
     ) -> tuple[str, str]:
         switcher = self._planet_switcher_html("internalBuildings")
         q_items = ap.get("building_queue") or []
-        q_rows = "".join(f"<tr><td>{q['name']} (Level {q['target_level']})</td></tr>" for q in q_items)
+        q_rows_list: list[str] = []
+        now_t = float(self.clock.time())
+        for idx, q in enumerate(q_items):
+            if idx == 0 and q.get("finish_ts") is not None:
+                rem_s = max(1.0, float(q["finish_ts"]) - now_t)
+                tot_s = max(rem_s, float(q.get("duration_s", rem_s)))
+                pct_i = max(0, min(100, int(round((1.0 - rem_s / tot_s) * 100.0))))
+                q_rows_list.append(
+                    f"<tr><td>{q['name']} (Level {q['target_level']}) "
+                    f'<span id="sicntbar-1-1">{_sim.format_queue_hms(rem_s)}</span> '
+                    f'<span id="sicntbar-1-2">{pct_i}%</span></td></tr>'
+                )
+            elif q.get("duration_s") is not None:
+                q_rows_list.append(
+                    f"<tr><td>{q['name']} (Level {q['target_level']}) {_sim.format_queue_hms(float(q['duration_s']))}</td></tr>"
+                )
+            else:
+                q_rows_list.append(f"<tr><td>{q['name']} (Level {q['target_level']})</td></tr>")
+        q_rows = "".join(q_rows_list)
         q_table = (
             f'<table class="ecoshadow"><tr><td>Construction queue ( {len(q_items)} Elements )</td></tr>{q_rows}</table>'
         )
@@ -1717,11 +1855,17 @@ class FakeSpaceInvasionServer:
                 )
         else:
             res = ap["resources"]
+            queue_full = self.simulate_economy and (not self.instant_builds) and len(q_items) >= 5
             for bid in sorted(game_data.BUILDING_BY_ID.keys()):
                 info = game_data.BUILDING_BY_ID[bid]
                 if ap.get("planet_type") == "asteroid" and not info.get("asteroid_ok", False):
                     continue
-                cur = int(ap["buildings"].get(f"b{bid}", 0))
+                queued_for_bid = (
+                    sum(1 for q in q_items if int(q.get("building_id", -1)) == bid)
+                    if (self.simulate_economy and not self.instant_builds)
+                    else 0
+                )
+                cur = int(ap["buildings"].get(f"b{bid}", 0)) + queued_for_bid
                 nxt = cur + 1
                 cost = game_data.building_cost(bid, nxt)
                 if not cost:
@@ -1741,7 +1885,9 @@ class FakeSpaceInvasionServer:
                     and res[2] >= cost.get("kryptonite", 0)
                     and res[3] >= cost.get("spice", 0)
                 )
-                if not unmet and afford:
+                if queue_full:
+                    act_html = "<span>Construction queue full</span>"
+                elif not unmet and afford:
                     act_html = f'<a class="bau" href="indexInternal.es?action=internalBuildItem&buildingID={bid}{sq_amp}">Build level {nxt}</a>'
                 elif unmet:
                     act_html = "<span>Prerequisites unmet</span>"
@@ -2036,7 +2182,11 @@ class FakeSpaceInvasionServer:
                 row = {"id": pid_pos, "position": pos, "uid": 0, "name": "", "uname": "", "colonize": [150, 250, 0]}
             planets_json[str(pos)] = row
             occ_html = ""
-            if s:
+            is_occupied_slot = bool(
+                s
+                and (str(s.get("status_color") or "").lower() != "free" or bool(s.get("name")) or bool(s.get("owner")))
+            )
+            if is_occupied_slot and s is not None:
                 sc = _html_escape(str(row.get("status_color") or "yellow"))
                 pname_esc = _html_escape(str(row.get("name") or ""))
                 uname_esc = _html_escape(str(row.get("uname") or ""))
@@ -2058,7 +2208,13 @@ class FakeSpaceInvasionServer:
             )
         json_payload = json.dumps(
             {
-                "position": {"galaxy": gal, "system": sys_num, "able": True, "galaxies": 5, "systems": 400},
+                "position": {
+                    "galaxy": gal,
+                    "system": sys_num,
+                    "able": True,
+                    "galaxies": self.max_galaxies,
+                    "systems": self.max_systems,
+                },
                 "planets": planets_json,
                 "my": {
                     "planet": {"id": ap["planet_id"], "coords": ap["coords"], "name": ap["name"]},
@@ -2081,7 +2237,7 @@ class FakeSpaceInvasionServer:
         return (
             "<html><body>"
             "<script>window.SI_TPL = window.SI_TPL || {}; "
-            "SI_TPL.galaxy = {maxGalaxies: 5, maxSystem: 400};</script>"
+            f"SI_TPL.galaxy = {{maxGalaxies: {self.max_galaxies}, maxSystem: {self.max_systems}}};</script>"
             f'<span id="planet-coords">{ap["coords"]}</span>'
             f'<span id="planet-name">{ap["name"]}</span>'
             f'<span id="planet-slots">{used_slots} / {max_slots}</span>'
@@ -2324,6 +2480,13 @@ class FakeSpaceInvasionServer:
                 '<label><input type="radio" name="speed" value="1"/> 10%</label>'
                 '<label><input type="radio" name="speed" value="10" checked="checked"/> 100%</label>'
             )
+        sim_extra = ""
+        if self.simulate_economy:
+            p1 = self._last_fleet_payload or {}
+            has_s8 = any(re.fullmatch(r"ship(?:_8|\[8\])", str(k)) and int(v or 0) > 0 for k, v in p1.items())
+            if has_s8 and not self.colonize_step2_extra_html:
+                sim_extra += '<label><input type="radio" id="mission_4" name="mission" value="4"/> Colonize</label>'
+            sim_extra += '<label><input type="radio" id="mission_9" name="mission" value="9"/> Station</label>'
         return (
             "<html><body>"
             f'<form id="fav_form" action="indexInternal.es?action=internalFleet{sq_amp}" method="POST">'
@@ -2335,7 +2498,7 @@ class FakeSpaceInvasionServer:
             '<label><input type="radio" id="mission_3" name="mission" value="3"/> Transport</label>'
             '<label><input type="radio" id="mission_5" name="mission" value="5"/> Escape flight</label>'
             '<label><input type="radio" id="mission_6" name="mission" value="6"/> Spying</label>'
-            f"{teleport_extra}{self.colonize_step2_extra_html}"
+            f"{teleport_extra}{sim_extra}{self.colonize_step2_extra_html}"
             '<input type="text" name="roheisen" value="0"/>'
             '<input type="text" name="metall" value="0"/>'
             '<input type="text" name="kryptonit" value="0"/>'
@@ -2345,6 +2508,25 @@ class FakeSpaceInvasionServer:
 
     def _execute_spy_mission(self, ap: dict[str, Any], target_coords: str, probe_count: int = 1) -> None:
         rep = self.spy_reports.get(target_coords)
+        if rep is None and self.simulate_economy:
+            t_parts = [int(p) for p in target_coords.split(":")] if len(target_coords.split(":")) == 3 else [1, 1, 1]
+            slot = next(
+                (
+                    s
+                    for s in self.galaxy_systems.get((t_parts[0], t_parts[1]), [])
+                    if int(s.get("position", 0)) == t_parts[2]
+                ),
+                None,
+            )
+            if slot is None or slot.get("colonize") or slot.get("status_color") == "free":
+                col_b = (slot or {}).get("colonize") or [190, 240, 20]
+                rep = {
+                    "owner": "",
+                    "resources": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+                    "fleet": {},
+                    "defense": {},
+                    "uninhabited_fields": (int(col_b[0]) + int(col_b[1])) // 2,
+                }
         if rep is None:
             rep = {
                 "owner": "Unknown",
@@ -2381,14 +2563,30 @@ class FakeSpaceInvasionServer:
         msg_html = f'<div class="spio-report">{" ".join(parts)}</div>'
         self.spio_messages.append(msg_html)
         self.unread_messages["spio"] = int(self.unread_messages.get("spio", 0)) + 1
+        now_t = self.clock.time()
+        spy_extra: dict[str, Any] = {}
+        if self.simulate_economy:
+            out_s = _sim.compute_mission_flight_seconds(self, ap["coords"], target_coords, {"s10": probe_count})
+            spy_extra = {
+                "flight_id": str(self._next_flight_id),
+                "outbound": True,
+                "returning": False,
+                "outbound_seconds": out_s,
+                "arrival_ts": now_t + out_s,
+                "return_ts": now_t + 2.0 * out_s,
+                "remaining_seconds": max(1, int(round(out_s))),
+                "_sim_deducted": True,
+            }
+            self._next_flight_id += 1
         self.launched_fleets.append(
             {
-                "ts": self.clock.time(),
+                "ts": now_t,
                 "origin_planet_id": ap["planet_id"],
                 "origin_coords": ap["coords"],
                 "target_coords": target_coords,
                 "mission": "6",
                 "ships": {"s10": probe_count},
+                **spy_extra,
             }
         )
 
@@ -2401,6 +2599,7 @@ class FakeSpaceInvasionServer:
         mission = str(form_data.get("todo") or form_data.get("mission") or "1")
 
         ships_sent: dict[str, int] = {}
+        sim_deducted = bool(self.simulate_economy)
         for k, v in p1.items():
             m = re.fullmatch(r"ship(?:_(\d+)|\[(\d+)\])", str(k))
             if not m:
@@ -2410,7 +2609,7 @@ class FakeSpaceInvasionServer:
             if qty > 0:
                 skey = f"s{sid_num}"
                 ships_sent[skey] = qty
-                if self.deduct_dispatched_ships:
+                if self.deduct_dispatched_ships or sim_deducted:
                     ap["ships"][skey] = max(0, int(ap["ships"].get(skey, 0)) - qty)
 
         if mission == "6":
@@ -2454,18 +2653,37 @@ class FakeSpaceInvasionServer:
             raw_speed = form_data.get("speed")
             fid_str = str(self._next_flight_id)
             self._next_flight_id += 1
+            now_t = self.clock.time()
+            timing_extra: dict[str, Any] = {}
+            rem_sec = 3600
+            if self.simulate_economy:
+                out_s = _sim.compute_mission_flight_seconds(
+                    self,
+                    ap["coords"],
+                    target_coords,
+                    ships_sent,
+                    raw_speed=raw_speed,
+                )
+                rem_sec = max(1, int(round(out_s)))
+                timing_extra = {
+                    "outbound_seconds": out_s,
+                    "arrival_ts": now_t + out_s,
+                    "return_ts": now_t + 2.0 * out_s,
+                    "_sim_deducted": sim_deducted,
+                }
             self.launched_fleets.append(
                 {
                     "flight_id": fid_str,
                     "outbound": True,
                     "returning": False,
-                    "remaining_seconds": 3600,
-                    "ts": self.clock.time(),
+                    "remaining_seconds": rem_sec,
+                    "ts": now_t,
                     "origin_planet_id": ap["planet_id"],
                     "origin_coords": ap["coords"],
                     "target_coords": target_coords,
                     "mission": mission,
                     "ships": ships_sent,
+                    **timing_extra,
                     **({"speed": str(raw_speed)} if (self.fleet_step2_speed_select and raw_speed is not None) else {}),
                     **({"cargo": cargo} if cargo else {}),
                 }
@@ -3463,7 +3681,7 @@ class FakeDriver:
             return
 
         target_coords = f"{gal:02d}:{sys_num:03d}:{pos:02d}"
-        if self.server.deduct_dispatched_ships:
+        if self.server.deduct_dispatched_ships or self.server.simulate_economy:
             ap.setdefault("ships", {})["s10"] = max(0, avail_s10 - qty)
         self.server._execute_spy_mission(ap, target_coords, probe_count=qty)
         if is_ast:
@@ -3779,9 +3997,16 @@ class FakeDriver:
             cur_g = int(str(cur_g_el.get("value") or "1")) if cur_g_el is not None else 1
             cur_s = int(str(cur_s_el.get("value") or "1")) if cur_s_el is not None else 1
             if "window.si.navigate === 'function'" in text and "maxGalaxies" in text:
-                return {"ok": True, "maxG": 5, "maxS": 400}
+                return {"ok": True, "maxG": self.server.max_galaxies, "maxS": self.server.max_systems}
             if "window.si.navigate === 'function'" in text and "maxSystem" in text:
-                return {"ok": True, "g": cur_g, "s": cur_s, "maxS": 400, "maxG": 5, "busy": False}
+                return {
+                    "ok": True,
+                    "g": cur_g,
+                    "s": cur_s,
+                    "maxS": self.server.max_systems,
+                    "maxG": self.server.max_galaxies,
+                    "busy": False,
+                }
             if "window.si.result && window.si.result.position" in text and "resG" in text:
                 return {"busy": False, "animating": False, "g": cur_g, "s": cur_s, "resG": cur_g, "resS": cur_s}
             if "window.si._getStatus" in text and "window.si.galaxy = rg" in text:
@@ -3794,9 +4019,9 @@ class FakeDriver:
             if ("navigateSystem" in text or "navigateGalaxy" in text) and args:
                 delta = int(args[0])
                 if "navigateSystem" in text:
-                    self._galaxy_2d_step_in_place(frame, cur_g, max(1, min(400, cur_s + delta)))
+                    self._galaxy_2d_step_in_place(frame, cur_g, max(1, min(self.server.max_systems, cur_s + delta)))
                 else:
-                    self._galaxy_2d_step_in_place(frame, max(1, min(5, cur_g + delta)), cur_s)
+                    self._galaxy_2d_step_in_place(frame, max(1, min(self.server.max_galaxies, cur_g + delta)), cur_s)
                 return {"clicked": "fn"}
             if "json-element" in text and "window.si.result.planets" in text:
                 return None
