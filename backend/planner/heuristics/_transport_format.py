@@ -19,6 +19,7 @@ from backend.combat.flight import (
 )
 from backend.core import catalog
 from backend.core.hub_drain import HUB_SURPLUS_DRAIN_MIN_S11, HUB_SURPLUS_STATION_TAG, resolve_hub_planet
+from backend.core.hub_slot_pricing import compute_station_slot_rph
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.rubble_withhold import select_p1_rubble_safe_ships, trim_pool_for_p1_rubble
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER
@@ -168,6 +169,16 @@ def format_station_action(
         and int(bundle.get("s11", 0) or 0) > 0
         and docked_donor_s11 >= HUB_SURPLUS_DRAIN_MIN_S11
     )
+    miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
+    station_rph = compute_station_slot_rph(
+        deployed_s11=max(0, int(bundle.get("s11", 0) or 0)),
+        one_way_seconds=flight_s,
+        per_rec_cap=per_rec_cap,
+        state=state,
+        donor_planet_id=donor.planet_id,
+    )
+    rph_note = f" · {catalog.fmt_compact_int(round(station_rph), grouped=True)} res/h" if station_rph > 0.0 else ""
     prefix = f"{HUB_SURPLUS_STATION_TAG} " if is_hub_surplus else ""
     return PlannedAction(
         priority="P1" if is_hub_surplus else "P2",
@@ -179,7 +190,7 @@ def format_station_action(
         target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
         reason=(
             f"{prefix}One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
-            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
+            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way{rph_note})"
         ),
         executable_now=True,
     )

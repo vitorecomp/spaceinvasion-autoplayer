@@ -4,16 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat.slot_yardstick import parse_reason_rph
 from backend.core import catalog
-from backend.core.action_priority import (
-    extract_yardstick_r_hi_floor,
-    is_high_value_recycle,
-    is_own_planet_high_value_recycle,
-)
+from backend.core.action_priority import is_own_planet_high_value_recycle
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.hub_drain import is_hub_surplus_recycler_station
+from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, ResearchOffer
 from backend.core.raid_slots import is_large_raid
 from backend.planner.heuristics._common import (
@@ -83,23 +79,6 @@ def summarize_plan(actions: Sequence[PlannedAction]) -> dict[str, object]:
     }
 
 
-def _hi_recycle_subrank(
-    act: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
-) -> tuple[int, int] | None:
-    eff = (
-        recycle_floor_rph
-        if recycle_floor_rph is not None
-        else (
-            extract_yardstick_r_hi_floor(state, act.planet_id)
-            if (state is not None and act.kind == "RECYCLE")
-            else None
-        )
-    )
-    if not is_high_value_recycle(act, rph_floor=eff):
-        return None
-    return (1, -min(1_000_000_000, max(1, round(parse_reason_rph(act.reason) or 0.0))))
-
-
 _FLEET_P1_SUBRANK: dict[str, int] = {
     "CLAIM_TUTORIAL": -2,
     "ESCAPE_FLIGHT": -1,
@@ -144,21 +123,28 @@ def fleet_subrank(
             return (0, 5)
         if act.kind == "BUILD_SHIP" and AI_ALIEN_FLEET_TAG in rsn:
             return (0, 6)
-        if (rec_sub := _hi_recycle_subrank(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
-            return rec_sub
+        if (
+            val_sub := p2_value_sort_key(
+                act, state=state, recycle_floor_rph=recycle_floor_rph, require_floor_for_attack=False
+            )
+        ) is not None:
+            return val_sub
         if act.kind == "SPY":
             return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
         if act.kind == "COLONIZE":
             return (3, 5)
         if act.kind == "ATTACK" and is_large_raid(act):
-            rph_val = max(0, round(parse_reason_rph(rsn) or 0.0))
+            rph_val = max(0, round(priced_action_rph(act, state=state)))
             return (4, -min(1_000_000_000, rph_val))
         if act.kind == "TRANSPORT":
             return (4, 2)
         if act.kind == "STATION":
             return (4, 5)
         if act.kind in ("ATTACK", "RECYCLE"):
-            return (5, 0)
+            return (
+                5,
+                -min(1_000_000_000, max(0, round(priced_action_rph(act, state=state)))) if act.kind == "ATTACK" else 0,
+            )
         if act.kind == "RESEARCH":
             return (5, 4 if act.target_id in (3, 4) else 5)
         return (6, 0)
@@ -220,8 +206,8 @@ def plan_band_subrank(
         return (0, 0)
     if act.kind == "SPACE_PASS_CLAIM":
         return (0, 5)
-    if (rec_sub := _hi_recycle_subrank(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
-        return rec_sub
+    if (val_sub := p2_value_sort_key(act, state=state, recycle_floor_rph=recycle_floor_rph)) is not None:
+        return val_sub
     if act.kind == "SPY":
         return (1 if "(free slot)" in _safe_strategy_str(act.target_name).lower() else 2, 0)
     if act.kind == "ALIEN_PROBE":

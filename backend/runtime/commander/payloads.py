@@ -9,14 +9,13 @@ from typing import TypeVar
 
 from backend.core.action_priority import (
     extract_yardstick_r_hi_floor,
-    is_high_value_recycle,
     is_own_planet_high_value_recycle,
 )
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.escape_recall import build_recall_fleet_command_payload
 from backend.core.hub_drain import is_hub_surplus_recycler_station
+from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import PlannedAction, Resources
-from backend.core.raid_slots import extract_slot_rph
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._payloads_alien import build_alien_action_payload
@@ -303,7 +302,9 @@ def _cmd_fleet_subrank(
         recycle_floor_rph
         if recycle_floor_rph is not None
         else (
-            extract_yardstick_r_hi_floor(state, act.planet_id) if state is not None and act.kind == "RECYCLE" else None
+            extract_yardstick_r_hi_floor(state, act.planet_id)
+            if state is not None and act.kind in ("RECYCLE", "STATION", "ATTACK")
+            else None
         )
     )
     if act.priority == "P1":
@@ -325,19 +326,19 @@ def _cmd_fleet_subrank(
             return (-1, 0)
         if act.kind in ("CLAIM_TUTORIAL", "SPACE_PASS_CLAIM"):
             return (0, 0)
+        val_sub = p2_value_sort_key(act, state=state, recycle_floor_rph=eff_floor, require_floor_for_attack=False)
+        if val_sub is not None:
+            return val_sub
         if act.kind == "SPY":
             return (1, 0)
-        if (act.kind == "ATTACK" and "[Large raid]" in safe_cmd_str(act.reason)) or is_high_value_recycle(
-            act, rph_floor=eff_floor
-        ):
-            return (2, -min(1_000_000_000, max(0, round(extract_slot_rph(act)))))
         if act.kind == "COLONIZE":
             return (3, 0)
         if act.kind == "TRANSPORT":
             return (4, 0)
         if act.kind == "STATION":
             return (5, 0)
-        return (6, 0)
+        rph_tail = min(1_000_000_000, max(0, round(priced_action_rph(act, state=state))))
+        return (6, -rph_tail if act.kind == "ATTACK" else 0)
     return (0, 0)
 
 
