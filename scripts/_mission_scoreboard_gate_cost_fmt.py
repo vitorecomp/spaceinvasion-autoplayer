@@ -137,6 +137,16 @@ def _fmt_wave(g: Mapping[str, object]) -> str:
     return "wave=no"
 
 
+def _fmt_alert_react(g: Mapping[str, object]) -> str:
+    if g.get("first_phone_alert_ts") is None:
+        return "alert_clear=no_alert"
+    if bool(g.get("is_cleared")):
+        mins = _f(g.get("alert_to_clear_minutes"), 0.0)
+        return f"alert_clear={mins:.1f}m"
+    el_m = _f(g.get("alert_elapsed_minutes"), 0.0)
+    return f"alert_clear=OPEN({el_m:.1f}m+)"
+
+
 def format_gate_cost_line(g: Mapping[str, object]) -> str:
     """Format a single gate check entry as strictly one output line."""
     idx = _i(g.get("index"), 0)
@@ -152,6 +162,7 @@ def format_gate_cost_line(g: Mapping[str, object]) -> str:
         f"#{idx:02d}",
         f"{opened}->{cleared}",
         f"stop={mins:.1f}m",
+        _fmt_alert_react(g),
         f"loc={local_time}-03(h={local_hr:02d},{tod})",
         f"snap=-{age_txt}",
         _fmt_starbases(g),
@@ -172,8 +183,47 @@ def _fmt_bucket(b: Mapping[str, object]) -> str:
     return f"g={gates} {mins:.1f}m({hrs:.2f}h) loss={loss}"
 
 
+def _fmt_reaction_bucket(bm: Mapping[str, object]) -> str:
+    cc = _i(bm.get("cleared_count"), 0)
+    oc = _i(bm.get("open_count"), 0)
+    uc = _i(bm.get("unalerted_count"), 0)
+    checks = [_map(item) for item in _seq(bm.get("checks"))]
+    cleared_list = ", ".join(
+        f"#{_i(c.get('index'), 0):02d}={_f(c.get('minutes'), 0.0):.1f}m" for c in checks if bool(c.get("is_cleared"))
+    )
+    open_list = ", ".join(
+        f"#{_i(c.get('index'), 0):02d}={_f(c.get('minutes'), 0.0):.1f}m+"
+        for c in checks
+        if not bool(c.get("is_cleared"))
+    )
+    if cc > 0:
+        core = (
+            f"n={cc} ({cleared_list}) "
+            f"min={_f(bm.get('min_minutes'), 0.0):.1f}m "
+            f"med={_f(bm.get('median_minutes'), 0.0):.1f}m "
+            f"avg={_f(bm.get('mean_minutes'), 0.0):.1f}m "
+            f"max={_f(bm.get('max_minutes'), 0.0):.1f}m"
+        )
+    else:
+        core = "n=0"
+    if oc > 0:
+        core += f"; +{oc} OPEN ({open_list})"
+    if uc > 0:
+        core += f"; +{uc} no_alert"
+    return core
+
+
+def _fmt_reaction_summary_line(report: Mapping[str, object]) -> str:
+    rt = _map(report.get("reaction_times"))
+    since_raw = _one_line_token(report.get("phone_alerts_since_utc"))
+    since_tag = f" [alerts since {since_raw}]" if since_raw else ""
+    day_txt = _fmt_reaction_bucket(_map(rt.get("day")))
+    night_txt = _fmt_reaction_bucket(_map(rt.get("night")))
+    return f"Alert->clear (min from 1st phone alert to clear){since_tag}: day[{day_txt}] | night[{night_txt}]"
+
+
 def format_gate_cost_report(report: Mapping[str, object]) -> str:
-    """Format `--gate-cost` header, one line per check, and UTC day/night summary."""
+    """Format `--gate-cost` header, one line per check, UTC day/night summary, and reaction-time line."""
     since_v = _f(report.get("since"))
     until_v = _f(report.get("until"))
     since_iso = (
@@ -212,6 +262,7 @@ def format_gate_cost_report(report: Mapping[str, object]) -> str:
         f"| night: {_fmt_bucket(_map(tots.get('night')))} "
         f"| total: {_fmt_bucket(_map(tots.get('total')))}"
     )
+    lines.append(_fmt_reaction_summary_line(report))
     return "\n".join(lines)
 
 
