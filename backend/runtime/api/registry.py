@@ -41,9 +41,25 @@ class CommandSpec(Generic[B]):
     handler: Callable[[B, Any], Mapping[str, object]]
     needs_browser: bool = False
     needs_browser_fn: Callable[[Any], bool] | None = None
+    pre_lock_guard_fn: Callable[[B, Any], Mapping[str, object] | None] | None = None
     mutates: bool = False
     summary: str = ""
     params_type: type[object] | None = None
+
+
+def _shape_dispatch_result(cmd: str, result: Mapping[str, object]) -> ResponseDict:
+    if isinstance(result, PreSanitizedJsonDict):
+        if "ok" in result and "command" in result:
+            return result
+        out = PreSanitizedJsonDict(result)
+        out.setdefault("ok", True)
+        out.setdefault("command", cmd)
+        return out
+    shaped: dict[str, object] = dict(result)
+    shaped.setdefault("ok", True)
+    shaped.setdefault("command", cmd)
+    sanitized: dict[str, object] = sanitize_json_tree(shaped)
+    return sanitized
 
 
 class CommandRegistry(Generic[B]):
@@ -66,6 +82,7 @@ class CommandRegistry(Generic[B]):
             handler=spec.handler,
             needs_browser=spec.needs_browser,
             needs_browser_fn=spec.needs_browser_fn,
+            pre_lock_guard_fn=spec.pre_lock_guard_fn,
             mutates=spec.mutates,
             summary=spec.summary.strip(),
             params_type=spec.params_type,
@@ -79,6 +96,7 @@ class CommandRegistry(Generic[B]):
         *,
         needs_browser: bool = False,
         needs_browser_fn: Callable[[P], bool] | None = None,
+        pre_lock_guard_fn: Callable[[B, P], Mapping[str, object] | None] | None = None,
         mutates: bool = False,
         summary: str = "",
         params: type[P] | None = None,
@@ -95,6 +113,7 @@ class CommandRegistry(Generic[B]):
                     handler=fn,
                     needs_browser=needs_browser,
                     needs_browser_fn=needs_browser_fn,
+                    pre_lock_guard_fn=pre_lock_guard_fn,
                     mutates=mutates,
                     summary=doc_summary,
                     params_type=params,
@@ -133,6 +152,10 @@ class CommandRegistry(Generic[B]):
         parsed_params: object = (
             coerce_params(spec.params_type, payload) if spec.params_type is not None else dict(payload)
         )
+        if spec.pre_lock_guard_fn is not None:
+            pre_res = spec.pre_lock_guard_fn(bridge, parsed_params)
+            if pre_res is not None:
+                return _shape_dispatch_result(cmd, pre_res)
         needs_browser_now = (
             bool(spec.needs_browser_fn(parsed_params)) if spec.needs_browser_fn is not None else spec.needs_browser
         )
@@ -156,18 +179,7 @@ class CommandRegistry(Generic[B]):
             result = spec.handler(bridge, parsed_params)
 
         with timed_cmd_phase("post_serialize_s"):
-            if isinstance(result, PreSanitizedJsonDict):
-                if "ok" in result and "command" in result:
-                    return result
-                out = PreSanitizedJsonDict(result)
-                out.setdefault("ok", True)
-                out.setdefault("command", cmd)
-                return out
-            shaped: dict[str, object] = dict(result)
-            shaped.setdefault("ok", True)
-            shaped.setdefault("command", cmd)
-            sanitized: dict[str, object] = sanitize_json_tree(shaped)
-            return sanitized
+            return _shape_dispatch_result(cmd, result)
 
 
 def command(

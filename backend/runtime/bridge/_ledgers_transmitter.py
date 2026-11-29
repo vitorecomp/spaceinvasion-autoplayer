@@ -77,6 +77,7 @@ def record_transmitter_state(
     latest_reward_day: str = "",
     history_entries: Sequence[tuple[str, str, int | None]] | None = None,
     history_rows: Sequence[tuple[str, float, str, str, bool]] | None = None,
+    prizes: Sequence[str] | None = None,
     daily_bonus_checked: bool | None = None,
     daily_bonus_collected: bool | None = None,
     daily_bonus_available: bool | None = None,
@@ -98,6 +99,7 @@ def record_transmitter_state(
         history_rows,
         exclude_live_ts=(eff_now if activated else None),
         exclude_live_reward=(reward if activated else ""),
+        exclude_live_prizes=(prizes if activated else None),
         exclude_live_count=(max(1, int(activation_count)) if activated else 1),
         now_ts=eff_now,
     )
