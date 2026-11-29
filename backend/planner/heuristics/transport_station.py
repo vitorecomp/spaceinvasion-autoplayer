@@ -20,6 +20,7 @@ from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy
 from backend.planner.heuristics._end_date import filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
+from backend.planner.heuristics._hub_raid_s3_station import plan_hub_raid_s3_stationing
 from backend.planner.heuristics._rubble_fleet_avail import configured_recycler_reserve, ready_rubble_rph_by_pid
 from backend.planner.heuristics._rubble_spread import compute_spread_keep_by_pid
 from backend.planner.heuristics._station_dispatch import (
@@ -325,6 +326,17 @@ def plan_interplanet_stationing(
         state, cfg, existing_plan=existing_plan, yardstick=yardstick, now_ts=now_ts
     )
 
+    gather_pids = {a.planet_id for a in gather_actions}
+    esc_dest_pids = {a.target_id for a in esc_stations if a.target_id is not None}
+    raid_s3_stations = plan_hub_raid_s3_stationing(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        exclude_dest_pids=esc_dest_pids,
+        gather_pids=gather_pids,
+        yardstick=eff_ys,
+        now_ts=now_ts,
+    )
     combat_keys = station_combat_keys(cfg)
     recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
         state,
@@ -338,10 +350,9 @@ def plan_interplanet_stationing(
         yardstick=eff_ys,
         hub_pid=hub_pid,
     )
-    gather_pids = {a.planet_id for a in gather_actions}
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
-        return [*gather_actions, *esc_stations]
+        return [*gather_actions, *esc_stations, *raid_s3_stations]
 
     spread_keep = (
         compute_spread_keep_by_pid(
@@ -370,4 +381,4 @@ def plan_interplanet_stationing(
         spread_keep=spread_keep,
         rem_end_h=rem_end_h,
     )
-    return [*gather_actions, *esc_stations, *out_stations]
+    return [*gather_actions, *esc_stations, *raid_s3_stations, *out_stations]

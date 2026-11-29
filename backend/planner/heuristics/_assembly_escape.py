@@ -24,6 +24,8 @@ from backend.core.hostile_alerts import (
     resolve_starbase_hub_planet_id,
 )
 from backend.core.model import FleetAlert, GameState, PlanetState, Resources
+from backend.planner._escape_recall import plan_escape_recall_actions
+from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._types import PlannedAction
 
@@ -218,8 +220,28 @@ def hold_hostile_locked_fleet_actions(
     return kept
 
 
+def init_fleet_escape_and_save(
+    state_for_plan: GameState,
+    active: PlanetState,
+    cfg: StrategyConfig,
+    existing_plan: Sequence[PlannedAction],
+    now_ts: float | None,
+) -> list[PlannedAction]:
+    """Build initial P0 escape, standing starbase save, and escape-recall fleet actions."""
+    actions: list[PlannedAction] = []
+    append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
+    actions.extend(
+        plan_standing_starbase_save_actions(
+            state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts
+        )
+    )
+    actions.extend(plan_escape_recall_actions(state_for_plan, cfg, now_ts=now_ts))
+    return actions
+
+
 __all__ = [
     "_build_planet_hostile_escape_action",
     "append_hostile_escape_actions",
     "hold_hostile_locked_fleet_actions",
+    "init_fleet_escape_and_save",
 ]

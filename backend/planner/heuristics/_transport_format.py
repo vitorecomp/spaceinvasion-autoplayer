@@ -149,8 +149,10 @@ def format_station_action(
     dest: PlanetState,
     norm_dest: str,
     bundle: Mapping[str, int],
+    *,
+    force_hub_surplus: bool = False,
 ) -> PlannedAction:
-    """Format a one-way `STATION` action (`P1 [Hub surplus]` when Hub drains `>= 100` `s11`, else `P2`)."""
+    """Format a one-way `STATION` action (`P1 [Hub surplus]` when Hub drains surplus `s11`/`s3`, else `P2`)."""
     ship_spec = format_station_ships_spec(bundle)
     flight_s = estimate_fleet_flight_seconds(
         donor.coords,
@@ -164,10 +166,13 @@ def format_station_action(
     hub = resolve_hub_planet(state)
     docked_donor_s11 = int((donor.ships or {}).get("s11", 0) or 0)
     is_hub_surplus = bool(
-        hub is not None
-        and int(getattr(hub, "planet_id", 0)) == int(donor.planet_id)
-        and int(bundle.get("s11", 0) or 0) > 0
-        and docked_donor_s11 >= HUB_SURPLUS_DRAIN_MIN_S11
+        force_hub_surplus
+        or (
+            hub is not None
+            and int(getattr(hub, "planet_id", 0)) == int(donor.planet_id)
+            and int(bundle.get("s11", 0) or 0) > 0
+            and docked_donor_s11 >= HUB_SURPLUS_DRAIN_MIN_S11
+        )
     )
     miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
