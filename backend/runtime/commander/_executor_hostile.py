@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 import logging
+import time
 
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
@@ -18,6 +19,7 @@ from backend.core.hostile_alerts import (
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import FleetAlert, GameState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
+from backend.runtime.commander._batch_deduct import home_check_changed
 from backend.runtime.commander._executor_wait import run_home_check_refresh
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import is_automation_paused_or_gated, safe_finite_float
@@ -223,6 +225,7 @@ class ApiHomeObservationState:
     known: bool = False
     age_s: float | None = None
     enemy_spy_watch_active: bool = False
+    updated_mono: float = 0.0
 
     def update_from_response(self, resp: Mapping[str, object] | None, *, assume_zero_if_absent: bool = False) -> None:
         if not isinstance(resp, Mapping):
@@ -231,24 +234,23 @@ class ApiHomeObservationState:
             self.enemy_spy_watch_active = bool(resp.get("enemy_spy_watch_active"))
         if "seconds_since_last_valid_home_observation" not in resp:
             if assume_zero_if_absent:
-                self.known = True
-                self.age_s = 0.0
+                self.known, self.age_s, self.updated_mono = True, 0.0, time.monotonic()
             return
         self.known = True
+        self.updated_mono = time.monotonic()
         raw_age = resp.get("seconds_since_last_valid_home_observation")
-        if raw_age is None:
-            self.age_s = None
-            return
-        parsed = safe_finite_float(raw_age)
+        parsed = None if raw_age is None else safe_finite_float(raw_age)
         self.age_s = parsed if parsed is not None and parsed >= 0.0 else None
 
 
 def seed_home_obs(known: bool, age_s: float | None, enemy_spy_watch_active: bool) -> ApiHomeObservationState:
     """Build initial API home-observation state from a `/bot_status` or explicit test seed."""
+    is_known = known or (age_s is not None)
     return ApiHomeObservationState(
-        known=known or (age_s is not None),
+        known=is_known,
         age_s=age_s,
         enemy_spy_watch_active=enemy_spy_watch_active,
+        updated_mono=time.monotonic() if is_known and age_s is not None else 0.0,
     )
 
 
@@ -260,7 +262,10 @@ def is_mid_batch_home_check_due(
     if not home_obs.known:
         return False
     cooldown = home_observation_cooldown_seconds(state, enemy_spy_watch_active=home_obs.enemy_spy_watch_active)
-    return home_obs.age_s is None or home_obs.age_s < 0.0 or home_obs.age_s >= cooldown
+    if home_obs.age_s is None or home_obs.age_s < 0.0:
+        return True
+    elapsed = max(0.0, time.monotonic() - home_obs.updated_mono) if home_obs.updated_mono > 0.0 else 0.0
+    return (home_obs.age_s + elapsed) >= cooldown
 
 
 def should_reserve_raid(
@@ -330,6 +335,8 @@ def select_batch_candidate_with_home_refresh(
     if not is_mid_batch_home_check_due(state, home_obs) or is_automation_paused_or_gated(api):
         return state, actions, ready
     refreshed = run_home_check_refresh(api, state, home_obs)
+    if not home_check_changed(state, refreshed):
+        return refreshed, actions, ready
     actions = recompute(refreshed, cur_mq)
     actions, next_only_parallel = prepare_urgent_tick_actions(
         refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions

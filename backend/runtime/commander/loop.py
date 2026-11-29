@@ -333,6 +333,7 @@ def run_commander_loop(
             timeout=120.0,
             command_timeout=opts.command_timeout,
             bot_summary=True,
+            compact_state=True,
         )
     )
     run_loop = opts.loop and not opts.once

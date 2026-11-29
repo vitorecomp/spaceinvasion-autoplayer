@@ -11,6 +11,10 @@ import requests
 from backend.core.config import StrategyConfig
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error
+from backend.runtime.commander._batch_deduct import (
+    deduct_and_prune_batch_state,
+    should_recompute_after_execution,
+)
 from backend.runtime.commander._escape_retry import (
     handle_failed_execution,
     init_tick_batch_flags,
@@ -93,6 +97,8 @@ class _BatchRunState:
     build_streak: int = 0
     tier1_before_raid: int = 0
     raid_attempted_in_tick: bool = False
+    dirty_since_recompute: bool = False
+    stopped_early: bool = False
 
 
 def _apply_batch_outcome(
@@ -135,6 +141,7 @@ def _apply_batch_outcome(
     )
     if stopped:
         bs.after_live = bs.after_live or stopped_after
+        bs.stopped_early = True
         return False
     is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
     if not res_dict.get("executed") and not is_probe_done:
@@ -142,8 +149,10 @@ def _apply_batch_outcome(
         bs.state, bs.actions = handle_failed_execution(
             ready, res_dict, bs.state, bs.actions, bs.cur_mq, bs.active_fsc, bs.recompute
         )
+        bs.dirty_since_recompute = False
         return True
     bs.after_live = True
+    pre_state = bs.state
     if not is_probe_done:
         par_acts = bs.actions if (bs.allow_parallel and bs.acted < bs.parallel_cap) else ()
         bs.state = record_executed_side_effects(
@@ -157,7 +166,12 @@ def _apply_batch_outcome(
             bs.attempted_keys,
             bs.acted < bs.max_actions,
         )
-    bs.actions = bs.recompute(bs.state, bs.cur_mq)
+    if should_recompute_after_execution(ready, pre_state, bs.state, res_dict):
+        bs.actions = bs.recompute(bs.state, bs.cur_mq)
+        bs.dirty_since_recompute = False
+    else:
+        bs.state, bs.actions = deduct_and_prune_batch_state(pre_state, bs.state, bs.actions, ready, res_dict)
+        bs.dirty_since_recompute = True
     return True
 
 
@@ -205,6 +219,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
     if ready is None or should_stop_batch_for_control(
         api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER
     ):
+        bs.stopped_early = ready is not None
         return False
     dkey_ready, pre_s, pre_sp, bs.raid_attempted_in_tick, bs.tier1_before_raid = prepare_ready_attempt(
         ready,
@@ -217,6 +232,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
     res_dict, sweep_blocked = _send_action_command(api, ready, live=bs.live, acted=bs.acted)
     if sweep_blocked is not None:
         bs.outcomes.append(sweep_blocked)
+        bs.stopped_early = True
         return False
     if res_dict is None:
         return False
@@ -275,6 +291,8 @@ def execute_tick_batch(
     with enter_automation_scope(api):
         while _run_batch_step(api, bs):
             pass
+        if bs.dirty_since_recompute and bs.live and not bs.stopped_early:
+            bs.actions = bs.recompute(bs.state, bs.cur_mq)
     return bs.state, bs.actions, bs.actual_action, bs.actual_result, bs.outcomes, bs.after_live
 
 
