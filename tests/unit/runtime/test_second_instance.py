@@ -31,16 +31,23 @@ import register_instance  # noqa: E402
 
 from backend.core.instances import (  # noqa: E402
     build_runtime_instance_meta,
+    compute_webhook_fingerprint,
     format_instance_alert_title,
     load_instance_registry,
+    normalize_instance_data_dir,
     resolve_account_name,
+    resolve_cache_dir,
     resolve_env_file_path,
     resolve_instance_name,
+    resolve_log_dir,
+    resolve_postgres_container_name,
     save_instance_registry,
 )
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources  # noqa: E402
+from backend.runtime import postgres_ctl  # noqa: E402
 from backend.runtime.api.http_server import create_modular_api_server  # noqa: E402
 from backend.runtime.bridge import GameApiBridge  # noqa: E402
+from backend.runtime.bridge._context_init import resolve_novnc_url  # noqa: E402
 from backend.runtime.bridge._helpers import (  # noqa: E402
     clear_entered_portal_universes,
     ensure_debug_browser_ready,
@@ -162,7 +169,10 @@ class TestPodmanComposeParityAndIsolation(unittest.TestCase):
             out_cur = subprocess.check_output(
                 [compose_bin, "-f", "cur.yml", "config"], cwd=root, env=clean_env, text=True
             )
-            self.assertEqual(out_cur, out_main)
+            main_svcs = _extract_compose_service_blocks(out_main)
+            def_svcs = _extract_compose_service_blocks(out_cur)
+            for svc in ("postgres", "browser", "game_api", "frontend"):
+                self.assertEqual(def_svcs[svc], main_svcs[svc])
 
             out_si2 = subprocess.check_output(
                 [compose_bin, "-p", "si2", "--env-file", ".env.si2", "-f", "cur.yml", "config"],
@@ -170,7 +180,6 @@ class TestPodmanComposeParityAndIsolation(unittest.TestCase):
                 env=clean_env,
                 text=True,
             )
-            def_svcs = _extract_compose_service_blocks(out_cur)
             si2_svcs = _extract_compose_service_blocks(out_si2)
             self.assertEqual(set(def_svcs.keys()), {"postgres", "browser", "game_api", "commander", "frontend"})
             self.assertEqual(set(si2_svcs.keys()), set(def_svcs.keys()))
@@ -187,6 +196,10 @@ class TestPodmanComposeParityAndIsolation(unittest.TestCase):
                 self.assertNotIn("container_name: spaceinvasion_", si2_svcs[svc])
 
             self.assertIn(".env.si2", si2_svcs["game_api"])
+            self.assertIn(".env.si2", si2_svcs["commander"])
+            self.assertIn("SPACEINVASION_INSTANCE: si2", si2_svcs["commander"])
+            self.assertIn("SPACEINVASION_DB_NAME: ''", def_svcs["commander"])
+            self.assertIn("SPACEINVASION_INSTANCE: ''", def_svcs["commander"])
             self.assertIn("127.0.0.1:5434:5432", si2_svcs["postgres"])
             self.assertIn("127.0.0.1:7901:7900", si2_svcs["browser"])
             self.assertIn("127.0.0.1:8788:8787", si2_svcs["game_api"])
@@ -212,25 +225,36 @@ class TestInstanceRegistryAndCliResolution(unittest.TestCase):
                 "super-secret-password",
                 "654321",
                 "https://ntfy.sh/very-private-topic",
+                "https://ntfy.sh/si2-private-topic",
+                "ntfy.sh",
+                "very-private-topic",
+                "si2-private-topic",
                 "pg-secret-pass",
             )
             env_def.write_text(
                 f"SPACEINVASION_EMAIL={secret_tokens[0]}\n"
                 f"SPACEINVASION_PASSWORD={secret_tokens[1]}\n"
-                f"SPACEINVASION_PG_PASSWORD={secret_tokens[4]}\n"
+                f"SPACEINVASION_PG_PASSWORD={secret_tokens[8]}\n"
                 f"SPACEINVASION_ALERT_WEBHOOK_URL={secret_tokens[3]}\n"
+                "SPACEINVASION_DATA_DIR=./data\n"
+                "SPACEINVASION_PG_DB=spaceinvasion\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion\n"
                 "SPACEINVASION_UNIVERSE=RETRO\n"
                 "SPACEINVASION_UNIVERSE_ID=31\n",
                 encoding="utf-8",
             )
             env_si2.write_text(
                 "SPACEINVASION_INSTANCE=si2\n"
+                "SPACEINVASION_DATA_DIR=./data/si2\n"
+                "SPACEINVASION_PG_DB=spaceinvasion_si2\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion_si2\n"
                 "SPACEINVASION_UNIVERSE=SIRIUS\n"
                 "SPACEINVASION_UNIVERSE_ID=32\n"
                 "SPACEINVASION_API_PORT=8788\n"
                 "SPACEINVASION_FRONTEND_PORT=5174\n"
                 "SPACEINVASION_NOVNC_PORT=7901\n"
                 "SPACEINVASION_PG_PORT=5434\n"
+                f"SPACEINVASION_ALERT_WEBHOOK_URL={secret_tokens[4]}\n"
                 f"SPACEINVASION_2FA_CODE={secret_tokens[2]}\n",
                 encoding="utf-8",
             )
@@ -256,11 +280,74 @@ class TestInstanceRegistryAndCliResolution(unittest.TestCase):
             self.assertEqual(loaded[1]["universe"], "SIRIUS")
             self.assertEqual(loaded[1]["universe_id"], 32)
             self.assertEqual(loaded[1]["novnc_port"], 7901)
+            # Disjoint ports, DATA_DIR paths, PostgreSQL databases, and alert webhook/ntfy fingerprints.
+            for port_key in ("api_port", "frontend_port", "novnc_port", "pg_port"):
+                self.assertNotEqual(loaded[0][port_key], loaded[1][port_key])
+            self.assertNotEqual(loaded[0]["data_dir"], loaded[1]["data_dir"])
+            self.assertEqual(loaded[0]["db_name"], "spaceinvasion")
+            self.assertEqual(loaded[1]["db_name"], "spaceinvasion_si2")
+            self.assertEqual(
+                loaded[0]["webhook_fingerprint"],
+                compute_webhook_fingerprint("https://ntfy.sh/very-private-topic/"),
+            )
+            self.assertNotEqual(loaded[0]["webhook_fingerprint"], loaded[1]["webhook_fingerprint"])
 
-            conflict_env = root / ".env.si3"
-            conflict_env.write_text("SPACEINVASION_INSTANCE=si3\nSPACEINVASION_API_PORT=8788\n", encoding="utf-8")
+            # Port collision rejected.
+            conflict_port_env = root / ".env.si3"
+            conflict_port_env.write_text(
+                "SPACEINVASION_INSTANCE=si3\n"
+                "SPACEINVASION_DATA_DIR=./data/si3\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion_si3\n"
+                "SPACEINVASION_API_PORT=8788\n",
+                encoding="utf-8",
+            )
             with self.assertRaises(ValueError):
-                register_instance.main(["--from-env-file", str(conflict_env), "--registry", str(reg_path)])
+                register_instance.main(["--from-env-file", str(conflict_port_env), "--registry", str(reg_path)])
+
+            # Data directory collision (including omitted DATA_DIR defaulting to ./data) rejected.
+            conflict_data_env = root / ".env.si_dir"
+            conflict_data_env.write_text(
+                "SPACEINVASION_INSTANCE=si_dir\n"
+                "SPACEINVASION_API_PORT=8789\n"
+                "SPACEINVASION_FRONTEND_PORT=5175\n"
+                "SPACEINVASION_NOVNC_PORT=7902\n"
+                "SPACEINVASION_PG_PORT=5435\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion_si_dir\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                register_instance.main(["--from-env-file", str(conflict_data_env), "--registry", str(reg_path)])
+
+            # PostgreSQL database collision rejected.
+            conflict_db_env = root / ".env.si_db"
+            conflict_db_env.write_text(
+                "SPACEINVASION_INSTANCE=si_db\n"
+                "SPACEINVASION_DATA_DIR=./data/si_db\n"
+                "SPACEINVASION_API_PORT=8790\n"
+                "SPACEINVASION_FRONTEND_PORT=5176\n"
+                "SPACEINVASION_NOVNC_PORT=7903\n"
+                "SPACEINVASION_PG_PORT=5436\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion_si2\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                register_instance.main(["--from-env-file", str(conflict_db_env), "--registry", str(reg_path)])
+
+            # Shared alert webhook / ntfy topic collision (even with trailing slash & query param) rejected.
+            conflict_hook_env = root / ".env.si_hook"
+            conflict_hook_env.write_text(
+                "SPACEINVASION_INSTANCE=si_hook\n"
+                "SPACEINVASION_DATA_DIR=./data/si_hook\n"
+                "SPACEINVASION_DB_NAME=spaceinvasion_si_hook\n"
+                "SPACEINVASION_API_PORT=8791\n"
+                "SPACEINVASION_FRONTEND_PORT=5177\n"
+                "SPACEINVASION_NOVNC_PORT=7904\n"
+                "SPACEINVASION_PG_PORT=5437\n"
+                "SPACEINVASION_ALERT_WEBHOOK_URL=https://ntfy.sh/very-private-topic/?priority=high\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError):
+                register_instance.main(["--from-env-file", str(conflict_hook_env), "--registry", str(reg_path)])
 
             rc_rm = register_instance.main(["--remove", "si2", "--registry", str(reg_path)])
             self.assertEqual(rc_rm, 0)
@@ -515,3 +602,123 @@ class TestHttpDashboardInstanceMetaAndDocs(unittest.TestCase):
         tpl = (REPO_ROOT / ".env.instance.example").read_text(encoding="utf-8")
         self.assertIn("SPACEINVASION_INSTANCE=si2", tpl)
         self.assertIn("SPACEINVASION_EMAIL=you@example.com", tpl)
+
+    def test_postgres_ctl_log_cache_and_novnc_instance_isolation(self) -> None:
+        from types import SimpleNamespace
+
+        env_si2 = {
+            "SPACEINVASION_INSTANCE": "si2",
+            "SPACEINVASION_ENV_FILE": ".env.si2",
+            "SPACEINVASION_DATA_DIR": "./data/si2",
+            "SPACEINVASION_NOVNC_PORT": "7901",
+            "SPACEINVASION_API_PORT": "8788",
+        }
+        self.assertEqual(resolve_postgres_container_name({}), "spaceinvasion_postgres")
+        self.assertEqual(resolve_postgres_container_name(env_si2), "si2_postgres")
+        self.assertEqual(resolve_log_dir({}), Path("logs"))
+        self.assertEqual(resolve_log_dir(env_si2), Path("logs") / "si2")
+        self.assertEqual(
+            resolve_cache_dir(env_si2),
+            Path.home() / ".cache" / "spaceinvasion-autoplayer" / "si2",
+        )
+        self.assertEqual(normalize_instance_data_dir("./data/si2/"), "data/si2")
+        self.assertEqual(
+            resolve_novnc_url(None, "browser", environ=env_si2),
+            "http://127.0.0.1:7901/vnc.html?autoconnect=true&resize=scale",
+        )
+
+        with patch.dict(os.environ, env_si2, clear=False):
+            api_args = game_api_cli._build_parser().parse_args([])
+            self.assertEqual(api_args.port, 8788)
+            self.assertEqual(api_args.log_dir, Path("logs") / "si2")
+
+        ps_cmds: list[list[str]] = []
+
+        def _fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+            ps_cmds.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="running|Up 1m\n", stderr="")
+
+        with (
+            patch("backend.runtime.postgres_ctl.shutil.which", side_effect=lambda b: f"/usr/bin/{b}"),
+            patch("backend.runtime.postgres_ctl.subprocess.run", side_effect=_fake_run),
+        ):
+            st = postgres_ctl.get_postgres_container_status(force=True, env=env_si2)
+            self.assertEqual(st["container_name"], "si2_postgres")
+            self.assertTrue(st["container_running"])
+            self.assertIn("name=^/?si2_postgres$", ps_cmds[0])
+
+        with tempfile.TemporaryDirectory(prefix="si_pgctl_") as td:
+            root = Path(td)
+            (root / "podman-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            started_cmds: list[list[str]] = []
+
+            def _record_start(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+                started_cmds.append(list(cmd))
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            with (
+                patch(
+                    "backend.runtime.postgres_ctl.ping_postgres",
+                    side_effect=[(False, 1.0, "down"), (True, 1.0, "PG16")],
+                ),
+                patch("backend.runtime.postgres_ctl.check_postgres_tcp_open", return_value=True),
+                patch("backend.runtime.postgres_ctl.shutil.which", side_effect=lambda b: f"/usr/bin/{b}"),
+                patch("backend.runtime.postgres_ctl.subprocess.run", side_effect=_record_start),
+                patch(
+                    "backend.runtime.postgres_ctl.get_postgres_container_status",
+                    return_value={"container_running": True},
+                ),
+            ):
+                res = postgres_ctl.ensure_postgres_container_ready(
+                    "postgresql://u:p@127.0.0.1:5434/spaceinvasion_si2",
+                    root_dir=root,
+                    auto_start=True,
+                    env=env_si2,
+                )
+            self.assertTrue(res["ok"])
+            self.assertEqual(
+                started_cmds[0],
+                [
+                    "/usr/bin/podman-compose",
+                    "-p",
+                    "si2",
+                    "--env-file",
+                    ".env.si2",
+                    "-f",
+                    str(root / "podman-compose.yml"),
+                    "up",
+                    "-d",
+                    "postgres",
+                ],
+            )
+
+            dump_cmds: list[list[str]] = []
+
+            def _fake_dump(cmd: list[str], tmp_path: Path, *, timeout_seconds: float) -> tuple[bool, str]:
+                _ = timeout_seconds
+                dump_cmds.append(list(cmd))
+                tmp_path.write_bytes(b"PGDMP")
+                return (True, "")
+
+            si2_data = root / "data" / "si2"
+            with (
+                patch(
+                    "backend.runtime.postgres_ctl.shutil.which",
+                    side_effect=lambda b: "/usr/bin/podman" if b == "podman" else None,
+                ),
+                patch("backend.runtime.postgres_ctl._run_pg_dump_to_file", side_effect=_fake_dump),
+            ):
+                bkp_path = postgres_ctl.create_postgres_backup(
+                    "postgresql://u:p@127.0.0.1:5434/spaceinvasion_si2",
+                    label="check",
+                    env={**env_si2, "SPACEINVASION_DATA_DIR": str(si2_data)},
+                )
+            self.assertEqual(bkp_path.parent, si2_data / "backups")
+            self.assertEqual(dump_cmds[0][:3], ["/usr/bin/podman", "exec", "si2_postgres"])
+            self.assertEqual(
+                postgres_ctl.resolve_backup_dir(
+                    "postgresql://u:p@postgres:5432/spaceinvasion_si2",
+                    environ={**env_si2, "SPACEINVASION_CONTAINER": "1"},
+                ),
+                Path("data") / "backups",
+            )

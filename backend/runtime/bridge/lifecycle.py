@@ -168,7 +168,7 @@ class BridgeLifecycleService:
             title="CAPTCHA / Security Verification Required",
             help_prompt=(
                 "Page refreshes and automation are completely frozen so the CAPTCHA is not interrupted. "
-                "Solve the verification check manually in Chrome (:9222), then click "
+                "Solve the verification check manually in the game browser, then click "
                 "'Solved in Chrome — Resume Bot' in the UI."
             ),
             severity="error",

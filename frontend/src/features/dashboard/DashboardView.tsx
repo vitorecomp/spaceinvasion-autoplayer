@@ -18,6 +18,7 @@ import {
   fmtInt,
   getSelectedBlastFurnacePct,
 } from "../../utils/formatters";
+import { formatDashboardHeaderTags } from "../../utils/instanceMeta";
 import {
   actionPayloadFor,
   buildPinPayloadFromAction,
@@ -346,12 +347,10 @@ export const DashboardView: React.FC = () => {
       ? "MODE: AI-PLANNER"
       : "MODE: PRIORITY";
 
-  const colonyCountTag = dashboard
-    ? `${String(planets.length).padStart(2, "0")}-${String(gs?.universe_id || 31)}`
-    : "01-31";
-  const matrixAccountLine = dashboard
-    ? `CMD // ${gs?.nickname || "OPERATOR"} · :${dashboard.health?.debug_port || 9222}`
-    : "CMD // STANDBY";
+  const { colonyCountTag, matrixAccountLine } = formatDashboardHeaderTags(
+    dashboard,
+    planets.length
+  );
 
   const handleClaimTutorial = useCallback(async () => {
     try {

@@ -23,7 +23,7 @@ DEFAULT_PG_PORT: int = 5433
 INSTANCE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 DB_UID_SUFFIX_RE = re.compile(r"_u(\d+)$", re.IGNORECASE)
 RESERVED_DEFAULT_NAMES: frozenset[str] = frozenset({"", "default", "spaceinvasion"})
-_SAFE_REGISTRY_KEYS: tuple[str, ...] = (
+_PUBLIC_UI_REGISTRY_KEYS: tuple[str, ...] = (
     "name",
     "universe",
     "universe_id",
@@ -35,6 +35,8 @@ _SAFE_REGISTRY_KEYS: tuple[str, ...] = (
     "frontend_url",
     "novnc_url",
 )
+_OPTIONAL_ISOLATION_KEYS: tuple[str, ...] = ("data_dir", "db_name", "webhook_fingerprint")
+_SAFE_REGISTRY_KEYS: tuple[str, ...] = (*_PUBLIC_UI_REGISTRY_KEYS, *_OPTIONAL_ISOLATION_KEYS)
 
 _REGISTRY_CACHE_LOCK = threading.Lock()
 _REGISTRY_CACHE: dict[str, tuple[int, list[dict[str, object]]]] = {}
@@ -172,6 +174,9 @@ def sanitize_registry_entry(raw: Mapping[str, object]) -> dict[str, object] | No
     frontend_port = parse_port_str(raw.get("frontend_port"), DEFAULT_FRONTEND_PORT)
     novnc_port = parse_port_str(raw.get("novnc_port"), DEFAULT_NOVNC_PORT)
     pg_port = parse_port_str(raw.get("pg_port"), DEFAULT_PG_PORT)
+    data_dir = str(raw.get("data_dir") or "").strip()[:240]
+    db_name = str(raw.get("db_name") or "").strip()[:64]
+    webhook_fingerprint = str(raw.get("webhook_fingerprint") or "").strip()[:80]
     entry: dict[str, object] = {
         "name": name,
         "universe": universe,
@@ -184,7 +189,13 @@ def sanitize_registry_entry(raw: Mapping[str, object]) -> dict[str, object] | No
         "frontend_url": str(raw.get("frontend_url") or f"http://127.0.0.1:{frontend_port}").strip(),
         "novnc_url": str(raw.get("novnc_url") or build_novnc_url_for_port(novnc_port)).strip(),
     }
-    return {k: entry[k] for k in _SAFE_REGISTRY_KEYS}
+    if data_dir:
+        entry["data_dir"] = data_dir
+    if db_name:
+        entry["db_name"] = db_name
+    if webhook_fingerprint:
+        entry["webhook_fingerprint"] = webhook_fingerprint
+    return {k: entry[k] for k in _SAFE_REGISTRY_KEYS if k in entry}
 
 
 def load_instance_registry(
@@ -300,13 +311,14 @@ def build_runtime_instance_meta(
         if isinstance(universe_id, int) and universe_id > 0
         else (int(matched_uid) if isinstance(matched_uid, int) and matched_uid > 0 else None)
     )
+    public_entries = [{k: item[k] for k in _PUBLIC_UI_REGISTRY_KEYS if k in item} for item in entries]
     return {
         "instance": eff_name,
         "universe": eff_uni,
         "universe_id": eff_uid,
         "api_port": eff_api_port,
         "novnc_port": eff_novnc_port,
-        "instances": entries,
+        "instances": public_entries,
     }
 
 
