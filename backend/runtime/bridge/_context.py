@@ -111,10 +111,7 @@ class BridgeContext:
 
         self.db_closed = False
         self.db, self.db_selection_source, self.resolved_postgres_url = open_bridge_database(
-            db_path=db_path,
-            db_backend=db_backend,
-            db_url=db_url,
-            log_dir=log_dir,
+            db_path=db_path, db_backend=db_backend, db_url=db_url, log_dir=log_dir
         )
         self._init_runtime_caches()
         self._init_control_and_planner_state()
@@ -194,6 +191,8 @@ class BridgeContext:
     def _init_control_and_planner_state(self) -> None:
         self.bot_control: dict[str, object] = default_bot_control_state()
         self.transmitter_state_mem: dict[str, object] = default_transmitter_state()
+        self.transmitter_multi_lock_mem: dict[str, object] = {}
+        self.pending_transmitter_request: dict[str, object] | None = None
         self.building_upgrade_state_mem: dict[str, object] = default_building_upgrade_state()
         self.synth_state_mem: dict[str, object] = default_synth_state()
         self.universe_status: dict[str, object] = {}
@@ -303,9 +302,8 @@ class BridgeContext:
 
     def is_browser_port_open(self) -> bool:
         """Return True when the configured Chrome DevTools debug port is open."""
-        if self.debug_host == "127.0.0.1":
-            return bool(browser_mod.is_debug_port_open(self.debug_port))
-        return bool(browser_mod.is_debug_port_open(self.debug_port, self.debug_host))
+        args = (self.debug_port,) if self.debug_host == "127.0.0.1" else (self.debug_port, self.debug_host)
+        return bool(browser_mod.is_debug_port_open(*args))
 
     def record_rate_limit(self, retry_after: float | None = None) -> float:
         res = float(self.page_limiter.record_rate_limit(retry_after))
@@ -390,10 +388,11 @@ class BridgeContext:
     @staticmethod
     def resolve_planet(state: GameState, planet_id: int | None) -> PlanetState:
         """Resolve a target `PlanetState` by ID or active planet, raising `ApiRequestError` if absent."""
-        if planet_id is None:
-            planet = state.active_planet()
-        else:
-            planet = next((p for p in state.planets if p.planet_id == planet_id), None)
+        planet = (
+            state.active_planet()
+            if planet_id is None
+            else next((p for p in state.planets if p.planet_id == planet_id), None)
+        )
         if planet is not None:
             return planet
         label = "None" if planet_id is None else game_data.fmt_compact_int(planet_id)

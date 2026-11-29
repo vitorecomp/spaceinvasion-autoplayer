@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._stacking_check import observe_economy_html
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 
 
@@ -96,6 +97,7 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
             ctx.economy_sync_timestamps[planet.planet_id] = time.time()
             if ctx.db is not None:
                 ctx.db.save_economy_rates(planet.planet_id, planet.coords, rates)
+        observe_economy_html(ctx, e_html, planet_id=planet.planet_id, state=ctx.last_state or state)
         synced_state = bridge.state_cache.refresh_cached_economy(ctx.last_state or state)
         bf_pct = safe_api_int((ctx.economy_rates.get(planet.planet_id) or rates or {}).get("resource2", 100), 100)
         bridge.publish_snapshot()

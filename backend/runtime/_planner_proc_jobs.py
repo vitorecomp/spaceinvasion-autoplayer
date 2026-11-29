@@ -211,6 +211,18 @@ def _compute_child_telemetry(
     if realized_loot is not None:
         raw_hl = _as_dict(realized_loot.get("hourly_loot"))
         hl_map = {str(k): coerce_finite_float(v, 0.0) for k, v in raw_hl.items()} if raw_hl is not None else None
+        raw_rh = _as_dict(realized_loot.get("raid_hourly_loot"))
+        rh_map = {str(k): coerce_finite_float(v, 0.0) for k, v in raw_rh.items()} if raw_rh is not None else None
+        raw_ch = _as_dict(realized_loot.get("recycle_hourly_loot"))
+        ch_map = {str(k): coerce_finite_float(v, 0.0) for k, v in raw_ch.items()} if raw_ch is not None else None
+        raw_hb = realized_loot.get("history_buckets")
+        hb_list = [dict(b) for b in raw_hb if isinstance(b, Mapping)] if isinstance(raw_hb, Sequence) else None
+        extra_kw: dict[str, object] = {}
+        if _supports_kwarg(compute_fn, "realized_raid_hourly_loot"):
+            extra_kw["realized_raid_hourly_loot"] = rh_map
+            extra_kw["realized_recycle_hourly_loot"] = ch_map
+            extra_kw["realized_history_buckets"] = hb_list
+            extra_kw["realized_window_hours"] = coerce_finite_float(realized_loot.get("window_hours"), 24.0)
         return dict(
             compute_fn(
                 raid_rows,
@@ -218,6 +230,7 @@ def _compute_child_telemetry(
                 state=display_state,
                 realized_hourly_loot=hl_map,
                 realized_missions_per_hour=coerce_finite_float(realized_loot.get("missions_per_hour"), 0.0),
+                **extra_kw,
             )
         )
     return dict(compute_fn(raid_rows, message_rows, state=display_state))

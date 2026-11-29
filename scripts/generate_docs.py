@@ -80,7 +80,7 @@ simulate_combat|0|0|SimulateCombatParams|Run the 1:1 zero-rapidfire combat simul
 spy|1|1|SpyParams|Dispatch spy probe(s) to target coordinates.|target_coords~object~No~`None`~—;quantity~object~No~`1`~—;planet_id~object~No~`None`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
 station|1|1|StationParams|Rebase ships permanently to another owned non-raid planet.|target_coords~object~No~`None`~—;dest_planet_id~object~No~`None`~—;ships~object~No~`None`~—;ships_spec~object~No~`None`~—;planet_id~object~No~`None`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
 sync_economy|1|1|SyncEconomyParams|Read live internalEconomy production percentages for a planet.|planet_id~object~No~`None`~—;refresh~bool~No~`False`~—
-sync_messages|1|1|SyncMessagesParams|Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages.|
+sync_messages|1|1|SyncMessagesParams|Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages.|max_seconds~float~No~`45.0`~min=1.0, max=120.0;max_pages~int~No~`2`~min=1, max=20
 sync_planet_names|1|1|SyncPlanetNamesParams|Sync custom planet display names to SpaceInvasion internalSettings.|planet_names~object~No~`None`~—;planet_id~object~No~`None`~—;name~object~No~`None`~—;force~bool~No~`False`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
 throttle_building|1|1|ThrottleBuildingParams|Adjust a mine or power plant production percentage (0..100 in steps of 10).|building_id~object~No~`2`~—;percentage~object~No~`None`~—;planet_id~object~No~`None`~—;reason~object~No~`None`~—;dry_run~bool~No~`False`~—;refresh~bool~No~`False`~—
 tick_once|1|1|TickOnceParams|Refresh live state and execute the highest-priority ready action once.|dry_run~bool~No~`False`~—

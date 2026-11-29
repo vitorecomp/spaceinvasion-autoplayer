@@ -167,9 +167,9 @@ def test_saturated_pig_ignores_ai_pig_unprofitable_lookahead_and_empire_short() 
         resources=Resources(5_690_000, 10_000, 1_000_000, 1_000_000),
     )
     st = _state(hub, tg)
-    # Hub has huge 8.21M Pig shortfall (creating empire_pig_short), TG has 8.21M step covered by stock+inbound+queue.
+    # Hub has huge 8.21M P0 Pig shortfall (exempt from 1.5x save gate); TG has 8.21M step covered by stock+inbound+queue.
     waiting = [
-        _wait_step(101, "02:380:12", name="Fusion plant L29", cost_pig=8_210_000, miss_pig=7_360_000),
+        _wait_step(101, "02:380:12", name="Fusion plant L29", cost_pig=8_210_000, miss_pig=7_360_000, priority="P0"),
         _wait_step(102, "02:379:06", name="Fusion plant L29", cost_pig=8_210_000, miss_pig=2_520_000),
     ]
     # Even if AI-Planner summary claims 2*w0 >= w1 AND has huge future lookahead steps, leaf w_pig=0 wins.
@@ -245,10 +245,26 @@ def test_saturated_pig_jit_pause_energy_guard_metal_full_and_toggles_24h_cap() -
         b2_pct=100,
         resources=Resources(1_500_000, 500_000, 1_000_000, 1_000_000),
     )
-    wait_big = [_wait_step(102, "02:379:06", name="Fusion plant L29", cost_pig=2_500_000, miss_pig=1_000_000)]
+    wait_big_p1 = [_wait_step(102, "02:379:06", name="Fusion plant L29", cost_pig=2_500_000, miss_pig=1_000_000)]
+    wait_big = [replace(wait_big_p1[0], priority="P0")]
     st = _state(hub, col_on)
 
-    # 1. Queue has 2.0h left (> t_off 1.18h + 0.25h JIT margin) -> keep smelting ON!
+    # 0. P1 step with no payback figure fails the 1.5x save test -> furnace stays ON and annotates the waiting step!
+    assert (
+        plan_ai_blast_furnace_throttles(
+            st,
+            wait_big_p1,
+            [],
+            _cfg(),
+            in_progress_rem_by_planet={102: 0.5 * 3600.0},
+            enable_surplus_smelting=True,
+            now_ts=BASE_TS,
+        )
+        == []
+    )
+    assert "[Furnace stays on:" in wait_big_p1[0].reason
+
+    # 1. Queue has 2.0h left (> t_off 1.18h + 0.25h JIT margin) -> keep smelting ON even for P0!
     assert (
         plan_ai_blast_furnace_throttles(
             st,

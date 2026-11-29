@@ -249,7 +249,8 @@ def test_batched_delete_known_ids_skip_and_single_console_notice(tmp_path: Path)
     def _factory(_p: int) -> Iterator[_Client]:
         yield _Client()
 
-    bridge = _make_bridge(tmp_path, client_factory=_factory)
+    with patch("time.time", return_value=time.time() - 601.0):
+        bridge = _make_bridge(tmp_path, client_factory=_factory)
     try:
         with (
             patch("backend.runtime.bridge._intel_spio_sync.time.monotonic", side_effect=lambda: mono[0]),
@@ -637,7 +638,8 @@ def test_message_sync_hard_caps_under_lock_folder_expand_clicks_and_18s_budget(t
             delete_invocations.append((chosen, bool(all_on_page_persisted), int(max_checkbox_clicks)))
             return True, "<html><body>Empty</body></html>"
 
-    bridge = _make_bridge(tmp_path)
+    with patch("time.time", return_value=time.time() - 601.0):
+        bridge = _make_bridge(tmp_path)
     try:
         with (
             patch("backend.runtime.bridge._intel_spio_sync.time.monotonic", side_effect=lambda: mono[0]),

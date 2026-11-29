@@ -11,7 +11,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
-from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED
+from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED, compute_transmitter_batch_headroom
 from backend.parsing.account_pages import parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -23,6 +23,12 @@ from backend.session.executor._planet_state import (
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._transmitter_hold_eval import compute_transmitter_hold_state
+from backend.session.executor._transmitter_multi import (
+    build_tm_dom_guard_js,
+    click_transmitter_submit_and_wait,
+    normalize_tm_play_count,
+    resolve_allowed_src_id,
+)
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 from backend.session.executor.planet_select import PlanetSelector
 
@@ -30,46 +36,26 @@ _IDT_SRC_QUERY_RE = re.compile(r"\bidtSrc=(\d+)", re.IGNORECASE | re.ASCII)
 
 
 def _resolve_allowed_src_id(allowed_src_id: int) -> int:
-    if not TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED:
-        return 1
-    val = int(allowed_src_id)
-    return 1 if val in (0, 3) else val
+    return resolve_allowed_src_id(allowed_src_id)
 
 
-def _build_tm_dom_guard_js(allowed_src_id: int = 1) -> str:
-    """Build live DOM guard JS ensuring `#tm.submit` never triggers Urplasma spend."""
-    allowed = _resolve_allowed_src_id(allowed_src_id)
-    return (
-        "var form = document.getElementById('tm.form');"
-        "var btn = document.getElementById('tm.submit');"
-        "if (!form || !btn) return {ok: false, reason: 'missing_form_or_btn'};"
-        "var src = form.querySelector('input[name=\"idtSrc\"]');"
-        "var play = document.getElementById('tm.play') || form.querySelector('input[name=\"play\"]');"
-        "var hasUp = Boolean(btn.querySelector('.urplasma-icon-30, .urplasma-base, [class*=\"urplasma\"]'));"
-        "var txt = (btn.innerText || btn.textContent || '').toLowerCase();"
-        f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) "
-        "return {ok: false, reason: 'idtSrc=' + src.value};"
-        "if (typeof window._freeSpins === 'number' && window._freeSpins <= 0) "
-        "return {ok: false, reason: 'zero_free_spins'};"
-        "if (play && String(play.value) !== '1') play.value = '1';"
-        "if (hasUp || txt.indexOf('urplasma') !== -1 || txt.indexOf('activate for') !== -1 "
-        "|| txt.indexOf('aktivieren') !== -1) {"
-        "  return {ok: false, reason: 'urplasma_button'};"
-        "}"
-        "return {ok: true};"
-    )
+def _build_tm_dom_guard_js(allowed_src_id: int = 1, *, button_id: str = "tm.submit", play_count: int = 1) -> str:
+    """Build live DOM guard JS ensuring `#tm.submit*` never triggers Urplasma spend."""
+    return build_tm_dom_guard_js(allowed_src_id, button_id=button_id, play_count=play_count)
 
 
 def _build_tm_submit_fallback_js(allowed_src_id: int = 1) -> str:
-    """Build fallback submit JS gated to non-Urplasma `allowed_src_id`."""
+    """Build fallback submit JS gated to non-Urplasma `allowed_src_id` (never `tm.submit.1`/`.2`)."""
     allowed = _resolve_allowed_src_id(allowed_src_id)
     return (
         "var f = document.getElementById('tm.form');"
-        "if (!f) return false;"
+        "var b = document.getElementById('tm.submit');"
+        "if (!f || !b) return false;"
         "var src = f.querySelector('input[name=\"idtSrc\"]');"
         f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) return false;"
         "var p = document.getElementById('tm.play') || f.querySelector('input[name=\"play\"]');"
         "if (p) p.value = '1';"
+        "if (String(b.type || '').toLowerCase() === 'button') { b.click(); return true; }"
         "f.submit(); return true;"
     )
 
@@ -232,17 +218,41 @@ def switch_transmitter_to_free_src(
     return html, dict(parse_transmitter_page(html))
 
 
-def check_transmitter_live_dom_guard(client: BrowserClientLike, *, allowed_src_id: int = 1) -> str | None:
-    """Inspect live `#tm.form` / `#tm.submit` DOM to guarantee zero Urplasma spend."""
+def check_transmitter_live_dom_guard(
+    client: BrowserClientLike,
+    *,
+    allowed_src_id: int = 1,
+    button_id: str = "tm.submit",
+    play_count: int = 1,
+) -> str | None:
+    """Inspect live `#tm.form` / `#tm.submit*` DOM to guarantee zero Urplasma spend."""
     with contextlib.suppress(AttributeError):
         client._switch_frame("F_Hauptframe")
     dom_check: object = None
-    guard_js = _build_tm_dom_guard_js(allowed_src_id)
+    guard_js = _build_tm_dom_guard_js(allowed_src_id, button_id=button_id, play_count=play_count)
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
         dom_check = client.driver.execute_script(guard_js)
     if isinstance(dom_check, Mapping) and not dom_check.get("ok", True):
         return f"Live DOM guard blocked Interdimensional Transmitter ({dom_check.get('reason')})."
     return None
+
+
+def click_free_transmitter_submit_and_wait(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    *,
+    allowed_src_id: int = 1,
+    play_count: int = 1,
+) -> tuple[bool, str, bool, str]:
+    """Click `#tm.submit*` and wait for either AJAX DOM update or frame reload (`20s` cap, no exception)."""
+    fallback_js = _build_tm_submit_fallback_js(allowed_src_id) if int(play_count) == 1 else ""
+    return click_transmitter_submit_and_wait(
+        ctx,
+        client,
+        allowed_src_id=allowed_src_id,
+        play_count=play_count,
+        submit_fallback_js=fallback_js,
+    )
 
 
 def click_free_transmitter_submit(
@@ -251,27 +261,11 @@ def click_free_transmitter_submit(
     *,
     allowed_src_id: int = 1,
 ) -> tuple[bool, str]:
-    """Click `#tm.submit` (or guarded non-Urplasma JS fallback) and wait for reloaded transmitter HTML."""
-    pace_client_action(ctx, client, priority="interactive")
-    nav_token = mark_frame_nav(client, "F_Hauptframe")
-    clicked = False
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        btn_el = client.driver.find_element(By.ID, "tm.submit")
-        safe_click(client, btn_el)
-        clicked = True
-    if not clicked:
-        fallback_js = _build_tm_submit_fallback_js(allowed_src_id)
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            clicked = bool(client.driver.execute_script(fallback_js))
-    if not clicked:
-        return False, ""
-    try:
-        after_html = client._wait_frame_ready(
-            "F_Hauptframe", expected_action="internalTransmitter", nav_token=nav_token
-        )
-    except AttributeError:
-        after_html = str(client.driver.page_source or "")
-    return True, (after_html if isinstance(after_html, str) else "")
+    """Click `#tm.submit` (or guarded non-Urplasma JS fallback) and return `(clicked, after_html)`."""
+    clicked, after_html, _timed_out, _hint = click_free_transmitter_submit_and_wait(
+        ctx, client, allowed_src_id=allowed_src_id
+    )
+    return clicked, after_html
 
 
 def tm_abort(action: PlannedAction, err: str) -> ExecutionResult:
@@ -293,17 +287,28 @@ def check_transmitter_pre_spin_guards(
     daily_bonus_seen: bool,
     daily_bonus_collected: bool,
     hold_decision: Mapping[str, object] | None = None,
+    play_count: int = 1,
 ) -> ExecutionResult | None:
-    """Block/skip transmitter clicks when zero spendable free charges remain or Urplasma is active."""
+    """Block/skip transmitter clicks when spendable charges or hourly/daily headroom are below `play_count`."""
     free_before = coerce_int(info.get("free_spins"), 0)
+    req_cnt = int(play_count) if int(play_count) in (1, 5, 10) else 1
     hold_blocks = bool(
         hold_decision is not None
         and hold_decision.get("hold_active")
-        and coerce_int(hold_decision.get("spendable_spins"), 0) <= 0
+        and coerce_int(hold_decision.get("spendable_spins"), 0) < req_cnt
     )
     hourly_limited = bool(hold_decision is not None and hold_decision.get("hourly_rate_limited"))
     daily_limited = bool(hold_decision is not None and hold_decision.get("daily_rate_limited"))
-    if free_before <= 0 or hold_blocks or hourly_limited or daily_limited:
+    if hold_decision is not None and req_cnt > 1:
+        hr = compute_transmitter_batch_headroom(
+            spendable_spins=coerce_int(hold_decision.get("spendable_spins"), free_before),
+            spins_last_hour=coerce_int(hold_decision.get("activations_last_hour"), 0),
+            activations_today=coerce_int(hold_decision.get("activations_today"), 0),
+            daily_spin_cap=coerce_int(hold_decision.get("daily_spin_cap"), 10),
+        )
+        hourly_limited = hourly_limited or hr["hourly_headroom"] < req_cnt
+        daily_limited = daily_limited or hr["daily_headroom"] < req_cnt
+    if free_before < req_cnt or hold_blocks or hourly_limited or daily_limited:
         if daily_bonus_seen and not daily_bonus_collected:
             return tm_abort(
                 effective_action,
@@ -345,11 +350,25 @@ def check_transmitter_pre_spin_guards(
     return None
 
 
+def extract_transmitter_exec_request(state: GameState) -> tuple[int, bool, bool, str]:
+    """Read `(play_count, include_frames, multi_locked, lock_reason)` from `state.raid_stats`."""
+    raw_req = state.raid_stats.get("transmitter_request") if isinstance(state.raid_stats, Mapping) else None
+    req = raw_req if isinstance(raw_req, Mapping) else {}
+    play_count = normalize_tm_play_count(req.get("play_count", 1))
+    include_frames = bool(req.get("include_frames", False))
+    raw_lock = state.raid_stats.get("transmitter_multi_lock") if isinstance(state.raid_stats, Mapping) else None
+    multi_locked = bool(isinstance(raw_lock, Mapping) and raw_lock.get("locked"))
+    lock_reason = safe_str(raw_lock.get("reason") or "") if isinstance(raw_lock, Mapping) else ""
+    return play_count, include_frames, multi_locked, lock_reason
+
+
 __all__ = [
     "check_transmitter_live_dom_guard",
     "check_transmitter_pre_spin_guards",
     "click_free_transmitter_submit",
+    "click_free_transmitter_submit_and_wait",
     "compute_transmitter_hold_state",
+    "extract_transmitter_exec_request",
     "navigate_transmitter_on_homeworld",
     "resolve_homeworld_target",
     "switch_transmitter_to_free_src",

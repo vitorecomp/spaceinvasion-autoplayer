@@ -19,6 +19,7 @@ from backend.session.browser import (
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
 from backend.session.client._frames_inspect import MenuRefreshSnapshot, PageFramesSnapshot, refresh_menu_frame_impl
+from backend.session.client._inventory_activate import InventoryActivateResult, activate_bonus_inventory_item_impl
 from backend.session.client._inventory_inspect import (
     INVENTORY_WAIT_TIMEOUT_SECONDS,
     open_economy_bonus_inventory_tab_impl,
@@ -34,6 +35,7 @@ from backend.session.client._protocols import (
 )
 from backend.session.client._shop_claim import ShopFreeClaimResult, claim_free_shop_offer_impl
 from backend.session.client._state import ClientSessionState
+from backend.session.client._synth_upgrade import SynthUpgradeResult, upgrade_synth_tiers_impl
 from backend.session.client._universe_missions import (
     MISSIONS_WAIT_TIMEOUT_SECONDS,
     MissionCardClickResult,
@@ -159,30 +161,6 @@ class GameBrowserClient(ClientCompatMixin):
     def last_galaxy_max_system(self, value: int | None) -> None:
         self._state.last_galaxy_max_system = value
 
-    @property
-    def last_observed_urplasma_balance(self) -> int | None:
-        return self._state.last_observed_urplasma_balance
-
-    @property
-    def last_observed_urplasma_source(self) -> str | None:
-        return self._state.last_observed_urplasma_source
-
-    @property
-    def last_building_upgrades(self) -> dict[int, dict[str, object]] | None:
-        return self._state.last_building_upgrades
-
-    @last_building_upgrades.setter
-    def last_building_upgrades(self, value: dict[int, dict[str, object]] | None) -> None:
-        self._state.last_building_upgrades = value
-
-    @property
-    def _dom_healthy_epoch(self) -> int:
-        return self._state.dom_healthy_epoch
-
-    @_dom_healthy_epoch.setter
-    def _dom_healthy_epoch(self, value: int) -> None:
-        self._state.dom_healthy_epoch = value
-
     @classmethod
     def attach(
         cls,
@@ -269,10 +247,24 @@ class GameBrowserClient(ClientCompatMixin):
             preferred_planet_id=preferred_planet_id, menu_action="internalEconomy"
         )
 
+    def activate_bonus_inventory_item(self, *, item: str, dry_run: bool = True) -> InventoryActivateResult:
+        """Inspect or safely activate one named item on `internalEconomy` Bonus Inventory."""
+        s, g, f = self._state, self._guards, self._frames
+        return activate_bonus_inventory_item_impl(
+            s, g, f, navigate_menu_fn=self.navigate_menu, item=item, dry_run=dry_run
+        )
+
     def claim_free_shop_offer(self, *, item: str, dry_run: bool = True) -> ShopFreeClaimResult:
         """Inspect or claim one strictly free offer on `internalShop` Offers tab."""
         s, g, f = self._state, self._guards, self._frames
         return claim_free_shop_offer_impl(s, g, f, navigate_menu_fn=self.navigate_menu, item=item, dry_run=dry_run)
+
+    def upgrade_synth_tiers(
+        self, *, max_tiers: int = 30, dry_run: bool = True, open_page: bool = True
+    ) -> SynthUpgradeResult:
+        """Open `internalSynth` Upgrades tab, inspect guards, and optionally purchase affordable tiers."""
+        s, g, f, nav = self._state, self._guards, self._frames, self.navigate_menu
+        return upgrade_synth_tiers_impl(s, g, f, nav, max_tiers=max_tiers, dry_run=dry_run, open_page=open_page)
 
     def open_galaxy_with_coords(
         self,

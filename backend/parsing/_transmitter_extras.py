@@ -81,6 +81,31 @@ _HISTORY_DATE_RE = re.compile(
     r"|(\d{2})\.(\d{2})\.(\d{4})(?:[ ,]+(\d{2}:\d{2}(?::\d{2})?)(?:\s*(UTC|Z))?)?)",
     re.IGNORECASE | re.ASCII,
 )
+_ENERGY_RESERVES_RE = re.compile(r"(?:energy\s*reserves?|energiereserven?)\s*:\s*(\d+)", re.IGNORECASE)
+
+
+def parse_transmitter_date_ts(date_str: object) -> float | None:
+    """Parse a transmitter history timestamp (`Europe/Berlin` default) into a UTC epoch float."""
+    raw = str(date_str or "").strip()
+    if not raw or raw == "---":
+        return None
+    m = _HISTORY_DATE_RE.search(raw)
+    if m is None:
+        return None
+    if m.group(1):
+        iso_d, iso_t, tz_tok = m.group(1), m.group(2), (m.group(3) or "").upper()
+    elif m.group(4) and m.group(5) and m.group(6):
+        iso_d, iso_t, tz_tok = f"{m.group(6)}-{m.group(5)}-{m.group(4)}", m.group(7), (m.group(8) or "").upper()
+    else:
+        return None
+    time_s = iso_t or "00:00:00"
+    fmt = "%Y-%m-%d %H:%M:%S" if len(time_s) == 8 else "%Y-%m-%d %H:%M"
+    try:
+        dt = datetime.strptime(f"{iso_d} {time_s}", fmt)
+    except ValueError:
+        return None
+    tz = timezone.utc if tz_tok in ("UTC", "Z") else _BERLIN_TZ
+    return round(dt.replace(tzinfo=tz).timestamp(), 3)
 
 
 def parse_transmitter_date_day(date_str: object) -> str:
@@ -108,14 +133,15 @@ def parse_transmitter_date_day(date_str: object) -> str:
     return iso_d
 
 
-def parse_transmitter_history_entries(html: object) -> list[tuple[str, str, int | None]]:
-    """Return `(day_key, reward_text, multiplier)` tuples from the winning-history table."""
+def parse_transmitter_history_rows(html: object) -> list[tuple[str, float, str, str, bool]]:
+    """Return `(server_ts_str, row_ts_utc, day_key, reward_text, is_free)` from the win table."""
     raw_html = str(html or "").strip()
     if not raw_html:
         return []
     soup = BeautifulSoup(raw_html, "html.parser")
-    out: list[tuple[str, str, int | None]] = []
-    for tbl in soup.find_all("table"):
+    out: list[tuple[str, float, str, str, bool]] = []
+    tbl_root = soup.select_one('[data-idt-teil="unten"]') or soup
+    for tbl in tbl_root.find_all("table"):
         if not isinstance(tbl, Tag):
             continue
         rows = [tr for tr in tbl.find_all("tr") if isinstance(tr, Tag)]
@@ -124,12 +150,26 @@ def parse_transmitter_history_entries(html: object) -> list[tuple[str, str, int 
         for tr in rows[1:]:
             cells = [tag_text(td) for td in tr.find_all("td") if isinstance(td, Tag)]
             if len(cells) >= 2 and cells[0] and cells[0] != "---" and cells[1] and cells[1] != "---":
-                day_k = parse_transmitter_date_day(cells[0][:64])
-                rew = cells[1][:160]
-                out.append((day_k, rew, parse_transmitter_multiplier(rew)))
+                ts_str = cells[0][:64].strip()
+                row_ts = parse_transmitter_date_ts(ts_str)
+                if row_ts is None:
+                    continue
+                day_k = parse_transmitter_date_day(ts_str)
+                rew = cells[1][:160].strip()
+                free_tok = cells[3].strip().lower() if len(cells) >= 4 else "x"
+                is_free = free_tok not in ("-", "0", "false", "no", "nein", "")
+                out.append((ts_str, row_ts, day_k, rew, is_free))
         if out:
             break
     return out
+
+
+def parse_transmitter_history_entries(html: object) -> list[tuple[str, str, int | None]]:
+    """Return `(day_key, reward_text, multiplier)` tuples from the winning-history table."""
+    return [
+        (day_k, rew, parse_transmitter_multiplier(rew))
+        for _ts_s, _ts, day_k, rew, _free in parse_transmitter_history_rows(html)
+    ]
 
 
 def parse_transmitter_history(soup: BeautifulSoup) -> tuple[str, str]:
@@ -156,6 +196,7 @@ def empty_transmitter_result() -> JsonObject:
         "has_form": False,
         "free_spins": 0,
         "charges": 0,
+        "energy_reserves": 0,
         "gift_spins": 0,
         "gift_src_id": None,
         "gift_src_href": None,
@@ -188,8 +229,34 @@ def extract_primary_tab_spins(soup: BeautifulSoup) -> int | None:
     return None
 
 
+def parse_transmitter_k_frei_spins(soup: BeautifulSoup) -> int | None:
+    """Read live charge count from `[data-idt-teil="k-frei"]` if present (`v=1665` AJAX DOM)."""
+    el = soup.select_one('[data-idt-teil="k-frei"]')
+    if not isinstance(el, Tag):
+        return None
+    m_cnt = _INT_TOKEN_RE.search(tag_text(el))
+    return cap_json_int(max(0, coerce_int(m_cnt.group(1), 0))) if m_cnt else None
+
+
+def parse_transmitter_energy_reserves(soup: BeautifulSoup) -> int:
+    """Read energy-reserve count from `[data-idt-teil="k-res"]` or visible page text."""
+    el = soup.select_one('[data-idt-teil="k-res"]')
+    if isinstance(el, Tag):
+        m_cnt = _INT_TOKEN_RE.search(tag_text(el))
+        if m_cnt:
+            return cap_json_int(max(0, coerce_int(m_cnt.group(1), 0)))
+    vis = extract_visible_text_excluding_history(soup, exclude_buttons=True)
+    m_res = _ENERGY_RESERVES_RE.search(vis)
+    return cap_json_int(max(0, coerce_int(m_res.group(1), 0))) if m_res else 0
+
+
 def parse_visible_transmitter_multiplier(soup: BeautifulSoup) -> int:
-    """Return active yield multiplier (`>= 2`, else `1`) from visible non-history page text."""
+    """Return active yield multiplier (`>= 2`, else `1`) from `.idt-mach-badge` or visible page text."""
+    badge = soup.select_one(".idt-mach-badge")
+    if isinstance(badge, Tag):
+        b_mult = parse_transmitter_multiplier(tag_text(badge))
+        if b_mult is not None and b_mult >= 2:
+            return b_mult
     vis = extract_visible_text_excluding_history(soup, exclude_buttons=True)
     mult = parse_transmitter_multiplier(vis)
     return mult if mult is not None and mult >= 2 else 1

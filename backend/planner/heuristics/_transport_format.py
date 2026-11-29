@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
-from backend.combat.cargo import fleet_cargo_capacity, pack_transport_cargo, select_transport_ships
+from backend.combat.cargo import (
+    fleet_cargo_capacity,
+    pack_transport_cargo,
+    select_transport_ships,
+    top_up_transport_cargo,
+)
 from backend.combat.flight import (
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
@@ -13,12 +18,14 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core import catalog
+from backend.core.hub_drain import HUB_SURPLUS_DRAIN_MIN_S11, HUB_SURPLUS_STATION_TAG, resolve_hub_planet
 from backend.core.model import GameState, PlanetState, Resources
-from backend.core.rubble_withhold import select_p1_rubble_safe_ships
+from backend.core.rubble_withhold import select_p1_rubble_safe_ships, trim_pool_for_p1_rubble
 from backend.core.transport_hulls import TRANSPORT_HULL_NAMING_ORDER
-from backend.planner.heuristics._common import _safe_strategy_str
+from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
-from backend.planner.heuristics._transport_helpers import _PlannedTrip
+from backend.planner.heuristics._rubble_fleet_avail import should_withhold_recycler_for_rubble, topup_withholds_s11
+from backend.planner.heuristics._transport_helpers import _PlannedTrip, _TripCandidate
 from backend.planner.heuristics._types import AI_PLAN_ORDER_LOAN_TAG, FLEET_BASE, PlannedAction
 
 HUB_LOAN_PREFIX_TEXT: str = "Hub loan:"
@@ -142,7 +149,7 @@ def format_station_action(
     norm_dest: str,
     bundle: Mapping[str, int],
 ) -> PlannedAction:
-    """Format a P2 one-way `STATION` action carrying `bundle` from `donor` to `dest`."""
+    """Format a one-way `STATION` action (`P1 [Hub surplus]` when Hub drains `>= 100` `s11`, else `P2`)."""
     ship_spec = format_station_ships_spec(bundle)
     flight_s = estimate_fleet_flight_seconds(
         donor.coords,
@@ -153,8 +160,17 @@ def format_station_action(
     )
     dur_txt = format_flight_duration(flight_s)
     dest_slots = fleet_slot_limit(state, dest)
+    hub = resolve_hub_planet(state)
+    docked_donor_s11 = int((donor.ships or {}).get("s11", 0) or 0)
+    is_hub_surplus = bool(
+        hub is not None
+        and int(getattr(hub, "planet_id", 0)) == int(donor.planet_id)
+        and int(bundle.get("s11", 0) or 0) > 0
+        and docked_donor_s11 >= HUB_SURPLUS_DRAIN_MIN_S11
+    )
+    prefix = f"{HUB_SURPLUS_STATION_TAG} " if is_hub_surplus else ""
     return PlannedAction(
-        priority="P2",
+        priority="P1" if is_hub_surplus else "P2",
         kind="STATION",
         planet_id=donor.planet_id,
         planet_coords=_safe_strategy_str(donor.coords),
@@ -162,7 +178,7 @@ def format_station_action(
         target_level=sum(bundle.values()),
         target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
         reason=(
-            f"One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
+            f"{prefix}One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
             f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way)"
         ),
         executable_now=True,
@@ -205,6 +221,7 @@ def pack_and_select_loan_ships(
         raid_s3_reserve=raid_s3_reserve,
         select_fn=select_transport_ships,
         researches=state.researches,
+        target_id=dest.planet_id,
     )
     if not chosen:
         return None
@@ -217,10 +234,125 @@ def pack_and_select_loan_ships(
     return cargo, cargo_tot, chosen
 
 
+def _cap_and_buf(ships_m: Mapping[str, int], miner_spec: int, fuel_reserve: int) -> tuple[int, int]:
+    cap = fleet_cargo_capacity(ships_m, miner_spec_level=miner_spec)
+    return cap, min(cap // 10, max(fuel_reserve, int(cap * 0.03))) if cap > 0 else 0
+
+
+def solve_transport_topup(
+    *,
+    cargo: Resources,
+    need_res: Resources,
+    dest_free: Resources,
+    chosen_ships: dict[str, int],
+    avail_ships: dict[str, int],
+    rem_surp_res: Resources,
+    orig_cargo_tot: int,
+    miner_spec: int,
+    fuel_reserve: int,
+    donor: PlanetState,
+    dest: PlanetState,
+    state: GameState | None,
+    ready_rubble_rph: Mapping[int, float] | None,
+    is_p01: bool,
+    raid_s3_reserve: int = 0,
+) -> tuple[Resources, dict[str, int], int]:
+    """Solve Pass-2 spare cargo top-up while respecting rubble hull order and `s11` withholding."""
+    cur_ships = dict(avail_ships)
+    res_map = state.researches if state is not None else None
+    prefer_fast = bool(ready_rubble_rph)
+    while cur_ships:
+        raw_cap, fuel_buf = _cap_and_buf(cur_ships, miner_spec, fuel_reserve)
+        max_usable = max(orig_cargo_tot, raw_cap - fuel_buf)
+        if max_usable <= orig_cargo_tot:
+            return cargo, chosen_ships, orig_cargo_tot
+        topped = top_up_transport_cargo(cargo, need_res, rem_surp_res, dest_free, max_usable)
+        topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
+        if topped_tot <= orig_cargo_tot:
+            return cargo, chosen_ships, orig_cargo_tot
+        new_ships = select_transport_ships(
+            cur_ships,
+            topped_tot,
+            miner_spec_level=miner_spec,
+            prefer_fast_before_recycler=prefer_fast,
+            raid_s3_reserve=raid_s3_reserve,
+        )
+        if not new_ships:
+            return cargo, chosen_ships, orig_cargo_tot
+        new_cap, new_buf = _cap_and_buf(new_ships, miner_spec, fuel_reserve)
+        if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
+            if cand_ships := select_transport_ships(
+                cur_ships,
+                topped_tot + new_buf,
+                miner_spec_level=miner_spec,
+                prefer_fast_before_recycler=prefer_fast,
+                raid_s3_reserve=raid_s3_reserve,
+            ):
+                new_ships = cand_ships
+                new_cap, new_buf = _cap_and_buf(new_ships, miner_spec, fuel_reserve)
+            if topped_tot > max(orig_cargo_tot, new_cap - new_buf):
+                topped = top_up_transport_cargo(
+                    cargo, need_res, rem_surp_res, dest_free, max(orig_cargo_tot, new_cap - new_buf)
+                )
+                topped_tot = topped.pig_iron + topped.metal + topped.kryptonite + topped.spice
+        if topup_withholds_s11(
+            ready_rubble_rph, donor, dest, new_ships, topped_tot, researches=res_map, is_p01=is_p01, state=state
+        ):
+            cur_ships = {k: v for k, v in cur_ships.items() if k != "s11"}
+            continue
+        return topped, new_ships, topped_tot
+    return cargo, chosen_ships, orig_cargo_tot
+
+
+def check_rubble_or_p1_withhold(
+    state: GameState,
+    donor: PlanetState,
+    dest: PlanetState,
+    ships_avail: Mapping[str, int],
+    *,
+    cand: _TripCandidate,
+    urgency: int,
+    need_tot: int,
+    ready_rubble_rph: Mapping[int, float] | None,
+    eval_fn: Callable[[Mapping[str, int]], _TripCandidate | None],
+) -> _TripCandidate | None:
+    """Apply `(b)` Hub/colony `s11` withhold and ready-rubble fallback onto non-`s11` hulls."""
+    p1_trimmed = trim_pool_for_p1_rubble(
+        state,
+        donor,
+        dest.coords,
+        ships_avail,
+        cand.chosen_ships,
+        cand.cargo_tot,
+        researches=state.researches,
+        target_id=dest.planet_id,
+    )
+    if p1_trimmed is not None:
+        return eval_fn(p1_trimmed) if p1_trimmed else None
+    hub_p = resolve_hub_planet(state)
+    hub_pid = _safe_strategy_int(getattr(hub_p, "planet_id", None), 0) or None
+    if (
+        cand.chosen_ships.get("s11", 0) > 0
+        and ready_rubble_rph
+        and should_withhold_recycler_for_rubble(
+            ready_rubble_rph, donor.planet_id, cand.rph, is_p01=(urgency <= 0), hub_planet_id=hub_pid
+        )
+    ):
+        ships_no_s11 = {k: v for k, v in ships_avail.items() if k != "s11"}
+        alt = eval_fn(ships_no_s11) if ships_no_s11 else None
+        if alt is not None and (alt.cargo_tot >= min(need_tot, cand.cargo_tot) or urgency <= 0):
+            return alt
+        if hub_pid is None or donor.planet_id != hub_pid:
+            return None
+    return cand
+
+
 __all__ = [
+    "check_rubble_or_p1_withhold",
     "fmt_loan_amt",
     "format_loan_action",
     "format_station_action",
     "format_transport_action",
     "pack_and_select_loan_ships",
+    "solve_transport_topup",
 ]

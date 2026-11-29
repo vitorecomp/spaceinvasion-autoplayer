@@ -8,6 +8,7 @@ import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._boot_probation import note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
@@ -34,9 +35,10 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
-        "probe verdict page_text from_particles_before from_particles_after "
-        "to_particles_before to_particles_after cargo_moved form_controls "
-        "flight_id confirmed_returning already_returning remaining_outbound_s operator_note"
+        "probe verdict page_text from_particles_before from_particles_after to_particles_before to_particles_after "
+        "cargo_moved form_controls flight_id confirmed_returning already_returning remaining_outbound_s operator_note "
+        "play_count charges_before charges_after charges_dropped urplasma_before urplasma_after urplasma_changed "
+        "multi_spin_locked prizes raw_banner_text guard_verdict frames_before frames_after"
     ).split()
 )
 
@@ -172,6 +174,7 @@ def _reread_snapshot_after_exec(
     obs_conf_bool: bool | None,
 ) -> GameState:
     ctx.last_snapshot_at = 0.0
+    note_snapshot_wall_ts(ctx, now_wall=0.0)
     if res.action.kind == "BUILD" and res.action.target_id == 9:
         ctx.last_shipyard_sync_at = 0.0
         ctx.last_shipyard_sync_sig = None

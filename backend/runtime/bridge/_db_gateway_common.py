@@ -9,9 +9,12 @@ import math
 import threading
 import time
 
+from backend.core.catalog import cap_json_int
 from backend.core.catalog.json_sanitize import safe_key
 from backend.core.redaction import redact_sensitive, redact_text
 from backend.core.transmitter_hold import server_day_key
+from backend.db.dto import NotificationRecord
+from backend.db.queries._transmitter_reads import query_executed_transmitter_actions_in_window
 from backend.db.store import DatabaseStore
 
 
@@ -86,6 +89,30 @@ def _loads_list(raw: str) -> list[object]:
     return list(parsed) if isinstance(parsed, list) else []
 
 
+def notification_to_dict(rec: NotificationRecord) -> dict[str, object]:
+    """Serialize a typed `NotificationRecord` into an API notification dictionary."""
+    return {
+        "id": cap_json_int(rec.id),
+        "notification_code": rec.notification_code,
+        "created_ts": rec.created_ts,
+        "updated_ts": rec.updated_ts,
+        "severity": rec.severity,
+        "category": rec.category,
+        "title": rec.title,
+        "message": rec.message,
+        "help_prompt": rec.help_prompt,
+        "action_kind": rec.action_kind,
+        "planet_coords": rec.planet_coords,
+        "target_name": rec.target_name,
+        "dedupe_key": rec.dedupe_key,
+        "occurrence_count": max(1, cap_json_int(rec.occurrence_count)),
+        "status": rec.status,
+        "acknowledged_ts": rec.acknowledged_ts,
+        "details": _loads_dict(rec.details_json),
+        "requires_action": bool(rec.requires_action),
+    }
+
+
 class _GatewayCore:
     """Shared gateway store handle, monotonic change counter, and meta JSON helpers."""
 
@@ -124,6 +151,16 @@ class _GatewayCore:
                 repos.colonies.sync_discarded_coords(coords, ts=eff_ts)
         self._bump_change()
 
+    def get_executed_transmitter_actions_in_window(
+        self,
+        *,
+        since_ts: float,
+        until_ts: float,
+    ) -> list[tuple[float, str, str]]:
+        """List executed live `ACTIVATE_TRANSMITTER` rows `(ts, message, reconcile_key)` in window."""
+        with self._store.session() as session:
+            return query_executed_transmitter_actions_in_window(session, since_ts=since_ts, until_ts=until_ts)
+
 
 __all__ = [
     "_GatewayCore",
@@ -132,5 +169,6 @@ __all__ = [
     "_loads_list",
     "_safe_float",
     "_safe_int",
+    "notification_to_dict",
     "server_day_key",
 ]

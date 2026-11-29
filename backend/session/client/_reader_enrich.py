@@ -21,6 +21,7 @@ from backend.parsing.pages import (
     parse_building_upgrades,
     parse_buildings_page,
     parse_economy_rates,
+    parse_economy_stacking_reading,
     parse_research_page,
     parse_unit_factory_page,
 )
@@ -190,6 +191,10 @@ def enrich_economy(
     upgrades = parse_building_upgrades(e_html)
     if session_state is not None and upgrades is not None:
         session_state.last_building_upgrades = upgrades
+    if session_state is not None:
+        stack_reading = parse_economy_stacking_reading(e_html, planet_id=active_pid)
+        if stack_reading is not None:
+            session_state.last_economy_stacking_reading = stack_reading
     return active_pid, active_idx
 
 

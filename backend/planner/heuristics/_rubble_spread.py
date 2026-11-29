@@ -12,6 +12,7 @@ from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_non_escape_slots
+from backend.core.hub_drain import HUB_SURPLUS_DRAIN_MIN_S11
 from backend.core.model import GameState, PlanetState, classify_queue_mission, is_in_flight_fleet_job
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int, _safe_strategy_str
@@ -210,6 +211,45 @@ def colony_free_slot_hours(
     return max(0.0, float(max(0, non_escape - spy_res)) - used_hi)
 
 
+def colony_actual_free_slots(
+    state: GameState,
+    planet: PlanetState,
+    cfg: StrategyConfig,
+    *,
+    yardstick: SlotYardstickSnapshot | None = None,
+) -> int:
+    """Return actual currently free non-escape, non-spy fleet slots on `planet`."""
+    non_escape = _non_escape_slots(state, planet, cfg)
+    col_m = yardstick.colonies.get(int(planet.planet_id)) if yardstick is not None else None
+    if col_m is not None and (col_m.L_hi > 0.0 or col_m.hi_launches_24h > 0):
+        spy_res = max(0, int(col_m.reserved_spy_slots))
+    else:
+        spy_res = (
+            min(non_escape, max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 0), 0)))
+            if bool(getattr(cfg, "allow_galaxy_scan", False))
+            else 0
+        )
+    used_now = _in_flight_non_escape_slots(state, planet, exclude_recycle=False)
+    return max(0, non_escape - spy_res - used_now)
+
+
+def colony_station_s11_goal(
+    state: GameState,
+    planet: PlanetState,
+    cfg: StrategyConfig,
+    *,
+    target_wave: int,
+    yardstick: SlotYardstickSnapshot | None = None,
+) -> int:
+    """Return multi-slot `s11` target (`dest_free_slots * wave`, `0` when destination has 0 free slots)."""
+    actual_free = colony_actual_free_slots(state, planet, cfg, yardstick=yardstick)
+    if actual_free <= 0:
+        return 0
+    fsh = colony_free_slot_hours(state, planet, cfg, yardstick=yardstick)
+    slot_cap = max(1, min(actual_free, max(1, int(math.floor(fsh + 1e-6)))))
+    return slot_cap * max(1, int(target_wave))
+
+
 def resolve_hub_spread_keep_owned_s11(
     state: GameState,
     hub: PlanetState,
@@ -217,18 +257,31 @@ def resolve_hub_spread_keep_owned_s11(
     *,
     target_wave: int,
     yardstick: SlotYardstickSnapshot | None = None,
+    own_debris_amount: int = 0,
 ) -> int:
-    """Compute owned `s11` Hub retains dynamically (`hub_harvest_slots * target_wave`; 0 for P1 transports)."""
+    """Compute owned `s11` Hub retains dynamically; `0` above own debris when saturated (`<= 1` free slot) & `>= 100` idle."""
     non_escape = _non_escape_slots(state, hub, cfg)
     col_m = yardstick.colonies.get(int(hub.planet_id)) if yardstick is not None else None
     if col_m is not None and (col_m.L_hi > 0.0 or col_m.hi_launches_24h > 0):
         spy_res = max(0, int(col_m.reserved_spy_slots))
         non_harvest_slots = max(0.0, float(col_m.L_hi))
     else:
-        spy_res = 0
+        spy_res = (
+            min(non_escape, max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 0), 0)))
+            if bool(getattr(cfg, "allow_galaxy_scan", False))
+            else 0
+        )
         non_harvest_slots = float(_in_flight_non_escape_slots(state, hub, exclude_recycle=True))
+    used_all = _in_flight_non_escape_slots(state, hub, exclude_recycle=False)
+    actual_free_now = max(0, non_escape - spy_res - used_all)
+    actual_free_non_rec = max(0, non_escape - spy_res - _in_flight_non_escape_slots(state, hub, exclude_recycle=True))
+    docked_hub = planet_rec_count(hub)
+    if docked_hub >= HUB_SURPLUS_DRAIN_MIN_S11 and own_debris_amount < OWN_DEBRIS_PRIORITY_MIN and actual_free_now <= 1:
+        return 0
     avail_slots = max(1, non_escape - spy_res)
     harvest_slots = max(1, min(avail_slots, math.ceil(max(1.0, float(avail_slots) - non_harvest_slots))))
+    if docked_hub >= HUB_SURPLUS_DRAIN_MIN_S11 and actual_free_non_rec > 0:
+        harvest_slots = min(harvest_slots, actual_free_non_rec)
     return harvest_slots * max(1, int(target_wave))
 
 
@@ -244,16 +297,22 @@ def compute_spread_keep_by_pid(
     yardstick: SlotYardstickSnapshot | None,
     now_ts: float | None,
 ) -> dict[int, int]:
-    """Compute per-donor docked `s11` retention floors during `recycler-spread`."""
+    """Compute per-donor docked `s11` retention floors during `recycler-spread` / `hub-drain`."""
     hub_pid = int(hub.planet_id) if hub is not None else None
     keep_by_pid: dict[int, int] = {}
     for d in donors:
         inflight_d = round_trip_inflight_s11(state, d)
         resv_d = effective_recycler_reserve(state, cfg, d.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts)
         if hub_pid is not None and d.planet_id == hub_pid:
-            owned_keep = resolve_hub_spread_keep_owned_s11(state, d, cfg, target_wave=target_wave, yardstick=yardstick)
-            keep_by_pid[d.planet_id] = max(resv_d, max(2, owned_keep - inflight_d))
-        elif own_debris.get(d.planet_id, 0) >= OWN_DEBRIS_PRIORITY_MIN:
+            own_hub_deb = max(0, int(own_debris.get(hub_pid, 0)))
+            owned_keep = resolve_hub_spread_keep_owned_s11(
+                state, d, cfg, target_wave=target_wave, yardstick=yardstick, own_debris_amount=own_hub_deb
+            )
+            if owned_keep <= 0:
+                keep_by_pid[d.planet_id] = 0
+            else:
+                keep_by_pid[d.planet_id] = max(resv_d, max(2, owned_keep - inflight_d))
+        elif own_debris.get(d.planet_id, 0) >= OWN_DEBRIS_PRIORITY_MIN or ready_rubble.get(d.planet_id, 0.0) > 0.0:
             keep_by_pid[d.planet_id] = planet_rec_count(d)
         else:
             keep_by_pid[d.planet_id] = max(resv_d, donor_keep_min_s11(state, d), max(2, target_wave - inflight_d))
@@ -264,7 +323,9 @@ __all__ = [
     "DEFAULT_RUBBLE_SPREAD_WAVE_S11",
     "OWN_DEBRIS_PRIORITY_MIN",
     "RUBBLE_SPREAD_COOLDOWN_SECONDS",
+    "colony_actual_free_slots",
     "colony_free_slot_hours",
+    "colony_station_s11_goal",
     "compute_spread_keep_by_pid",
     "is_rubble_spread_active",
     "own_planet_debris_by_pid",

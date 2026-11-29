@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from backend.planner._starbase_pig_value import pig_smelting_unprofitable
 from backend.planner.ai._late_game_horizon import compute_discounted_net_starbases
 from backend.planner.ai._sim_engine import RolloutEngine
+from backend.planner.ai._sim_lab_jit import lab_jit_start_delay_hours
 from backend.planner.ai._sim_production import ProductionModel
 from backend.planner.ai._sim_queries import SimMutableState
 from backend.planner.ai._sim_smelting import SmeltingTracker
@@ -133,10 +134,32 @@ class ProposalDispatcher:
         else:
             sim.smelting = sim.output[res_dst][2] > 0.0
 
+    def _dispatch_post_proposals(
+        self,
+        sim: SimMutableState,
+        reserved: int,
+        reserved_free_in: float,
+        limit: float,
+        patience: float,
+        eff_stock: Sequence[float],
+        candidates: Sequence[tuple[int, float]],
+    ) -> None:
+        if reserved >= 0:
+            self._dispatch_transport_wave(sim, reserved, free_in=reserved_free_in, protect_reserved=False)
+        res_queue = self._data.queue[reserved] if reserved >= 0 else -1
+        eff_pat = 0.0 if reserved_free_in > 0.0 else patience
+        for cand_step, free_in in candidates:
+            if reserved >= 0 and not self._passes_patience_gate(
+                sim, cand_step, reserved, res_queue, limit, eff_pat, eff_stock
+            ):
+                continue
+            self._dispatch_transport_wave(sim, cand_step, free_in=free_in, protect_reserved=True)
+        self._update_travel_smelting(sim, reserved)
+
     def start_proposals(self, sim: SimMutableState, proposals: list[Proposal]) -> bool:
         """Start eligible proposals, reserve the top unaffordable step, and dispatch inter-planet cargo."""
         data = self._data
-        reserved, limit, started_any = -1, 0.0, False
+        reserved, limit, started_any, reserved_free_in = -1, 0.0, False, 0.0
         stock = sim.stock
         patience = sim.strategy.patience if sim.strategy is not None else 0.0
         use_travel = data.model_transport_travel
@@ -161,6 +184,16 @@ class ProposalDispatcher:
                     seen_busy_queues.add(queue)
                     busy_candidates.append((step, max(0.0, sim.queue_end[queue] - sim.clock)))
                 continue
+            jit_hold_in = lab_jit_start_delay_hours(data, sim, step)
+            if jit_hold_in > 0.0:
+                if sim.is_next_of_its_chain(step) and not sim.blockers(step):
+                    if reserved < 0:
+                        reserved, reserved_free_in = step, jit_hold_in
+                        limit = max(sim.wait_hours(eff_stock, step), jit_hold_in)
+                    elif use_travel and queue >= 0 and queue not in seen_busy_queues:
+                        seen_busy_queues.add(queue)
+                        busy_candidates.append((step, jit_hold_in))
+                continue
             floor = data.cost_floor[step]
             pay_stock = sim.planet_stock[data.pay_planet[step]] if use_travel else stock
             if (
@@ -175,7 +208,8 @@ class ProposalDispatcher:
                         continue
                     cost = data.cost[step]
                     delayed = sim.wait_hours([eff_stock[pos] - cost[pos] for pos in range(4)], reserved)
-                    if delayed > limit + patience * hours + 1e-9 * limit + 1e-9:
+                    eff_pat = 0.0 if reserved_free_in > 0.0 else patience
+                    if delayed > limit + eff_pat * hours + 1e-9 * limit + 1e-9:
                         continue
                     if not sim.is_next_of_its_chain(step) or sim.blockers(step):
                         continue
@@ -206,22 +240,8 @@ class ProposalDispatcher:
             sim.smelting = reserved >= 0 and stock[1] < data.cost_floor[reserved][1]
             return started_any
 
-        if reserved >= 0:
-            self._dispatch_transport_wave(sim, reserved, free_in=0.0, protect_reserved=False)
-        res_queue = data.queue[reserved] if reserved >= 0 else -1
-        for cand_step, free_in in busy_candidates:
-            if reserved >= 0 and not self._passes_patience_gate(
-                sim, cand_step, reserved, res_queue, limit, patience, eff_stock
-            ):
-                continue
-            self._dispatch_transport_wave(sim, cand_step, free_in=free_in, protect_reserved=True)
-        for cand_step in free_wait_candidates:
-            if reserved >= 0 and not self._passes_patience_gate(
-                sim, cand_step, reserved, res_queue, limit, patience, eff_stock
-            ):
-                continue
-            self._dispatch_transport_wave(sim, cand_step, free_in=0.0, protect_reserved=True)
-        self._update_travel_smelting(sim, reserved)
+        cands = [*busy_candidates, *((s, 0.0) for s in free_wait_candidates)]
+        self._dispatch_post_proposals(sim, reserved, reserved_free_in, limit, patience, eff_stock, cands)
         return started_any
 
     def compute_lower_bounds(self, sim: SimMutableState) -> list[tuple[str, float]]:

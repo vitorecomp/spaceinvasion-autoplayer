@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.core.redaction import redact_text
 from backend.parsing._common import attr_str, collapse_ws, tag_text
+from backend.parsing._missions_card_nav import collect_top_overlay_fragment, find_new_visible_modals
 from backend.parsing._missions_redact import _extract_visible_panel_text, _visible_tag_hidden
 
 ALLOWED_MISSIONS_OPEN_CARDS: tuple[str, ...] = ("Debris Harvest",)
@@ -20,10 +21,9 @@ _PRICE_OR_URPLASMA_RE = re.compile(
     re.IGNORECASE | re.ASCII,
 )
 _WEEKLY_HINT_RE = re.compile(r"(?:\bchoose\s+a\s+mission\b|\bweekly\b|\bw[oö]chentlich)", re.IGNORECASE | re.ASCII)
-_MODAL_SELECTOR = (
-    ".bmu-q-modal, .bmu-modal, [class*='bmu-q-'][class*='modal'], [class*='bmu-q-'][class*='dlg'], "
-    "[class*='bmu-q-'][class*='dialog'], [class*='bmu-q-'][class*='pop'], .ui-dialog, "
-    "[role='dialog'], .modal, [id*='modal'], [id*='dialog']"
+_OPENED_CTRL_CSS = (
+    'button, a, input[type="submit"], input[type="button"], [role="button"], [onclick], '
+    ".bmu-q-win-x, .bmu-q-cf-no, .bmu-q-btn, .bmu-q-btn-go, .bmu-q-btn-x"
 )
 
 
@@ -222,11 +222,11 @@ def inspect_missions_card_target(panel_html: str, card_title: str) -> MissionCar
 
 def _collect_controls(fragment_soup: BeautifulSoup) -> tuple[OpenedMissionControlSpec, ...]:
     controls: list[OpenedMissionControlSpec] = []
-    for node in fragment_soup.select(
-        'button, a, input[type="submit"], input[type="button"], [role="button"], [onclick]'
-    ):
-        if not isinstance(node, Tag) or _visible_tag_hidden(node):
+    seen_ids: set[int] = set()
+    for node in fragment_soup.select(_OPENED_CTRL_CSS):
+        if not isinstance(node, Tag) or id(node) in seen_ids or _visible_tag_hidden(node):
             continue
+        seen_ids.add(id(node))
         if (node.name or "") == "div" and "bmu-q-strip-c" in (node.get("class") or []):
             continue
         input_type = attr_str(node, "type").lower()
@@ -290,22 +290,13 @@ def _collect_opened_fragment(
     card_title: str,
     counter_changed: bool,
 ) -> tuple[str, bool, bool]:
-    before_modal_htmls = {
-        str(m) for m in before_soup.select(_MODAL_SELECTOR) if isinstance(m, Tag) and not _visible_tag_hidden(m)
-    }
-    new_modals = [
-        m
-        for m in after_soup.select(_MODAL_SELECTOR)
-        if isinstance(m, Tag) and not _visible_tag_hidden(m) and str(m) not in before_modal_htmls
-    ]
-    before_quests = before_soup.select_one("#uni-quests")
-    after_quests = after_soup.select_one("#uni-quests")
+    before_quests, after_quests = before_soup.select_one("#uni-quests"), after_soup.select_one("#uni-quests")
     before_card = _find_matching_daily_card(before_soup, card_title)
     after_card = _find_matching_daily_card(after_soup, card_title)
     card_mutated = str(before_card or "") != str(after_card or "")
     quests_changed = str(before_quests or "") != str(after_quests or "")
 
-    fragment_parts: list[str] = [str(m) for m in new_modals]
+    fragment_parts: list[str] = [str(m) for m in find_new_visible_modals(before_soup, after_soup)]
     if not fragment_parts and after_soup.body is not None:
         before_top = {str(c) for c in (before_soup.body.find_all(recursive=False) if before_soup.body else ())}
         for ch in after_soup.body.find_all(recursive=False):
@@ -330,17 +321,22 @@ def extract_opened_mission_content(
     *,
     card_title: str = "Debris Harvest",
     alert_text: str = "",
+    before_top_html: str = "",
+    after_top_html: str = "",
 ) -> OpenedMissionDialogExtraction:
-    """Extract newly opened modal/dialog or panel changes and verify zero price/Urplasma markers."""
-    before_soup = BeautifulSoup(before_html or "", "html.parser")
-    after_soup = BeautifulSoup(after_html or "", "html.parser")
-    before_counter = parse_daily_missions_counter(before_html)
-    after_counter = parse_daily_missions_counter(after_html)
+    """Extract newly opened modal/overlay (frame + top) and verify zero price/Urplasma markers."""
+    before_soup, after_soup = (
+        BeautifulSoup(before_html or "", "html.parser"),
+        BeautifulSoup(after_html or "", "html.parser"),
+    )
+    before_counter, after_counter = parse_daily_missions_counter(before_html), parse_daily_missions_counter(after_html)
     counter_changed = before_counter.raw_text != after_counter.raw_text
 
-    opened_html, card_mutated, panel_changed = _collect_opened_fragment(
+    frame_opened_html, card_mutated, panel_changed = _collect_opened_fragment(
         before_soup, after_soup, card_title=card_title, counter_changed=counter_changed
     )
+    top_opened_html = collect_top_overlay_fragment(before_top_html, after_top_html)
+    opened_html = "".join(part for part in (top_opened_html, frame_opened_html) if part)
     frag_soup = BeautifulSoup(opened_html, "html.parser") if opened_html else BeautifulSoup("", "html.parser")
     vis_frag_text = _extract_visible_panel_text(frag_soup) if opened_html else ""
     alert_clean = collapse_ws(alert_text)

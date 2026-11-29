@@ -269,6 +269,7 @@ class TestTier1R1(unittest.TestCase):
 
     def test_r1_a1_t5_http_api_config_plan_dashboard_roundtrip_planner_mode(self) -> None:
         with E2ETestHarness() as h:
+            h.clock.advance(601.0)
             h.api.get_state(include_buildings=True)
             cfg0 = h.api.send_command({"command": "config"})["config"]
             self.assertIn("planner_mode", cfg0)

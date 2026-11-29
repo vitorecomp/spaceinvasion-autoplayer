@@ -34,6 +34,7 @@ from backend.runtime.bridge._ledgers_fleet import (
     record_observed_fleet_slots,
 )
 from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
+from backend.runtime.bridge._ledgers_transmitter import record_transmitter_failure
 from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
 from backend.runtime.bridge._shipyard_ledger import (
@@ -42,6 +43,8 @@ from backend.runtime.bridge._shipyard_ledger import (
     record_shipyard_order_if_executed,
 )
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
+from backend.runtime.bridge._transmitter_multi import handle_transmitter_multi_postprocess_alerts
+from backend.runtime.bridge._transmitter_reconcile import extract_transmitter_postprocess_kwargs
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.ledgers import record_throttle_execution
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -124,39 +127,9 @@ def _record_transmitter_activation_postprocess(
     except AttributeError:
         tm_info = None
     tm_map: Mapping[str, object] | None = tm_info if isinstance(tm_info, Mapping) else None
-    g = tm_map.get if tm_map is not None else lambda _k, d=None: d
-    free_rem = safe_api_int(g("free_spins"), 0) if g("free_spins") is not None else None
-    raw_sd, raw_ym, raw_exp, raw_psrc = (
-        g("login_streak_day"),
-        g("yield_multiplier"),
-        g("expiry_ts"),
-        g("untracked_gift_pool_src_id"),
-    )
-    pool_spins = safe_api_int(g("untracked_gift_pool_spins"), 0) if g("untracked_gift_pool_spins") is not None else None
-    common_kw: dict[str, object] = {
-        "daily_bonus_checked": bool(g("daily_bonus_checked", True)),
-        "daily_bonus_collected": bool(g("daily_bonus_collected", False)),
-        "daily_bonus_available": False,
-        "login_streak_day": (
-            int(raw_sd) if isinstance(raw_sd, int) and not isinstance(raw_sd, bool) and raw_sd > 0 else None
-        ),
-        "yield_multiplier": (
-            int(raw_ym) if isinstance(raw_ym, int) and not isinstance(raw_ym, bool) and raw_ym >= 1 else None
-        ),
-        "expiry_ts": float(raw_exp) if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) else None,
-        "untracked_jump_added": safe_api_int(g("untracked_jump_added"), 0),
-        "untracked_gift_pool_spins": pool_spins,
-        "untracked_gift_pool_src_id": (
-            int(raw_psrc) if isinstance(raw_psrc, int) and not isinstance(raw_psrc, bool) and raw_psrc > 0 else None
-        ),
-        "gift_pool_note": str(g("gift_pool_note") or "")
-        if (tm_map is not None and "gift_pool_note" in tm_map)
-        else None,
-        "latest_reward_day": str(g("latest_reward_day") or ""),
-        "history_entries": g("history_entries") if isinstance(g("history_entries"), (list, tuple)) else None,
-    }
+    handle_transmitter_multi_postprocess_alerts(ctx, tm_map)
+    free_rem, rew_val, common_kw = extract_transmitter_postprocess_kwargs(tm_map)
     if res.executed:
-        rew_val = str(g("latest_reward") or "")
         record_transmitter_merchant_activation(ctx, rew_val)
         if hooks.on_note_transmitter_activation is not None:
             hooks.on_note_transmitter_activation(
@@ -171,8 +144,15 @@ def _record_transmitter_activation_postprocess(
         hooks.on_note_transmitter_activation(
             activated=False,
             free_spins_remaining=free_rem if free_rem is not None else 0,
-            reward=str(g("latest_reward") or ""),
+            reward=rew_val,
             **common_kw,
+        )
+    elif not bool(res.dry_run) and not bool(res.validated):
+        raw_rows = common_kw["history_rows"]
+        record_transmitter_failure(
+            ctx,
+            reason=str(res.validation_error or res.message or ""),
+            history_rows=raw_rows if isinstance(raw_rows, (list, tuple)) else None,
         )
 
 
