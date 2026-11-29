@@ -1,6 +1,9 @@
 import React from "react";
 import { safeFiniteNumber } from "../../api/httpClient";
 import {
+  isCaptchaGateCategory,
+  isLoginGateCategory,
+  needsOperatorAction,
   RESUMING_FROM_GATE_MESSAGE,
   useActiveHelpNotif,
   useConsoleActions,
@@ -51,15 +54,13 @@ export const HelpAlertModal: React.FC = () => {
   const metaTxt = n ? metaParts.join(" · ") : "SYSTEM";
 
   const isCaptchaGate = Boolean(
-    n &&
-      (n.category === "captcha_gate" ||
-        n.category === "antibot" ||
-        bc?.captcha_blocked)
+    n && (isCaptchaGateCategory(n.category) || bc?.captcha_blocked)
   );
   const isLoginGate = Boolean(
-    n && (n.category === "login_gate" || bc?.login_blocked)
+    n && (isLoginGateCategory(n.category) || bc?.login_blocked)
   );
   const isGateAlert = isCaptchaGate || isLoginGate || isResumingAfterGate;
+  const shouldShowModal = Boolean(n && (isGateAlert || needsOperatorAction(n)));
 
   const onCaptchaResume = () => {
     void resumeFromGate({ isCaptchaGate, notifSnapshot: n });
@@ -73,7 +74,7 @@ export const HelpAlertModal: React.FC = () => {
       aria-modal="true"
       aria-labelledby="notif-help-title"
       aria-describedby="notif-help-prompt"
-      hidden={!n}
+      hidden={!shouldShowModal}
     >
       <div className="notif-modal-card notif-help-card">
         <div className="window-bar">

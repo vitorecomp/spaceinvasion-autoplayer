@@ -21,8 +21,36 @@
 }
 
 .notif-bell-btn.has-unread {
+  border-color: var(--line-bright);
+  background: var(--bg-header);
+}
+
+.notif-bell-btn.has-unread.sev-info {
+  border-color: var(--line-bright);
+  background: var(--bg-header);
+}
+
+.notif-bell-btn.has-unread.sev-warning {
   border-color: var(--amber);
   background: var(--amber-surface);
+}
+
+.notif-bell-btn.has-unread.sev-error {
+  border-color: var(--red);
+  background: var(--red-surface);
+  animation: notifBellPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes notifBellPulse {
+  0%,
+  100% {
+    border-color: var(--red);
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    border-color: var(--red-text);
+    box-shadow: 0 0 0 3px var(--red-surface);
+  }
 }
 
 .notif-bell-img {
@@ -44,6 +72,21 @@
   font-size: 0.86rem;
   font-weight: 700;
   line-height: 1;
+}
+
+.notif-bell-btn.has-unread.sev-info .notif-count-badge {
+  background: var(--line-mid);
+  color: var(--ink);
+}
+
+.notif-bell-btn.has-unread.sev-warning .notif-count-badge {
+  background: var(--amber);
+  color: var(--ivory-ink);
+}
+
+.notif-bell-btn.has-unread.sev-error .notif-count-badge {
+  background: var(--red);
+  color: var(--red-ink);
 }
 
 .notif-modal-backdrop {
@@ -155,6 +198,11 @@
   background: rgba(48, 34, 10, 0.28);
 }
 
+.notif-item-row.is-unread.is-action-needed {
+  border-color: var(--red);
+  background: var(--red-surface);
+}
+
 .notif-item-head {
   display: flex;
   align-items: center;
@@ -203,6 +251,22 @@
   background: var(--amber-surface);
   border-color: var(--amber);
   color: var(--ink);
+}
+
+.notif-sev-pill.sev-info {
+  background: var(--bg-header);
+  border-color: var(--line-mid);
+  color: var(--ink-muted);
+}
+
+.notif-action-pill {
+  padding: 2px 6px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  border: 1px solid var(--red);
+  background: var(--red);
+  color: var(--red-ink);
+  text-transform: uppercase;
 }
 
 .notif-item-title {
@@ -516,7 +580,8 @@
   .gann-hud.is-active .gann-scan-sweep,
   .gann-hud.is-active .gann-core-pulse,
   .gann-hud.is-calculating .gann-ring-outer,
-  .gann-hud.is-calculating .gann-scan-sweep {
+  .gann-hud.is-calculating .gann-scan-sweep,
+  .notif-bell-btn.has-unread.sev-error {
     animation: none;
   }
 }

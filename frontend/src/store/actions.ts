@@ -15,6 +15,7 @@ import {
 } from "../types/api";
 import { buildClientFallbackActionGraph } from "./fallbackActionGraph";
 import { buildDashboardPollUrl, mergeDashboardDeltaResponse } from "./dashboardDelta";
+import { needsOperatorAction } from "./notifications";
 import { normalizePageKey } from "./persistence";
 import { createViewRefreshActions } from "./refreshActions";
 import { ConsoleActions, ConsoleStore, UiPrefs } from "./types";
@@ -163,16 +164,34 @@ export function createConsoleActions(
     store.setNotifications(next);
 
     const rt = store.getRuntimeSnapshot();
-    const newestUnread = items.find(
-      (n: any) => n && n.status === "unread" && (safeFiniteNumber(n.id, 0) ?? 0) > 0
+    const curActive = rt.activeHelpNotif;
+    const curActiveId = curActive ? (safeFiniteNumber(curActive.id, 0) ?? 0) : 0;
+    const curActiveStillValid =
+      curActiveId > 0 &&
+      items.some(
+        (n: any) =>
+          n &&
+          n.status === "unread" &&
+          (safeFiniteNumber(n.id, 0) ?? 0) === curActiveId &&
+          needsOperatorAction(n)
+      );
+
+    const newestActionable = items.find(
+      (n: any) =>
+        n &&
+        n.status === "unread" &&
+        (safeFiniteNumber(n.id, 0) ?? 0) > 0 &&
+        needsOperatorAction(n)
     );
-    if (newestUnread) {
-      const sig = `${newestUnread.id}:${safeFiniteNumber(newestUnread.occurrence_count, 1) ?? 1}`;
+    if (newestActionable) {
+      const sig = `${newestActionable.id}:${safeFiniteNumber(newestActionable.occurrence_count, 1) ?? 1}`;
       if (!seenHelpSigs.has(sig) && !rt.notifCenterOpen) {
         seenHelpSigs.add(sig);
-        store.setRuntime({ activeHelpNotif: newestUnread });
+        store.setRuntime({ activeHelpNotif: newestActionable });
+      } else if (curActive !== null && !curActiveStillValid) {
+        store.setRuntime({ activeHelpNotif: null });
       }
-    } else if (rt.activeHelpNotif !== null) {
+    } else if (curActive !== null) {
       store.setRuntime({ activeHelpNotif: null });
     }
   };
@@ -571,10 +590,28 @@ export function createConsoleActions(
         limit: 60,
       });
       if (Array.isArray(res?.items)) {
+        const nextUnread = Math.max(0, Math.round(safeFiniteNumber(res.unread_count, 0) ?? 0));
         store.setNotifications({
-          unread_count: Math.max(0, Math.round(safeFiniteNumber(res.unread_count, 0) ?? 0)),
+          unread_count: nextUnread,
           items: res.items,
         });
+        const curActive = store.getRuntimeSnapshot().activeHelpNotif;
+        if (curActive !== null) {
+          const curId = safeFiniteNumber(curActive.id, 0) ?? 0;
+          const stillActive =
+            nextUnread > 0 &&
+            (statusFilter === "all" ||
+              res.items.some(
+                (n: any) =>
+                  n &&
+                  n.status === "unread" &&
+                  (safeFiniteNumber(n.id, 0) ?? 0) === curId &&
+                  needsOperatorAction(n)
+              ));
+          if (!stillActive) {
+            store.setRuntime({ activeHelpNotif: null });
+          }
+        }
       }
     } catch {
       // Offline fallback keeps cached items

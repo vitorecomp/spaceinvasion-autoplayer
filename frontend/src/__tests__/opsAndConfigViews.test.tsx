@@ -410,6 +410,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       status: "unread",
       severity: "warning",
       category: "action_validation",
+      requires_action: true,
       title: "Spy Dispatch Blocked",
       message: "Target rejected probe.",
       planet_coords: "02:380:12",
@@ -473,6 +474,62 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       expect(writeText).toHaveBeenCalledWith("NTF-0042");
       expect(container.querySelector("#feedback-banner")?.textContent).toContain("NTF-0042");
     });
+  });
+
+  it("routes non-action validation alerts to NotificationCenterModal only while keeping HelpAlertModal hidden", async () => {
+    const mockInfoAlert = {
+      id: 43,
+      notification_code: "NTF-0043",
+      status: "unread",
+      severity: "warning",
+      category: "action_validation",
+      title: "Spy Dispatch Skipped",
+      message: "Target protected.",
+      updated_ts: 1700000600,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).startsWith("/dashboard")
+          ? {
+              ok: true,
+              status: 200,
+              text: async () =>
+                JSON.stringify({
+                  ...MOCK_DASHBOARD,
+                  notifications: { unread_count: 1, items: [mockInfoAlert] },
+                }),
+            }
+          : {
+              ok: true,
+              status: 200,
+              text: async () => JSON.stringify({ ok: true, unread_count: 1, items: [mockInfoAlert] }),
+            }
+      )
+    );
+
+    const TriggerOpen: React.FC = () => {
+      const { loadDashboard, openNotificationCenter } = useConsoleActions();
+      useEffect(() => {
+        void loadDashboard({ force: true }).then(() => openNotificationCenter());
+      }, [loadDashboard, openNotificationCenter]);
+      return null;
+    };
+
+    const { container } = render(
+      <ConsoleProvider disableInitialFetch>
+        <TriggerOpen />
+        <HelpAlertModal />
+        <NotificationCenterModal />
+      </ConsoleProvider>
+    );
+
+    await waitFor(() => {
+      expect((container.querySelector("#notif-center-modal") as HTMLElement).hidden).toBe(false);
+      expect(container.querySelector('[data-notif-code="NTF-0043"]')?.textContent).toBe("NTF-0043");
+    });
+    expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
+    expect(container.querySelector('[data-notif-action-tag="true"]')).toBeNull();
   });
 
   it("supports per-planet queue filtering, full-width equal planet chips, and removed Parallel/Full Queue buttons on Dashboard and Operations", async () => {
