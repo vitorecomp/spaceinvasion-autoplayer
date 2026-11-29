@@ -351,6 +351,8 @@ class TransportScheduler:
         cost, floor = data.cost[reserved], data.cost_floor[reserved]
         if not data.model_transport_travel:
             if smelting:
+                if stock[1] >= floor[1]:
+                    return PATH_NEVER
                 return (cost[1] - stock[1]) / rate_on[1] if rate_on[1] > 0.0 else PATH_NEVER
             wait = 0.0
             for pos in (0, 2, 3):
@@ -358,7 +360,7 @@ class TransportScheduler:
                     if rate_off[pos] <= 0.0:
                         return PATH_NEVER
                     wait = max(wait, (cost[pos] - stock[pos]) / rate_off[pos])
-            return wait
+            return wait if wait > 1e-12 else PATH_NEVER
         dst = data.pay_planet[reserved]
         have = [planet_stock[dst][pos] + self.in_transit_to[dst][pos] for pos in range(4)]
         if all(have[pos] >= floor[pos] for pos in range(4)):
