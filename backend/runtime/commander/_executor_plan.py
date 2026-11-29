@@ -15,6 +15,7 @@ from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
+from backend.core.night_save_flush import reconcile_tick_night_flush_holds
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.commander._executor_hostile import (
@@ -257,6 +258,7 @@ def compute_tick_actions(
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None,
     last_gate_cleared_ts: float | None = None,
     api_boot_ts: float | None = None,
+    night_flush_wait_rounds_by_pid: dict[int, int] | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -309,13 +311,23 @@ def compute_tick_actions(
             chosen = hold_busy_fleet_slots(
                 [to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False
             )
-    return apply_tick_gate_probation(
+    prob_chosen = apply_tick_gate_probation(
         cur_st,
         cfg.gate_probation_minutes,
         chosen,
         last_gate_cleared_ts=last_gate_cleared_ts,
         api_boot_ts=api_boot_ts,
         now_ts=eff_now,
+    )
+    return reconcile_tick_night_flush_holds(
+        _to_legacy_state(cur_st),
+        prob_chosen,
+        cfg,
+        last_gate_cleared_ts=last_gate_cleared_ts,
+        api_boot_ts=api_boot_ts,
+        now_ts=eff_now,
+        wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
+        attempted_keys=attempted_keys,
     )
 
 
@@ -339,6 +351,7 @@ class TickPlanContext:
     last_gate_cleared_ts: float | None = None
     api_boot_ts: float | None = None
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
+    night_flush_wait_rounds_by_pid: dict[int, int] = field(default_factory=dict)
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
@@ -362,6 +375,7 @@ class TickPlanContext:
             on_plan_response=self.on_plan_response,
             last_gate_cleared_ts=self.last_gate_cleared_ts,
             api_boot_ts=self.api_boot_ts,
+            night_flush_wait_rounds_by_pid=self.night_flush_wait_rounds_by_pid,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:

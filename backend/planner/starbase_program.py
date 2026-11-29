@@ -54,6 +54,7 @@ from backend.planner._starbase_horizon import (
     cfg_starbase_horizon_hours,
     compute_sink_batch_order,
     estimate_queued_starbases_before_end,
+    should_flush_starbases_to_horizon,
     summarize_shipyard_horizons,
 )
 
@@ -408,6 +409,7 @@ def _build_planet_sink_action(
         min_wf=min_wf,
         existing_plan=existing_plan,
         now_ts=now_ts,
+        flush_to_horizon=should_flush_starbases_to_horizon(state, planet, config, now_ts=now_ts),
     )
     if order is None:
         return None
