@@ -6,6 +6,7 @@ import { FeedbackBanner } from "../../components/layout/FeedbackBanner";
 import { ConsoleProvider } from "../../store";
 import { BuildingsView } from "../buildings";
 import { OperationsView } from "../operations";
+import { AppSidebar } from "../../components/layout/AppSidebar";
 import { DashboardView } from "./DashboardView";
 import {
   SeededConsole,
@@ -708,12 +709,14 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
 
     const { container, unmount } = render(
       <SeededConsole page="dashboard" dashboard={dashWithSpecial}>
+        <AppSidebar />
         <DashboardView />
       </SeededConsole>
     );
 
     await waitFor(() => {
-      const strip = container.querySelector("#special-events-strip") as HTMLElement;
+      expect(container.querySelector("#view-dashboard #special-events-strip")).toBeNull();
+      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLElement;
       expect(strip).not.toBeNull();
       expect(container.querySelector("#special-events-badge")?.textContent).toContain(
         "SPECIAL EVENT · ACTIVE"
@@ -747,6 +750,7 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
 
     const { container: rotContainer } = render(
       <SeededConsole page="dashboard" dashboard={dashRotationOnly}>
+        <AppSidebar />
         <DashboardView />
       </SeededConsole>
     );

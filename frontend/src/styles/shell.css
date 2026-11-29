@@ -232,6 +232,37 @@
   flex-direction: column;
 }
 
+.hud-sidebar .sidebar-special-events {
+  margin: 8px 12px 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  background: var(--amber-surface);
+  border: 1px solid var(--amber);
+  border-radius: var(--radius);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.hud-sidebar .special-events-badge {
+  border-color: var(--amber);
+  color: var(--amber-bright);
+  font-size: 0.79rem;
+}
+
+.hud-sidebar .special-events-copy {
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: var(--amber-bright);
+}
+
+.hud-sidebar .special-events-note {
+  font-size: 0.79rem;
+  color: var(--ink-muted);
+}
+
 .hud-sidebar .feedback-banner {
   margin: 8px 12px;
   padding: 8px 10px;

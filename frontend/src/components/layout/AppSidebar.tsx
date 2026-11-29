@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useMemo } from "react";
 import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
@@ -9,11 +9,13 @@ import { useActivePage,
   useConsoleActions,
   useDashboard,
   useEspData,
+  useNowEpochSec,
   useRecData,
   useSectorsData,
   useShipLogData,
   useUiPrefs,
 } from "../../store";
+import { deriveSpecialEventsForDashboard } from "../../features/dashboard/dashboardDerivations";
 import { isOngoingFleetFlight } from "../../features/operations/planActions";
 import { PageKey } from "../../types/api";
 import { FeedbackBanner } from "./FeedbackBanner";
@@ -23,6 +25,7 @@ export const AppSidebar: React.FC = () => {
   const dashboard = useDashboard();
   const activePage = useActivePage();
   const uiPrefs = useUiPrefs();
+  const nowEpochSec = useNowEpochSec();
   const sectorsData = useSectorsData();
   const espData = useEspData();
   const colonyData = useColonyData();
@@ -318,6 +321,14 @@ export const AppSidebar: React.FC = () => {
         )
       : ownedShipTotal;
 
+  const effNowSec =
+    nowEpochSec != null && nowEpochSec > 0 ? nowEpochSec : Math.floor(Date.now() / 1000);
+  const specialEvents = useMemo(
+    () => deriveSpecialEventsForDashboard(dashboard?.universe_status?.event_calendar, effNowSec),
+    [dashboard?.universe_status?.event_calendar, effNowSec]
+  );
+  const hasActiveSpecialEvent = specialEvents.some((ev) => ev.active);
+
   const navItems: Array<{ page: PageKey; code: string; title: string; badgeId?: string; badgeText?: string; badgeExtraCls?: string }> = [
     { page: "dashboard", code: "DSH", title: "Dashboard" },
     { page: "buildings", code: "BLD", title: "Buildings & ETAs", badgeId: "nav-bld-badge", badgeText: "21" },
@@ -469,6 +480,26 @@ export const AppSidebar: React.FC = () => {
         </section>
 
         <div className="sidebar-bottom">
+          {specialEvents.length > 0 ? (
+            <div
+              className="special-events-banner sidebar-special-events"
+              id="special-events-strip"
+              role="status"
+              aria-live="polite"
+            >
+              <span className="module-code tabular special-events-badge" id="special-events-badge">
+                {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
+              </span>
+              <span id="special-events-list" className="special-events-copy tabular">
+                {specialEvents
+                  .map((ev) => (ev.datesLabel ? `${ev.name} (${ev.datesLabel})` : ev.name))
+                  .join(" · ")}
+              </span>
+              <span className="special-events-note tabular" id="special-events-note">
+                No bot action taken
+              </span>
+            </div>
+          ) : null}
           <FeedbackBanner />
           <div className="sidebar-foot tabular">
             <span>WIN // VIEWS</span>
