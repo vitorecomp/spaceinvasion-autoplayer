@@ -190,7 +190,7 @@ def carry_forward_prev_queues_and_metadata(
                     q
                     for q in prev.active_queues
                     if q.category not in cur_cats
-                    and not (q.category in ("building", "research") and is_queue_job_finished(q, eff_now))
+                    and not (q.category in ("building", "research", "fleet") and is_queue_job_finished(q, eff_now))
                 ]
                 if extra_q:
                     queues = tuple(list(queues) + extra_q)
