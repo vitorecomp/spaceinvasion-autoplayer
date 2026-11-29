@@ -126,7 +126,9 @@ def handle_transmitter_multi_postprocess_alerts(
             ctx.db.create_or_bump_notification(
                 title="CRITICAL: Urplasma balance changed on IDT activation (5/10 locked)",
                 message=lock_msg,
-                help_prompt="Inspect internalTransmitter in Chrome (:9222); run unlock_transmitter_multi to clear lock.",
+                help_prompt=(
+                    "Inspect internalTransmitter in the game browser; run unlock_transmitter_multi to clear lock."
+                ),
                 severity="critical",
                 category="transmitter_urplasma_changed",
                 action_kind="ACTIVATE_TRANSMITTER",

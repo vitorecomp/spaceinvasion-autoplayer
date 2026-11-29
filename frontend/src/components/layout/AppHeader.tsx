@@ -159,11 +159,12 @@ export const AppHeader: React.FC = () => {
     dashboard?.bot_control?.novnc_url ||
     null;
   const novncPort = resolveNovncPortLabel(novncUrl, instanceMeta);
+  const novncPortTag = novncPort ? ` (:${novncPort})` : "";
   const captchaMsg =
     dashboard?.bot_control?.captcha_message ||
-    (novncUrl
-      ? `CAPTCHA / Security verification active in Chrome. Open the Game Browser (:${novncPort}), solve the challenge manually, then click Resume.`
-      : "CAPTCHA / Security verification active in Chrome (:9222). Automation is paused and waiting passively — solve it manually in Chrome, then click Resume.");
+    (novncUrl && novncPort
+      ? `CAPTCHA / Security verification active. Open the Game Browser (:${novncPort}), solve the challenge manually, then click Resume.`
+      : "CAPTCHA / Security verification active in the game browser. Automation is paused and waiting passively — solve it manually, then click Resume.");
   const loginMsg =
     dashboard?.bot_control?.login_message ||
     "Log in / join universe in the browser, then Resume.";
@@ -347,7 +348,7 @@ export const AppHeader: React.FC = () => {
               id="btn-captcha-open-novnc"
               style={{ textDecoration: "none" }}
             >
-              Open Game Browser (:{novncPort})
+              Open Game Browser{novncPortTag}
             </a>
           ) : null}
           <button

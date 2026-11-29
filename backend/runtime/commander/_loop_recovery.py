@@ -74,7 +74,7 @@ def evaluate_control_gates(
             else:
                 logger.warning(
                     "[CMD][ALERT] CAPTCHA / anti-bot gate active (%s) — "
-                    "automation paused; waiting for operator to solve in Chrome (:9222) and click Resume...",
+                    "automation paused; waiting for operator to solve in the game browser and click Resume...",
                     clean_msg,
                 )
             rt_state.captcha_alert_logged = True
@@ -130,7 +130,7 @@ def pause_on_captcha(
     if not rt_state.captcha_alert_logged:
         logger.warning(
             "[CMD][ALERT] CAPTCHA / anti-bot challenge detected (%s) — "
-            "automation paused; waiting for operator to solve in Chrome (:9222) and click Resume...",
+            "automation paused; waiting for operator to solve in the game browser and click Resume...",
             format_clean_error(err_txt),
         )
         rt_state.captcha_alert_logged = True

@@ -3,35 +3,59 @@ import type { DashboardPayload, InstanceEntryData, InstanceMetaData } from "../t
 const DEFAULT_DOCUMENT_TITLE = "SpaceInvasion Control — Tactical Operations Console";
 const SHORT_DOCUMENT_TITLE = "SpaceInvasion Control";
 
+function parseValidPort(raw: unknown): string {
+  const num = Number(raw || 0);
+  if (Number.isFinite(num) && num >= 1 && num <= 65535) {
+    return String(Math.round(num));
+  }
+  return "";
+}
+
+function readViteEnvPort(key: "VITE_NOVNC_PORT" | "VITE_API_PORT"): string {
+  try {
+    const env = (import.meta as unknown as { env?: Record<string, unknown> })?.env;
+    return parseValidPort(env?.[key]);
+  } catch {
+    return "";
+  }
+}
+
 export function resolveNovncPortLabel(
   novncUrl: string | null | undefined,
   instanceMeta?: InstanceMetaData | null
 ): string {
-  const metaPort = Number(instanceMeta?.novnc_port || 0);
-  if (Number.isFinite(metaPort) && metaPort >= 1 && metaPort <= 65535) {
-    return String(Math.round(metaPort));
-  }
+  const metaPort = parseValidPort(instanceMeta?.novnc_port);
+  if (metaPort) return metaPort;
   const raw = String(novncUrl || "").trim();
   if (raw) {
     try {
       const parsed = new URL(raw);
       if (parsed.port) return parsed.port;
     } catch {
-      // Ignore malformed URLs and fall back to default port.
+      // Ignore malformed URLs and continue to env fallback.
     }
   }
-  return "7900";
+  return readViteEnvPort("VITE_NOVNC_PORT");
 }
 
 export function resolveApiPortLabel(instanceMeta?: InstanceMetaData | null): string {
-  const metaPort = Number(instanceMeta?.api_port || 0);
-  if (Number.isFinite(metaPort) && metaPort >= 1 && metaPort <= 65535) {
-    return String(Math.round(metaPort));
-  }
+  const metaPort = parseValidPort(instanceMeta?.api_port);
+  if (metaPort) return metaPort;
+  const envPort = readViteEnvPort("VITE_API_PORT");
+  if (envPort) return envPort;
   if (typeof window !== "undefined" && window.location?.port) {
-    return window.location.port === "5173" ? "8787" : window.location.port;
+    const winPort = String(window.location.port).trim();
+    const matched = instanceMeta?.instances?.find(
+      (entry) => parseValidPort(entry.frontend_port) === winPort
+    );
+    const matchedApi = parseValidPort(matched?.api_port);
+    if (matchedApi) return matchedApi;
+    if (/^517\d+$/.test(winPort)) {
+      return "";
+    }
+    return winPort;
   }
-  return "8787";
+  return "";
 }
 
 export function formatInstanceUniverseLabel(
@@ -39,9 +63,10 @@ export function formatInstanceUniverseLabel(
 ): string {
   const gs = dashboard?.state || {};
   const meta = dashboard?.instance_meta || null;
-  const uid = gs.universe_id || meta?.universe_id || 31;
-  const nick = gs.nickname || "COMMANDER";
-  const base = dashboard ? `U${uid} · ${nick}` : `U${uid} · COMMANDER`;
+  const uid = gs.universe_id || meta?.universe_id || null;
+  const uidTag = uid ? `U${uid}` : "U—";
+  const nick = gs.nickname || (dashboard ? "COMMANDER" : "SpaceInvasion");
+  const base = `${uidTag} · ${nick}`;
   if (!meta) return base;
   const inst = String(meta.instance || "").trim();
   const uni = String(meta.universe || "").trim();
@@ -65,11 +90,12 @@ export function formatDocumentTitle(dashboard: DashboardPayload | null | undefin
   if ((!inst || inst === "default") && multiCount <= 1 && !uni) {
     return DEFAULT_DOCUMENT_TITLE;
   }
-  const uid = dashboard?.state?.universe_id || meta.universe_id || 31;
+  const uid = dashboard?.state?.universe_id || meta.universe_id || null;
   const parts: string[] = [];
   if (inst && inst !== "default") parts.push(inst);
   if (uni) parts.push(uni);
-  parts.push(`U${uid}`);
+  if (uid) parts.push(`U${uid}`);
+  if (parts.length === 0) return DEFAULT_DOCUMENT_TITLE;
   return `[${parts.join(" · ")}] ${SHORT_DOCUMENT_TITLE}`;
 }
 

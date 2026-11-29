@@ -16,6 +16,12 @@ import time
 from urllib.parse import ParseResult, urlparse
 
 from backend.core.env import get_process_env as get_process_env
+from backend.core.instances import (
+    build_compose_postgres_up_cmd,
+    env_lookup,
+    resolve_data_dir,
+    resolve_postgres_container_name,
+)
 from backend.core.redaction import redact_sensitive
 from backend.db.bootstrap import try_ensure_database_exists
 from backend.db.dsn import (
@@ -33,7 +39,7 @@ DEFAULT_COMPOSE_FILENAME: str = "podman-compose.yml"
 DEFAULT_PODMAN_CONTAINER_NAME: str = "spaceinvasion_postgres"
 
 _PODMAN_STATUS_LOCK = threading.Lock()
-_PODMAN_STATUS_CACHE: tuple[float, dict[str, object]] = (0.0, {})
+_PODMAN_STATUS_CACHE: tuple[float, str, dict[str, object]] = (0.0, "", {})
 
 
 def is_container_runtime(env: Mapping[str, str] | None = None) -> bool:
@@ -52,13 +58,36 @@ def check_postgres_tcp_open(host: str, port: int, *, timeout: float = 0.5) -> bo
         return False
 
 
-def get_postgres_container_status(*, force: bool = False) -> dict[str, object]:
-    """Return cached Podman/Docker container status for `spaceinvasion_postgres`."""
+def resolve_backup_dir(dsn: str, *, environ: Mapping[str, str] | None = None) -> Path:
+    """Resolve default backup directory from unix socket host, `SPACEINVASION_BACKUP_DIR`, or `SPACEINVASION_DATA_DIR`."""
+    sock_host = get_unix_socket_host(dsn)
+    if sock_host is not None:
+        return Path(sock_host).parent / "backups"
+    explicit = env_lookup("SPACEINVASION_BACKUP_DIR", "", environ).strip()
+    if explicit:
+        return Path(explicit)
+    if is_container_runtime(environ):
+        return Path("data") / "backups"
+    return resolve_data_dir(environ) / "backups"
+
+
+def get_postgres_container_status(
+    *,
+    force: bool = False,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, object]:
+    """Return cached Podman/Docker container status for the configured instance Postgres container."""
     global _PODMAN_STATUS_CACHE
+    container_name = resolve_postgres_container_name(env)
     now_m = time.monotonic()
     with _PODMAN_STATUS_LOCK:
-        if not force and _PODMAN_STATUS_CACHE[1] and (now_m - _PODMAN_STATUS_CACHE[0]) < 3.0:
-            return dict(_PODMAN_STATUS_CACHE[1])
+        if (
+            not force
+            and _PODMAN_STATUS_CACHE[1] == container_name
+            and _PODMAN_STATUS_CACHE[2]
+            and (now_m - _PODMAN_STATUS_CACHE[0]) < 3.0
+        ):
+            return dict(_PODMAN_STATUS_CACHE[2])
 
     podman_bin = shutil.which("podman")
     podman_compose_bin = shutil.which("podman-compose")
@@ -67,7 +96,7 @@ def get_postgres_container_status(*, force: bool = False) -> dict[str, object]:
         "runtime": "podman" if podman_bin else ("docker" if docker_bin else "none"),
         "podman_available": bool(podman_bin),
         "podman_compose_available": bool(podman_compose_bin),
-        "container_name": DEFAULT_PODMAN_CONTAINER_NAME,
+        "container_name": container_name,
         "container_running": False,
         "container_status": "not_found",
     }
@@ -80,7 +109,7 @@ def get_postgres_container_status(*, force: bool = False) -> dict[str, object]:
                     "ps",
                     "-a",
                     "--filter",
-                    f"name=^/?{DEFAULT_PODMAN_CONTAINER_NAME}$",
+                    f"name=^/?{container_name}$",
                     "--format",
                     "{{.State}}|{{.Status}}",
                 ],
@@ -100,38 +129,41 @@ def get_postgres_container_status(*, force: bool = False) -> dict[str, object]:
             info["container_status"] = f"probe_error: {redact_sensitive(str(exc))}"
 
     with _PODMAN_STATUS_LOCK:
-        _PODMAN_STATUS_CACHE = (now_m, dict(info))
+        _PODMAN_STATUS_CACHE = (now_m, container_name, dict(info))
     return info
 
 
-def get_podman_postgres_status(*, force: bool = False) -> dict[str, object]:
+def get_podman_postgres_status(*, force: bool = False, env: Mapping[str, str] | None = None) -> dict[str, object]:
     """Backwards-compatible alias for `get_postgres_container_status`."""
-    return get_postgres_container_status(force=force)
+    return get_postgres_container_status(force=force, env=env)
 
 
-def _select_container_start_cmd(repo_root: Path) -> list[str] | None:
+def _select_container_start_cmd(repo_root: Path, *, env: Mapping[str, str] | None = None) -> list[str] | None:
     compose_file = repo_root / DEFAULT_COMPOSE_FILENAME
     podman_compose_bin = shutil.which("podman-compose")
     podman_bin = shutil.which("podman")
     docker_bin = shutil.which("docker")
+    container_name = resolve_postgres_container_name(env)
     if podman_compose_bin and compose_file.is_file():
-        return [podman_compose_bin, "-f", str(compose_file), "up", "-d", "postgres"]
+        return build_compose_postgres_up_cmd(
+            podman_compose_bin, repo_root, compose_file, compose_subcmd=False, environ=env
+        )
     if podman_bin:
         try:
             exists_proc = subprocess.run(
-                [podman_bin, "container", "exists", DEFAULT_PODMAN_CONTAINER_NAME],
+                [podman_bin, "container", "exists", container_name],
                 capture_output=True,
                 timeout=4.0,
                 check=False,
             )
             if exists_proc.returncode == 0:
-                return [podman_bin, "start", DEFAULT_PODMAN_CONTAINER_NAME]
+                return [podman_bin, "start", container_name]
         except (OSError, subprocess.SubprocessError):
             pass
         if compose_file.is_file():
-            return [podman_bin, "compose", "-f", str(compose_file), "up", "-d", "postgres"]
+            return build_compose_postgres_up_cmd(podman_bin, repo_root, compose_file, compose_subcmd=True, environ=env)
     if docker_bin and compose_file.is_file():
-        return [docker_bin, "compose", "-f", str(compose_file), "up", "-d", "postgres"]
+        return build_compose_postgres_up_cmd(docker_bin, repo_root, compose_file, compose_subcmd=True, environ=env)
     return None
 
 
@@ -216,7 +248,7 @@ def ensure_postgres_container_ready(
         }
 
     repo_root = Path(root_dir).resolve()
-    cmd = _select_container_start_cmd(repo_root)
+    cmd = _select_container_start_cmd(repo_root, env=env)
     start_err = _start_local_postgres_container(repo_root, cmd, parsed, env) if cmd is not None else ""
 
     deadline = time.monotonic() + max(2.0, float(timeout))
@@ -226,7 +258,7 @@ def ensure_postgres_container_ready(
         if check_postgres_tcp_open("127.0.0.1", port, timeout=0.5):
             ok2, created2, ms2, msg2 = _ping_or_create_database(dsn)
             if ok2:
-                get_postgres_container_status(force=True)
+                get_postgres_container_status(force=True, env=env)
                 return {
                     "ok": True,
                     "started_container": True,
@@ -270,6 +302,7 @@ def create_postgres_backup(
     label: str = "manual",
     backup_dir: Path | None = None,
     timeout_seconds: float = 120.0,
+    env: Mapping[str, str] | None = None,
 ) -> Path:
     """Create an atomic custom-format PostgreSQL `pg_dump` snapshot (host binary or Podman exec)."""
     cleaned_dsn = str(dsn or "").strip()
@@ -277,8 +310,7 @@ def create_postgres_backup(
         raise ValueError("PostgreSQL DSN is required to create a backup")
 
     sock_host = get_unix_socket_host(cleaned_dsn)
-    default_dir = (Path(sock_host).parent / "backups") if sock_host is not None else (Path("data") / "backups")
-    out_dir = backup_dir if backup_dir is not None else default_dir
+    out_dir = backup_dir if backup_dir is not None else resolve_backup_dir(cleaned_dsn, environ=env)
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(label or "backup").strip())[:40] or "backup"
     raw_db = extract_db_name(cleaned_dsn) or DEFAULT_PG_DB
@@ -298,12 +330,11 @@ def create_postgres_backup(
     if pg_dump_bin:
         candidates.append([pg_dump_bin, "-Fc", cleaned_dsn])
     podman_bin = shutil.which("podman")
+    container_name = resolve_postgres_container_name(env)
     if podman_bin and is_local_tcp:
         pg_user = parsed.username or DEFAULT_PG_USER
         pg_db = (parsed.path or "").strip("/") or DEFAULT_PG_DB
-        candidates.append(
-            [podman_bin, "exec", DEFAULT_PODMAN_CONTAINER_NAME, "pg_dump", "-U", pg_user, "-d", pg_db, "-Fc"]
-        )
+        candidates.append([podman_bin, "exec", container_name, "pg_dump", "-U", pg_user, "-d", pg_db, "-Fc"])
     if not candidates:
         raise RuntimeError("Neither host `pg_dump` nor local Podman `pg_dump` is available to create a backup.")
 
@@ -328,6 +359,7 @@ def make_pg_dump_backup_fn(
     label: str = "pre_migrate",
     backup_dir: Path | None = None,
     timeout_seconds: float = 120.0,
+    env: Mapping[str, str] | None = None,
 ) -> Callable[[], Path]:
     """Return a zero-argument backup callback compatible with Alembic `upgrade_database`."""
 
@@ -337,6 +369,7 @@ def make_pg_dump_backup_fn(
             label=label,
             backup_dir=backup_dir,
             timeout_seconds=timeout_seconds,
+            env=env,
         )
 
     return _run_backup
@@ -354,4 +387,6 @@ __all__ = [
     "is_container_runtime",
     "make_pg_dump_backup_fn",
     "ping_postgres",
+    "resolve_backup_dir",
+    "resolve_postgres_container_name",
 ]

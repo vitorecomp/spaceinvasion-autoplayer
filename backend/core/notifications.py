@@ -166,14 +166,14 @@ def build_action_validation_notification_payload(
         pref, sev, cat = "valfail", "error", "action_validation"
         title = f"Validation failed after {kind}: {target_name}"
         help_p = (
-            f"{validation_error or message} Please inspect [{loc_hint}] in Chrome (:9222) "
+            f"{validation_error or message} Please inspect [{loc_hint}] in the game browser "
             "to verify whether the action took effect or needs manual intervention."
         )
     else:
         pref, sev, cat = "abort", "warning", "action_aborted"
         title = f"{kind} could not execute: {target_name}"
         help_p = (
-            f"{message} Please check [{loc_hint}] in Chrome (:9222) "
+            f"{message} Please check [{loc_hint}] in the game browser "
             "if operator action is needed, or acknowledge to dismiss."
         )
     return {

@@ -105,7 +105,7 @@ export const HelpAlertModal: React.FC = () => {
               : n
                 ? String(
                     n.help_prompt ||
-                      "Please inspect Chrome (:9222) to verify this action or acknowledge to continue."
+                      "Please inspect the game browser to verify this action or acknowledge to continue."
                   )
                 : ""}
           </p>

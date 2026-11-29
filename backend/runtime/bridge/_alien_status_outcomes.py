@@ -358,7 +358,7 @@ def record_alien_attack_outcome_impl(
             message=flight_err,
             help_prompt=(
                 f"Black Hole [{galaxy:02d}:{system:03d}] rejected launch ({flight_err}) and was blocked "
-                "for 6 hours. Inspect internalGalaxy in Chrome (:9222) or acknowledge to dismiss."
+                "for 6 hours. Inspect internalGalaxy in the game browser or acknowledge to dismiss."
             ),
             planet_coords=str(res.action.planet_coords or ""),
             galaxy=galaxy,

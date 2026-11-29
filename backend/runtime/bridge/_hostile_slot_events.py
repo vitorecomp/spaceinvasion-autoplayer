@@ -122,7 +122,7 @@ def record_escape_blocked_no_slot(
             title=f"P0 escape blocked (no free fleet slot) on {pname or 'planet'} [{coords or pid}]"[:180],
             message=message,
             help_prompt=(
-                f"{message}. Free a fleet slot in Chrome (:9222) or recall an idle fleet so docked ships can escape."
+                f"{message}. Free a fleet slot in the game browser or recall an idle fleet so docked ships can escape."
             ),
             severity="error",
             category="escape_blocked_no_slot",

@@ -4,7 +4,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { consoleStore, resetConsoleStore, setConsoleStorePersistenceForTests } from "../store";
 import type { DashboardPayload } from "../types/api";
-import { resolveInstanceSwitchHref } from "../utils/instanceMeta";
+import {
+  formatDocumentTitle,
+  formatInstanceUniverseLabel,
+  resolveApiPortLabel,
+  resolveInstanceSwitchHref,
+  resolveNovncPortLabel,
+} from "../utils/instanceMeta";
 
 function makeBaseDashboard(): DashboardPayload {
   return {
@@ -52,6 +58,30 @@ describe("multi-instance console header, title, ports, and Universe Switch", () 
     resetConsoleStore({ clearStorage: true });
     document.title = "SpaceInvasion Control — Tactical Operations Console";
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("avoids hardcoded U31 / 8787 / 7900 / 9222 fallbacks before hydration and on Vite :5174", () => {
+    expect(formatInstanceUniverseLabel(null)).toBe("U— · SpaceInvasion");
+    expect(formatDocumentTitle(null)).toBe("SpaceInvasion Control — Tactical Operations Console");
+    expect(resolveNovncPortLabel(null, null)).toBe("");
+
+    vi.stubGlobal("location", { ...window.location, port: "5174", assign: vi.fn() });
+    expect(resolveApiPortLabel(null)).toBe("");
+
+    setConsoleStorePersistenceForTests(true);
+    resetConsoleStore({ clearStorage: true });
+    act(() => {
+      consoleStore.setApiOnline(false);
+    });
+    const { container } = render(<App disableInitialFetch />);
+    expect(container.querySelector("#hud-universe")?.textContent).toBe("U— · SpaceInvasion");
+    expect(container.textContent).toContain("API CONNECTING...");
+    expect(container.textContent).not.toContain("API :5174");
+    expect(container.textContent).not.toContain("API :8787");
+    expect(container.textContent).toContain("Connecting game browser...");
+    expect(container.textContent).not.toContain(":9222");
+    expect(container.textContent).not.toContain("01-31");
   });
 
   it("hides switcher and keeps standard labels when instance_meta is absent", () => {
@@ -64,7 +94,9 @@ describe("multi-instance console header, title, ports, and Universe Switch", () 
     const { container } = render(<App disableInitialFetch />);
     expect(container.querySelector("#hud-universe")?.textContent).toBe("U31 · RETROPilot");
     expect(container.querySelector("#instance-switch")).toBeNull();
-    expect(container.textContent).toContain(`API :${window.location.port || "8787"} ONLINE · HOT`);
+    expect(container.textContent).toContain(
+      window.location.port ? `API :${window.location.port} ONLINE · HOT` : "API ONLINE · HOT"
+    );
     expect(container.querySelector("#btn-open-novnc")?.textContent).toContain("Open Game Browser (:7900)");
     expect(document.title).toBe("SpaceInvasion Control — Tactical Operations Console");
   });
