@@ -185,11 +185,15 @@ def hydrate_gate_resume_state(
 
 
 def can_use_fast_resume_planets_only(ctx: BridgeContext) -> bool:
-    """Return True when cached planets/queues exist so fast-resume can read `F_planets` only."""
+    """Return True when cached planets/queues exist, home is inside cooldown, and no queues matured."""
     st = ctx.last_state
     if st is None or not st.planets or st.active_planet_id is None or st.active_planet_id <= 0:
         return False
-    return st.active_planet() is not None and not any(a.hostile for a in (st.fleet_alerts or ()))
+    if st.active_planet() is None or any(a.hostile for a in (st.fleet_alerts or ())):
+        return False
+    from backend.runtime.bridge._resume_safe import is_fast_resume_planets_only_allowed
+
+    return is_fast_resume_planets_only_allowed(ctx)
 
 
 def is_post_gate_fast_resume(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:

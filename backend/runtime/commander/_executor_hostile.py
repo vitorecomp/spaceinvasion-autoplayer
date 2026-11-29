@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import logging
-
-import requests
 
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
@@ -18,12 +16,11 @@ from backend.core.hostile_alerts import (
     resolve_hostile_locked_planet_ids,
 )
 from backend.core.hostile_fast import has_active_hostile_attack
-from backend.core.model import FleetAlert, GameState, PlannedAction, game_state_from_dict
-from backend.core.redaction import format_clean_error
+from backend.core.model import FleetAlert, GameState, PlannedAction
 from backend.core.standing_save import is_standing_save_action
+from backend.runtime.commander._executor_wait import run_home_check_refresh
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import is_automation_paused_or_gated, safe_finite_float
-from backend.runtime.commander_client import GameApiError
 
 _LOGGER = logging.getLogger("backend.runtime.commander")
 
@@ -266,26 +263,6 @@ def is_mid_batch_home_check_due(
     return home_obs.age_s is None or home_obs.age_s < 0.0 or home_obs.age_s >= cooldown
 
 
-def _apply_home_check_response(state: GameStateCmdLike, home_res: Mapping[str, object]) -> GameStateCmdLike:
-    if not isinstance(state, GameState):
-        return state
-    has_alerts = "fleet_alerts" in home_res
-    has_queues = "active_queues" in home_res
-    decoded = game_state_from_dict(
-        {
-            "fleet_alerts": home_res.get("fleet_alerts") if has_alerts else (),
-            "active_queues": home_res.get("active_queues") if has_queues else (),
-        }
-    )
-    next_alerts = decoded.fleet_alerts if has_alerts else state.fleet_alerts
-    next_queues = decoded.active_queues if has_queues else state.active_queues
-    next_pid = state.active_planet_id
-    obs_pid = coerce_int(home_res.get("observed_active_planet_id"), 0)
-    if obs_pid > 0 and any(p.planet_id == obs_pid for p in state.planets):
-        next_pid = obs_pid
-    return replace(state, fleet_alerts=next_alerts, active_queues=next_queues, active_planet_id=next_pid)
-
-
 def should_reserve_raid(
     *, only_parallel: bool, raid_attempted_in_tick: bool, tier1_before_raid: int, max_actions: int, acted: int
 ) -> bool:
@@ -321,8 +298,9 @@ def select_batch_candidate_with_home_refresh(
     tier1_before_raid: int,
     home_obs: ApiHomeObservationState,
     recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
+    allow_pre_first_action_home_check: bool = False,
 ) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None]:
-    """Select the next candidate and refresh `internalHome` mid-batch before 2nd+ actions when due."""
+    """Select next candidate and refresh `internalHome` before 2nd+ actions (or 1st on stale resume) when due."""
     reserve_raid = should_reserve_raid(
         only_parallel=only_parallel,
         raid_attempted_in_tick=raid_attempted_in_tick,
@@ -342,27 +320,16 @@ def select_batch_candidate_with_home_refresh(
         streak_max=streak_max,
         reserve_raid=reserve_raid,
     )
-    if not live or acted <= 0 or ready is None or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT"):
+    if (
+        not live
+        or (acted <= 0 and not allow_pre_first_action_home_check)
+        or ready is None
+        or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT")
+    ):
         return state, actions, ready
-    if not is_mid_batch_home_check_due(state, home_obs):
+    if not is_mid_batch_home_check_due(state, home_obs) or is_automation_paused_or_gated(api):
         return state, actions, ready
-    if is_automation_paused_or_gated(api):
-        return state, actions, ready
-    try:
-        home_res = api.send_command({"command": "home_check"})
-    except (requests.RequestException, GameApiError) as exc:
-        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(exc))
-        raise
-    if not isinstance(home_res, Mapping) or not bool(home_res.get("ok")):
-        err_msg = (
-            str(home_res.get("error") or "home_check returned an error response.")
-            if isinstance(home_res, Mapping)
-            else "home_check returned an unexpected non-mapping response."
-        )
-        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(err_msg))
-        raise GameApiError(err_msg)
-    home_obs.update_from_response(home_res, assume_zero_if_absent=True)
-    refreshed = _apply_home_check_response(state, home_res)
+    refreshed = run_home_check_refresh(api, state, home_obs)
     actions = recompute(refreshed, cur_mq)
     actions, next_only_parallel = prepare_urgent_tick_actions(
         refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions

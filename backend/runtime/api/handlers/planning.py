@@ -45,6 +45,11 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
 from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+from backend.runtime.bridge._resume_safe import (
+    complete_stale_resume_observe_tick,
+    is_awaiting_fresh_post_resume_ai_plan,
+    is_stale_resume_observe_only,
+)
 from backend.runtime.bridge._tick_sync_budget import tick_sync_budget_scope
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import RateLimitError
@@ -105,6 +110,8 @@ def _build_plan_response(
             "max_planets": gate["max_planets"],
             "actions": [bridge.serialize_action(a, disp_state if serialize_with_state else None) for a in actions],
             "optimizer_summary": opt_summary,
+            "stale_resume_observe_only": is_stale_resume_observe_only(bridge.ctx),
+            "stale_resume_awaiting_fresh_plan": is_awaiting_fresh_post_resume_ai_plan(bridge.ctx),
         }
     )
 
@@ -279,25 +286,28 @@ def _cmd_tick_once(bridge: BrowserBridgeFacade, params: TickOnceParams) -> dict[
             )
         actions = bridge.plan_with_context(state)
         ready = next((a for a in actions if a.executable_now), None)
-        if ready is None:
-            msg = (
-                f"Waiting: {bounded_api_str(actions[0].target_name, default='')} "
-                f"({bounded_api_str(actions[0].reason, default='')})"
-                if actions
-                else "No pending actions."
-            )
-            return sanitize_json_dict(
-                {
-                    "ok": True,
-                    "command": "tick_once",
-                    "executed": False,
-                    "dry_run": params.dry_run,
-                    "message": msg,
-                    "action": bridge.serialize_action(actions[0], state) if actions else None,
-                    "next_action": bridge.serialize_action(actions[1], state) if len(actions) > 1 else None,
-                }
-            )
-        return bridge.execute_and_summarize_browser("tick_once", client, state, ready, dry_run=params.dry_run)
+        try:
+            if ready is None:
+                msg = (
+                    f"Waiting: {bounded_api_str(actions[0].target_name, default='')} "
+                    f"({bounded_api_str(actions[0].reason, default='')})"
+                    if actions
+                    else "No pending actions."
+                )
+                return sanitize_json_dict(
+                    {
+                        "ok": True,
+                        "command": "tick_once",
+                        "executed": False,
+                        "dry_run": params.dry_run,
+                        "message": msg,
+                        "action": bridge.serialize_action(actions[0], state) if actions else None,
+                        "next_action": bridge.serialize_action(actions[1], state) if len(actions) > 1 else None,
+                    }
+                )
+            return bridge.execute_and_summarize_browser("tick_once", client, state, ready, dry_run=params.dry_run)
+        finally:
+            complete_stale_resume_observe_tick(ctx)
 
     return run_browser_command(bridge, "tick_once", {"dry_run": params.dry_run}, _run_live)
 

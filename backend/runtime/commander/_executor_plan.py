@@ -11,17 +11,18 @@ import requests
 
 from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
 from backend.core.config import StrategyConfig
-from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
-from backend.core.night_save_flush import reconcile_tick_night_flush_holds
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.commander._executor_hostile import (
     build_urgent_p0_escape_actions,
     filter_hostile_locked_candidates,
     has_hostile_attack_in_state,
+)
+from backend.runtime.commander._executor_wait import (
+    finalize_tick_actions as _finalize_tick_actions,
 )
 from backend.runtime.commander._executor_wait import (
     should_refresh_buildings_for_wait as should_refresh_buildings_for_wait,
@@ -224,17 +225,13 @@ def sync_active_planet_economy(
     return state
 
 
-def _opt_str_map(val: Mapping[str, object] | None) -> dict[str, object] | None:
+def _opt_dict[V](val: Mapping[str, V] | None) -> dict[str, V] | None:
     return dict(val) if val is not None else None
 
 
 def _keep_mapping(res: Mapping[str, object], key: str, cur: Mapping[str, object] | None) -> Mapping[str, object] | None:
     val = res.get(key)
     return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else cur
-
-
-def _opt_float_map(val: Mapping[str, float] | None) -> dict[str, float] | None:
-    return dict(val) if val is not None else None
 
 
 def compute_tick_actions(
@@ -259,6 +256,9 @@ def compute_tick_actions(
     last_gate_cleared_ts: float | None = None,
     api_boot_ts: float | None = None,
     night_flush_wait_rounds_by_pid: dict[int, int] | None = None,
+    stale_resume_observe_only: bool = False,
+    stale_resume_awaiting_fresh_plan: bool = False,
+    home_obs_stale: bool = False,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -268,11 +268,15 @@ def compute_tick_actions(
         return urgent_p0
     eff_now = time.time()
     chosen: list[PlannedAction] | None = None
+    eff_obs_only, eff_await_plan = stale_resume_observe_only, stale_resume_awaiting_fresh_plan
     if is_ai_planner:
         try:
             plan_resp = api.send_command({"command": "plan", "refresh": False})
-            if isinstance(plan_resp, Mapping) and on_plan_response is not None:
-                on_plan_response(plan_resp)
+            if isinstance(plan_resp, Mapping):
+                if on_plan_response is not None:
+                    on_plan_response(plan_resp)
+                eff_obs_only = bool(plan_resp.get("stale_resume_observe_only", eff_obs_only))
+                eff_await_plan = bool(plan_resp.get("stale_resume_awaiting_fresh_plan", eff_await_plan))
             raw_actions = plan_resp.get("actions") if isinstance(plan_resp, Mapping) else None
             if (
                 isinstance(plan_resp, Mapping)
@@ -286,22 +290,21 @@ def compute_tick_actions(
             exc_txt = safe_cmd_str(plan_exc)
             if compute_rate_limit_backoff(exc_txt) is not None or is_captcha_error(exc_txt):
                 raise
-
     if chosen is None:
         st_for_plan = _to_legacy_state(cur_st)
         raw_base = plan_actions(
             st_for_plan,
             config=cfg,
-            scanned_systems=_opt_float_map(scanned_systems),
+            scanned_systems=_opt_dict(scanned_systems),
             throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
             now_ts=eff_now,
-            transmitter_status=_opt_str_map(transmitter_status),
-            building_upgrades=_opt_str_map(building_upgrades),
-            synth_status=_opt_str_map(synth_status),
-            alien_status=_opt_str_map(alien_status),
-            merchant_status=_opt_str_map(merchant_status),
-            space_pass_status=_opt_str_map(space_pass_status),
-            specialization_status=_opt_str_map(specialization_status),
+            transmitter_status=_opt_dict(transmitter_status),
+            building_upgrades=_opt_dict(building_upgrades),
+            synth_status=_opt_dict(synth_status),
+            alien_status=_opt_dict(alien_status),
+            merchant_status=_opt_dict(merchant_status),
+            space_pass_status=_opt_dict(space_pass_status),
+            specialization_status=_opt_dict(specialization_status),
         )
         chosen = hold_busy_fleet_slots(
             [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
@@ -311,22 +314,17 @@ def compute_tick_actions(
             chosen = hold_busy_fleet_slots(
                 [to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False
             )
-    prob_chosen = apply_tick_gate_probation(
+    return _finalize_tick_actions(
         cur_st,
-        cfg.gate_probation_minutes,
         chosen,
+        cfg=cfg,
         last_gate_cleared_ts=last_gate_cleared_ts,
         api_boot_ts=api_boot_ts,
-        now_ts=eff_now,
-    )
-    return reconcile_tick_night_flush_holds(
-        _to_legacy_state(cur_st),
-        prob_chosen,
-        cfg,
-        last_gate_cleared_ts=last_gate_cleared_ts,
-        api_boot_ts=api_boot_ts,
-        now_ts=eff_now,
-        wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
+        eff_now=eff_now,
+        eff_obs_only=eff_obs_only,
+        eff_await_plan=eff_await_plan,
+        home_obs_stale=home_obs_stale,
+        night_flush_wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
         attempted_keys=attempted_keys,
     )
 
@@ -350,6 +348,9 @@ class TickPlanContext:
     specialization_status: Mapping[str, object] | None = None
     last_gate_cleared_ts: float | None = None
     api_boot_ts: float | None = None
+    stale_resume_observe_only: bool = False
+    stale_resume_awaiting_fresh_plan: bool = False
+    home_obs_stale: bool = False
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
     night_flush_wait_rounds_by_pid: dict[int, int] = field(default_factory=dict)
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None
@@ -376,6 +377,9 @@ class TickPlanContext:
             last_gate_cleared_ts=self.last_gate_cleared_ts,
             api_boot_ts=self.api_boot_ts,
             night_flush_wait_rounds_by_pid=self.night_flush_wait_rounds_by_pid,
+            stale_resume_observe_only=self.stale_resume_observe_only,
+            stale_resume_awaiting_fresh_plan=self.stale_resume_awaiting_fresh_plan,
+            home_obs_stale=self.home_obs_stale,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:

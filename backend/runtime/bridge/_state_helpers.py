@@ -48,7 +48,10 @@ def resolve_state_read_plan(
 ) -> tuple[bool, bool, bool, bool, bool, PostGateSyncPermit]:
     """Resolve `(eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit)`."""
     from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+    from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
 
+    if (not include_buildings) and is_stale_resume_observe_only(ctx, now_mono=now):
+        return False, True, False, False, True, PostGateSyncPermit()
     fast_resume = is_post_gate_fast_resume(ctx)
     if fast_resume and can_use_fast_resume_planets_only(ctx):
         return False, False, False, False, True, PostGateSyncPermit()
@@ -60,14 +63,8 @@ def resolve_state_read_plan(
         return eff_buildings, eff_home, False, False, True, PostGateSyncPermit()
     if has_post_gate_deferred_syncs(ctx):
         permit = plan_post_gate_tick_sync(ctx, eligible_syncs=build_post_gate_sync_eligibility(ctx))
-        return (
-            eff_buildings,
-            eff_home,
-            permit.allowed_sync == "research",
-            permit.allowed_sync == "shipyard",
-            False,
-            permit,
-        )
+        p_res, p_ship = (permit.allowed_sync == "research"), (permit.allowed_sync == "shipyard")
+        return eff_buildings, eff_home, p_res, p_ship, False, permit
     need_res, need_ship = compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
     return eff_buildings, eff_home, need_res, need_ship, False, PostGateSyncPermit()
 
