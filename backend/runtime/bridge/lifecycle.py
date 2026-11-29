@@ -7,6 +7,7 @@ import logging
 import math
 import time
 
+from backend.core import notifications as _notif_core
 from backend.core.alien_status import is_attack_zone_issue_text
 from backend.core.model import GameState
 from backend.core.redaction import redact_text
@@ -337,34 +338,29 @@ class BridgeLifecycleService:
                 redact_text(f"[API] {kind_s} target protected ({tname_s}): {val_err or msg_s} (cooldown={cd_h:g}h)"),
             )
             return None
-        loc_hint = pcoords_s or "active colony"
-        if res.executed and not res.validated:
-            sev, cat = "error", "action_validation"
-            title = f"Validation failed after {kind_s}: {tname_s}"
-            help_p = f"{val_err or msg_s} Please inspect [{loc_hint}] in Chrome (:9222) to verify whether the action took effect or needs manual intervention."
-            dkey = f"valfail:{kind_s}:{pcoords_s}:{tname_s}"
-        else:
-            sev, cat = "warning", "action_aborted"
-            title = f"{kind_s} could not execute: {tname_s}"
-            help_p = f"{msg_s} Please check [{loc_hint}] in Chrome (:9222) if operator action is needed, or acknowledge to dismiss."
-            dkey = f"abort:{kind_s}:{pcoords_s}:{tname_s}"
+        payload = _notif_core.build_action_validation_notification_payload(
+            cmd=cmd,
+            kind=kind_s,
+            planet_coords=pcoords_s,
+            target_name=tname_s,
+            message=msg_s,
+            validation_error=val_err,
+            executed=res.executed,
+            validated=res.validated,
+        )
         try:
             created = db.create_or_bump_notification(
-                title=title,
-                message=msg_s or val_err or "Action did not pass post-execution validation.",
-                help_prompt=help_p,
-                severity=sev,
-                category=cat,
-                action_kind=kind_s,
-                planet_coords=pcoords_s,
-                target_name=tname_s,
-                dedupe_key=dkey,
-                details={
-                    "command": cmd,
-                    "executed": res.executed,
-                    "validated": res.validated,
-                    "validation_error": val_err or None,
-                },
+                title=str(payload["title"]),
+                message=str(payload["message"]),
+                help_prompt=str(payload["help_prompt"]),
+                severity=str(payload["severity"]),
+                category=str(payload["category"]),
+                action_kind=str(payload["action_kind"]),
+                planet_coords=str(payload["planet_coords"]),
+                target_name=str(payload["target_name"]),
+                dedupe_key=str(payload["dedupe_key"]),
+                details=payload["details"] if isinstance(payload["details"], Mapping) else None,
+                dedupe_window_seconds=_notif_core.ACTION_ABORTED_DEDUPE_WINDOW_SECONDS,
             )
             return dict(created) if isinstance(created, Mapping) else None
         except BRIDGE_RUNTIME_ERRORS:

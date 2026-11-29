@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.core.notifications import ACTION_ABORTED_DEDUPE_WINDOW_SECONDS
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.session.client._missions_cleanup import MissionPageCleanupResult
@@ -129,6 +130,8 @@ def record_card_probe_telemetry(
             target_name=card_target,
             dedupe_key=f"missions_inspect:open_card:{card_target}:{severity}",
             details=details,
+            status="read" if str(severity).strip().lower() == "info" else "unread",
+            dedupe_window_seconds=ACTION_ABORTED_DEDUPE_WINDOW_SECONDS,
         )
         raw_nid = rec.get("id")
         if isinstance(raw_nid, int) and not isinstance(raw_nid, bool):

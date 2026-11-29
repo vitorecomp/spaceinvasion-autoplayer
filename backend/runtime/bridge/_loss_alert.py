@@ -149,6 +149,7 @@ def _emit_attack_loss_telemetry(
             details=event_details,
             ts=eff_now,
         )
+        notif_sev = "warning" if (loot_unknown or above_threshold or def_lost_spice > 0) else "info"
         ctx.db.create_or_bump_notification(
             title=title[:180],
             message=body[:1000],
@@ -157,13 +158,14 @@ def _emit_attack_loss_telemetry(
                 if (loot_unknown or above_threshold)
                 else "Attack landed below phone-alert resource threshold."
             ),
-            severity="warning" if (loot_unknown or above_threshold or def_lost_spice > 0) else "info",
+            severity=notif_sev,
             category=NOTIF_CATEGORY_ATTACK_LOSS,
             action_kind="DEFENSE_BATTLE",
             planet_coords=dc,
             target_name=attacker,
             dedupe_key=f"attack_loss:{canon_key}",
             details=event_details,
+            status="read" if notif_sev == "info" else "unread",
             ts=eff_now,
         )
         ctx.invalidate_dashboard_cache()

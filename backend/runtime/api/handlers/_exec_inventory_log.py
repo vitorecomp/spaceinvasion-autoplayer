@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.core.notifications import ACTION_ABORTED_DEDUPE_WINDOW_SECONDS
 from backend.parsing.inventory import (
     BonusInventoryPanelState,
     EcoOverviewTimers,
@@ -187,6 +188,8 @@ def record_inventory_inspect_telemetry(
             target_name="Bonus Inventory",
             dedupe_key=f"inventory_inspect:{severity}",
             details=details,
+            status="read" if str(severity).strip().lower() == "info" else "unread",
+            dedupe_window_seconds=ACTION_ABORTED_DEDUPE_WINDOW_SECONDS,
         )
         raw_nid = rec.get("id")
         if isinstance(raw_nid, int) and not isinstance(raw_nid, bool):
