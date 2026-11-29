@@ -118,6 +118,7 @@ from backend.runtime.api.payloads.navigate import (
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerGetPayload,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
@@ -235,6 +236,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     FieldConflictCandidate,
     FieldConflictItem,
     PlannerJobsStatusPayload,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
     YearlyShipsWeekPoint,

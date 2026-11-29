@@ -836,6 +836,26 @@ export interface PlannerJobsStatusPayload {
   [key: string]: any;
 }
 
+export interface ConfigOptimizerB10GoalDetail {
+  wanted_level?: number;
+  target_level?: number;
+  floor_level?: number;
+  held_below_wanted?: boolean;
+  hold_reason?: string;
+  sat_share?: number;
+  sat_samples?: number;
+  samples?: number;
+  min_samples?: number;
+  usable_slots?: number;
+  mean_flights?: number;
+  peak_flights?: number;
+  window_hours?: number;
+  payback_days?: number | null;
+  payback_passes?: boolean | null;
+  payback_window_days?: number | null;
+  [key: string]: any;
+}
+
 export interface ConfigOptimizerPlanetRecord {
   slot?: number;
   slot_index?: number;
@@ -861,6 +881,7 @@ export interface ConfigOptimizerPlanetRecord {
   production?: Record<string, any>;
   warehouses?: Array<Record<string, any>> | Record<string, any>;
   buildings?: Array<Record<string, any>> | Record<string, any>;
+  b10_goal_detail?: ConfigOptimizerB10GoalDetail | null;
   [key: string]: any;
 }
 

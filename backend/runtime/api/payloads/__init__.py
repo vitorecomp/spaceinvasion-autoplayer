@@ -122,6 +122,7 @@ from backend.runtime.api.payloads.navigate import (
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerGetPayload,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
@@ -242,6 +243,7 @@ __all__ = [
     "ColonyAttemptsSummary",
     "CommanderFlowData",
     "ConfigOptimizerActiveRun",
+    "ConfigOptimizerB10GoalDetail",
     "ConfigOptimizerGetPayload",
     "ConfigOptimizerGoalsPayload",
     "ConfigOptimizerPlanetRecord",

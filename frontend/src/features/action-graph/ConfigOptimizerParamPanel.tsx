@@ -28,6 +28,7 @@ export interface ConfigOptimizerParamPanelProps {
   isSubmitting: boolean;
   hasActiveResult: boolean;
   totalLevelsToDemolish: number;
+  b10HoldSummary?: string | null;
   onResetDefaults: () => void;
   onOpenYearlyGraph: () => void;
   onRunOptimizer: () => void;
@@ -81,6 +82,7 @@ export const ConfigOptimizerParamPanel: React.FC<ConfigOptimizerParamPanelProps>
   isSubmitting,
   hasActiveResult,
   totalLevelsToDemolish,
+  b10HoldSummary,
   onResetDefaults,
   onOpenYearlyGraph,
   onRunOptimizer,
@@ -328,26 +330,32 @@ export const ConfigOptimizerParamPanel: React.FC<ConfigOptimizerParamPanelProps>
                     }
                   />
                 ) : (
-                  <SchemaSettingField
-                    key={bk}
-                    variant="panel"
-                    id={`co-param-misc-${bk}`}
-                    doc={getConfigOptimizerMiscDoc(bk)}
-                    control="number"
-                    min={0}
-                    max={100}
-                    step={1}
-                    value={draft.misc_building_levels[bk] ?? "0"}
-                    onChange={(val) =>
-                      onPatchDraft((prev) => ({
-                        ...prev,
-                        misc_building_levels: {
-                          ...prev.misc_building_levels,
-                          [bk]: String(val),
-                        },
-                      }))
-                    }
-                  />
+                  <React.Fragment key={bk}>
+                    <SchemaSettingField
+                      variant="panel"
+                      id={`co-param-misc-${bk}`}
+                      doc={getConfigOptimizerMiscDoc(bk)}
+                      control="number"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={draft.misc_building_levels[bk] ?? "0"}
+                      onChange={(val) =>
+                        onPatchDraft((prev) => ({
+                          ...prev,
+                          misc_building_levels: {
+                            ...prev.misc_building_levels,
+                            [bk]: String(val),
+                          },
+                        }))
+                      }
+                    />
+                    {bk === "b10" && b10HoldSummary ? (
+                      <div className="action-sub tabular" id="co-param-misc-b10-hold">
+                        {b10HoldSummary}
+                      </div>
+                    ) : null}
+                  </React.Fragment>
                 )
               )}
             </div>
