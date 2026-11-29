@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sanitized internalMessages expanded battle fixture</title></head>
+<body>
+<div class="info" id="msg-battle"><span class="counter">1 / 1</span></div>
+<form name="messages" action="indexInternal.es?action=internalMessages&amp;type=battle&amp;sid=TEST_SID" method="POST">
+  <table>
+    <tbody>
+      <tr class="hover-ui">
+        <td class="nachricht mfav-cell" width="15">
+          <span class="mfav" data-mfav="9910002" role="button" title="Mark as favourite (favourites are not deleted automatically)"><svg aria-hidden="true" height="15" viewBox="0 0 24 24" width="15"><path d="M12 2.6l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.5l-5.9 3.1 1.2-6.5-4.8-4.6 6.6-.9z"></path></svg></span>
+          <input name="check_9910002" type="checkbox" value="1"/>
+        </td>
+        <th class="nachricht" width="20"><img height="15" src="img/mail.gif" width="15"/></th>
+        <td class="nachricht"><div style="padding:5px">2026-11-26 21:14:21</div></td>
+        <td class="nachricht"><a href="indexInternal.es?action=internalProfile&amp;userID=990001&amp;sid=TEST_SID" onmouseover="overlayPlayer(this, event, 990001);" style="color:#A2E73F">Commander</a><div style="font-size:9px;white-space:nowrap;padding-right:5px;"> Lost: 0 </div></td>
+        <td class="nachricht"> Spacia </td>
+        <td class="nachricht bv-cell" data-bsum="1610002"><div class="bv bv--stolen"><span class="bv__val bv__val--d"><span class="bv__lbl">Destroyed</span> 0</span><span class="bv__val bv__val--s"><span class="bv__lbl">Looted</span> 2.805.250</span><button class="bv__toggle" onclick="bvToggle(this, event);" title="Switch between destroyed units and loot" type="button">⇄</button></div></td>
+        <td class="nachricht" data-bsum="1610002" width="250"> &nbsp; <a class="bau" href="#" onclick="showBattleReport('1610002')"> [02:380:14] Spacia</a>
+          <div class="si-expanded-body" data-si-expanded="1">
+            <div class="bsum" id="battle-overlay" style="display: block; left: 496px; top: 67px;">
+              <div class="bsum__head"><span>Attacker wins</span><span class="bsum__rounds">Battle over 1 round</span></div>
+              <div class="bsum__sides">
+                <div class="bsum__side bsum__side--a">
+                  <div class="bsum__who"><img alt="" class="bsum__avatar" id="bsum-av-a-1" src="/images/client/player_dummy_avatar.jpg"/><span class="bsum__name bsum__name--self">Commander</span></div>
+                  <div class="bsum__bar"><div class="bsum__fill" style="width:0%"></div></div>
+                  <div class="bsum__lost">Lost: <b>0</b> Spice <span>(0%)</span></div>
+                </div>
+                <div class="bsum__side bsum__side--d">
+                  <div class="bsum__who"><img alt="" class="bsum__avatar" id="bsum-av-d-1" src="/images/client/player_dummy_avatar.jpg"/><span class="bsum__name">Spacia</span></div>
+                  <div class="bsum__bar"><div class="bsum__fill" style="width:0%"></div></div>
+                  <div class="bsum__lost">Lost: <b>0</b> Spice <span>(0%)</span></div>
+                </div>
+              </div>
+              <div class="bsum__row bsum__row--loot"><span class="bsum__k">Loot</span><span class="bsum__v"><span class="bsum__res"><img alt="Pig iron" class="bsum__ico" src="/images/res/pigiron_icon.png" title="Pig iron"/> <b>559.897</b></span><span class="bsum__res"><img alt="Metal" class="bsum__ico" src="/images/res/metall_icon.png" title="Metal"/> <b>1.959.344</b></span><span class="bsum__res"><img alt="Kryptonite" class="bsum__ico" src="/images/res/kryptonite_icon.png" title="Kryptonite"/> <b>2.286.079</b></span><span class="bsum__res"><img alt="Spice" class="bsum__ico" src="/images/res/spice_icon.png" title="Spice"/> <b>1.166.170</b></span><span class="bsum__res bsum__res--spice">= <b>2.805.250</b> <img alt="Spice" class="bsum__ico" src="/images/res/spice_icon.png" title="Spice"/></span></span></div>
+              <div class="bsum__row"><span class="bsum__k">Debris field</span><span class="bsum__v"><span class="bsum__none">none</span></span></div>
+            </div>
+          </div>
+        </td>
+        <th class="nachricht" width="35"><img alt="Delete" height="15" onclick="deleteMessage(9910002, 'battle', '0', '', '')" src="img/trash.gif" style="cursor:pointer;" width="15"/></th>
+      </tr>
+    </tbody>
+  </table>
+</form>
+</body>
+</html>

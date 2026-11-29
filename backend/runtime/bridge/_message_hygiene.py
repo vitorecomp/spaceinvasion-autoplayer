@@ -236,6 +236,10 @@ def select_due_message_folders(
         )
     )
     battle_urgent = has_due_hostile_battle_sync(ctx)
+    unread_bat = explicit.get("battle", 0)
+    battle_priority = unread_bat > folder_last_synced_unread(ctx, "battle") or (
+        unread_bat > 0 and folder_last_read_at(ctx, "battle") <= 0.0
+    )
 
     if force:
         ordered = [ft for ft in _KNOWN_FOLDER_ORDER if explicit.get(ft, 0) > 0]
@@ -260,6 +264,7 @@ def select_due_message_folders(
         all_folders=_KNOWN_FOLDER_ORDER,
         spio_urgent=spio_urgent,
         battle_urgent=battle_urgent,
+        battle_priority=battle_priority,
         last_read_at_fn=lambda ft: folder_last_read_at(ctx, ft),
     )
 
@@ -345,15 +350,10 @@ def hydrate_message_hygiene_state(
     loaded_read = _hydrate_mono_map(rt_data.get("message_folder_last_read_wall"), now_wall, now_mono)
     loaded_del = _hydrate_mono_map(rt_data.get("message_folder_last_delete_wall"), now_wall, now_mono)
     raw_synced = rt_data.get("message_folder_last_synced_unread")
-    loaded_synced = (
-        {
-            normalize_message_folder(str(k or "")): cnt
-            for k, v in raw_synced.items()
-            if (cnt := max(0, safe_api_int(v, 0))) > 0
-        }
-        if isinstance(raw_synced, Mapping)
-        else {}
-    )
+    items = raw_synced.items() if isinstance(raw_synced, Mapping) else ()
+    loaded_synced = {
+        normalize_message_folder(str(k or "")): cnt for k, v in items if (cnt := max(0, safe_api_int(v, 0))) > 0
+    }
     atk_wv = safe_api_float(rt_data.get("attack_dispatched_at_wall"), 0.0)
     atk_mono = (
         max(0.001, now_mono - (now_wall - atk_wv)) if (atk_wv > 0.0 and 0.0 <= now_wall - atk_wv <= 86400.0) else 0.0

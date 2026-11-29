@@ -42,6 +42,7 @@ from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_game_stats import get_game_stats_for_plan_eval
 from backend.runtime.bridge._ledgers_production import count_active_builders
 from backend.runtime.bridge._space_pass import build_space_pass_eval_tasks
+from backend.runtime.bridge.battle_loot_watchdog import check_battle_loot_watchdog
 from backend.runtime.bridge.furnace_duty_watchdog import check_furnace_duty_watchdog
 from backend.runtime.bridge.merchant_status import build_merchant_eval_summary
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
@@ -224,6 +225,7 @@ def record_plan_eval_sample(
             )
         )
         check_furnace_duty_watchdog(ctx, state, active_plan_result=active_plan_result, now_ts=now)
+        check_battle_loot_watchdog(ctx, now_ts=now)
         return saved
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.warning("Plan evaluation sample failed", exc_info=True)
@@ -323,10 +325,7 @@ def maybe_record_discovery_refusal_pause_event(
         "utc_hour_end": safe_api_float(ref_state.get("utc_hour_end"), 0.0),
         "target_name": bounded_api_str(action.target_name or "", default=""),
     }
-    msg = (
-        f"Paused never-spied discovery for the rest of this UTC hour after {streak} "
-        "consecutive 'can't be attacked' refusals."
-    )
+    msg = f"Paused never-spied discovery for the rest of this UTC hour after {streak} consecutive 'can't be attacked' refusals."
     return record_runtime_event(
         ctx, EVENT_DISCOVERY_PAUSED_REFUSALS, source="discovery", message=msg, details=details, ts=eff_now
     )
@@ -342,15 +341,14 @@ def note_live_plan_with_gate(
 ) -> None:
     """Remember live plan for provenance and emit a periodic plan_eval sample."""
     mode = str(gate.get("effective_planner_mode") or "")
-    active_result = gate.get("active_result")
-    active_rec = gate.get("active_rec")
+    ar, rec = gate.get("active_result"), gate.get("active_rec")
     note_live_plan(ctx, actions)
     record_plan_eval_sample(
         ctx,
         state,
         actions,
-        active_plan_result=active_result if (mode == "ai_planner" and isinstance(active_result, Mapping)) else None,
-        active_rec=active_rec if isinstance(active_rec, Mapping) else None,
+        active_plan_result=ar if (mode == "ai_planner" and isinstance(ar, Mapping)) else None,
+        active_rec=rec if isinstance(rec, Mapping) else None,
         cfg=cfg,
         planner_mode=mode,
     )

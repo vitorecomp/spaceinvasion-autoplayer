@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import BigInteger, case, cast, func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,6 @@ from backend.db.dto import (
     UniverseResearchMaxRecord,
 )
 from backend.db.models import (
-    BattleReport,
     LootRecycleHourly,
     RecycleReport,
     UniverseResearchMax,
@@ -30,6 +29,12 @@ from backend.db.repos._helpers import (
     sanitize_text,
     to_float,
     to_int,
+)
+from backend.db.repos._loot_window_sql import (
+    accumulate_battle_hourly_buckets,
+    empty_loot_bucket_dto,
+    load_loot_recycle_window_single_query,
+    overlay_stub_loot_dto,
 )
 
 
@@ -94,20 +99,7 @@ def _loot_bucket_dto(hb: int, row: LootRecycleHourly | None) -> LootRecycleHourl
 def refresh_loot_recycle(session: Session, *, ts: float | None = None) -> int:
     """Aggregate `battle_reports` and `recycle_reports` in SQL and bulk-upsert `loot_recycle_hourly`."""
     now_ts = round_ts(ts)
-    b_hb = cast(func.floor(BattleReport.ts / 3600.0), BigInteger) * 3600
-    b_rows = session.execute(
-        select(
-            b_hb,
-            func.coalesce(func.sum(case((BattleReport.pig_iron > 0, BattleReport.pig_iron), else_=0)), 0),
-            func.coalesce(func.sum(case((BattleReport.metal > 0, BattleReport.metal), else_=0)), 0),
-            func.coalesce(func.sum(case((BattleReport.kryptonite > 0, BattleReport.kryptonite), else_=0)), 0),
-            func.coalesce(func.sum(case((BattleReport.spice > 0, BattleReport.spice), else_=0)), 0),
-            func.count(),
-        )
-        .where(BattleReport.ts > 0)
-        .group_by(b_hb)
-    ).all()
-
+    buckets = accumulate_battle_hourly_buckets(session)
     r_rows = session.execute(
         select(
             RecycleReport.ts,
@@ -118,16 +110,6 @@ def refresh_loot_recycle(session: Session, *, ts: float | None = None) -> int:
             RecycleReport.raw_text,
         ).where(RecycleReport.ts > 0)
     ).all()
-
-    buckets: dict[int, list[float]] = {}
-    for row in b_rows:
-        hb = to_int(row[0], 0)
-        if hb <= 0:
-            continue
-        acc = buckets.setdefault(hb, [0.0] * 10)
-        for idx in range(4):
-            acc[idx] += max(0.0, to_float(row[idx + 1], 0.0))
-        acc[8] += float(max(0, to_int(row[5], 0)))
     for row in r_rows:
         r_ts = to_float(row[0], 0.0)
         if r_ts <= 0.0 or is_non_recycle_notice_text(str(row[5] or "")):
@@ -182,17 +164,13 @@ def read_loot_recycle_window(
     win_hours = max(1, min(168, int(hours)))
     end_bucket = int(eff_now // 3600) * 3600
     start_bucket = end_bucket - (win_hours - 1) * 3600
-    rows = (
-        session.execute(
-            select(LootRecycleHourly)
-            .where(LootRecycleHourly.hour_bucket >= start_bucket, LootRecycleHourly.hour_bucket <= end_bucket)
-            .order_by(LootRecycleHourly.hour_bucket.asc())
-        )
-        .scalars()
-        .all()
+    by_bucket, stub_map = load_loot_recycle_window_single_query(
+        session, start_bucket=start_bucket, end_bucket=end_bucket
     )
-    by_bucket = {int(r.hour_bucket): r for r in rows}
-    history = tuple(_loot_bucket_dto(hb, by_bucket.get(hb)) for hb in range(start_bucket, end_bucket + 3600, 3600))
+    history = tuple(
+        overlay_stub_loot_dto(by_bucket.get(hb) or empty_loot_bucket_dto(hb), stub_map.get(hb))
+        for hb in range(start_bucket, end_bucket + 3600, 3600)
+    )
     tot_stolen = round(sum(item.stolen_total for item in history), 1)
     tot_recycled = round(sum(item.recycled_total for item in history), 1)
     summary = LootRecycleWindowSummary(

@@ -158,6 +158,8 @@ class MessageInboxOps:
         now_fn = time.monotonic if clock_fn is None else clock_fn
         self._state.last_message_ui_warnings = ()
         self._state.last_expand_fetch_count = 0
+        self._state.last_expand_attempted_server_msg_ids = ()
+        self._state.last_expand_failed_server_msg_ids = ()
         cap_reads = self._compute_expand_read_cap(max_fetches)
         if cap_reads <= 0 or (deadline_mono is not None and now_fn() >= deadline_mono):
             return None
@@ -189,12 +191,17 @@ class MessageInboxOps:
             return None
 
         captured: dict[str, str] = {}
+        attempted_ids: list[str] = []
+        failed_ids: list[str] = []
         fetches_done = 0
         for task in tasks:
             if deadline_mono is not None and now_fn() >= deadline_mono:
                 break
             fetches_done += 1
             self._state.last_expand_fetch_count = fetches_done
+            sid_key = (task.server_msg_id or task.target_id or "").strip()
+            if sid_key:
+                attempted_ids.append(sid_key)
             try:
                 payload, warn = self._execute_expand_task(task, priority=priority)
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
@@ -206,10 +213,15 @@ class MessageInboxOps:
                     captured[task.server_msg_id] = payload
                 if task.target_id and task.target_id not in captured:
                     captured[task.target_id] = payload
-            elif warn:
-                warnings.append(warn)
-                _LOGGER.warning("Message UI control skipped for next read: %s", warn)
+            else:
+                if sid_key:
+                    failed_ids.append(sid_key)
+                if warn:
+                    warnings.append(warn)
+                    _LOGGER.warning("Message UI control skipped for next read: %s", warn)
 
+        self._state.last_expand_attempted_server_msg_ids = tuple(attempted_ids)
+        self._state.last_expand_failed_server_msg_ids = tuple(failed_ids)
         if warnings:
             self._state.last_message_ui_warnings = tuple(warnings)
         if not captured:

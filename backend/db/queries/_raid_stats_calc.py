@@ -11,17 +11,22 @@ import time
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.core.battle_loot_fallback import has_unsplit_battle_loot, resolve_battle_loot_counts
 from backend.core.catalog import safe_big_ratio
 from backend.core.coords import extract_coords_from_text
 from backend.db.dto import TargetRaidStats
 from backend.db.models import ActionHistory, BattleReport
+from backend.db.repos._battle_loot import (
+    TargetLootHistoryMap,
+    load_target_reference_loot_history,
+    resolve_battle_row_with_history,
+)
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
     clamp_int64,
     is_battle_win,
     normalize_coords,
     sanitize_text,
-    spice_equivalent_from_counts,
     to_float,
     to_int,
 )
@@ -57,15 +62,26 @@ def normalize_battle_sample(
     kryptonite: object,
     spice: object,
     loot_spice_eq: object,
+    *,
+    rounds: object = 0,
+    reference_counts: tuple[int | float, int | float, int | float, int | float] | None = None,
 ) -> BattleSample:
     """Normalize raw `battle_reports` columns into a typed `BattleSample`."""
-    pig = clamp_int64(max(0, to_int(pig_iron, 0)))
-    met = clamp_int64(max(0, to_int(metal, 0)))
-    kry = clamp_int64(max(0, to_int(kryptonite, 0)))
-    spi = clamp_int64(max(0, to_int(spice, 0)))
-    loot = {"pig_iron": pig, "metal": met, "kryptonite": kry, "spice": spi}
-    raw_sp = max(0.0, to_float(loot_spice_eq, 0.0))
-    sp = round(spice_equivalent_from_counts(pig, met, kry, spi), 3) if (pig or met or kry or spi) else round(raw_sp, 3)
+    ep, em, ek, es, sp, _used_fb = resolve_battle_loot_counts(
+        rounds=max(0, to_int(rounds, 0)),
+        pig_iron=clamp_int64(max(0, to_int(pig_iron, 0))),
+        metal=clamp_int64(max(0, to_int(metal, 0))),
+        kryptonite=clamp_int64(max(0, to_int(kryptonite, 0))),
+        spice=clamp_int64(max(0, to_int(spice, 0))),
+        loot_spice_eq=max(0.0, to_float(loot_spice_eq, 0.0)),
+        reference_counts=reference_counts,
+    )
+    loot = {
+        "pig_iron": clamp_int64(ep),
+        "metal": clamp_int64(em),
+        "kryptonite": clamp_int64(ek),
+        "spice": clamp_int64(es),
+    }
     out_txt = sanitize_text(outcome or "")
     return BattleSample(
         target_coords=normalize_coords(str(target_coords or "")),
@@ -93,6 +109,7 @@ def load_norm_battle_samples(
         BattleReport.kryptonite,
         BattleReport.spice,
         BattleReport.loot_spice_eq,
+        BattleReport.rounds,
     )
     win_f = to_float(window_seconds, -1.0) if window_seconds is not None else -1.0
     if win_f >= 0.0:
@@ -101,7 +118,51 @@ def load_norm_battle_samples(
             ref = time.time()
         stmt = stmt.where(BattleReport.ts >= ref - win_f)
     rows = session.execute(stmt.order_by(BattleReport.ts.asc(), BattleReport.id.asc())).all()
-    return [normalize_battle_sample(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]) for r in rows]
+    stub_coords = {
+        str(r[0] or "")
+        for r in rows
+        if has_unsplit_battle_loot(
+            rounds=to_int(r[8], 0),
+            pig_iron=to_int(r[3], 0),
+            metal=to_int(r[4], 0),
+            kryptonite=to_int(r[5], 0),
+            spice=to_int(r[6], 0),
+            loot_spice_eq=to_float(r[7], 0.0),
+        )
+    }
+    hist_map: TargetLootHistoryMap = (
+        load_target_reference_loot_history(session, target_coords=stub_coords) if stub_coords else {}
+    )
+    out: list[BattleSample] = []
+    for r in rows:
+        ep, em, ek, es, sp, _fb = resolve_battle_row_with_history(
+            target_coords=str(r[0] or ""),
+            ts=to_float(r[1], 0.0),
+            rounds=to_int(r[8], 0),
+            pig_iron=to_int(r[3], 0),
+            metal=to_int(r[4], 0),
+            kryptonite=to_int(r[5], 0),
+            spice=to_int(r[6], 0),
+            loot_spice_eq=to_float(r[7], 0.0),
+            target_history_map=hist_map,
+        )
+        out_txt = sanitize_text(r[2] or "")
+        out.append(
+            BattleSample(
+                target_coords=normalize_coords(str(r[0] or "")),
+                ts=to_float(r[1], 0.0),
+                outcome=out_txt,
+                loot={
+                    "pig_iron": clamp_int64(ep),
+                    "metal": clamp_int64(em),
+                    "kryptonite": clamp_int64(ek),
+                    "spice": clamp_int64(es),
+                },
+                loot_spice_eq=sp,
+                won=is_battle_win(out_txt),
+            )
+        )
+    return out
 
 
 def _compute_battle_loot_rollups(

@@ -187,9 +187,16 @@ def query_slot_saturation(
             )
 
     marginal_rph, marginal_basis = _resolve_marginal_rph(rec_rphs, atk_rphs)
-    shares = _resource_shares_48h(session, since_ts, use_recycled=(marginal_basis == "measured_recycle_median"))
+    shares_end_excl = (eff_now + 1.0) if upper_bound_now else (since_ts + eff_window_h * 3600.0 + 3600.0)
+    shares = _resource_shares_48h(
+        session, since_ts, use_recycled=(marginal_basis == "measured_recycle_median"), end_ts_excl=shares_end_excl
+    )
     atk_marg_rph = _percentile(sorted(atk_rphs), 0.10) if atk_rphs else 0.0
-    atk_shares = _resource_shares_48h(session, since_ts, use_recycled=False) if atk_marg_rph > 0.0 else shares
+    atk_shares = (
+        _resource_shares_48h(session, since_ts, use_recycled=False, end_ts_excl=shares_end_excl)
+        if atk_marg_rph > 0.0
+        else shares
+    )
     by_planet_out: dict[str, dict[str, object]] = {}
     for pid, entry in sorted(by_pid.items()):
         p_rec = rec_rphs_by_pid.get(pid, [])
