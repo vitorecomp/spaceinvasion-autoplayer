@@ -6,6 +6,7 @@ import logging
 from typing import Protocol, runtime_checkable
 
 from backend.core.hostile_fast import has_active_hostile_attack
+from backend.core.notifications import ACTION_ABORTED_DEDUPE_WINDOW_SECONDS
 from backend.core.redaction import redact_text
 from backend.parsing import redact_mission_panel_content, truncate_redacted_html
 from backend.parsing.inventory import (
@@ -293,6 +294,8 @@ def record_inventory_inspect_telemetry(
             target_name="Bonus Inventory",
             dedupe_key=f"inventory_inspect:{severity}",
             details=details,
+            status="read" if str(severity).strip().lower() == "info" else "unread",
+            dedupe_window_seconds=ACTION_ABORTED_DEDUPE_WINDOW_SECONDS,
         )
         raw_nid = rec.get("id")
         if isinstance(raw_nid, int) and not isinstance(raw_nid, bool):

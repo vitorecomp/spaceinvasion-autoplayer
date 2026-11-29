@@ -8,12 +8,18 @@ import re
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from backend.core.notifications import (
+    merge_notification_details_requires_action,
+    notification_requires_action,
+    notification_severity_rank,
+)
 from backend.db.dto import NotificationRecord
 from backend.db.models import UiNotification
 from backend.db.repos._helpers import affected_rows, dumps_json, round_ts, sanitize_text
 
 _NOTIF_CODE_RE = re.compile(r"#?(?:(?:ntf|notif|notification)[-_:\s#]*)?0*(\d{1,18})", re.IGNORECASE | re.ASCII)
-_VALID_SEVERITIES: frozenset[str] = frozenset({"error", "warning", "info"})
+_VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "error", "warning", "info"})
+_VALID_CREATE_STATUSES: frozenset[str] = frozenset({"unread", "read"})
 _VALID_ACK_STATUSES: frozenset[str] = frozenset({"read", "dismissed", "unread"})
 _MAX_NOTIF_ID = 2**62
 
@@ -59,6 +65,7 @@ def _to_dto(row: UiNotification) -> NotificationRecord:
         status=row.status,
         acknowledged_ts=float(row.acknowledged_ts) if row.acknowledged_ts is not None else None,
         details_json=row.details_json,
+        requires_action=notification_requires_action(row.category, details_json=row.details_json),
     )
 
 
@@ -67,6 +74,34 @@ class NotificationsRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
+
+    def _find_dedupe_candidate(
+        self,
+        dedupe_key: str,
+        *,
+        now_ts: float,
+        dedupe_window_seconds: float | None,
+    ) -> UiNotification | None:
+        if dedupe_window_seconds is not None and float(dedupe_window_seconds) > 0.0:
+            cutoff_ts = now_ts - float(dedupe_window_seconds)
+            stmt = (
+                select(UiNotification)
+                .where(
+                    UiNotification.dedupe_key == dedupe_key,
+                    UiNotification.status.in_(("unread", "read")),
+                    UiNotification.updated_ts >= cutoff_ts,
+                )
+                .order_by(UiNotification.updated_ts.desc(), UiNotification.id.desc())
+                .limit(1)
+            )
+            return self._session.execute(stmt).scalar_one_or_none()
+        stmt = (
+            select(UiNotification)
+            .where(UiNotification.dedupe_key == dedupe_key, UiNotification.status == "unread")
+            .order_by(UiNotification.id.desc())
+            .limit(1)
+        )
+        return self._session.execute(stmt).scalar_one_or_none()
 
     def create_or_bump(
         self,
@@ -81,13 +116,19 @@ class NotificationsRepository:
         target_name: str = "",
         dedupe_key: str = "",
         details: Mapping[str, object] | None = None,
+        status: str = "unread",
+        requires_action: bool | None = None,
+        dedupe_window_seconds: float | None = None,
         ts: float | None = None,
     ) -> NotificationRecord:
-        """Create an unread notification or increment `occurrence_count` on an identical unread key."""
+        """Create a notification or increment `occurrence_count` on a matching active key."""
         now_ts = round_ts(ts)
         sev_s = sanitize_text(severity or "warning").lower()
         if sev_s not in _VALID_SEVERITIES:
             sev_s = "warning"
+        init_status = sanitize_text(status or "unread").strip().lower()
+        if init_status not in _VALID_CREATE_STATUSES:
+            init_status = "unread"
         cat_s = sanitize_text(category or "action_validation", 48)
         title_s = sanitize_text(title or "Action Needs Review", 180)
         msg_s = sanitize_text(message, 1000)
@@ -96,18 +137,23 @@ class NotificationsRepository:
         pcoords_s = sanitize_text(planet_coords, 32)
         tname_s = sanitize_text(target_name, 120)
         dkey_s = sanitize_text(dedupe_key or f"{cat_s}:{kind_s}:{pcoords_s}:{tname_s}:{title_s}", 180)
-        det_json = dumps_json(dict(details) if details is not None else {})
+        det_json = dumps_json(merge_notification_details_requires_action(details, requires_action))
 
-        existing = self._session.execute(
-            select(UiNotification)
-            .where(UiNotification.dedupe_key == dkey_s, UiNotification.status == "unread")
-            .order_by(UiNotification.id.desc())
-            .limit(1)
-        ).scalar_one_or_none()
+        existing = self._find_dedupe_candidate(
+            dkey_s,
+            now_ts=now_ts,
+            dedupe_window_seconds=dedupe_window_seconds,
+        )
 
         if existing is not None:
+            old_rank = notification_severity_rank(existing.severity)
+            new_rank = notification_severity_rank(sev_s)
             existing.updated_ts = now_ts
-            existing.severity = sev_s
+            if new_rank >= old_rank:
+                existing.severity = sev_s
+            if existing.status == "read" and new_rank > old_rank:
+                existing.status = "unread"
+                existing.acknowledged_ts = None
             existing.title = title_s
             existing.message = msg_s
             existing.help_prompt = help_s
@@ -129,8 +175,8 @@ class NotificationsRepository:
             target_name=tname_s,
             dedupe_key=dkey_s,
             occurrence_count=1,
-            status="unread",
-            acknowledged_ts=None,
+            status=init_status,
+            acknowledged_ts=now_ts if init_status == "read" else None,
             details_json=det_json,
         )
         self._session.add(created)
