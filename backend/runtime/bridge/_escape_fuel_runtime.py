@@ -291,7 +291,7 @@ def record_starbase_escape_abort_notification(
     title = f"Starbase {mode_lbl} refused at [{pcoords_s or '?'}] ({s16_cnt}x s16)"
     help_prompt = (
         f"{msg_s or val_err} {s16_cnt}x Imperial starbase (s16) remained docked and exposed at "
-        f"[{pcoords_s or 'origin'}]. No phone webhook was sent; check fuel/slots in Chrome (:9222)."
+        f"[{pcoords_s or 'origin'}]. No phone webhook was sent; check fuel/slots in the game browser."
     )
     notif_details: dict[str, object] = {
         "command": cmd,

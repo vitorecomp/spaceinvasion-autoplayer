@@ -128,10 +128,13 @@ services:
         condition: service_healthy
       game_api:
         condition: service_started
+    env_file:
+      - ${SPACEINVASION_ENV_FILE:-.env}
     environment:
       PYTHONUNBUFFERED: "1"
       SPACEINVASION_NO_REEXEC: "1"
       SPACEINVASION_CONTAINER: "1"
+      SPACEINVASION_INSTANCE: "${SPACEINVASION_INSTANCE:-}"
       SPACEINVASION_DB_BACKEND: "postgres"
       SPACEINVASION_DB_NAME: "${SPACEINVASION_DB_NAME:-}"
       SPACEINVASION_DB_URL: "postgresql://${SPACEINVASION_PG_USER:-spaceinvasion}:${SPACEINVASION_PG_PASSWORD:-spaceinvasion}@postgres:5432/${SPACEINVASION_PG_DB:-spaceinvasion}"

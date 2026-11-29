@@ -21,15 +21,20 @@ from backend.core.instances import (  # noqa: E402
     DEFAULT_PG_PORT,
     DEFAULT_REGISTRY_PATH,
     build_novnc_url_for_port,
+    compute_webhook_fingerprint,
     load_instance_registry,
+    normalize_instance_data_dir,
     normalize_registry_instance_name,
+    resolve_db_name_from_dsn,
     resolve_db_name_universe_id,
     sanitize_registry_entry,
     save_instance_registry,
+    validate_instance_registry_conflicts,
 )
 
 _SAFE_ENV_KEYS: tuple[str, ...] = (
     "SPACEINVASION_INSTANCE",
+    "SPACEINVASION_DATA_DIR",
     "SPACEINVASION_UNIVERSE",
     "SPACEINVASION_UNIVERSE_ID",
     "SPACEINVASION_API_PORT",
@@ -62,13 +67,15 @@ def entry_from_env_file(env_path: Path, *, instance_override: str | None = None)
         inferred_name = env_path.name[len(".env.") :]
     name = normalize_registry_instance_name(instance_override or inferred_name or "default")
 
-    raw_uid = safe.get("SPACEINVASION_UNIVERSE_ID", "").strip()
-    uid: int | None = int(raw_uid) if raw_uid.isdigit() and int(raw_uid) > 0 else None
+    uid = _resolve_env_universe_id(safe)
     universe = safe.get("SPACEINVASION_UNIVERSE", "").strip()
-    if uid is None and universe.isdigit() and int(universe) > 0:
-        uid = int(universe)
-    if uid is None:
-        uid = resolve_db_name_universe_id(safe.get("SPACEINVASION_DB_NAME") or safe.get("SPACEINVASION_PG_DB"))
+    eff_db = _resolve_env_db_name(raw_all, safe, env_path)
+    anchor_dir = env_path.resolve().parent
+    eff_data_dir = normalize_instance_data_dir(
+        safe.get("SPACEINVASION_DATA_DIR", "").strip() or "./data",
+        base_dir=anchor_dir,
+    )
+    webhook_fp = compute_webhook_fingerprint(raw_all.get("SPACEINVASION_ALERT_WEBHOOK_URL") or "")
 
     api_port = _port_from_env(safe, "SPACEINVASION_API_PORT", DEFAULT_API_PORT)
     frontend_port = _port_from_env(safe, "SPACEINVASION_FRONTEND_PORT", DEFAULT_FRONTEND_PORT)
@@ -87,6 +94,9 @@ def entry_from_env_file(env_path: Path, *, instance_override: str | None = None)
             "console_url": f"http://127.0.0.1:{api_port}",
             "frontend_url": f"http://127.0.0.1:{frontend_port}",
             "novnc_url": build_novnc_url_for_port(novnc_port),
+            "data_dir": eff_data_dir,
+            "db_name": eff_db,
+            "webhook_fingerprint": webhook_fp,
         }
     )
     if norm is None:
@@ -94,16 +104,33 @@ def entry_from_env_file(env_path: Path, *, instance_override: str | None = None)
     return norm
 
 
+def _resolve_env_universe_id(safe: dict[str, str]) -> int | None:
+    raw_uid = safe.get("SPACEINVASION_UNIVERSE_ID", "").strip()
+    uid: int | None = int(raw_uid) if raw_uid.isdigit() and int(raw_uid) > 0 else None
+    universe = safe.get("SPACEINVASION_UNIVERSE", "").strip()
+    if uid is None and universe.isdigit() and int(universe) > 0:
+        uid = int(universe)
+    if uid is None:
+        uid = resolve_db_name_universe_id(safe.get("SPACEINVASION_DB_NAME") or safe.get("SPACEINVASION_PG_DB"))
+    return uid
+
+
+def _resolve_env_db_name(raw_all: dict[str, str | None], safe: dict[str, str], env_path: Path) -> str:
+    db_name_raw = safe.get("SPACEINVASION_DB_NAME", "").strip()
+    pg_db_raw = safe.get("SPACEINVASION_PG_DB", "").strip()
+    if db_name_raw and pg_db_raw and db_name_raw != pg_db_raw:
+        raise ValueError(
+            f"Mismatched SPACEINVASION_DB_NAME={db_name_raw!r} and SPACEINVASION_PG_DB={pg_db_raw!r} in {env_path}."
+        )
+    dsn_db = resolve_db_name_from_dsn(str(raw_all.get("SPACEINVASION_DB_URL") or "").strip())
+    eff_db = db_name_raw or pg_db_raw or dsn_db or "spaceinvasion"
+    if dsn_db and (db_name_raw or pg_db_raw) and dsn_db != eff_db:
+        raise ValueError(f"Mismatched SPACEINVASION_DB_URL database={dsn_db!r} vs {eff_db!r} in {env_path}.")
+    return eff_db
+
+
 def _validate_port_conflicts(entries: list[dict[str, object]]) -> None:
-    port_fields = ("api_port", "frontend_port", "novnc_port", "pg_port")
-    for field in port_fields:
-        seen: dict[int, str] = {}
-        for entry in entries:
-            port = int(entry.get(field) or 0)  # type: ignore[call-overload]
-            name = str(entry.get("name") or "")
-            if port in seen and seen[port] != name:
-                raise ValueError(f"Port conflict on {field}={port} between instances {seen[port]!r} and {name!r}.")
-            seen[port] = name
+    validate_instance_registry_conflicts(entries)
 
 
 def upsert_entries(
@@ -112,7 +139,7 @@ def upsert_entries(
     *,
     remove_names: list[str] | None = None,
 ) -> list[dict[str, object]]:
-    """Merge updated instance entries and apply removals without port collisions."""
+    """Merge updated instance entries and apply removals without port, path, DB, or webhook collisions."""
     by_name: dict[str, dict[str, object]] = {
         str(e["name"]): dict(e) for e in existing if isinstance(e.get("name"), str)
     }
@@ -143,6 +170,15 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--frontend-port", type=int, default=DEFAULT_FRONTEND_PORT, help="Host Vite port.")
     parser.add_argument("--novnc-port", type=int, default=DEFAULT_NOVNC_PORT, help="Host noVNC port.")
     parser.add_argument("--pg-port", type=int, default=DEFAULT_PG_PORT, help="Host PostgreSQL port.")
+    parser.add_argument("--data-dir", default="", help="Isolated host data dir when registering via --instance.")
+    parser.add_argument(
+        "--db-name", default="", help="Isolated PostgreSQL database name when registering via --instance."
+    )
+    parser.add_argument(
+        "--webhook-url",
+        default="",
+        help="Optional alert webhook URL (stored only as one-way SHA-256 fingerprint for uniqueness checking).",
+    )
     parser.add_argument("--remove", action="append", default=[], help="Instance name to unregister.")
     parser.add_argument("--list", action="store_true", help="Print registered instances and exit.")
     parser.add_argument(
@@ -167,6 +203,13 @@ def main(argv: list[str] | None = None) -> int:
         updates.append(entry_from_env_file(env_path, instance_override=override))
 
     if args.instance and not args.env_files:
+        norm_name = normalize_registry_instance_name(args.instance)
+        eff_data_dir = normalize_instance_data_dir(
+            args.data_dir or ("./data" if norm_name == "default" else f"./data/{norm_name}")
+        )
+        eff_db_name = str(
+            args.db_name or ("spaceinvasion" if norm_name == "default" else f"spaceinvasion_{norm_name}")
+        ).strip()
         norm = sanitize_registry_entry(
             {
                 "name": args.instance,
@@ -179,6 +222,9 @@ def main(argv: list[str] | None = None) -> int:
                 "console_url": f"http://127.0.0.1:{args.api_port}",
                 "frontend_url": f"http://127.0.0.1:{args.frontend_port}",
                 "novnc_url": build_novnc_url_for_port(args.novnc_port),
+                "data_dir": eff_data_dir,
+                "db_name": eff_db_name,
+                "webhook_fingerprint": compute_webhook_fingerprint(args.webhook_url),
             }
         )
         if norm is None:
