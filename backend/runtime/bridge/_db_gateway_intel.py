@@ -18,6 +18,7 @@ from backend.db.queries import (
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
     query_planner_raid_targets,
+    query_recent_spy_launches,
     query_recycle_debris_candidates,
     query_spy_targets,
     rebuild_hot_tables_sql,
@@ -348,6 +349,12 @@ class _IntelGatewayMixin(_GatewayCore):
             return query_galaxy_sector_intel_detailed(
                 session, galaxies=galaxies, now_ts=now_ts, max_galaxies=max_galaxies
             )
+
+    def get_recent_spy_launches(self, *, now_ts: float | None = None) -> dict[str, float]:
+        """Return recent executed live `SPY` launch timestamps keyed by normalized target coordinates."""
+        ref = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return query_recent_spy_launches(session, now=ref)
 
     def rebuild_hot_tables(self, *, ts: float | None = None) -> dict[str, int]:
         """Rebuild hot/projection tables from append-only history tables."""

@@ -28,6 +28,7 @@ from backend.db.queries._raid_stats_calc import (
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
 from backend.db.queries._slot_saturation import query_slot_saturation_48h
 from backend.db.queries._slot_yardstick import query_slot_yardstick_history_24h
+from backend.db.queries._spy_hygiene import query_spy_hygiene_state
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
     summarize_planet_snapshots,
@@ -367,6 +368,7 @@ def query_raid_stats_detailed(
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "spy_budget_24h": query_spy_budget_24h(session, now=active_now),
+        "spy_hygiene": query_spy_hygiene_state(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
         "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},

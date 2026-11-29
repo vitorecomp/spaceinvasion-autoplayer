@@ -11851,6 +11851,12 @@
      "respy": 0,
      "unspied": 1
     },
+    "spy_hygiene": {
+     "raids_24h": 0,
+     "recent_spy_launches": {
+      "03:120:03": 1700000000.0
+     }
+    },
     "starbase_station_cooldowns": {},
     "starbase_value_weights": {
      "kryptonite": 0.072588,
