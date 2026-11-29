@@ -27,6 +27,7 @@ from backend.runtime.bridge._helpers import (
     bounded_api_str,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
@@ -168,18 +169,19 @@ def _run_and_release_locked(
     now_ts: float | None,
 ) -> dict[str, object]:
     try:
-        return _run_locked_restart_sequence(
-            ctx,
-            state_cache,
-            lifecycle,
-            reason=reason,
-            wait_timeout_s=wait_timeout_s,
-            poll_s=poll_s,
-            sleep_fn=sleep_fn,
-            monotonic_fn=monotonic_fn,
-            version_fn=version_fn,
-            now_ts=now_ts,
-        )
+        with bind_bridge_bounded_wait_sink(ctx, command="browser_restart"):
+            return _run_locked_restart_sequence(
+                ctx,
+                state_cache,
+                lifecycle,
+                reason=reason,
+                wait_timeout_s=wait_timeout_s,
+                poll_s=poll_s,
+                sleep_fn=sleep_fn,
+                monotonic_fn=monotonic_fn,
+                version_fn=version_fn,
+                now_ts=now_ts,
+            )
     finally:
         with ctx.state_lock:
             ctx.browser_restart.in_progress = False

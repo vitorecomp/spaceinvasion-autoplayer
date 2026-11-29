@@ -15,6 +15,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.redaction import redact_text
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
 from backend.session.executor._cancel_research_inspect import (
@@ -198,33 +199,44 @@ def _wait_for_top_abort_layer(
     try_accept_js_confirm: Callable[[BrowserClientLike], tuple[bool, str | None]],
     frame_token_changed: Callable[[BrowserClientLike, str | None], bool],
 ) -> tuple[AbortLayerInfo, TopLayerOutcome | None]:
-    deadline = ctx.clock() + _TOP_LAYER_POLL_TIMEOUT_S
     layer_info = AbortLayerInfo()
-    while True:
+
+    def _step() -> tuple[bool, TopLayerOutcome | None]:
+        nonlocal layer_info
         accepted, alert_txt = try_accept_js_confirm(client)
         if accepted:
-            return layer_info, TopLayerOutcome(
+            return True, TopLayerOutcome(
                 nav_token=nav_token, confirmation_kind="js_confirm", confirmation_detail=alert_txt
             )
         try:
             if frame_token_changed(client, nav_token):
-                return layer_info, TopLayerOutcome(nav_token=nav_token, confirmation_kind="direct")
+                return True, TopLayerOutcome(nav_token=nav_token, confirmation_kind="direct")
             layer_info = inspect_abort_layer(client)
             if layer_info.visible:
-                return layer_info, None
+                return True, None
         except UnexpectedAlertPresentException:
-            continue
+            return False, None
         except SECURITY_ERRORS:
             raise
         except SELENIUM_NAV_ERRORS as exc:
-            return layer_info, TopLayerOutcome(
+            return True, TopLayerOutcome(
                 confirmation_kind="error",
                 abort_layer=layer_info,
                 error=f"Aborted: error waiting for top #{ABORT_LAYER_ID} ({type(exc).__name__}).",
             )
-        if ctx.clock() >= deadline:
-            break
-        ctx.sleeper(_TOP_LAYER_POLL_INTERVAL_S)
+        return False, None
+
+    outcome, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=_TOP_LAYER_POLL_TIMEOUT_S,
+        poll_s=_TOP_LAYER_POLL_INTERVAL_S,
+        wait_label="cancel_research.top_layer",
+        clock_fn=ctx.clock,
+        sleep_fn=ctx.sleeper,
+        emit_timeout_event=True,
+    )
+    if not timed_out:
+        return layer_info, outcome
     return layer_info, TopLayerOutcome(
         confirmation_kind="abort_layer_not_displayed",
         abort_layer=layer_info,

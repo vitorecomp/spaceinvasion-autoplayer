@@ -5,6 +5,7 @@ from __future__ import annotations
 from selenium.common.exceptions import NoAlertPresentException, UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.redaction import redact_text
 from backend.parsing.synth_upgrade import (
     SynthUpgradeControlSpec,
@@ -160,8 +161,7 @@ def open_upgrades_tab(
         )
     scroll_and_click_once(driver, tab_btn)
 
-    deadline = client_monotonic() + _TAB_WAIT_SECONDS
-    while True:
+    def _step_tab() -> tuple[bool, tuple[str, SynthUpgradePanelInspection | None]]:
         frames.switch_frame("F_Hauptframe")
         tab_html = str(driver.page_source or "")
         guards.check_page_guards(tab_html)
@@ -169,16 +169,27 @@ def open_upgrades_tab(
         insp = parse_synth_upgrade_panel(
             tab_html, panel_visible_override=True if _driver_panel_visible(driver) else None
         )
-        if insp.panel_visible:
-            return tab_html, insp
-        if client_monotonic() >= deadline:
-            raise SynthUpgradeError(
-                "Upgrades panel (#panel-upgrades) did not become visible after clicking #tab-upgrades.",
-                error_code="synth_upgrades_tab_timeout",
-                status_code=502,
-                after_html=tab_html,
-            )
-        client_sleep(0.05)
+        return (bool(insp.panel_visible), (tab_html, insp))
+
+    res, timed_out = run_bounded_poll(
+        _step_tab,
+        timeout_s=_TAB_WAIT_SECONDS,
+        poll_s=0.05,
+        max_timeout_s=_TAB_WAIT_SECONDS,
+        wait_label="synth.upgrades_tab",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
+    tab_html, insp = res if res is not None else ("", None)
+    if not timed_out and insp is not None:
+        return tab_html, insp
+    raise SynthUpgradeError(
+        "Upgrades panel (#panel-upgrades) did not become visible after clicking #tab-upgrades.",
+        error_code="synth_upgrades_tab_timeout",
+        status_code=502,
+        after_html=tab_html,
+    )
 
 
 def locate_live_tier_control(driver: WebDriverLike, expected: SynthUpgradeControlSpec) -> WebElementLike:
@@ -280,15 +291,11 @@ def settle_after_upgrade_click(
     snap_box: dict[str, str],
 ) -> tuple[str, str, str]:
     """Wait for JS alert handling, reload completion, and frame-ready guard checks after click."""
-    confirm_handled = "none"
-    confirm_text = ""
-    deadline = client_monotonic() + _SETTLE_WAIT_SECONDS
 
-    while True:
+    def _step_settle() -> tuple[bool, tuple[str, str]]:
         js_hit = check_js_confirm(driver, snap_box)
         if js_hit is not None:
-            confirm_handled, confirm_text = js_hit
-            break
+            return True, js_hit
         frames.switch_frame("F_Hauptframe")
         cur_html = str(driver.page_source or "")
         if cur_html:
@@ -299,14 +306,24 @@ def settle_after_upgrade_click(
                 "return (typeof window.__siNavToken === 'string') ? window.__siNavToken : null;"
             )
         except UnexpectedAlertPresentException:
-            continue
+            return False, ("none", "")
         except SELENIUM_NAV_ERRORS:
             cur_tok = None
         if cur_tok != nav_token:
-            break
-        if client_monotonic() >= deadline:
-            break
-        client_sleep(0.05)
+            return True, ("none", "")
+        return False, ("none", "")
+
+    res, _ = run_bounded_poll(
+        _step_settle,
+        timeout_s=_SETTLE_WAIT_SECONDS,
+        poll_s=0.05,
+        max_timeout_s=_SETTLE_WAIT_SECONDS,
+        wait_label="synth.upgrade_settle",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=False,
+    )
+    confirm_handled, confirm_text = res if res is not None else ("none", "")
 
     frames.switch_frame("F_Hauptframe")
     after_html = frames.wait_frame_ready("F_Hauptframe", expected_action="internalSynth", nav_token=nav_token)

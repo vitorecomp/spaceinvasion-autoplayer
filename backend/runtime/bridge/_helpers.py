@@ -12,6 +12,7 @@ from types import MappingProxyType
 from selenium.common.exceptions import WebDriverException
 
 from backend.core import catalog as game_data
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.catalog.json_sanitize import sanitize_json_tree
 from backend.core.env import get_env
 from backend.core.redaction import format_clean_error, redact_text
@@ -334,14 +335,16 @@ def ensure_debug_browser_ready(
     is_remote_browser = eff_host not in ("127.0.0.1", "localhost", "::1")
 
     if is_remote_browser:
-        deadline = time.monotonic() + 30.0
-        port_open = False
-        while time.monotonic() < deadline:
-            if is_debug_port_open(debug_port, eff_host):
-                port_open = True
-                break
-            time.sleep(0.5)
-        if not port_open:
+        _, timed_out = run_bounded_poll(
+            lambda: (bool(is_debug_port_open(debug_port, eff_host)), None),
+            timeout_s=30.0,
+            poll_s=0.5,
+            wait_label="bridge.remote_browser_port",
+            clock_fn=time.monotonic,
+            sleep_fn=time.sleep,
+            emit_timeout_event=True,
+        )
+        if timed_out:
             raise SpaceInvasionAuthError(f"Remote browser container at {eff_host}:{debug_port} is not reachable.")
     else:
         port_open = is_debug_port_open(debug_port)
