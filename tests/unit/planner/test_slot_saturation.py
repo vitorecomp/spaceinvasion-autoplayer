@@ -21,6 +21,7 @@ from backend.planner._slot_saturation import (
     is_planet_slot_saturated,
     planet_live_high_p01_in_flight,
     planet_slot_saturation_detail,
+    resolve_planet_marginal_vec4,
 )
 from backend.planner.ai._runner_params import detect_ai_config_drift, slot_saturation_settings_effective_key
 from backend.planner.heuristics import plan_actions
@@ -1104,3 +1105,280 @@ def test_config_optimizer_exposes_b10_goal_detail_when_held_and_validated() -> N
     assert det_pb["held_below_wanted"] is True
     assert det_pb["payback_passes"] is False
     assert "2/80" in det_pb["hold_reason"] and "> 14d" in det_pb["hold_reason"]
+
+
+def test_hub_manual_rubble_outlier_filtered_and_capped_at_empire_median(tmp_path: Path) -> None:
+    """Manual queue / event_rubble dumps drop out of both medians, and planet medians require >=20 and min(p, emp)."""
+    now_ts = 1_795_991_857.0
+    hub = _planet(
+        12476,
+        "02:380:12",
+        "Hub",
+        b10=14,
+        b1=30,
+        b2=28,
+        b3=30,
+        b4=24,
+        b5=25,
+        b7=14,
+        b8=12,
+        b9=8,
+        extra_blds={"b17": 12},
+    )
+    col_new = _planet(12500, "02:382:04", "NewCol", b10=4, b1=22, b2=18, b3=22, b4=18, b5=18, b7=8, b8=8, b9=4)
+    col_hi = _planet(12487, "02:381:07", "HighMedCol", b10=11, b1=29, b2=27, b3=29, b4=23, b5=24, b7=12, b8=12, b9=6)
+    col_lo = _planet(12436, "02:378:04", "LowMedCol", b10=7, b1=28, b2=26, b3=28, b4=22, b5=23, b7=12, b8=12, b9=6)
+    planets = (hub, col_new, col_hi, col_lo)
+    base_state = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="OutlierTest",
+        timestamp=now_ts,
+        planets=planets,
+        active_planet_id=12476,
+        researches={"r1": 14, "r2": 14, "r3": 12, "r4": 10},
+        speedup_factor=20.0,
+    )
+
+    cfg_path = tmp_path / "cfg_hub.json"
+    save_strategy_config(StrategyConfig(planner_valuation="starbase", ai_slot_saturation_enabled=True), cfg_path)
+    bridge = GameApiBridge(
+        client_factory=lambda _p: mock.MagicMock(), config_path=cfg_path, db_path=tmp_path / "hub_outlier.db"
+    )
+    try:
+        assert bridge.ctx.db is not None
+        with bridge.ctx.db._store.session() as session:
+            session.merge(
+                StrategyConfigStore(
+                    id=1,
+                    config_json=json.dumps(
+                        {
+                            "planner_valuation": "starbase",
+                            "payback_window_days": 14.0,
+                            "colony_escape_reserved_slots": 1,
+                            "ai_slot_saturation_enabled": True,
+                        }
+                    ),
+                    updated_ts=now_ts,
+                )
+            )
+            session.merge(
+                LatestStateHot(
+                    id=1,
+                    updated_ts=now_ts,
+                    state_json=json.dumps(
+                        {
+                            "universe_id": 31,
+                            "user_id": 1,
+                            "nickname": "OutlierTest",
+                            "timestamp": now_ts,
+                            "active_planet_id": 12476,
+                            "speedup_factor": 20.0,
+                            "researches": {"r1": 14, "r2": 14, "r3": 12, "r4": 10},
+                            "raid_stats": {"fleet_slot_limits": {"12476": 14, "12500": 4, "12487": 11, "12436": 7}},
+                            "planets": [
+                                {
+                                    "planet_id": p.planet_id,
+                                    "name": p.name,
+                                    "coords": p.coords,
+                                    "planet_type": "normal",
+                                    "temperature": 15,
+                                    "fields_used": 90,
+                                    "fields_max": 280,
+                                    "buildings": dict(p.buildings),
+                                }
+                                for p in planets
+                            ],
+                        }
+                    ),
+                )
+            )
+            # 100 running samples matching live saturation shares (~37% Hub at 13/14, ~21% 02:382:04 at 3/4).
+            for idx in range(100):
+                hub_used = 13 if idx < 37 else 9
+                new_used = 3 if idx < 21 else 1
+                colonies_snap = [
+                    {
+                        "planet_id": 12476,
+                        "coords": "02:380:12",
+                        "slots": {"limit": 14, "used": hub_used, "level": 14, "missions": {"attack": hub_used}},
+                    },
+                    {
+                        "planet_id": 12500,
+                        "coords": "02:382:04",
+                        "slots": {"limit": 4, "used": new_used, "level": 4, "missions": {"recycle": new_used}},
+                    },
+                    {
+                        "planet_id": 12487,
+                        "coords": "02:381:07",
+                        "slots": {
+                            "limit": 11,
+                            "used": 10 if idx < 15 else 3,
+                            "level": 11,
+                            "missions": {"recycle": 10 if idx < 15 else 3},
+                        },
+                    },
+                    {
+                        "planet_id": 12436,
+                        "coords": "02:378:04",
+                        "slots": {
+                            "limit": 7,
+                            "used": 6 if idx < 12 else 2,
+                            "level": 7,
+                            "missions": {"recycle": 6 if idx < 12 else 2},
+                        },
+                    },
+                ]
+                session.add(
+                    PlanEvalSample(
+                        sample_bucket=idx + 1,
+                        ts=now_ts - 3600.0 + idx * 10.0,
+                        colonies_json=json.dumps(colonies_snap),
+                    )
+                )
+
+            def _add_recycle(
+                pid: int, coords: str, rph: float, offset_s: float, *, tag: str = "other", reason: str = ""
+            ) -> None:
+                session.add(
+                    ActionHistory(
+                        ts=now_ts - offset_s,
+                        source="commander",
+                        command="recycle",
+                        priority="P2",
+                        kind="RECYCLE",
+                        planet_id=pid,
+                        planet_coords=coords,
+                        executed=1,
+                        dry_run=0,
+                        details_json=json.dumps(
+                            {
+                                "origin_planet_id": pid,
+                                "value_per_slot_hour": rph,
+                                "plan": {"tag": tag, "reason": reason or f"Harvest {coords}"},
+                            }
+                        ),
+                    )
+                )
+
+            # Hub's 6 Nov-28 manual rubble dumps (median 6,858,917/h): must be excluded from both medians.
+            for idx, dump_rph in enumerate(
+                (17_498_406.15, 3_716_775.21, 2_555_282.96, 7_274_609.37, 6_443_224.57, 9_012_966.17)
+            ):
+                _add_recycle(
+                    12476,
+                    "02:380:12",
+                    dump_rph,
+                    3600.0 + idx * 60.0,
+                    tag="manual_queue",
+                    reason=f"User Queue #{37 + idx}",
+                )
+            # Rubble-event harvests must also be excluded from both empire and planet medians.
+            for idx in range(5):
+                _add_recycle(
+                    12500,
+                    "02:382:04",
+                    927_512.27,
+                    4200.0 + idx * 60.0,
+                    tag="event_rubble",
+                    reason="Rubblefields event: Harvest",
+                )
+            # Normal fleet samples: 22 on 12436 @ 110k (<emp), 15 on 12500 @ 253_269.64 (<20), 24 on 12487 @ 400k (>emp).
+            for idx in range(22):
+                _add_recycle(12436, "02:378:04", 110_000.0, 5000.0 + idx * 10.0)
+            for idx in range(15):
+                _add_recycle(12500, "02:382:04", 253_269.64, 6000.0 + idx * 10.0)
+            for idx in range(24):
+                _add_recycle(12487, "02:381:07", 400_000.0, 7000.0 + idx * 10.0)
+
+            session.add(
+                LootRecycleHourly(
+                    hour_bucket=int((now_ts - 3600.0) // 3600.0),
+                    recycled_pig_iron=57_510.72,
+                    recycled_metal=74_089.38,
+                    recycled_kryptonite=141_565.22,
+                    recycled_spice=56_187.78,
+                    recycled_total=329_353.10,
+                )
+            )
+            session.flush()
+            stats = query_raid_stats_detailed(session, now=now_ts, include_telemetry_summary=False)
+
+        sat = stats["slot_saturation"]
+        assert isinstance(sat, dict)
+        assert sat["marginal_rph"] == pytest.approx(253_269.64, rel=1e-4)
+        by_p = sat["by_planet"]
+        assert by_p["12476"]["marginal_rph"] == pytest.approx(253_269.64, rel=1e-4)
+        assert by_p["12500"]["marginal_rph"] == pytest.approx(253_269.64, rel=1e-4)
+        assert by_p["12487"]["marginal_rph"] == pytest.approx(253_269.64, rel=1e-4)
+        assert by_p["12436"]["marginal_rph"] == pytest.approx(110_000.0, rel=1e-4)
+
+        # Direct resolve_planet_marginal_vec4 cap even when by_planet reports a higher per-planet number.
+        overridden_sat = {**sat, "by_planet": {**by_p, "12476": {**by_p["12476"], "marginal_rph": 6_858_917.0}}}
+        assert sum(
+            resolve_planet_marginal_vec4(replace(base_state, raid_stats={"slot_saturation": overridden_sat}), hub)
+        ) == pytest.approx(253_269.64, rel=1e-4)
+
+        eval_state = replace(
+            base_state,
+            raid_stats={
+                **stats,
+                "fleet_slot_limits": {12476: 14, 12500: 4, 12487: 11, 12436: 7},
+                "starbase_effective_weights": {
+                    "pig_iron": 0.0,
+                    "metal": 0.872509,
+                    "kryptonite": 0.059172,
+                    "spice": 1.0,
+                },
+            },
+        )
+        for win_days in (14.0, 30.0):
+            co_res = co_mod.run_config_optimizer(
+                eval_state,
+                universe_research_max={"r1": 14, "r2": 14, "r3": 12, "r4": 10},
+                params={
+                    "misc_building_levels": {
+                        **co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS["misc_building_levels"],
+                        "b10": 15,
+                    },
+                    "payback_window_days": win_days,
+                    "planner_valuation": "starbase",
+                    "ai_slot_saturation_enabled": True,
+                    "ga_population_size": 10,
+                    "ga_generations": 2,
+                    "catalogue_grid_size": 200,
+                },
+            )
+            by_pid_co = {int(r["planet_id"]): r for r in co_res["planets"]}
+            hub_b10_det = by_pid_co[12476]["b10_goal_detail"]
+            col_b10_det = by_pid_co[12500]["b10_goal_detail"]
+            assert hub_b10_det["target_level"] == 14
+            assert hub_b10_det["payback_passes"] is False
+            assert float(hub_b10_det["payback_days"]) > 30.0
+            assert "held at 14" in hub_b10_det["hold_reason"]
+            assert col_b10_det["target_level"] == 5
+
+            ai_res = ai_mod.run_ai_planner(
+                eval_state,
+                co_res,
+                attack_telemetry={"slot_saturation": sat},
+                params={
+                    "planner_valuation": "starbase",
+                    "payback_window_days": win_days,
+                    "ai_slot_saturation_enabled": True,
+                    "ga_generations": 0,
+                },
+                starbase_config=StrategyConfig(
+                    planner_valuation="starbase",
+                    payback_window_days=win_days,
+                    ai_slot_saturation_enabled=True,
+                ),
+            )
+            assert [s for s in ai_res["steps"] if s.get("entity_key") == "b10" and s.get("planet_id") == 12476] == []
+            assert [
+                int(s["target_level"])
+                for s in ai_res["steps"]
+                if s.get("entity_key") == "b10" and s.get("planet_id") == 12500
+            ] == [5]
+    finally:
+        bridge.close()
