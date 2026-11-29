@@ -81,6 +81,7 @@ class _BatchRunState:
     is_ai_planner: bool
     home_obs: ApiHomeObservationState
     on_control_stop: Callable[[str], None] | None = None
+    allow_pre_first_action_home_check: bool = False
     built_planets: set[int] = field(default_factory=set)
     ordered_shipyards: set[int] = field(default_factory=set)
     escape_attempts: dict[int, tuple[ActionDedupKey, int, int, int, bool]] = field(default_factory=dict)
@@ -199,6 +200,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         tier1_before_raid=bs.tier1_before_raid,
         home_obs=bs.home_obs,
         recompute=bs.recompute,
+        allow_pre_first_action_home_check=bs.allow_pre_first_action_home_check,
     )
     if ready is None or should_stop_batch_for_control(
         api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER
@@ -240,6 +242,7 @@ def execute_tick_batch(
     home_observation_known: bool = False,
     home_obs: ApiHomeObservationState | None = None,
     on_control_stop: Callable[[str], None] | None = None,
+    allow_pre_first_action_home_check: bool = False,
 ) -> BatchResult:
     """Execute one tick's action batch up to limits, controls, and mid-tick home refresh bounds."""
     max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
@@ -267,6 +270,7 @@ def execute_tick_batch(
         is_ai_planner=is_ai_planner,
         home_obs=eff_home_obs,
         on_control_stop=on_control_stop,
+        allow_pre_first_action_home_check=allow_pre_first_action_home_check,
     )
     with enter_automation_scope(api):
         while _run_batch_step(api, bs):

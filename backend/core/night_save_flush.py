@@ -80,6 +80,7 @@ def reconcile_night_standing_save_flush_holds(
     now_ts: float | None = None,
     paused: bool = False,
     page_budget_blocked: bool = False,
+    home_observation_stale: bool = False,
     probation_status: GateProbationStatus | None = None,
     wait_rounds_by_pid: dict[int, int] | None = None,
     attempted_pids: set[int] | None = None,
@@ -89,7 +90,7 @@ def reconcile_night_standing_save_flush_holds(
     """Hold night standing save only behind a currently runnable `s16` flush within 1 round after first seen."""
     eff_now = _resolve_flush_now_ts(state, now_ts)
     windows = effective_night_save_windows(str(getattr(cfg, "operator_quiet_hours_utc", "") or ""))
-    in_night = is_in_night_save_window(windows, now_ts=eff_now)
+    in_night = (not home_observation_stale) and is_in_night_save_window(windows, now_ts=eff_now)
     runnable_qty_by_pid: dict[int, int] = {}
     if in_night:
         for act in (*extra_plan, *actions):
@@ -150,6 +151,7 @@ def reconcile_tick_night_flush_holds(
     now_ts: float,
     paused: bool = False,
     page_budget_blocked: bool = False,
+    home_observation_stale: bool = False,
     wait_rounds_by_pid: dict[int, int] | None = None,
     attempted_keys: Collection[tuple[object, ...]] | None = None,
     advance_wait_round: bool = True,
@@ -183,6 +185,7 @@ def reconcile_tick_night_flush_holds(
         now_ts=now_ts,
         paused=paused,
         page_budget_blocked=page_budget_blocked,
+        home_observation_stale=home_observation_stale,
         probation_status=prob_status,
         wait_rounds_by_pid=wait_rounds_by_pid,
         attempted_pids=attempted_pids,
