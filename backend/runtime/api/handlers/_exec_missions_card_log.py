@@ -21,10 +21,12 @@ def format_card_outcome_message(
     cleanup_res: MissionPageCleanupResult,
     post_err_str: str,
 ) -> tuple[str, str]:
-    """Build `(severity, message)` highlighting any post-click error or unverified planet switch."""
-    c_note = f"cleanup={cleanup_res.cleanup_method}, planet_switch_verified={cleanup_res.planet_switch_verified}"
+    """Build `(severity, message)` highlighting any post-click error, remaining overlay, or unverified switch."""
+    ov_s = "" if cleanup_res.overlay_gone else ", overlay_gone=False"
+    c_note = f"cleanup={cleanup_res.cleanup_method}, planet_switch_verified={cleanup_res.planet_switch_verified}{ov_s}"
+    unhealthy = not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified or not cleanup_res.overlay_gone
     if post_err_str:
-        if not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified:
+        if unhealthy:
             return "error", (
                 f"CRITICAL: Clicked {card_target!r}, post-click failed ({post_err_str}); "
                 f"cleanup/planet-switch UNVERIFIED ({c_note}: {cleanup_res.cleanup_error or 'failed'})!"
@@ -33,7 +35,7 @@ def format_card_outcome_message(
         if cleanup_res.cleanup_error:
             msg = f"{msg} Cleanup detail: {cleanup_res.cleanup_error}"
         return "error", msg
-    if not cleanup_res.cleanup_ok or not cleanup_res.planet_switch_verified:
+    if unhealthy:
         msg = (
             f"CRITICAL: Clicked {card_target!r} ({before_c or 'unknown'} -> {after_c or 'unknown'}), "
             f"cleanup/planet-switch UNVERIFIED ({c_note}: {cleanup_res.cleanup_error or 'failed'})!"
@@ -66,6 +68,7 @@ def record_card_probe_telemetry(
     severity: str,
     message: str,
     post_error: str,
+    top_raw_redacted_html: str = "",
 ) -> tuple[bool, int | None]:
     """Persist one append-only `MISSIONS_INSPECT_CARD` action row and one console notification."""
     ctx = bridge.ctx
@@ -81,6 +84,8 @@ def record_card_probe_telemetry(
             "panel_changed": panel_changed,
             "confirm_controls_count": confirm_count,
             "cleanup_ok": cleanup_res.cleanup_ok,
+            "overlay_gone": cleanup_res.overlay_gone,
+            "top_reloaded": cleanup_res.top_reloaded,
             "cleanup_method": cleanup_res.cleanup_method,
             "dialog_closed": cleanup_res.dialog_closed,
             "frame_reloaded": cleanup_res.frame_reloaded,
@@ -92,6 +97,7 @@ def record_card_probe_telemetry(
             "cleanup_error": cleanup_res.cleanup_error,
             "post_error": post_error,
             "raw_redacted_html": raw_redacted_html,
+            "top_raw_redacted_html": top_raw_redacted_html,
         }
     )
     action_recorded = False
@@ -138,4 +144,42 @@ def record_card_probe_telemetry(
     return action_recorded, notif_id
 
 
-__all__ = ["format_card_outcome_message", "record_card_probe_telemetry"]
+def build_card_response_payload(
+    *,
+    base_payload: dict[str, object],
+    extra: dict[str, object],
+    base_tokens: tuple[str, ...],
+    new_tokens: tuple[str, ...],
+    base_redacted_count: int,
+    redacted_delta: int,
+    state_box: dict[str, object],
+) -> dict[str, object]:
+    """Assemble final redacted `missions_inspect(open_card=...)` JSON payload."""
+    final_cleanup = state_box["cleanup_res"]
+    assert isinstance(final_cleanup, MissionPageCleanupResult)
+    all_ok = bool(final_cleanup.cleanup_ok and final_cleanup.planet_switch_verified and final_cleanup.overlay_gone)
+    return sanitize_json_dict(
+        {
+            **base_payload,
+            **extra,
+            "ok": all_ok,
+            "redacted_tokens": sorted({*base_tokens, *new_tokens}),
+            "redacted_count": base_redacted_count + redacted_delta,
+            "panel_after_html": str(extra.get("panel_after_html") or base_payload["panel_html"]),
+            "panel_after_text": str(extra.get("panel_after_text") or base_payload["panel_text"]),
+            "raw_redacted_html": state_box["raw_redacted_html"],
+            "top_raw_redacted_html": state_box["top_raw_redacted_html"],
+            "cleanup_ok": final_cleanup.cleanup_ok,
+            "overlay_gone": final_cleanup.overlay_gone,
+            "cleanup_method": final_cleanup.cleanup_method,
+            "planet_switch_verified": final_cleanup.planet_switch_verified,
+            "cleanup_error": final_cleanup.cleanup_error,
+            "warning": str(state_box["message"]) if not all_ok else "",
+            "action_recorded": state_box["action_recorded"],
+            "notification_id": state_box["notification_id"],
+            "message": state_box["message"],
+        }
+    )
+
+
+__all__ = ["build_card_response_payload", "format_card_outcome_message", "record_card_probe_telemetry"]
