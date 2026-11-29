@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import contextlib
 import logging
 import math
 from pathlib import Path
 import re
 import time
+from typing import Protocol, runtime_checkable
 
 import requests
 
@@ -246,3 +248,48 @@ def discover_commander_watch_paths(repo_root: Path, entrypoint: Path) -> tuple[P
         repo_root / "backend/runtime/commander",
     )
     return (*discovered, *watch_dirs)
+
+
+@runtime_checkable
+class _BotControlProvider(Protocol):
+    def get_bot_control(self) -> Mapping[str, object]: ...
+
+
+@runtime_checkable
+class _AutomationScopeProvider(Protocol):
+    def automation_scope(self) -> contextlib.AbstractContextManager[None]: ...
+
+
+def is_bot_control_stopped(bot_ctrl: Mapping[str, object]) -> bool:
+    """Return True when `/bot_status` shows pause, CAPTCHA, login, or restart gating."""
+    br_raw = bot_ctrl.get("browser_restart")
+    br_busy = bool(bot_ctrl.get("browser_restart_in_progress", False)) or (
+        isinstance(br_raw, Mapping) and bool(br_raw.get("in_progress"))
+    )
+    return (
+        bool(bot_ctrl.get("paused"))
+        or is_captcha_error(bot_ctrl.get("captcha_message"), bot_ctrl=bot_ctrl)
+        or bool(bot_ctrl.get("login_blocked"))
+        or br_busy
+    )
+
+
+def is_automation_paused_or_gated(api: object, *, logger: logging.Logger | None = None) -> bool:
+    """Poll `/bot_status` and return True if automation is currently paused or gated."""
+    if not isinstance(api, _BotControlProvider):
+        return False
+    bot_ctrl = api.get_bot_control()
+    if not isinstance(bot_ctrl, Mapping):
+        return False
+    if is_bot_control_stopped(bot_ctrl):
+        if logger is not None:
+            logger.info("[CMD] Pause or control gate active; stopping before next browser action.")
+        return True
+    return False
+
+
+def enter_automation_scope(api: object) -> contextlib.AbstractContextManager[None]:
+    """Return a context manager tagging outbound client commands when supported by `api`."""
+    if isinstance(api, _AutomationScopeProvider):
+        return api.automation_scope()
+    return contextlib.nullcontext()
