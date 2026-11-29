@@ -17,6 +17,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url, i
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
 from backend.runtime.bridge._sweep_smart import update_live_smart_summary_for_sector
@@ -220,7 +221,7 @@ def execute_single_sweep_step(
 ) -> str | None:
     """Acquire `ctx.lock`, check abort invariants, fetch one sector page, and record slots."""
     eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
-    with ctx.lock:
+    with browser_lock_context("galaxy_sweep"), ctx.lock:
         pre_abort = check_pre_step_abort_locked(
             ctx,
             lifecycle,
