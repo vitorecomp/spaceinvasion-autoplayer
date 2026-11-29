@@ -24,6 +24,7 @@ import {
 import { DashboardAttacksPanel } from "./DashboardAttacksPanel";
 import {
   computeScopedEcon,
+  computeScopedFleetSlotUsage,
   deriveBuildingResourceRequests,
   deriveSpecialEventsForDashboard,
   partitionActiveQueues,
@@ -275,6 +276,18 @@ export const DashboardView: React.FC = () => {
     );
   }, [execFleetJobs, gs?.active_planet_id, scopedDashPlanet]);
 
+  const scopedFleetSlotUsage = useMemo(
+    () =>
+      computeScopedFleetSlotUsage({
+        planets,
+        scopedPlanet: scopedDashPlanet,
+        activeQueues,
+        activePlanetId: gs?.active_planet_id,
+        raidStats: (gs?.raid_stats as Record<string, any> | undefined) ?? null,
+      }),
+    [activeQueues, gs?.active_planet_id, gs?.raid_stats, planets, scopedDashPlanet]
+  );
+
   const dashQueueMaxRows = planets.length <= 1 ? 10 : undefined;
 
   const { buildingActions, fleetActions } = useMemo(() => {
@@ -513,6 +526,7 @@ export const DashboardView: React.FC = () => {
         scopedBuildingResourceRequests={scopedBuildingResourceRequests}
         scopedExecFleetJobs={scopedExecFleetJobs}
         fleetActions={fleetActions}
+        fleetSlotUsage={scopedFleetSlotUsage}
         onSelectAllScope={() => setUiPref("dashQueuePlanetScope", "all")}
         onSelectPlanetScope={handleSelectPlanetScope}
         onOpenComposerWithKind={openComposerWithKind}

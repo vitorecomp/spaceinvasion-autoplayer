@@ -119,6 +119,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     const dash = createBaseDashboard({
       state: {
         ...createBaseDashboard().state,
+        raid_stats: {
+          fleet_slot_limits: { "12476": 14 },
+        },
         active_queues: [
           {
             category: "building",
@@ -1083,6 +1086,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     const dash = createBaseDashboard({
       state: {
         ...createBaseDashboard().state,
+        raid_stats: {
+          fleet_slot_limits: { "12476": 14 },
+        },
         active_queues: [
           {
             category: "fleet",
@@ -1140,8 +1146,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#dash-planner-mode-badge")).toBeNull();
     expect(container.querySelector("#dash-builders-summary-badge")).toBeNull();
 
-    // Fleet Queue has Expand button and no + Queue or Fleet -> buttons
+    // Fleet Queue has Expand button, used/total fleet slots pill, and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
+    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
     expect(fleetCard.querySelector("#btn-dash-add-fleet-queue")).toBeNull();
     expect(fleetCard.querySelector('[data-goto-page="combat"]')).toBeNull();
     expect(fleetCard.querySelector("#btn-dash-fleet-expand")).not.toBeNull();

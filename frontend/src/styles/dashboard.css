@@ -171,6 +171,27 @@
   border-radius: var(--radius);
 }
 
+.dash-fleet-slots {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  color: var(--cyan);
+  background-color: var(--surface-cyan-tint);
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius);
+}
+
+.dash-fleet-slots.is-full {
+  color: var(--amber-bright);
+  background-color: var(--amber-surface);
+  border-color: var(--amber);
+}
+
 .dash-planet-scope-chips,
 .ops-planet-scope-chips {
   width: 100%;
