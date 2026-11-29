@@ -30,9 +30,15 @@ from backend.core._limiter_persist import (
     restore_limiter_runtime_state as _restore_limiter_runtime_state,
 )
 from backend.core._limiter_recovery import (
+    activate_limiter_resume_ramp,
     begin_limiter_recovery_or_wait,
     compute_limiter_acquire_step,
+    compute_limiter_effective_cap,
     finish_limiter_recovery,
+    is_p0_limiter_priority,
+    limiter_resume_ramp_remaining,
+    limiter_stats,
+    p0_limiter_exempt_scope,
     seed_limiter_hour_buckets,
     wait_limiter_recovery_in_flight,
 )
@@ -47,6 +53,9 @@ DEFAULT_MIN_NAV_DELAY: tuple[float, float] = (0.9, 1.8)
 DEFAULT_MAX_VIEWS_PER_MINUTE: int = 24
 DEFAULT_RESERVED_INTERACTIVE_VIEWS: int = 6
 PAGE_VIEW_WINDOW_SECONDS: float = 60.0
+RESUME_RAMP_MAX_VIEWS_PER_MINUTE: int = 8
+RESUME_RAMP_MIN_GAP_SECONDS: float = 3.0
+RESUME_RAMP_DURATION_SECONDS: float = 600.0
 
 
 class PageViewLimiter:
@@ -85,7 +94,11 @@ class PageViewLimiter:
         self._hour_views_total, self._total_views, self._rate_limit_hits, self._cautious_overhead = 0, 0, 0, 0
         self._throttle_recovery_token, self._throttle_recovery_generation = 0, 0
         self._last_view_at: float | None = None
-        self._rate_limit_until, self._cautious_until = 0.0, 0.0
+        self._rate_limit_until, self._cautious_until, self._resume_ramp_until = 0.0, 0.0, 0.0
+        self._resume_ramp_max_per_min, self._resume_ramp_min_gap = (
+            RESUME_RAMP_MAX_VIEWS_PER_MINUTE,
+            RESUME_RAMP_MIN_GAP_SECONDS,
+        )
         self._throttle_recovery_pending, self._throttle_recovery_in_flight = False, False
 
     @property
@@ -136,14 +149,7 @@ class PageViewLimiter:
         self._total_views += n
 
     def _effective_cap(self, priority: str, *, now: float | None = None) -> int:
-        if str(priority or "normal").strip().lower() == "interactive":
-            return self.max_views_per_minute
-        reserved = min(self.reserved_interactive_views, max(0, self.max_views_per_minute - 1))
-        base = max(1, self.max_views_per_minute - reserved)
-        cur = self._clock() if now is None else now
-        if self._cautious_overhead > 0 and cur < self._cautious_until:
-            return max(1, base - self._cautious_overhead)
-        return base
+        return compute_limiter_effective_cap(self, priority, now=now)
 
     def _apply_throttle_locked(self, now: float, dur: float) -> float:
         self._rate_limit_until = max(self._rate_limit_until, now + dur)
@@ -318,19 +324,25 @@ class PageViewLimiter:
             "Page-view limiter wait reached iteration cap; retry shortly.", retry_after=1.0, server_throttle=False
         )
 
+    def activate_resume_ramp(
+        self,
+        duration_seconds: float = RESUME_RAMP_DURATION_SECONDS,
+        *,
+        max_views_per_minute: int = RESUME_RAMP_MAX_VIEWS_PER_MINUTE,
+        min_gap_seconds: float = RESUME_RAMP_MIN_GAP_SECONDS,
+    ) -> float:
+        return activate_limiter_resume_ramp(
+            self,
+            duration_seconds=duration_seconds,
+            max_views_per_minute=max_views_per_minute,
+            min_gap_seconds=min_gap_seconds,
+        )
+
+    def resume_ramp_remaining(self) -> float:
+        return limiter_resume_ramp_remaining(self)
+
     def stats(self) -> dict[str, object]:
-        with self._lock:
-            now = self._prune_and_now_locked()
-            cd_rem = max(0.0, self._rate_limit_until - now)
-            return {
-                "views_last_60s": len(self._views),
-                "max_views_per_minute": self.max_views_per_minute,
-                "reserved_interactive_views": self.reserved_interactive_views,
-                "rate_limited": cd_rem > 0.0,
-                "retry_after": round(cd_rem, 1),
-                "rate_limit_hits": self._rate_limit_hits,
-                "cautious_startup": now < self._cautious_until,
-            }
+        return limiter_stats(self)
 
     def reset(self) -> None:
         with self._recovery_cond:
@@ -338,7 +350,7 @@ class PageViewLimiter:
             self._hour_views.clear()
             self._hour_views_total, self._total_views = 0, 0
             self._last_view_at, self._rate_limit_until, self._rate_limit_hits = None, 0.0, 0
-            self._cautious_until, self._cautious_overhead = 0.0, 0
+            self._cautious_until, self._cautious_overhead, self._resume_ramp_until = 0.0, 0, 0.0
             self._throttle_recovery_pending, self._throttle_recovery_in_flight = False, False
             self._throttle_recovery_token += 1
             self._bump_recovery_gen_locked()
@@ -365,6 +377,9 @@ __all__ = [
     "DEFAULT_RESERVED_INTERACTIVE_VIEWS",
     "PAGE_VIEW_HOUR_WINDOW_SECONDS",
     "PAGE_VIEW_WINDOW_SECONDS",
+    "RESUME_RAMP_DURATION_SECONDS",
+    "RESUME_RAMP_MAX_VIEWS_PER_MINUTE",
+    "RESUME_RAMP_MIN_GAP_SECONDS",
     "PageViewLimiter",
     "RateLimitError",
     "_parse_optional_float",
@@ -372,6 +387,8 @@ __all__ = [
     "_safe_clamp_cooldown",
     "_safe_clamped_int",
     "get_default_page_view_limiter",
+    "is_p0_limiter_priority",
     "is_server_rate_limit_html",
+    "p0_limiter_exempt_scope",
     "reset_default_page_view_limiter",
 ]

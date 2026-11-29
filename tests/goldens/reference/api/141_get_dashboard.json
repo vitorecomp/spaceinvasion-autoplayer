@@ -1690,8 +1690,11 @@
    "last_gate_cleared_ts": null,
    "mode_override": null,
    "paused": false,
+   "resume_ramp_active": false,
    "seconds_since_api_boot": 661.0,
-   "seconds_since_gate_cleared": null
+   "seconds_since_gate_cleared": null,
+   "stale_resume_awaiting_fresh_plan": false,
+   "stale_resume_observe_only": false
   },
   "browser_restart": {
    "all_conditions_hold": false,

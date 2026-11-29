@@ -13,10 +13,7 @@ from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.planner.heuristics import attach_action_etas
 from backend.runtime.bridge._alien_status import record_alien_attack_outcome, record_alien_setup_result
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._exec_after_state import (
-    build_execution_summary,
-    refresh_after_state_and_plan,
-)
+from backend.runtime.bridge._exec_after_state import build_execution_summary, refresh_after_state_and_plan
 from backend.runtime.bridge._exec_postprocess import (
     ExecutionHooks,
     apply_fleet_and_target_block_effects,
@@ -55,7 +52,7 @@ from backend.runtime.bridge.universe_guard import (
     raise_if_automation_blocked,
     verify_or_stamp_live_universe,
 )
-from backend.session.client import GameBrowserClient
+from backend.session.client import GameBrowserClient, p0_limiter_exempt_scope
 from backend.session.executor import ActionExecutor, ExecutionResult, build_merchant_window_closed_result
 
 
@@ -320,46 +317,47 @@ class ActionExecutionService:
         planned_list = attach_action_etas(state, [action])
         planned: PlannedAction = planned_list[0] if planned_list else action
 
-        if not dry_run and planned.executable_now:
-            planned, abort_resp = self._run_preflight_guards(cmd, client, state, planned)
-            if abort_resp is not None:
-                return abort_resp
+        with p0_limiter_exempt_scope(str(planned.priority or "").strip().upper() == "P0"):
+            if not dry_run and planned.executable_now:
+                planned, abort_resp = self._run_preflight_guards(cmd, client, state, planned)
+                if abort_resp is not None:
+                    return abort_resp
 
-        exec_state = state
-        if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
-            exec_state = self._hooks.on_attach_raid_stats(state)
-        closed_merchant_res: ExecutionResult | None = None
-        if planned.kind == "MERCHANT_TRADE":
-            ms_now = get_merchant_status(ctx)
-            exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
-            if is_merchant_window_closed(ms_now, now_ts=time.time()):
-                closed_merchant_res = build_merchant_window_closed_result(planned, dry_run=dry_run)
-        elif planned.kind == "ACTIVATE_TRANSMITTER":
-            exec_state = attach_transmitter_execution_state(ctx, exec_state)
+            exec_state = state
+            if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
+                exec_state = self._hooks.on_attach_raid_stats(state)
+            closed_merchant_res: ExecutionResult | None = None
+            if planned.kind == "MERCHANT_TRADE":
+                ms_now = get_merchant_status(ctx)
+                exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
+                if is_merchant_window_closed(ms_now, now_ts=time.time()):
+                    closed_merchant_res = build_merchant_window_closed_result(planned, dry_run=dry_run)
+            elif planned.kind == "ACTIVATE_TRANSMITTER":
+                exec_state = attach_transmitter_execution_state(ctx, exec_state)
 
-        executor = ctx.pick_executor(dry_run)
-        eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
-        res: ExecutionResult | None = closed_merchant_res
-        if res is None:
-            try:
-                if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                    res = executor.execute_action(client, exec_state, planned, active_planet_confirmed=eff_confirmed)
-                else:
-                    res = executor.execute_action(client, exec_state, planned)
-            finally:
-                if res is None and not dry_run:
-                    raw_pid = executor.last_observed_active_planet_id
-                    raw_conf = executor.last_observed_active_planet_confirmed
-                    self._state_cache.sync_observed_active_planet_state(
-                        state,
-                        obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
-                        obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
-                    )
+            executor = ctx.pick_executor(dry_run)
+            eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
+            res: ExecutionResult | None = closed_merchant_res
+            if res is None:
+                try:
+                    if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
+                        res = executor.execute_action(
+                            client, exec_state, planned, active_planet_confirmed=eff_confirmed
+                        )
+                    else:
+                        res = executor.execute_action(client, exec_state, planned)
+                finally:
+                    if res is None and not dry_run:
+                        raw_pid = executor.last_observed_active_planet_id
+                        raw_conf = executor.last_observed_active_planet_confirmed
+                        self._state_cache.sync_observed_active_planet_state(
+                            state,
+                            obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
+                            obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
+                        )
 
-        if client is not None:
-            url_now = extract_client_current_url(client)
-            if url_now:
-                ctx.last_url = url_now
+        if client is not None and (url_now := extract_client_current_url(client)):
+            ctx.last_url = url_now
 
         self._record_post_execution(
             cmd,
