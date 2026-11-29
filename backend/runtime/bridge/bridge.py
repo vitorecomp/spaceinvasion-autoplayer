@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-import threading
 from typing import TYPE_CHECKING
 
 from backend.core.config import StrategyConfig
@@ -19,6 +18,7 @@ from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 from backend.runtime.bridge._hostile_lifecycle import apply_home_observation_fields
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
+from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
 from backend.runtime.bridge._lock_timing import (
     browser_cmd_timing_scope,
     current_browser_cmd_timing,
@@ -183,7 +183,7 @@ class ModularGameApiBridge:
         self.ctx.strategy_config = value
 
     @property
-    def _lock(self) -> threading.Lock:
+    def _lock(self) -> MeteredBrowserLock:
         return self.ctx.lock
 
     @property
