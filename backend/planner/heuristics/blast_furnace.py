@@ -33,6 +33,7 @@ from backend.planner.heuristics._furnace_heuristic import (
     _plan_active_furnace_pause,
     _run_pre_throttle_plan,
 )
+from backend.planner.heuristics._furnace_jit_value import extract_value_plan_weights
 from backend.planner.heuristics._furnace_resume import (
     _compute_p1_resume_pct,
     _plan_non_p1_furnace_resume,
@@ -348,14 +349,11 @@ def plan_ai_blast_furnace_throttles(
     if cleared_overflow_pids is not None:
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
     sb_val = compute_state_starbase_value(state, cfg, existing_plan=ai_actions, now_ts=ref_now)
-    sb_saturated = bool(sb_val.active and (2.0 * sb_val.weights.pig_iron) < sb_val.weights.metal)
+    sb_active = bool(sb_val.active)
     hub_truth_vec = sb_val.weights.as_tuple() if sb_val.meta.get("source") == "hub_truth" else None
-    pig_unprofitable = (
-        False
-        if sb_saturated
-        else pig_smelting_unprofitable(hub_truth_vec or extract_ai_pig_metal_weights(ai_plan_result, cfg))
-    )
-    idle_complete_set = frozenset() if pig_unprofitable else _resolve_idle_complete_pids(cfg, idle_complete_pids)
+    pig_unprofitable = pig_smelting_unprofitable(hub_truth_vec or extract_ai_pig_metal_weights(ai_plan_result, cfg))
+    value_weights = extract_value_plan_weights(ai_plan_result, sb_val.weights.as_tuple() if sb_active else None)
+    idle_complete_set = _resolve_idle_complete_pids(cfg, idle_complete_pids)
     return _run_ai_colony_throttles(
         state,
         normal_planets,
@@ -375,7 +373,8 @@ def plan_ai_blast_furnace_throttles(
         idle_complete_set=idle_complete_set,
         ai_plan_result=ai_plan_result,
         pig_unprofitable=pig_unprofitable,
-        starbase_value_saturated=sb_saturated,
+        starbase_value_saturated=sb_active,
         starbase_pig_weight=sb_val.weights.pig_iron,
+        value_weights=value_weights,
         toggles_24h_map=throttle_toggles_24h,
     )
