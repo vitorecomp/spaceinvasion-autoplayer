@@ -220,6 +220,7 @@ class QueueJob:
     expected_cargo: Resources | None = None
     delivered_cargo: Resources | None = None
     delivered: bool = False
+    return_finish_ts: float | None = None
 
 
 @dataclass(frozen=True)
