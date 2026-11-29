@@ -435,6 +435,8 @@ class TestTier5Adversarial(unittest.TestCase):
             },
             active_planet_id=12476,
             clock=clock,
+            newbie_protection=False,
+            account_points=50_000,
         )
         cfg = StrategyConfig(allow_raids=True, allow_pvp_in_az=True)
         with E2ETestHarness(server=srv, config=cfg) as h:

@@ -1116,6 +1116,12 @@
      "respy": 0,
      "unspied": 1
     },
+    "spy_hygiene": {
+     "raids_24h": 0,
+     "recent_spy_launches": {
+      "03:120:03": 1700000000.0
+     }
+    },
     "starbase_station_cooldowns": {},
     "station_s11_peak_48h": {},
     "station_s11_received_6h": {},

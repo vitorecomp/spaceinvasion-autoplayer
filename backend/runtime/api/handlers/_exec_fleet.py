@@ -34,7 +34,9 @@ from backend.runtime.api.handlers._exec_fleet_helpers import (
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._exec_preflight_hygiene import check_hostile_preflight_abort_msg
 from backend.runtime.bridge._helpers import bounded_api_str, parse_command_int, safe_api_int
+from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 
 
 @dataclass(frozen=True)
@@ -138,7 +140,7 @@ def _validate_live_spy_target(
         spy_spacia = bool(eff_slot.get("is_spacia", False))
         if spy_color == "free" and not spy_spacia:
             planned = replace(planned, target_name=f"{norm_target} (Free slot)")
-        if spy_color in ("blue", "green", "white", "dark_red") and not spy_spacia:
+        if spy_color in ("blue", "green", "white", "purple", "dark_red") and not spy_spacia:
             return (
                 aborted_action_response(
                     bridge,
@@ -151,6 +153,22 @@ def _validate_live_spy_target(
                 ),
                 planned,
             )
+    hyg_err = check_hostile_preflight_abort_msg(
+        ctx, "spy", state, planned, now_ts=time.time(), check_probe_hygiene=is_commander_automation_request()
+    )
+    if hyg_err is not None:
+        return (
+            aborted_action_response(
+                bridge,
+                cmd="spy",
+                dry_run=False,
+                validated=True,
+                message=hyg_err,
+                planned=replace(planned, executable_now=False),
+                state=state,
+            ),
+            planned,
+        )
     return None, planned
 
 

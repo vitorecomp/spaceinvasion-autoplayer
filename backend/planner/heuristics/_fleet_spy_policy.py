@@ -32,6 +32,7 @@ from backend.core.page_cost import (
     should_skip_discovery_probe_by_view_price,
 )
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
+from backend.core.spy_hygiene import extract_raids_24h
 from backend.core.target_blocks import is_discovery_scan_fresh
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import (
@@ -43,6 +44,8 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._fleet_spy_respy import (
     _should_respy_stale_target,
+    apply_respy_budget_and_quiet,
+    is_occupied_spy_blocked_by_hygiene,
 )
 from backend.planner.heuristics._fleet_spy_respy import (
     _SpyContextMeta as _SpyContextMeta,
@@ -198,7 +201,8 @@ def _merge_spy_actions_with_budget(
     recent_u, recent_r, spies_used_1h = _extract_spy_budget_counts(ctx.stats_sources)
     paused_ref, paused_until_ts, ref_streak = _extract_discovery_refusal_state(ctx.stats_sources, ref_now=ctx.ref_now)
     spies_cap = max(0, _safe_strategy_int(getattr(cfg, "discovery_spies_per_hour", 10), 10))
-    quiet_active = is_in_quiet_hours_utc(ctx.ref_now, _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", "")))
+    quiet_window = _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", ""))
+    quiet_active = is_in_quiet_hours_utc(ctx.ref_now, quiet_window)
     by_system_unspied = order_discovery_targets_by_system(unspied_spies)
     unspied_exec, unspied_hold = apply_discovery_cap_and_quiet(
         by_system_unspied,
@@ -210,8 +214,20 @@ def _merge_spy_actions_with_budget(
         paused_until_ts=paused_until_ts,
         consecutive_refusals=ref_streak,
     )
-    respy_exec = sorted((x for x in respy_spies if x[0] == 0), key=lambda x: (-x[4], x[3], x[5]))
-    respy_hold = sorted((x for x in respy_spies if x[0] != 0), key=lambda x: (-x[4], x[3], x[5]))
+    respy_exec_raw = sorted((x for x in respy_spies if x[0] == 0), key=lambda x: (-x[4], x[3], x[5]))
+    respy_hold_raw = sorted((x for x in respy_spies if x[0] != 0), key=lambda x: (-x[4], x[3], x[5]))
+    raids_24h = extract_raids_24h(ctx.stats_sources, ref_now=ctx.ref_now)
+    respy_exec, respy_hold = apply_respy_budget_and_quiet(
+        respy_exec_raw,
+        respy_hold_raw,
+        quiet_active=quiet_active,
+        quiet_window=quiet_window,
+        tutorial_spy_pending=ctx.tutorial_spy_pending,
+        recent_u=recent_u,
+        recent_r=recent_r,
+        planned_unspied_exec=len(unspied_exec),
+        raids_24h=raids_24h,
+    )
     exec_triples = order_spy_system_clusters_with_budget(
         [(*x[:6], (x[3], x[5], x[6])) for x in unspied_exec],
         [(x[3], x[5], x[6]) for x in respy_exec],
@@ -254,7 +270,9 @@ def _handle_occupied_spy(
 ) -> bool:
     """Consider queueing SPY for an eligible occupied target; return True if target should skip raiding."""
     is_unspied_or_tut = bool(ctx.tutorial_spy_pending or not has_intel)
-    if norm_coords in ctx.in_flight_spy_coords:
+    if is_occupied_spy_blocked_by_hygiene(
+        raw, norm_coords, slot, spied_ts=spied_ts, is_spacia=is_spacia, status_color=status_color, ctx=ctx
+    ):
         return is_unspied_or_tut
     if not ctx.tutorial_spy_pending and meta.raid_origins:
         out_s, _ = min_flight_times_seconds(

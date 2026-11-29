@@ -6,7 +6,6 @@ Zero database imports (Phase 2.5): callers pass rank history samples explicitly.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 import math
 from pathlib import Path
 
@@ -56,74 +55,18 @@ from backend.core.catalog import (
     spice_equivalent,
 )
 from backend.core.model import GameState, PlanetState
-
-NEWBIE_PROTECTION_POINTS = 10_000
-
-
-@dataclass(frozen=True)
-class AttackZoneBand:
-    """SpaceInvasion Classic Attack Zone point band (`internalUniverse`)."""
-
-    zone: int
-    min_pts: int
-    max_pts: int | None
-
-    @property
-    def label(self) -> str:
-        return f"AZ {self.zone}"
-
-    @property
-    def range_text(self) -> str:
-        if self.max_pts is None:
-            return f"{self.min_pts:,}+"
-        return f"{self.min_pts:,} – {self.max_pts:,}"
-
-
-ATTACK_ZONES: tuple[AttackZoneBand, ...] = (
-    AttackZoneBand(1, 0, 1_000),
-    AttackZoneBand(2, 1_000, 5_000),
-    AttackZoneBand(3, 5_000, 25_000),
-    AttackZoneBand(4, 25_000, 50_000),
-    AttackZoneBand(5, 50_000, 100_000),
-    AttackZoneBand(6, 100_000, 250_000),
-    AttackZoneBand(7, 250_000, 500_000),
-    AttackZoneBand(8, 500_000, 1_000_000),
-    AttackZoneBand(9, 1_000_000, 2_500_000),
-    AttackZoneBand(10, 2_500_000, 5_000_000),
-    AttackZoneBand(11, 5_000_000, 10_000_000),
-    AttackZoneBand(12, 10_000_000, 20_000_000),
-    AttackZoneBand(13, 20_000_000, 35_000_000),
-    AttackZoneBand(14, 35_000_000, 50_000_000),
-    AttackZoneBand(15, 50_000_000, 75_000_000),
-    AttackZoneBand(16, 75_000_000, 100_000_000),
-    AttackZoneBand(17, 100_000_000, 250_000_000),
-    AttackZoneBand(18, 250_000_000, 1_000_000_000),
-    AttackZoneBand(19, 1_000_000_000, 5_000_000_000),
-    AttackZoneBand(20, 5_000_000_000, None),
+from backend.core.spy_hygiene import (
+    ATTACK_ZONES as ATTACK_ZONES,
 )
-
-
-def attack_zone_for_points(points: float) -> dict[str, object]:
-    """Return current and next Attack Zone metadata for `points`."""
-    pts = max(0.0, safe_finite_float(points, 0.0))
-    chosen = ATTACK_ZONES[-1]
-    next_band: AttackZoneBand | None = None
-    for idx, band in enumerate(ATTACK_ZONES):
-        if band.max_pts is None or pts < band.max_pts:
-            chosen = band
-            next_band = ATTACK_ZONES[idx + 1] if idx + 1 < len(ATTACK_ZONES) else None
-            break
-
-    return {
-        "zone": chosen.zone,
-        "label": chosen.label,
-        "range_text": chosen.range_text,
-        "min_pts": chosen.min_pts,
-        "max_pts": chosen.max_pts,
-        "next_zone": next_band.label if next_band else None,
-        "next_zone_pts": next_band.min_pts if next_band else None,
-        "pts_to_next_zone": max(0.0, (next_band.min_pts - pts)) if next_band else 0.0,
-    }
+from backend.core.spy_hygiene import (
+    NEWBIE_PROTECTION_POINTS as NEWBIE_PROTECTION_POINTS,
+)
+from backend.core.spy_hygiene import (
+    AttackZoneBand as AttackZoneBand,
+)
+from backend.core.spy_hygiene import (
+    attack_zone_for_points as attack_zone_for_points,
+)
 
 
 def _sum_cost_resources(cost: Mapping[str, object], totals: dict[str, int]) -> None:

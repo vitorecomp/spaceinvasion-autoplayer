@@ -15,11 +15,7 @@ from backend.core.galaxy_budget import (
     RECYCLE_PREFLIGHT_CACHE_SECONDS,
     SPACIA_FRESH_SPY_SKIP_SECONDS,
 )
-from backend.core.hostile_alerts import (
-    effective_non_escape_slots,
-    escape_hold_target_label,
-    escape_reserved_slots_for_planet,
-)
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -28,7 +24,6 @@ from backend.core.model import (
     is_in_flight_fleet_job,
 )
 from backend.core.redaction import redact_text
-from backend.core.standing_save import allow_escape_last_slot, is_standing_save_action
 from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
 from backend.runtime.bridge._context import BridgeContext
@@ -43,8 +38,16 @@ from backend.runtime.bridge._exec_preflight_hostile import (
 from backend.runtime.bridge._exec_preflight_hostile import (
     validate_live_hostile_slot as _validate_live_hostile_slot,
 )
+from backend.runtime.bridge._exec_preflight_hygiene import check_hostile_preflight_abort_msg
+from backend.runtime.bridge._exec_preflight_slots import (
+    check_fleet_origin_slots_abort_msg as _check_fleet_origin_slots_abort_msg,
+)
+from backend.runtime.bridge._exec_preflight_slots import (
+    check_origin_ships_and_slots as _check_origin_ships_and_slots,
+)
 from backend.runtime.bridge._gate_page_floor import is_quiet_hours_optional_galaxy_hit_blocked
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 from backend.runtime.bridge._hostile_slot_events import record_p0_escape_abort_if_slot_busy
 from backend.runtime.bridge._intel_messages import is_real_client_method
 from backend.runtime.bridge._ledgers_fleet import (
@@ -62,8 +65,6 @@ from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._missions_quick_spy import ensure_planet_for_spy_preflight
 
 _LOGGER = logging.getLogger(__name__)
-_ATTACK_SHIP_KEYS: tuple[str, ...] = ("s1", "s2", "s3", "s4", "s5", "s6", "s7", "s12", "s13")
-_SHIP_MISSING_LABELS: dict[str, str] = {"s8": "Colony ship (s8)", "s10": "spy probes (s10)", "s11": "recyclers (s11)"}
 _PREFLIGHT_SWITCH_ERRORS: tuple[type[BaseException], ...] = SELENIUM_NAV_ERRORS + (AttributeError,)
 
 SerializeActionFn = Callable[[PlannedAction, GameState | None], dict[str, object]]
@@ -173,30 +174,6 @@ def _open_galaxy_live_safe(client: GameBrowserClient, galaxy: int, system: int) 
         return ""
 
 
-def _check_origin_ships_and_slots(
-    ctx: BridgeContext, state: GameState, planned: PlannedAction, *, ship_key: str | None = None
-) -> str | None:
-    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
-    if origin is None:
-        return None
-    if ship_key in _SHIP_MISSING_LABELS and safe_api_int(origin.ships.get(ship_key, 0), 0) <= 0:
-        return f"Aborted: no {_SHIP_MISSING_LABELS[ship_key]} stationed on [{origin.coords}]."
-    if ship_key == "attack" and sum(max(0, safe_api_int(origin.ships.get(k, 0), 0)) for k in _ATTACK_SHIP_KEYS) <= 0:
-        return f"Aborted: no stationed combat or transport ships on [{origin.coords}]."
-    phys_sl = max_fleet_slots_for_planet(ctx, origin)
-    col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
-    use_phys = allow_escape_last_slot(state, origin, planned)
-    max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state, colony_reserved=col_res)
-    used_sl = effective_used_fleet_slots(ctx, state, origin)
-    cd_rem = float(ctx.fleet_slot_cooldown_until.get(int(origin.planet_id), 0.0)) - time.monotonic()
-    if used_sl >= max_sl or (cd_rem > 0.0 and not use_phys):
-        if used_sl < phys_sl and max_sl < phys_sl and cd_rem <= 0.0:
-            lbl = escape_hold_target_label(origin, state=state, physical_slots=phys_sl)
-            return f"Aborted: fleet slot reserved for {lbl} on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
-        return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
-    return None
-
-
 def _fetch_live_galaxy_slot(
     intel_sync: IntelSyncService, client: GameBrowserClient, t_gal: int, t_sys: int, norm_target: str
 ) -> tuple[bool, GalaxySlot | None]:
@@ -218,19 +195,7 @@ def check_fleet_origin_slots_preflight(
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
     """Verify origin ship & fleet-slot capacity (plus starbase escape slot guard) before dispatch."""
-    cfg = ctx.strategy_config
-    is_tr = planned.kind in ("TRANSPORT", "STATION") and cfg.allow_transport
-    is_col = planned.kind == "COLONIZE" and cfg.allow_colonize
-    origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
-    phys_o = max_fleet_slots_for_planet(ctx, origin)
-    col_res = max(0, safe_api_int(cfg.colony_escape_reserved_slots, 1))
-    has_res = escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o, colony_reserved=col_res) > 0
-    starbase_other = (
-        planned.kind in ("SPY", "ATTACK", "RECYCLE", "ALIEN_ATTACK") and has_res
-    ) or is_standing_save_action(planned)
-    if not (is_tr or is_col or starbase_other):
-        return None
-    err = _check_origin_ships_and_slots(ctx, state, planned, ship_key="s8" if is_col else None)
+    err = _check_fleet_origin_slots_abort_msg(ctx, cmd, state, planned)
     if err is None:
         return None
     return build_abort_response(ctx, cmd, planned, state, err, serialize_action_fn=serialize_action_fn)
@@ -252,18 +217,27 @@ def check_hostile_live_galaxy_preflight(
     tname = game_data.safe_key(planned.target_name) if planned.target_name is not None else ""
     reason = game_data.safe_key(planned.reason) if planned.reason is not None else ""
     coords_tuple = _preflight_cache.extract_target_coords(planned)
-    if coords_tuple is None or "free slot" in tname.lower() or "free slot" in reason.lower():
+    if coords_tuple is None:
         return None
     t_gal, t_sys, _t_pos, norm_target = coords_tuple
     exp_spacia, exp_owner, known_occ = _lookup_cached_target_expectation(ctx, planned, t_gal, t_sys, norm_target)
+    is_automated = is_commander_automation_request() or cmd not in ("attack", "spy")
+    if is_automated or exp_spacia:
+        origin_err = _check_origin_ships_and_slots(
+            ctx, state, planned, ship_key="s10" if planned.kind == "SPY" else "attack"
+        )
+        if origin_err is not None:
+            return build_abort_response(ctx, cmd, planned, state, origin_err, serialize_action_fn=serialize_action_fn)
+    now_ts = time.time()
+    hyg_err = check_hostile_preflight_abort_msg(
+        ctx, cmd, state, planned, now_ts=now_ts, check_probe_hygiene=is_automated
+    )
+    if hyg_err is not None:
+        return build_abort_response(ctx, cmd, planned, state, hyg_err, serialize_action_fn=serialize_action_fn)
+    if "free slot" in tname.lower() or "free slot" in reason.lower():
+        return None
     if cmd in ("attack", "spy") and not exp_spacia:
         return None
-    origin_err = _check_origin_ships_and_slots(
-        ctx, state, planned, ship_key="s10" if planned.kind == "SPY" else "attack"
-    )
-    if origin_err is not None:
-        return build_abort_response(ctx, cmd, planned, state, origin_err, serialize_action_fn=serialize_action_fn)
-    now_ts = time.time()
     if planned.kind == "ATTACK" and not exp_spacia and cmd != "attack":
         vp_abort = _check_yellow_attack_view_price_abort_msg(ctx, state, planned, norm_target, now_ts=now_ts)
         if vp_abort is not None:

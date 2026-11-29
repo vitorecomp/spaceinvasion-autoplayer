@@ -16,6 +16,8 @@ _PRE_PAGE_SPY_ABORT_MARKERS: tuple[str, ...] = (
     "bashed",
     "no spy probes",
     "fleet slots",
+    "no free fleet slot",
+    "fleet slot reserved",
     "slot busy",
     "quiet hours",
     "probation",
