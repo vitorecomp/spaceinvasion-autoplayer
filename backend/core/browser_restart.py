@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
+from pathlib import Path
 import re
 
 from backend.core._model_types import GameState
@@ -13,7 +14,11 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import alert_remaining_seconds, empire_has_starbases, is_attack_alert_active
 from backend.core.merchant_status import is_merchant_final_sweep
-from backend.core.quiet_hours import is_quiet_hours_utc, parse_quiet_window_minutes
+from backend.core.quiet_hours import (
+    is_quiet_hours_utc,
+    parse_quiet_window_minutes,
+    seconds_until_quiet_window_ends,
+)
 from backend.core.standing_save import is_standing_save_action
 
 BROWSER_RESTART_DEFAULT_INTERVAL_HOURS: int = 8
@@ -50,6 +55,8 @@ class BrowserRestartRuntimeState:
     last_pages_loaded: int = 0
     last_error: str = ""
     last_standing_save_launch_ts: float = 0.0
+    last_known_boot_id: str = ""
+    failed_fresh_login_boot_id: str = ""
 
 
 def sanitize_account_filename(account: object) -> str:
@@ -57,6 +64,11 @@ def sanitize_account_filename(account: object) -> str:
     raw = str(account or "default").strip()
     cleaned = _ACCOUNT_SANITIZE_RE.sub("_", raw)
     return "default" if cleaned in ("", ".", "..") else cleaned
+
+
+def fresh_login_flag_path(sessions_dir: Path | str, account: object) -> Path:
+    """Return sessions flag file path arming fresh Chromium profile wipe + login on restart."""
+    return Path(sessions_dir) / f".browser_fresh_login_{sanitize_account_filename(account)}"
 
 
 def _has_standing_save_s16_detail(detail: object) -> bool:
@@ -160,8 +172,9 @@ def compute_quiet_adjusted_due_ts(
     anchor_ts: float,
     quiet_hours_utc: str,
     interval_hours: int,
+    restart_in_quiet_hours: bool = True,
 ) -> tuple[float, bool, str]:
-    """Pull a nominal restart just before `operator_quiet_hours_utc` when drift is `<= 90 minutes`."""
+    """Align a nominal restart against `operator_quiet_hours_utc` (pull `-90m`, and defer after if forbidden)."""
     if interval_hours <= 0 or nominal_due_ts <= 0.0:
         return nominal_due_ts, False, ""
     window = parse_quiet_window_minutes(quiet_hours_utc)
@@ -170,16 +183,23 @@ def compute_quiet_adjusted_due_ts(
     start_min, end_min = window
     base_day = int(nominal_due_ts // 86400) * 86400
     min_safe_ts = anchor_ts + BROWSER_RESTART_MIN_COOLDOWN_SECONDS
+    windows: list[tuple[float, float]] = []
     for day_offset in (-1, 0, 1):
         d0 = base_day + day_offset * 86400
         q_start = float(d0 + start_min * 60)
         q_end = float(d0 + (end_min if end_min > start_min else end_min + 1440) * 60)
+        windows.append((q_start, q_end))
         target_ts = q_start - BROWSER_RESTART_QUIET_PRE_BUFFER_SECONDS
         if target_ts <= nominal_due_ts < q_end:
             drift = nominal_due_ts - target_ts
             if 0.0 <= drift <= BROWSER_RESTART_QUIET_MAX_DRIFT_SECONDS and target_ts >= min_safe_ts:
                 drift_min = int(round(drift / 60.0))
                 return target_ts, True, f"pulled -{drift_min}m ahead of UTC quiet hours"
+    if not restart_in_quiet_hours:
+        for q_start, q_end in windows:
+            if q_start <= nominal_due_ts < q_end:
+                defer_min = max(1, int(round((q_end - nominal_due_ts) / 60.0)))
+                return q_end, True, f"deferred +{defer_min}m after UTC quiet hours"
     return nominal_due_ts, False, ""
 
 
@@ -189,6 +209,7 @@ def project_daily_restarts(
     interval_hours: int,
     quiet_hours_utc: str,
     count: int = 3,
+    restart_in_quiet_hours: bool = True,
 ) -> list[dict[str, object]]:
     """Project upcoming restart slots showing alignment against `operator_quiet_hours_utc`."""
     if interval_hours <= 0 or anchor_ts <= 0.0 or count <= 0:
@@ -203,6 +224,7 @@ def project_daily_restarts(
             anchor_ts=cur_anchor,
             quiet_hours_utc=quiet_hours_utc,
             interval_hours=interval_hours,
+            restart_in_quiet_hours=restart_in_quiet_hours,
         )
         utc_str = datetime.fromtimestamp(eff_ts, tz=timezone.utc).strftime("%H:%M UTC")
         slots.append(
@@ -261,6 +283,10 @@ def _collect_restart_blockers(
     captcha_blocked: bool,
     login_blocked: bool,
     universe_mismatch_blocked: bool,
+    gate_probation_active: bool = False,
+    gate_probation_remaining_seconds: float = 0.0,
+    boot_probation_active: bool = False,
+    boot_probation_remaining_seconds: float = 0.0,
     open_hostile: bool,
     p0_due: bool,
     hostile_detail: str,
@@ -273,6 +299,8 @@ def _collect_restart_blockers(
     attempt_rem: float,
     standing_save_deferring: bool,
     save_deadline_ts: float | None,
+    quiet_blocked_now: bool = False,
+    quiet_blocked_until_ts: float | None = None,
 ) -> list[str]:
     blockers: list[str] = []
     if in_progress:
@@ -283,6 +311,18 @@ def _collect_restart_blockers(
         blockers.append("login block open")
     if universe_mismatch_blocked:
         blockers.append("database universe mismatch block open")
+    if gate_probation_active:
+        if gate_probation_remaining_seconds > 0.0:
+            rem_s = int(math.ceil(gate_probation_remaining_seconds))
+            blockers.append(f"post-check gate probation active ({rem_s}s remaining)")
+        else:
+            blockers.append("post-check gate probation active")
+    if boot_probation_active:
+        if boot_probation_remaining_seconds > 0.0:
+            rem_s = int(math.ceil(boot_probation_remaining_seconds))
+            blockers.append(f"boot probation active ({rem_s}s remaining)")
+        else:
+            blockers.append("boot probation active")
     if open_hostile or p0_due:
         blockers.append(hostile_detail or "hostile fleet or P0 action due")
     if save_win["returning_within_20m"]:
@@ -304,6 +344,12 @@ def _collect_restart_blockers(
     if standing_save_deferring:
         rem_wait = int(math.ceil(max(0.0, (save_deadline_ts or now_ts) - now_ts)))
         blockers.append(f"waiting for standing starbase save launch (fallback in {rem_wait}s)")
+    if quiet_blocked_now:
+        if quiet_blocked_until_ts is not None:
+            until_utc = datetime.fromtimestamp(quiet_blocked_until_ts, tz=timezone.utc).strftime("%H:%M UTC")
+            blockers.append(f"inside operator quiet hours UTC (deferred until {until_utc})")
+        else:
+            blockers.append("inside operator quiet hours UTC")
     return blockers
 
 
@@ -315,6 +361,8 @@ def _evaluate_schedule_fields(
     last_attempt_ts: float,
     eff_interval_h: int,
     quiet_hours_utc: str,
+    restart_in_quiet_hours: bool,
+    boot_probation_active: bool,
     save_win: Mapping[str, object],
     c1_gates_clear: bool,
     c2_combat_clear: bool,
@@ -342,8 +390,20 @@ def _evaluate_schedule_fields(
             anchor_ts=eff_anchor_ts,
             quiet_hours_utc=quiet_hours_utc,
             interval_hours=eff_interval_h,
+            restart_in_quiet_hours=restart_in_quiet_hours,
         )
     scheduled_due = bool(eff_interval_h > 0 and effective_due_ts is not None and now_ts >= effective_due_ts)
+    quiet_blocked_now = bool((not restart_in_quiet_hours) and is_quiet_hours_utc(quiet_hours_utc, now_ts=now_ts))
+    quiet_blocked_until_ts: float | None = None
+    if quiet_blocked_now:
+        rem_q = seconds_until_quiet_window_ends(quiet_hours_utc, now_ts=now_ts)
+        if rem_q is not None:
+            quiet_blocked_until_ts = now_ts + rem_q
+            if effective_due_ts is not None and effective_due_ts < quiet_blocked_until_ts:
+                effective_due_ts = quiet_blocked_until_ts
+                quiet_shifted = True
+                until_utc = datetime.fromtimestamp(quiet_blocked_until_ts, tz=timezone.utc).strftime("%H:%M UTC")
+                quiet_note = f"deferred until {until_utc} (after quiet hours)"
     save_deadline_ts = (
         round(effective_due_ts + BROWSER_RESTART_SAVE_MAX_WAIT_SECONDS, 3) if effective_due_ts is not None else None
     )
@@ -364,10 +424,19 @@ def _evaluate_schedule_fields(
         "effective_due_ts": effective_due_ts,
         "quiet_shifted": quiet_shifted,
         "quiet_note": quiet_note,
+        "quiet_blocked_now": quiet_blocked_now,
+        "quiet_blocked_until_ts": quiet_blocked_until_ts,
         "scheduled_due": scheduled_due,
         "save_deadline_ts": save_deadline_ts,
         "standing_save_deferring": standing_save_deferring,
-        "scheduled_ready": bool(scheduled_due and all_conds and (not paused) and (not standing_save_deferring)),
+        "scheduled_ready": bool(
+            scheduled_due
+            and all_conds
+            and (not paused)
+            and (not standing_save_deferring)
+            and (not quiet_blocked_now)
+            and (not boot_probation_active)
+        ),
     }
 
 
@@ -377,56 +446,69 @@ def _assemble_readiness_dict(
     eff_boot_ts: float,
     eff_anchor_ts: float,
     quiet_hours_utc: str,
+    restart_in_quiet_hours: bool,
+    fresh_login_on_restart: bool,
     now_ts: float,
     in_progress: bool,
     paused: bool,
-    c1_gates_clear: bool,
-    c2_combat_clear: bool,
-    c3_browser_idle: bool,
     captcha_blocked: bool,
     login_blocked: bool,
     universe_mismatch_blocked: bool,
-    open_hostile: bool,
-    p0_due: bool,
-    hostile_detail: str,
-    save_win: Mapping[str, object],
-    other_waiters: int,
+    gate_probation_active: bool,
+    gate_probation_remaining_seconds: float,
+    boot_probation_active: bool,
+    boot_probation_remaining_seconds: float,
     galaxy_sweep_running: bool,
-    merchant_final: bool,
-    mq_cnt: int,
+    conds: Mapping[str, object],
     sched: Mapping[str, object],
 ) -> dict[str, object]:
+    c1_ok = bool(conds["c1_gates_clear"])
+    c2_ok = bool(conds["c2_combat_clear"])
+    c3_ok = bool(conds["c3_browser_idle"])
+    save_win: Mapping[str, object] = conds["save_win"]  # type: ignore[assignment]
     nom_ts = sched["nominal_due_ts"]
     eff_due = sched["effective_due_ts"]
     raw_save_dl = sched["save_deadline_ts"]
     save_dl = float(raw_save_dl) if isinstance(raw_save_dl, (int, float)) else None
+    raw_q_until = sched["quiet_blocked_until_ts"]
+    q_until = float(raw_q_until) if isinstance(raw_q_until, (int, float)) else None
     blockers = _collect_restart_blockers(
         now_ts=now_ts,
         in_progress=in_progress,
         captcha_blocked=captcha_blocked,
         login_blocked=login_blocked,
         universe_mismatch_blocked=universe_mismatch_blocked,
-        open_hostile=open_hostile,
-        p0_due=p0_due,
-        hostile_detail=hostile_detail,
+        gate_probation_active=gate_probation_active,
+        gate_probation_remaining_seconds=gate_probation_remaining_seconds,
+        boot_probation_active=boot_probation_active,
+        boot_probation_remaining_seconds=boot_probation_remaining_seconds,
+        open_hostile=bool(conds["open_hostile"]),
+        p0_due=bool(conds["p0_due"]),
+        hostile_detail=str(conds["hostile_detail"] or ""),
         save_win=save_win,
-        other_waiters=other_waiters,
+        other_waiters=int(conds["other_waiters"]),  # type: ignore[call-overload]
         galaxy_sweep_running=galaxy_sweep_running,
-        merchant_final=merchant_final,
-        mq_cnt=mq_cnt,
+        merchant_final=bool(conds["merchant_final"]),
+        mq_cnt=int(conds["mq_cnt"]),  # type: ignore[call-overload]
         boot_rem=float(sched["boot_rem"]),  # type: ignore[arg-type]
         attempt_rem=float(sched["attempt_rem"]),  # type: ignore[arg-type]
         standing_save_deferring=bool(sched["standing_save_deferring"]),
         save_deadline_ts=save_dl,
+        quiet_blocked_now=bool(sched["quiet_blocked_now"]),
+        quiet_blocked_until_ts=q_until,
     )
     return {
         "enabled": eff_interval_h > 0,
         "interval_hours": eff_interval_h,
+        "fresh_login_on_restart": bool(fresh_login_on_restart),
+        "restart_in_quiet_hours": bool(restart_in_quiet_hours),
+        "gate_probation_active": bool(gate_probation_active),
+        "boot_probation_active": bool(boot_probation_active),
         "in_progress": in_progress,
         "conditions": {
-            "no_open_gates": c1_gates_clear,
-            "no_hostile_or_p0_due": c2_combat_clear,
-            "no_browser_work_or_sweep": c3_browser_idle,
+            "no_open_gates": c1_ok,
+            "no_hostile_or_p0_due": c2_ok,
+            "no_browser_work_or_sweep": c3_ok,
             "cooldown_and_interval_safe": bool(sched["c4_cooldown_clear"]),
         },
         "all_conditions_hold": bool(sched["all_conditions"]),
@@ -449,8 +531,62 @@ def _assemble_readiness_dict(
             interval_hours=eff_interval_h,
             quiet_hours_utc=quiet_hours_utc,
             count=3,
+            restart_in_quiet_hours=restart_in_quiet_hours,
         ),
         "blockers": blockers,
+    }
+
+
+def _evaluate_core_conditions(
+    *,
+    now_ts: float,
+    captcha_blocked: bool,
+    login_blocked: bool,
+    universe_mismatch_blocked: bool,
+    in_progress: bool,
+    gate_probation_active: bool,
+    inflight_browser_other_waiters: int,
+    galaxy_sweep_running: bool,
+    pending_manual_queue_count: int,
+    merchant_status: Mapping[str, object] | None,
+    state: GameState | None,
+    actions: Sequence[object],
+    allow_fleetsave: bool,
+    starbase_standing_save_enabled: bool,
+    starbase_save_min_docked: int,
+    last_standing_save_launch_ts: float,
+) -> dict[str, object]:
+    c1_gates_clear = not (
+        captcha_blocked or login_blocked or universe_mismatch_blocked or in_progress or gate_probation_active
+    )
+    open_hostile, p0_due, hostile_detail = _has_open_hostile_alert_or_p0(state, actions, now_ts=now_ts)
+    save_win = inspect_standing_starbase_save_window(
+        state,
+        actions,
+        allow_fleetsave=allow_fleetsave,
+        starbase_standing_save_enabled=starbase_standing_save_enabled,
+        starbase_save_min_docked=starbase_save_min_docked,
+        last_save_launch_ts=last_standing_save_launch_ts,
+        now_ts=now_ts,
+    )
+    c2_combat_clear = not (
+        open_hostile or p0_due or bool(save_win["returning_within_20m"]) or bool(save_win["waiting_to_relaunch"])
+    )
+    merchant_final = bool(merchant_status is not None and is_merchant_final_sweep(merchant_status, now_ts=now_ts))
+    other_waiters = max(0, int(inflight_browser_other_waiters))
+    mq_cnt = max(0, int(pending_manual_queue_count))
+    c3_browser_idle = (other_waiters == 0) and (not galaxy_sweep_running) and (not merchant_final) and (mq_cnt == 0)
+    return {
+        "c1_gates_clear": c1_gates_clear,
+        "c2_combat_clear": c2_combat_clear,
+        "c3_browser_idle": c3_browser_idle,
+        "open_hostile": open_hostile,
+        "p0_due": p0_due,
+        "hostile_detail": hostile_detail,
+        "save_win": save_win,
+        "other_waiters": other_waiters,
+        "merchant_final": merchant_final,
+        "mq_cnt": mq_cnt,
     }
 
 
@@ -480,34 +616,42 @@ def evaluate_browser_restart_readiness(
     starbase_save_min_docked: int = 1,
     last_standing_save_launch_ts: float = 0.0,
     ignore_boot_cooldown: bool = False,
+    gate_probation_active: bool = False,
+    gate_probation_remaining_seconds: float = 0.0,
+    boot_probation_active: bool = False,
+    boot_probation_remaining_seconds: float = 0.0,
+    restart_in_quiet_hours: bool = True,
+    fresh_login_on_restart: bool = False,
 ) -> dict[str, object]:
-    """Evaluate the 4 mandatory safety conditions plus standing-save and quiet-hours schedule."""
+    """Evaluate the 4 mandatory safety conditions plus probation, quiet-hours, and standing-save rules."""
     _ = last_result
     eff_interval_h = max(0, min(168, coerce_int(interval_hours, BROWSER_RESTART_DEFAULT_INTERVAL_HOURS)))
     eff_boot_ts = coerce_finite_float(boot_ts, now_ts) or now_ts
     eff_anchor_ts = coerce_finite_float(timer_anchor_ts, 0.0) or (
         last_restart_ts if last_restart_ts > 0.0 else eff_boot_ts
     )
-
-    c1_gates_clear = not (captcha_blocked or login_blocked or universe_mismatch_blocked or in_progress)
-    open_hostile, p0_due, hostile_detail = _has_open_hostile_alert_or_p0(state, actions, now_ts=now_ts)
-    save_win = inspect_standing_starbase_save_window(
-        state,
-        actions,
+    conds = _evaluate_core_conditions(
+        now_ts=now_ts,
+        captcha_blocked=captcha_blocked,
+        login_blocked=login_blocked,
+        universe_mismatch_blocked=universe_mismatch_blocked,
+        in_progress=in_progress,
+        gate_probation_active=gate_probation_active,
+        inflight_browser_other_waiters=inflight_browser_other_waiters,
+        galaxy_sweep_running=galaxy_sweep_running,
+        pending_manual_queue_count=pending_manual_queue_count,
+        merchant_status=merchant_status,
+        state=state,
+        actions=actions,
         allow_fleetsave=allow_fleetsave,
         starbase_standing_save_enabled=starbase_standing_save_enabled,
         starbase_save_min_docked=starbase_save_min_docked,
-        last_save_launch_ts=last_standing_save_launch_ts,
-        now_ts=now_ts,
+        last_standing_save_launch_ts=last_standing_save_launch_ts,
     )
-    c2_combat_clear = not (
-        open_hostile or p0_due or bool(save_win["returning_within_20m"]) or bool(save_win["waiting_to_relaunch"])
-    )
-    merchant_final = bool(merchant_status is not None and is_merchant_final_sweep(merchant_status, now_ts=now_ts))
-    other_waiters = max(0, int(inflight_browser_other_waiters))
-    mq_cnt = max(0, int(pending_manual_queue_count))
-    c3_browser_idle = (other_waiters == 0) and (not galaxy_sweep_running) and (not merchant_final) and (mq_cnt == 0)
-
+    save_win: Mapping[str, object] = conds["save_win"]  # type: ignore[assignment]
+    c1_ok = bool(conds["c1_gates_clear"])
+    c2_ok = bool(conds["c2_combat_clear"])
+    c3_ok = bool(conds["c3_browser_idle"])
     sched = _evaluate_schedule_fields(
         now_ts=now_ts,
         eff_boot_ts=eff_boot_ts,
@@ -515,10 +659,12 @@ def evaluate_browser_restart_readiness(
         last_attempt_ts=last_attempt_ts,
         eff_interval_h=eff_interval_h,
         quiet_hours_utc=quiet_hours_utc,
+        restart_in_quiet_hours=restart_in_quiet_hours,
+        boot_probation_active=boot_probation_active,
         save_win=save_win,
-        c1_gates_clear=c1_gates_clear,
-        c2_combat_clear=c2_combat_clear,
-        c3_browser_idle=c3_browser_idle,
+        c1_gates_clear=c1_ok,
+        c2_combat_clear=c2_ok,
+        c3_browser_idle=c3_ok,
         paused=paused,
         ignore_boot_cooldown=ignore_boot_cooldown,
     )
@@ -527,23 +673,20 @@ def evaluate_browser_restart_readiness(
         eff_boot_ts=eff_boot_ts,
         eff_anchor_ts=eff_anchor_ts,
         quiet_hours_utc=quiet_hours_utc,
+        restart_in_quiet_hours=restart_in_quiet_hours,
+        fresh_login_on_restart=fresh_login_on_restart,
         now_ts=now_ts,
         in_progress=in_progress,
         paused=paused,
-        c1_gates_clear=c1_gates_clear,
-        c2_combat_clear=c2_combat_clear,
-        c3_browser_idle=c3_browser_idle,
         captcha_blocked=captcha_blocked,
         login_blocked=login_blocked,
         universe_mismatch_blocked=universe_mismatch_blocked,
-        open_hostile=open_hostile,
-        p0_due=p0_due,
-        hostile_detail=hostile_detail,
-        save_win=save_win,
-        other_waiters=other_waiters,
+        gate_probation_active=gate_probation_active,
+        gate_probation_remaining_seconds=gate_probation_remaining_seconds,
+        boot_probation_active=boot_probation_active,
+        boot_probation_remaining_seconds=boot_probation_remaining_seconds,
         galaxy_sweep_running=galaxy_sweep_running,
-        merchant_final=merchant_final,
-        mq_cnt=mq_cnt,
+        conds=conds,
         sched=sched,
     )
 
@@ -565,6 +708,7 @@ __all__ = [
     "BrowserRestartRuntimeState",
     "compute_quiet_adjusted_due_ts",
     "evaluate_browser_restart_readiness",
+    "fresh_login_flag_path",
     "inspect_standing_starbase_save_window",
     "project_daily_restarts",
     "sanitize_account_filename",

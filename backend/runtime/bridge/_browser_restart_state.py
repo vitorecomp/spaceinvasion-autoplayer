@@ -133,6 +133,8 @@ def record_restart_outcome(
     result: str,
     message: str,
     err_msg: str = "",
+    fresh_login: bool = False,
+    login_seconds: float | None = None,
 ) -> None:
     """Persist outcome fields on `ctx.browser_restart`, emit a `runtime_events` row, and flush state."""
     br = ctx.browser_restart
@@ -146,11 +148,14 @@ def record_restart_outcome(
     if result in (RESULT_RESTARTED, RESULT_RELAUNCHED_OLD_ENTRYPOINT):
         br.last_restart_ts = attempt_ts
         br.last_error = ""
+    eff_login_s = round(max(0.0, float(login_seconds)), 3) if login_seconds is not None else None
     details: dict[str, object] = {
         "reason": reason,
         "elapsed_seconds": br.last_elapsed_seconds,
         "pages_loaded": br.last_pages_loaded,
         "result": result,
+        "fresh_login": bool(fresh_login),
+        "login_seconds": eff_login_s,
     }
     if err_msg:
         details["error"] = redact_text(err_msg)[:256]
@@ -174,9 +179,12 @@ def handle_restart_failure(
     elapsed_s: float,
     pages_loaded: int,
     now_ts: float,
+    fresh_login: bool = False,
+    login_seconds: float | None = None,
 ) -> dict[str, object]:
     """Latch anti-bot/login gates cleanly after restart failure without retrying."""
     err_clean = bounded_api_str(redact_text(str(exc)), default="browser restart failed")
+    msg = f"Browser restart fresh login failed: {err_clean}" if fresh_login else f"Browser restart failed: {err_clean}"
     record_restart_outcome(
         ctx,
         lifecycle,
@@ -185,8 +193,10 @@ def handle_restart_failure(
         elapsed_s=elapsed_s,
         pages_loaded=max(0, pages_loaded),
         result=RESULT_FAILED,
-        message=f"Browser restart failed: {err_clean}",
+        message=msg,
         err_msg=err_clean,
+        fresh_login=fresh_login,
+        login_seconds=login_seconds,
     )
     if isinstance(exc, AntiBotChallengeError):
         lifecycle.record_antibot_pause(exc)
@@ -206,8 +216,10 @@ def handle_restart_failure(
             "result": RESULT_FAILED,
             "elapsed_seconds": round(max(0.0, elapsed_s), 2),
             "pages_loaded": max(0, pages_loaded),
+            "fresh_login": bool(fresh_login),
+            "login_seconds": round(max(0.0, float(login_seconds)), 3) if login_seconds is not None else None,
             "error": err_clean,
-            "message": f"Browser restart failed: {err_clean}",
+            "message": msg,
             "browser_restart": status,
             **status,
         }
@@ -223,14 +235,24 @@ def record_restart_success(
     pages_loaded: int,
     container_restarted: bool,
     end_ts: float,
+    fresh_login: bool = False,
+    login_seconds: float | None = None,
 ) -> dict[str, object]:
     """Record container vs old-entrypoint restart success into PostgreSQL and build response."""
     result_str = RESULT_RESTARTED if container_restarted else RESULT_RELAUNCHED_OLD_ENTRYPOINT
-    msg = (
-        f"Browser container restarted and game session verified ({pages_loaded} page(s), {elapsed_s:.1f}s)."
-        if container_restarted
-        else f"Chromium relaunched cleanly in existing container ({pages_loaded} page(s), {elapsed_s:.1f}s)."
-    )
+    if fresh_login:
+        msg = (
+            f"Browser container restarted with fresh login and game session verified ({pages_loaded} page(s), {elapsed_s:.1f}s)."
+            if container_restarted
+            else f"Chromium relaunched cleanly with fresh login in existing container ({pages_loaded} page(s), {elapsed_s:.1f}s)."
+        )
+    else:
+        msg = (
+            f"Browser container restarted and game session verified ({pages_loaded} page(s), {elapsed_s:.1f}s)."
+            if container_restarted
+            else f"Chromium relaunched cleanly in existing container ({pages_loaded} page(s), {elapsed_s:.1f}s)."
+        )
+    eff_login_s = round(max(0.0, float(login_seconds)), 3) if login_seconds is not None else None
     record_restart_outcome(
         ctx,
         lifecycle,
@@ -240,6 +262,8 @@ def record_restart_success(
         pages_loaded=pages_loaded,
         result=result_str,
         message=msg,
+        fresh_login=fresh_login,
+        login_seconds=eff_login_s,
     )
     ctx.invalidate_dashboard_cache()
     status = build_browser_restart_status(ctx, reason=reason, mem_only=False, now_ts=end_ts)
@@ -255,6 +279,8 @@ def record_restart_success(
             "result": result_str,
             "elapsed_seconds": round(elapsed_s, 2),
             "pages_loaded": pages_loaded,
+            "fresh_login": bool(fresh_login),
+            "login_seconds": eff_login_s,
             "message": msg,
             "browser_restart": status,
             **status,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 import time
 from typing import Any, Optional
@@ -150,7 +151,7 @@ def _resolve_and_enter_universe(
     allow_join: bool,
     require_in_game: bool,
     wait_for_manual_gate: Optional[Callable[[str], None]],
-    sync_cookies_fn: Callable[[Any, Path, Credentials, str], tuple[Path, tuple[str, ...]]],
+    sync_cookies_fn: Optional[Callable[[Any, Path, Credentials, str], tuple[Path, tuple[str, ...]]]],
     cookie_path: Path,
     cookie_names: tuple[str, ...],
 ) -> tuple[Optional[str], Path, tuple[str, ...]]:
@@ -190,7 +191,8 @@ def _resolve_and_enter_universe(
                 f"Could not enter universe '{matched.label}' (still at {driver.current_url}). "
                 "Check Chrome for CAPTCHA, cookie prompt, or portal Play button."
             )
-        cookie_path, cookie_names = sync_cookies_fn(driver, session_dir, creds, driver.current_url)
+        if sync_cookies_fn is not None:
+            cookie_path, cookie_names = sync_cookies_fn(driver, session_dir, creds, driver.current_url)
         return matched.label, cookie_path, cookie_names
 
     if require_in_game and not in_game_already and not is_in_game_tab(driver):
@@ -215,7 +217,14 @@ def _execute_browser_login_flow(
     allow_join: bool,
     require_in_game: bool,
     sync_cookies_fn: Callable[[Any, Path, Credentials, str], tuple[Path, tuple[str, ...]]],
+    fresh_login: bool = False,
+    expect_login_form: bool = False,
 ) -> tuple[bool, tuple[UniverseOption, ...], Optional[str], Path, tuple[str, ...], str]:
+    eff_creds = replace(creds, stay_logged_in=False, two_factor_code=None) if fresh_login else creds
+    eff_two_factor = None if fresh_login else two_factor_provider
+    eff_wait_gate = None if fresh_login else wait_for_manual_gate
+    eff_sync_cookies = None if fresh_login else sync_cookies_fn
+
     if was_already_open:
         _select_spaceinvasion_tab(driver, allow_new_tab=True)
 
@@ -225,23 +234,29 @@ def _execute_browser_login_flow(
         "indexgame.es" not in current_url and "indexinternal.es" not in current_url and _is_portal_authenticated(driver)
     )
     reused_live_page = (
-        was_already_open and "spaceinvasion.bitmeup.com" in current_url and (in_game_now or is_portal_now)
+        not expect_login_form
+        and was_already_open
+        and "spaceinvasion.bitmeup.com" in current_url
+        and (in_game_now or is_portal_now)
     )
     if not reused_live_page:
         driver.get(landing_url)
-        already_logged_in = _wait_for_landing_ready(driver, cfg, wait_for_manual_gate)
+        already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate)
     else:
         already_logged_in = True
 
     if not already_logged_in:
-        _submit_browser_login_form(driver, creds, cfg, two_factor_provider, wait_for_manual_gate)
+        _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate)
 
     in_game_already = is_in_game_tab(driver)
     universes = () if in_game_already else _extract_portal_universes(driver)
-    cookie_path, cookie_names = sync_cookies_fn(driver, session_dir, creds, driver.current_url)
+    if eff_sync_cookies is not None:
+        cookie_path, cookie_names = eff_sync_cookies(driver, session_dir, eff_creds, driver.current_url)
+    else:
+        cookie_path, cookie_names = session_dir / f"{eff_creds.account_name}.json", ()
     entered_universe, cookie_path, cookie_names = _resolve_and_enter_universe(
         driver,
-        creds,
+        eff_creds,
         cfg,
         session_dir,
         universes,
@@ -249,8 +264,8 @@ def _execute_browser_login_flow(
         enter_universe=enter_universe,
         allow_join=allow_join,
         require_in_game=require_in_game,
-        wait_for_manual_gate=wait_for_manual_gate,
-        sync_cookies_fn=sync_cookies_fn,
+        wait_for_manual_gate=eff_wait_gate,
+        sync_cookies_fn=eff_sync_cookies,
         cookie_path=cookie_path,
         cookie_names=cookie_names,
     )

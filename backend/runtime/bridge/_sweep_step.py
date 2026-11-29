@@ -9,9 +9,9 @@ import time
 from backend.combat.scanner import serpentine_coord_at, serpentine_index_of
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.model import GameState, count_allocated_normal_planets
-from backend.core.page_purpose import command_context
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._fresh_login import fetch_sweep_step_with_guards
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url, is_real_client_method
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
@@ -23,8 +23,7 @@ from backend.runtime.bridge._sweep_step_guards import SweepClientHolder, check_p
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
-from backend.session.auth import AntiBotChallengeError
-from backend.session.client import GameBrowserClient, RateLimitError
+from backend.session.client import GameBrowserClient
 
 
 def record_sweep_page_locked(
@@ -252,31 +251,29 @@ def execute_single_sweep_step(
                 count_as_planned=False,
             )
 
-        client_cm = client_holder.acquire_locked() if client_holder is not None else ctx.client_factory(ctx.debug_port)
-        with command_context("galaxy_sweep", overwrite=False):
-            try:
-                with client_cm as client:
-                    html, actual_gal, actual_sys, used_arrow = fetch_sweep_page_with_client(
-                        ctx,
-                        client,
-                        step_idx=step_idx,
-                        cur_gal=cur_gal,
-                        cur_sys=cur_sys,
-                        priority=priority,
-                        pure_arrows=batch.pure_arrows,
-                        on_intermediate=_on_inter,
-                    )
-                    if used_arrow:
-                        counters.arrow_steps_used += 1
-                    eff_max_g = intel_sync.observe_galaxy_universe_bounds_locked(client=client, html=html)
-            except RateLimitError as rl_exc:
-                ctx.record_server_rate_limit(rl_exc)
-                return f"Rate-limit cooldown triggered ({rl_exc.retry_after:.0f}s)."
-            except AntiBotChallengeError as ab_exc:
-                lifecycle.record_antibot_pause(ab_exc)
-                if on_publish_snapshot is not None:
-                    on_publish_snapshot()
-                return f"Anti-bot challenge detected: {ab_exc}"
+        fetched = fetch_sweep_step_with_guards(
+            ctx,
+            lifecycle,
+            counters,
+            pure_arrows=batch.pure_arrows,
+            open_client_cm=(
+                client_holder.acquire_locked
+                if client_holder is not None
+                else lambda: ctx.client_factory(ctx.debug_port)
+            ),
+            close_holder_fn=client_holder.close if client_holder is not None else None,
+            fetch_page_fn=fetch_sweep_page_with_client,
+            observe_bounds_fn=intel_sync.observe_galaxy_universe_bounds_locked,
+            step_idx=step_idx,
+            cur_gal=cur_gal,
+            cur_sys=cur_sys,
+            priority=priority,
+            on_intermediate=_on_inter,
+            on_publish_snapshot=on_publish_snapshot,
+        )
+        if isinstance(fetched, str):
+            return fetched
+        html, actual_gal, actual_sys, eff_max_g = fetched
 
         record_sweep_page_locked(
             ctx,
