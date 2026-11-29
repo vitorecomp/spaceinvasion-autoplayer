@@ -29,27 +29,25 @@ def _resolve_hw_target(ctx: BridgeContext) -> tuple[int | None, str]:
     return (int(pl.planet_id) if pl.planet_id > 0 else None), str(pl.coords or "")
 
 
-def _find_live_skip_index(
+def _find_live_skip_indices(
     rows: Sequence[tuple[str, float, str, str, bool]],
     *,
     exclude_live_ts: float | None,
     exclude_live_reward: str,
-) -> int:
-    if exclude_live_ts is None:
-        return -1
+    exclude_live_count: int = 1,
+) -> set[int]:
+    if exclude_live_ts is None or exclude_live_count <= 0:
+        return set()
     rew_low = exclude_live_reward.strip().lower()
-    best_i = -1
-    best_score: tuple[int, float] = (9, _RECONCILE_MATCH_WINDOW_S + 1.0)
+    scored: list[tuple[int, float, int]] = []
     for idx, (_ts_s, row_ts, _dk, rew, _free) in enumerate(rows):
         diff = abs(row_ts - exclude_live_ts)
         if diff > _RECONCILE_MATCH_WINDOW_S:
             continue
         rew_rank = 0 if (rew_low and rew_low in rew.lower()) else 1
-        cand = (rew_rank, diff)
-        if cand < best_score:
-            best_score = cand
-            best_i = idx
-    return best_i
+        scored.append((rew_rank, diff, idx))
+    scored.sort()
+    return {item[2] for item in scored[: max(1, int(exclude_live_count))]}
 
 
 def _match_existing_db_row(
@@ -82,6 +80,7 @@ def reconcile_transmitter_history_rows(
     *,
     exclude_live_ts: float | None = None,
     exclude_live_reward: str = "",
+    exclude_live_count: int = 1,
     now_ts: float | None = None,
 ) -> tuple[int, list[float]]:
     """Persist missing win-table rows idempotently by `(server_ts_str, reward)` into `action_history`."""
@@ -104,7 +103,12 @@ def reconcile_transmitter_history_rows(
             seen_set.add(ah_key)
     unmatched = [(i, ah_ts, ah_msg) for i, (ah_ts, ah_msg, ah_key) in enumerate(db_rows) if not ah_key]
     consumed: set[int] = set()
-    live_skip = _find_live_skip_index(recent, exclude_live_ts=exclude_live_ts, exclude_live_reward=exclude_live_reward)
+    live_skip_indices = _find_live_skip_indices(
+        recent,
+        exclude_live_ts=exclude_live_ts,
+        exclude_live_reward=exclude_live_reward,
+        exclude_live_count=exclude_live_count,
+    )
     hw_pid, hw_coords = _resolve_hw_target(ctx)
     added, keys_changed = 0, False
     added_free_timestamps: list[float] = []
@@ -112,7 +116,7 @@ def reconcile_transmitter_history_rows(
         key = f"{ts_s}|{rew}"
         if key in seen_set:
             continue
-        if idx == live_skip:
+        if idx in live_skip_indices:
             seen_set.add(key)
             seen_keys.append(key)
             keys_changed = True
@@ -235,6 +239,9 @@ def extract_transmitter_postprocess_kwargs(
         if (tm_map is not None and "gift_pool_note" in tm_map)
         else None,
         "latest_reward_day": str(g("latest_reward_day") or ""),
+        "activation_count": max(0, safe_api_int(g("activation_count"), 1))
+        if (tm_map and "activation_count" in tm_map)
+        else 1,
         "history_entries": g("history_entries") if isinstance(g("history_entries"), (list, tuple)) else None,
         "history_rows": g("history_rows") if isinstance(g("history_rows"), (list, tuple)) else None,
     }

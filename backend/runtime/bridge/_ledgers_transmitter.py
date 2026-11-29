@@ -28,6 +28,7 @@ from backend.runtime.bridge._transmitter_common import (
     build_transmitter_reserve_payload,
     build_transmitter_status,
 )
+from backend.runtime.bridge._transmitter_multi import load_transmitter_multi_lock
 from backend.runtime.bridge._transmitter_reconcile import (
     persist_transmitter_failure,
     reconcile_transmitter_history_rows,
@@ -42,15 +43,16 @@ def _deadline_from_ctx(ctx: BridgeContext) -> str:
 
 
 def attach_transmitter_execution_state(ctx: BridgeContext, state: GameState) -> GameState:
-    """Attach current `transmitter_status` and `transmitter_hold_deadline_utc` onto `state.raid_stats`."""
-    return replace(
-        state,
-        raid_stats={
-            **state.raid_stats,
-            "transmitter_status": get_transmitter_status(ctx),
-            "transmitter_hold_deadline_utc": _deadline_from_ctx(ctx),
-        },
-    )
+    """Attach `transmitter_status`, hold deadline, and active multi-spin request/lock onto `state.raid_stats`."""
+    extra_rs: dict[str, object] = {
+        **state.raid_stats,
+        "transmitter_status": get_transmitter_status(ctx),
+        "transmitter_hold_deadline_utc": _deadline_from_ctx(ctx),
+        "transmitter_multi_lock": load_transmitter_multi_lock(ctx),
+    }
+    if ctx.pending_transmitter_request is not None:
+        extra_rs["transmitter_request"] = dict(ctx.pending_transmitter_request)
+    return replace(state, raid_stats=extra_rs)
 
 
 def get_transmitter_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
@@ -69,6 +71,7 @@ def record_transmitter_state(
     ctx: BridgeContext,
     *,
     activated: bool,
+    activation_count: int = 1,
     free_spins_remaining: int | None = None,
     reward: str = "",
     latest_reward_day: str = "",
@@ -95,12 +98,14 @@ def record_transmitter_state(
         history_rows,
         exclude_live_ts=(eff_now if activated else None),
         exclude_live_reward=(reward if activated else ""),
+        exclude_live_count=(max(1, int(activation_count)) if activated else 1),
         now_ts=eff_now,
     )
     if ctx.db is not None:
         res_st = dict(
             ctx.db.record_transmitter_state(
                 activated=activated,
+                activation_count=activation_count,
                 free_spins_remaining=free_spins_remaining,
                 reward=reward,
                 latest_reward_day=latest_reward_day,
@@ -127,6 +132,7 @@ def record_transmitter_state(
     _, payload = build_transmitter_record_payload(
         ctx.transmitter_state_mem,
         activated=activated,
+        activation_count=activation_count,
         free_spins_remaining=free_spins_remaining,
         reward=reward,
         latest_reward_day=latest_reward_day,

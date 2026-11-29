@@ -43,6 +43,7 @@ from backend.runtime.bridge._shipyard_ledger import (
     record_shipyard_order_if_executed,
 )
 from backend.runtime.bridge._starbase_cooldown import record_starbase_gather_cooldown_if_executed
+from backend.runtime.bridge._transmitter_multi import handle_transmitter_multi_postprocess_alerts
 from backend.runtime.bridge._transmitter_reconcile import extract_transmitter_postprocess_kwargs
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.ledgers import record_throttle_execution
@@ -126,6 +127,7 @@ def _record_transmitter_activation_postprocess(
     except AttributeError:
         tm_info = None
     tm_map: Mapping[str, object] | None = tm_info if isinstance(tm_info, Mapping) else None
+    handle_transmitter_multi_postprocess_alerts(ctx, tm_map)
     free_rem, rew_val, common_kw = extract_transmitter_postprocess_kwargs(tm_map)
     if res.executed:
         record_transmitter_merchant_activation(ctx, rew_val)

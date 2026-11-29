@@ -606,6 +606,7 @@ API_STEPS: tuple[ApiStep, ...] = (
         command={"command": "synth_upgrade", "dry_run": True},
         before=_enable_synth_upgrade,
     ),
+    _cmd("149v_unlock_transmitter_multi", "unlock_transmitter_multi"),
 )
 
 
