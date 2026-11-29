@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import replace
 
 from backend.combat.fuel import compute_planet_escape_fuel_floor
+from backend.core._standing_save_sync import is_standing_save_sync_fuel_only_reason
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
@@ -178,6 +179,7 @@ def attach_save_cargo_reserves(
         if act.kind == "ESCAPE_FLIGHT"
         and coerce_int(act.planet_id, 0) == int(hub_id)
         and is_standing_save_reason(act.reason)
+        and not is_standing_save_sync_fuel_only_reason(act.reason)
         and (has_updates or parse_save_reserve_note(act.reason) is None)
     ]
     if not hub_idx:

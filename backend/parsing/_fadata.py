@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 from bs4 import BeautifulSoup
@@ -84,6 +84,7 @@ class _FaDataEntry:
     dest_str: str
     ships_detail: str
     cargo: Resources | None
+    paired_ret_s: float | None = None
 
 
 def _match_fadata_cargo_resource(label: str) -> str | None:
@@ -234,6 +235,7 @@ def _dedup_and_pair_fadata(raw_entries: list[_FaDataEntry]) -> list[_FaDataEntry
                 if ri not in used_ret and dedup_entries[ri].rem_s >= min_ret_s:
                     used_ret.add(ri)
                     skip.add(ri)
+                    dedup_entries[oi] = replace(dedup_entries[oi], paired_ret_s=dedup_entries[ri].rem_s)
                     break
     return [ent for idx, ent in enumerate(dedup_entries) if idx not in skip]
 
@@ -253,6 +255,9 @@ def parse_home_fadata_fleets(html: str, *, ref_now: float) -> list[QueueJob]:
         label = f"{ent.mission_lbl} {arrow} {ent.dest_str}".strip() if ent.dest_str else ent.mission_lbl
         leg_tag = "Returning" if ent.is_ret else "Outbound"
         detail_full = f"{leg_tag} · {ent.ships_detail}" if ent.ships_detail else leg_tag
+        ret_fin = (
+            round(ref_now + ent.paired_ret_s, 3) if (ent.paired_ret_s is not None and ent.paired_ret_s > 0.0) else None
+        )
         jobs.append(
             QueueJob(
                 category="fleet",
@@ -267,6 +272,7 @@ def parse_home_fadata_fleets(html: str, *, ref_now: float) -> list[QueueJob]:
                 expected_cargo=expected_cargo,
                 delivered_cargo=None,
                 delivered=delivered_flag,
+                return_finish_ts=ret_fin,
             )
         )
     jobs.sort(key=lambda job: job.finish_ts if job.finish_ts is not None else float("inf"))
