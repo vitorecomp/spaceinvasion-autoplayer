@@ -14,6 +14,11 @@ _PlanetT = TypeVar("_PlanetT")
 
 HUB_SURPLUS_STATION_TAG: str = "[Hub surplus]"
 HUB_SURPLUS_DRAIN_MIN_S11: int = 100
+HUB_SPARE_RAID_S3_KEEP: int = 100
+HUB_RAID_S3_SEED_MAX_COLONIES: int = 4
+HUB_RAID_S3_SEED_MIN: int = 15
+HUB_RAID_S3_SEED_MAX: int = 25
+HUB_RAID_S3_NIGHT_WINDOW_UTC: str = "23:00-06:00"
 _MAX_HARVEST_OUTBOUND_SECONDS: float = 24.0 * 3600.0
 _MAX_CROSS_GALAXY_RT_SECONDS: float = 12.0 * 3600.0
 _DEBRIS_KEYS: tuple[str, ...] = ("debris_pig_iron", "debris_metal", "debris_kryptonite", "debris_spice")
@@ -64,6 +69,29 @@ def hub_docked_s11(state: object | None) -> int:
         return 0
     ships = getattr(hub, "ships", None) or {}
     return max(0, coerce_int(ships.get("s11", 0), 0))
+
+
+def hub_docked_s3(state: object | None) -> int:
+    """Return docked `s3` Transmitter count on the empire's hub planet, or `0` when absent."""
+    if state is None:
+        return 0
+    hub = resolve_hub_planet(state)
+    if hub is None:
+        return 0
+    ships = getattr(hub, "ships", None) or {}
+    return max(0, coerce_int(ships.get("s3", 0), 0))
+
+
+def is_hub_surplus_station_ready(act: object, state: object | None = None) -> bool:
+    """Return True for `P1 [Hub surplus] STATION` deployments when Hub holds enough surplus hulls."""
+    if not is_hub_surplus_recycler_station(act):
+        return False
+    if state is None:
+        return True
+    lbl = f"{getattr(act, 'target_name', '') or ''} {getattr(act, 'reason', '') or ''}".lower()
+    if "s3" in lbl and "s11" not in lbl:
+        return hub_docked_s3(state) >= (HUB_SPARE_RAID_S3_KEEP + HUB_RAID_S3_SEED_MIN)
+    return hub_docked_s11(state) >= HUB_SURPLUS_DRAIN_MIN_S11
 
 
 def is_hub_transport_destination(
@@ -330,15 +358,22 @@ def harvest_fragment_hold_reason(
 
 
 __all__ = [
+    "HUB_RAID_S3_NIGHT_WINDOW_UTC",
+    "HUB_RAID_S3_SEED_MAX",
+    "HUB_RAID_S3_SEED_MAX_COLONIES",
+    "HUB_RAID_S3_SEED_MIN",
+    "HUB_SPARE_RAID_S3_KEEP",
     "HUB_SURPLUS_DRAIN_MIN_S11",
     "HUB_SURPLUS_STATION_TAG",
     "colony_has_ready_harvest_debris",
     "compute_hub_surplus_slot_reserves",
     "format_transport_abort_no_hulls",
     "harvest_fragment_hold_reason",
+    "hub_docked_s3",
     "hub_docked_s11",
     "incoming_s11_within_window",
     "is_hub_surplus_recycler_station",
+    "is_hub_surplus_station_ready",
     "is_hub_transport_destination",
     "resolve_fleet_tier_hold",
     "resolve_hub_planet",
