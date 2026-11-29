@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+import logging
 import re
 import time
 
@@ -62,6 +63,42 @@ _LIVE_MISSIONS_PANEL_HTML = (
     '<span class="bmu-q-strip-bits">20 Bits</span><span class="bmu-q-strip-t">Debris Harvest</span>'
     '<span class="bmu-q-strip-b"><i style="width:0%"></i></span></div>'
     '<div class="bmu-q-strip-c" style="--bq-q:#f2c94c;background-image:url(\'https://spaceinvasion.bitmeup.com/images/quests/si_premium_spend.webp?v=1788975625\')" '
+    'title="Spend 500 Urplasma from your global stock in SpaceInvasion Classic. Universe Urplasma does not count.">'
+    '<span class="bmu-q-strip-bits">50 Bits</span><span class="bmu-q-strip-t">Urplasma Mission</span>'
+    '<span class="bmu-q-strip-b"><i style="width:0%"></i></span></div>'
+    "</div></div></div>"
+    '<div class="uq__wait" id="uni-q-wait"></div>'
+    '<div hidden="" id="uni-q-none">No missions are available for this account right now.</div>'
+    '</div><script src="/js/tpl/bitmeup/QuestList.js?v=1621"></script>'
+    "</td></tr></tbody></table></div></div>"
+)
+
+# Exact sanitized panel markup captured from live `missions_inspect_after_restart_28nov.json` (1 / 4 complete).
+_LIVE_AFTER_RESTART_MISSIONS_PANEL_HTML = (
+    '<div class="menu-panel is-visible" id="uni-tab-missions" style="display: block; max-height: none;">'
+    '<div align="center"><table cellpadding="5" cellspacing="0" class="ecoshadow" style="width:100%;max-width:700px;">'
+    "<tbody>"
+    '<tr><td align="center" class="rahmen"><span style="font-size:16px;font-weight:bolder;">'
+    " Missions in the BITMEUP network </span></td></tr>"
+    '<tr><td class="chat_background" style="padding:10px 12px 14px;">'
+    '<div id="uni-quests"><div data-bmu="1" id="uni-q-strip" style="">'
+    '<div class="bmu-q-strip bmu-q-theme-si">'
+    '<div class="bmu-q-strip-w" data-weekly="1"><span class="bmu-q-strip-wi">\u2605</span>'
+    "<span>Choose a mission!</span><small>250 Bits \u00b7 Week ends in "
+    '<i class="bmu-q-cd" data-ziel="1796338800">5d 10:05:56</i></small></div>'
+    '<div class="bmu-q-strip-hd"><span>Daily missions</span><span>1 / 4</span></div>'
+    '<div class="bmu-q-strip-d">'
+    '<div class="bmu-q-strip-c done" style="--bq-q:#8a8a96;" title="Collect 1 debris fields completely.">'
+    '<span class="bmu-q-strip-bits">\u2713 20 Bits</span><span class="bmu-q-strip-t">Debris Harvest</span>'
+    '<span class="bmu-q-strip-b"><i style="width:100%"></i></span></div>'
+    '<div class="bmu-q-strip-c" style="--bq-q:#3bd16f;" '
+    'title="Finish ships or defense worth 26.000.000 in spice value.">'
+    '<span class="bmu-q-strip-bits">26 Bits</span><span class="bmu-q-strip-t">Shipyard Order</span>'
+    '<span class="bmu-q-strip-b"><i style="width:8%"></i></span></div>'
+    '<div class="bmu-q-strip-c" style="--bq-q:#8a8a96;" title="Launch 28 escape flights.">'
+    '<span class="bmu-q-strip-bits">10 Bits</span><span class="bmu-q-strip-t">Escape Flights</span>'
+    '<span class="bmu-q-strip-b"><i style="width:61%"></i></span></div>'
+    '<div class="bmu-q-strip-c" style="--bq-q:#f2c94c;" '
     'title="Spend 500 Urplasma from your global stock in SpaceInvasion Classic. Universe Urplasma does not count.">'
     '<span class="bmu-q-strip-bits">50 Bits</span><span class="bmu-q-strip-t">Urplasma Mission</span>'
     '<span class="bmu-q-strip-b"><i style="width:0%"></i></span></div>'
@@ -223,8 +260,12 @@ def _classify_tag_kind(node: Tag) -> str:
         return "uni-tab-missions"
     if "bmu-q-strip-w" in classes:
         return "weekly:Choose a mission!"
-    if "bmu-q-confirm" in classes or "bmu-q-go" in classes:
-        return f"modal-ctrl:{node.get_text(strip=True)}"
+    if "bmu-q-cf-no" in classes:
+        return "close-ctrl:bmu-q-cf-no"
+    if "bmu-q-win-x" in classes:
+        return "close-ctrl:bmu-q-win-x"
+    if "bmu-q-confirm" in classes or "bmu-q-go" in classes or "bmu-q-btn-go" in classes or "bmu-q-trash" in classes:
+        return f"modal-ctrl:{node.get_text(strip=True) or classes[0]}"
     if (node.name or "") in ("button", "a") and (
         "close" in " ".join(classes).lower()
         or "cancel" in " ".join(classes).lower()
@@ -237,9 +278,16 @@ def _classify_tag_kind(node: Tag) -> str:
     return f"el:{node.name}"
 
 
-def _strip_modals_from_html(html: str) -> str:
+def _strip_modals_from_html(html: str, *, confirm_only: bool = False) -> str:
     soup = BeautifulSoup(html, "html.parser")
-    for m in soup.select(".bmu-q-modal, .bmu-modal, [role='dialog'], .modal, .ui-dialog"):
+    css = (
+        "#bmu-q-confirm"
+        if confirm_only
+        else (
+            "#bmu-q-overlay, .bmu-q-win, #bmu-q-confirm, .bmu-q-modal, .bmu-modal, [role='dialog'], .modal, .ui-dialog"
+        )
+    )
+    for m in soup.select(css):
         if isinstance(m, Tag):
             m.decompose()
     return str(soup)
@@ -300,7 +348,11 @@ class _CardElement:
                     self._driver.top_html = self._driver.after_top_html
         elif self._kind.startswith("close-ctrl:"):
             if self._frame == "top":
-                self._driver.top_html = '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+                if not self._driver.persist_top_overlay:
+                    if self._kind == "close-ctrl:bmu-q-cf-no":
+                        self._driver.top_html = _strip_modals_from_html(self._driver.top_html, confirm_only=True)
+                    else:
+                        self._driver.top_html = _strip_modals_from_html(self._driver.top_html)
             else:
                 self._driver.frames["F_Hauptframe"]["html"] = _strip_modals_from_html(
                     self._driver.frames["F_Hauptframe"]["html"]
@@ -308,6 +360,14 @@ class _CardElement:
         elif self._kind.startswith("planet-option:"):
             if self._driver.block_planet_switch_error:
                 raise ElementClickInterceptedException(self._driver.block_planet_switch_error)
+            if self._driver.intercept_planet_while_top_overlay and any(
+                m in self._driver.top_html
+                for m in ("#bmu-q-overlay", "bmu-q-overlay", "bmu-q-win-body", "bmu-q-confirm")
+            ):
+                raise ElementClickInterceptedException(
+                    'Element <iframe name="Hauptframe" id="F_Hauptframe"></iframe> is not clickable '
+                    'at point (644, 392). Other element would receive the click: <div class="bmu-q-win-body">...</div>'
+                )
             if self._driver.intercept_planet_until_reload and self._driver.reloaded_count < 2:
                 raise ElementClickInterceptedException("Element <iframe id='F_Hauptframe'> intercepts click")
             new_pid = int(self._kind.split(":", 1)[1])
@@ -334,6 +394,8 @@ class _MissionsCardDriver:
         active_planet_id: int = 12472,
         block_planet_switch_error: str | None = None,
         intercept_planet_until_reload: bool = False,
+        intercept_planet_while_top_overlay: bool = False,
+        persist_top_overlay: bool = False,
         post_click_exc: BaseException | None = None,
         post_click_polls_before_exc: int = 1,
     ) -> None:
@@ -347,10 +409,13 @@ class _MissionsCardDriver:
         self.js_alert_on_click = js_alert_on_click
         self.block_planet_switch_error = block_planet_switch_error
         self.intercept_planet_until_reload = intercept_planet_until_reload
+        self.intercept_planet_while_top_overlay = intercept_planet_while_top_overlay
+        self.persist_top_overlay = persist_top_overlay
         self.post_click_exc = post_click_exc
         self.post_click_polls_before_exc = post_click_polls_before_exc
         self.card_clicked = False
         self.reloaded_count = 0
+        self.top_reloaded_count = 0
         self.active_alert: _FakeAlert | None = None
         self.native_clicks: list[tuple[str, str]] = []
         self.current_frame: str | None = None
@@ -409,6 +474,17 @@ class _MissionsCardDriver:
             for node in soup.select(selector)
             if isinstance(node, Tag)
         ]
+
+    def refresh(self) -> None:
+        self.top_reloaded_count += 1
+        if not self.persist_top_overlay:
+            self.top_html = '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+        self.frames["F_Hauptframe"]["html"] = _swap_active_planet_html(
+            self.initial_html, self.active_planet_id, planet_ids=self.planet_ids
+        )
+        self.frames["F_Hauptframe"]["url"] = (
+            f"https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&newPlanet={self.active_planet_id}"
+        )
 
     def execute_script(self, script: str, *_args: object) -> object:
         if "location.href =" in script:
@@ -895,3 +971,163 @@ def test_missions_inspect_open_card_refuses_pause_gates_and_hostile_zero_browser
         with pytest.raises(UniverseMismatchError):
             br_mm.handle_command({"command": "missions_inspect", "open_card": "Debris Harvest"})
         assert fac_mm.calls == 0 and drv_mm.native_clicks == []
+
+
+def test_missions_overlay_stage0_captures_and_stacked_top_close(pg_dsn: str) -> None:
+    registry = build_command_registry()
+
+    # 1) Compare Capture 1 (`missions_inspect_28nov.json` 0/4) & Capture 4 (`missions_inspect_after_restart_28nov.json` 1/4).
+    pre_0 = inspect_missions_card_target(_LIVE_MISSIONS_PANEL_HTML, "Debris Harvest")
+    post_1 = inspect_missions_card_target(_LIVE_AFTER_RESTART_MISSIONS_PANEL_HTML, "Debris Harvest")
+    assert pre_0.daily_counter.raw_text == "0 / 4" and post_1.daily_counter.raw_text == "1 / 4"
+    assert post_1.card is not None and "20 Bits" in post_1.card.bits_text
+    assert inspect_missions_card_target(_LIVE_AFTER_RESTART_MISSIONS_PANEL_HTML, "Urplasma Mission").blocked_code == (
+        "urplasma_mission_forbidden"
+    )
+    assert inspect_missions_card_target(_LIVE_AFTER_RESTART_MISSIONS_PANEL_HTML, "Choose a mission!").blocked_code == (
+        "weekly_bar_forbidden"
+    )
+
+    # 2) Stacked `#bmu-q-overlay` (`.bmu-q-win`, `<span class="bmu-q-win-x">×</span>`, `.bmu-q-win-body`)
+    #    + `#bmu-q-confirm` (`.bmu-q-cf-no`) in `top` (`default_content()`), while `F_Hauptframe` stays unchanged.
+    stacked_top_html = (
+        '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+        '<div id="bmu-q-overlay" style="display:flex;" data-token="TOP_OV_TOK_99">'
+        '  <div class="bmu-q-win">'
+        '    <div class="bmu-q-win-head">'
+        '      <span class="bmu-q-win-title">Missions</span>'
+        '      <span class="bmu-q-win-x" title="Close">\u00d7</span>'
+        "    </div>"
+        '    <div class="bmu-q-win-body">'
+        '      <div class="bmu-q-card"><h4>Debris Harvest</h4>'
+        '        <p class="bmu-q-desc">Collect debris fields near your planet.</p>'
+        '        <a class="bmu-q-btn" href="https://bmu.example/quest?sid=TOP_SID_777">Go</a>'
+        '        <span class="bmu-q-trash" title="Discard"></span></div>'
+        "    </div>"
+        "  </div>"
+        "</div>"
+        '<div id="bmu-q-confirm">'
+        '  <div class="bmu-q-cf"><div class="bmu-q-cf-text">Confirm mission choice?</div>'
+        '    <div class="bmu-q-cf-btns"><button type="button" class="bmu-q-cf-no">No</button></div>'
+        "  </div>"
+        "</div>"
+    )
+    drv_stack = _MissionsCardDriver(
+        after_card_html=_LOADED_LIVE_DOC,
+        after_top_html=stacked_top_html,
+        intercept_planet_while_top_overlay=True,
+    )
+    lim_stack = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_stack = GameBrowserClient(drv_stack, page_limiter=lim_stack, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_stack, limiter=lim_stack, last_state=_sample_state()) as (br_s, _fs):
+        res_s = registry.dispatch(
+            br_s._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
+        )
+        assert res_s["ok"] is True and res_s["opened_detected"] is True
+        assert res_s["cleanup_ok"] is True and res_s["overlay_gone"] is True
+        assert res_s["cleanup_method"] == "dialog_close" and res_s["planet_switch_verified"] is True
+        assert ("top", "close-ctrl:bmu-q-cf-no") in drv_stack.native_clicks
+        assert ("top", "close-ctrl:bmu-q-win-x") in drv_stack.native_clicks
+        assert drv_stack.native_clicks.index(("top", "close-ctrl:bmu-q-cf-no")) < drv_stack.native_clicks.index(
+            ("top", "close-ctrl:bmu-q-win-x")
+        )
+        assert drv_stack.top_reloaded_count == 0 and "bmu-q-win-body" in str(res_s["top_raw_redacted_html"])
+        assert "TOP_SID_777" not in str(res_s) and "TOP_OV_TOK_99" not in str(res_s)
+        assert "bmu-q-win-body" in str(res_s["opened_text"]) or "Missions" in str(res_s["opened_text"])
+        assert br_s.ctx.db is not None
+        acts_s = run_pg_query(
+            br_s.ctx.db,
+            "SELECT details_json FROM action_history WHERE kind = 'MISSIONS_INSPECT_CARD'",
+        )
+        assert len(acts_s) == 1 and "bmu-q-win-body" in str(acts_s[0]["details_json"])
+        assert "TOP_SID_777" not in str(acts_s[0]["details_json"])
+
+
+def test_missions_overlay_stage0_top_reload_crash_and_persistent_failure(
+    pg_dsn: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    registry = build_command_registry()
+    overlay_with_close = (
+        '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+        '<div id="bmu-q-overlay" style="display:flex;"><div class="bmu-q-win">'
+        '<span class="bmu-q-win-x">\u00d7</span>'
+        '<div class="bmu-q-win-body">Debris Harvest ?sid=ERR_TOP_SID_11</div></div></div>'
+    )
+    unclosable_top_html = (
+        '<frameset><frame id="F_Navi"/><frame id="F_Hauptframe"/></frameset>'
+        '<div id="bmu-q-overlay" style="display:flex;">'
+        '  <div class="bmu-q-win"><div class="bmu-q-win-body">Debris Harvest overlay ?sid=NOCLOSE_SID_33</div></div>'
+        "</div>"
+    )
+
+    # 3) Capture 3 simulation: overlay without `.bmu-q-win-x` intercepts `F_Hauptframe` until `top_reload` clears it.
+    drv_uncl = _MissionsCardDriver(
+        after_card_html=_LOADED_LIVE_DOC,
+        after_top_html=unclosable_top_html,
+        intercept_planet_while_top_overlay=True,
+    )
+    lim_uncl = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_uncl = GameBrowserClient(drv_uncl, page_limiter=lim_uncl, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_uncl, limiter=lim_uncl) as (br_u, _fu):
+        res_u = registry.dispatch(
+            br_u._facade, {"command": "missions_inspect", "open_card": "Debris Harvest"}, browser_lock=_TrackingLock()
+        )
+        assert res_u["ok"] is True and res_u["cleanup_ok"] is True and res_u["overlay_gone"] is True
+        assert res_u["cleanup_method"] == "top_reload" and res_u["planet_switch_verified"] is True
+        assert drv_uncl.top_reloaded_count == 1 and "NOCLOSE_SID_33" not in str(res_u)
+
+    # 4) Capture 2 post-click TypeError with top `#bmu-q-overlay` open -> finally closes `.bmu-q-win-x`, records top HTML.
+    drv_err = _MissionsCardDriver(
+        after_card_html=_LOADED_LIVE_DOC,
+        after_top_html=overlay_with_close,
+        intercept_planet_while_top_overlay=True,
+        post_click_exc=TypeError("argument of type 'NoneType' is not iterable"),
+        post_click_polls_before_exc=0,
+    )
+    lim_err = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_err = GameBrowserClient(drv_err, page_limiter=lim_err, detach_on_close=True)
+    with _open_bridge(pg_dsn, client=cli_err, limiter=lim_err) as (br_e, _fe):
+        with pytest.raises(ApiRequestError) as err_e:
+            registry.dispatch(
+                br_e._facade,
+                {"command": "missions_inspect", "open_card": "Debris Harvest"},
+                browser_lock=_TrackingLock(),
+            )
+        assert err_e.value.error_code == "mission_post_click_error"
+        assert ("top", "close-ctrl:bmu-q-win-x") in drv_err.native_clicks
+        assert br_e.ctx.db is not None
+        acts_e = run_pg_query(
+            br_e.ctx.db,
+            "SELECT details_json FROM action_history WHERE kind = 'MISSIONS_INSPECT_CARD' ORDER BY id DESC LIMIT 1",
+        )
+        assert len(acts_e) == 1 and "bmu-q-win-body" in str(acts_e[0]["details_json"])
+        assert "NoneType" in str(acts_e[0]["details_json"]) and "ERR_TOP_SID_11" not in str(acts_e[0]["details_json"])
+
+    # 5) Persistent `#bmu-q-overlay` that refuses to vanish even after top_reload -> loud CRITICAL, ok=False, overlay_gone=False.
+    drv_pers = _MissionsCardDriver(
+        after_card_html=_LOADED_LIVE_DOC,
+        after_top_html=unclosable_top_html,
+        intercept_planet_while_top_overlay=True,
+        persist_top_overlay=True,
+    )
+    lim_pers = PageViewLimiter(min_delay_range=(0.0, 0.0))
+    cli_pers = GameBrowserClient(drv_pers, page_limiter=lim_pers, detach_on_close=True)
+    with caplog.at_level(logging.ERROR):
+        with _open_bridge(pg_dsn, client=cli_pers, limiter=lim_pers) as (br_p, _fp):
+            res_p = registry.dispatch(
+                br_p._facade,
+                {"command": "missions_inspect", "open_card": "Debris Harvest"},
+                browser_lock=_TrackingLock(),
+            )
+            assert res_p["ok"] is False and res_p["cleanup_ok"] is False and res_p["overlay_gone"] is False
+            assert "CRITICAL:" in str(res_p["warning"]) and "overlay_gone=False" in str(res_p["warning"])
+            assert br_p.ctx.db is not None
+            notifs_p = br_p.ctx.db.get_notifications(limit=10)
+            assert any(
+                n["severity"] == "error"
+                and "CRITICAL:" in str(n["message"])
+                and "overlay_gone=False" in str(n["message"])
+                for n in notifs_p
+            )
+    assert any("overlay_gone=False" in r.message for r in caplog.records)
