@@ -185,7 +185,10 @@ def test_header_parsers_and_message_unread_only_cooldown_and_urgent_exceptions(t
     def _factory(_p: int) -> Iterator[_Client]:
         yield _Client()
 
-    bridge = _make_bridge(tmp_path, client_factory=_factory)
+    import time as _boot_time
+
+    with patch("time.time", return_value=_boot_time.time() - 601.0):
+        bridge = _make_bridge(tmp_path, client_factory=_factory)
     try:
         with (
             patch("backend.runtime.bridge._intel_spio_sync.time.monotonic", side_effect=lambda: mono[0]),

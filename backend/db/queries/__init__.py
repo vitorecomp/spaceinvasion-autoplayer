@@ -52,6 +52,7 @@ from backend.db.queries.gateway_reads import (
     query_recent_executed_action_kinds,
     query_recent_raids_for_bash,
     query_recycle_debris_candidates,
+    query_spy_fleet_opens_since,
     query_spy_research_observations,
 )
 from backend.db.queries.hub_ledger import (
@@ -158,6 +159,7 @@ __all__ = [
     "query_recycle_debris_candidates",
     "query_ship_ledger",
     "query_spy_budget_24h",
+    "query_spy_fleet_opens_since",
     "query_spy_research_observations",
     "query_spy_targets",
     "query_target_raid_risks",

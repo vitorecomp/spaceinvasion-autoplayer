@@ -725,6 +725,7 @@ def test_shop_claim_free_dry_run_default_clicks_offers_only_and_never_claims(pg_
         lim = PageViewLimiter(min_delay_range=(0.0, 0.0))
         client = GameBrowserClient(driver, page_limiter=lim, detach_on_close=True)
         with _open_bridge(pg_dsn, client=client, limiter=lim) as (br, factory):
+            views_before = lim.views_last_60s()
             # Omit dry_run on black_friday_gift to verify dry_run defaults to True.
             payload = (
                 {"command": "shop_claim_free", "item": item_key}
@@ -734,7 +735,7 @@ def test_shop_claim_free_dry_run_default_clicks_offers_only_and_never_claims(pg_
             res = registry.dispatch(br._facade, payload, browser_lock=_TrackingLock())
             assert factory.calls == 1
             assert driver.native_clicks == [("F_Navi", "internalShop"), ("F_Hauptframe", "offers-tab")]
-            assert lim.views_last_60s() == 1
+            assert (lim.views_last_60s() - views_before) == 1 and lim.total_views() == 1
             assert res["ok"] is True and res["dry_run"] is True and res["executed"] is False
             assert res["would_click"] is True
             assert res["control_text"] == "Claim"
