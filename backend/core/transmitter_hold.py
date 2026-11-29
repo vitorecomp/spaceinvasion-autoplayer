@@ -254,14 +254,10 @@ def best_multiplier_in_lookback(
 
 
 def compute_hourly_spin_pacing(
-    raw: object,
-    *,
-    now_ts: float,
-    extra_spin_ts: float | None = None,
+    raw: object, *, now_ts: float, extra_spin_ts: float | None = None, extra_spin_count: int = 1
 ) -> tuple[list[float], int, bool, float]:
     """Prune recent spin timestamps to a rolling 1-hour window and evaluate the `15/h` cap."""
-    cutoff = now_ts - TRANSMITTER_SPIN_RATE_WINDOW_SECONDS
-    upper = now_ts + 60.0
+    cutoff, upper = now_ts - TRANSMITTER_SPIN_RATE_WINDOW_SECONDS, now_ts + 60.0
     stamps: list[float] = []
     if isinstance(raw, Sequence) and not isinstance(raw, (str, bytes, bytearray)):
         for item in raw:
@@ -270,14 +266,37 @@ def compute_hourly_spin_pacing(
                 stamps.append(round(val, 3))
     if extra_spin_ts is not None:
         ext = coerce_optional_finite_float(extra_spin_ts)
-        if ext is not None and cutoff < ext <= upper:
-            stamps.append(round(ext, 3))
-    stamps.sort()
-    stamps = stamps[-60:]
+        cnt_add = max(0, min(MAX_TRANSMITTER_SPINS_MULTIPLIER_DAY, coerce_int(extra_spin_count, 1)))
+        if ext is not None and cutoff < ext <= upper and cnt_add > 0:
+            stamps.extend([round(ext, 3)] * cnt_add)
+    stamps = sorted(stamps)[-60:]
     cnt = len(stamps)
     limited = cnt >= MAX_TRANSMITTER_SPINS_PER_HOUR
     cooldown_until = round(stamps[0] + TRANSMITTER_SPIN_RATE_WINDOW_SECONDS, 3) if limited else 0.0
     return stamps, cnt, limited, cooldown_until
+
+
+def compute_transmitter_batch_headroom(
+    *,
+    spendable_spins: int | None,
+    spins_last_hour: int,
+    activations_today: int,
+    daily_spin_cap: int,
+    hourly_spin_cap: int = MAX_TRANSMITTER_SPINS_PER_HOUR,
+) -> dict[str, int]:
+    """Return hourly, daily, and net batch spin headroom without overshooting `15/h` or daily cap."""
+    hourly_rem = max(
+        0, coerce_int(hourly_spin_cap, MAX_TRANSMITTER_SPINS_PER_HOUR) - max(0, coerce_int(spins_last_hour, 0))
+    )
+    daily_rem = max(
+        0, coerce_int(daily_spin_cap, MAX_TRANSMITTER_SPINS_PER_DAY) - max(0, coerce_int(activations_today, 0))
+    )
+    spend_i = max(0, coerce_int(spendable_spins, 0)) if spendable_spins is not None else 0
+    return {
+        "hourly_headroom": hourly_rem,
+        "daily_headroom": daily_rem,
+        "batch_headroom": min(spend_i, hourly_rem, daily_rem),
+    }
 
 
 def resolve_today_yield_multiplier(
@@ -298,11 +317,7 @@ def resolve_today_yield_multiplier(
         rew_m = parse_transmitter_multiplier(reward)
         if rew_m is not None:
             return max(rew_m, page_m)
-        if page_m >= 2:
-            return page_m
-        if home_m >= 2:
-            return home_m
-        return 1
+        return page_m if page_m >= 2 else (home_m if home_m >= 2 else 1)
     if latest_reward_day and today_day_key and latest_reward_day == today_day_key and latest_reward_text.strip():
         hist_m = parse_transmitter_multiplier(latest_reward_text)
         return max(hist_m or 1, page_m, home_m)

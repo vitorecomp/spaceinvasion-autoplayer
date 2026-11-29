@@ -260,6 +260,7 @@ def build_transmitter_record_payload(
     cur: Mapping[str, object],
     *,
     activated: bool,
+    activation_count: int = 1,
     free_spins_remaining: int | None = None,
     reward: str = "",
     latest_reward_day: str = "",
@@ -298,15 +299,17 @@ def build_transmitter_record_payload(
         )
     )
     tot_act = _safe_int(cur_norm["total_activations"], 0)
+    add_act = max(0, _safe_int(activation_count, 1)) if activated else 0
     next_today_act, recent_ts = reconcile_transmitter_counts_from_rows(
         cur_norm,
         history_rows,
         activated=activated,
+        activation_count=add_act,
         today=today,
         now_ts=eff_now,
         reconciled_free_timestamps=reconciled_free_timestamps,
     )
-    add_tot = (1 if activated else 0) + max(0, _safe_int(reconciled_added_total, 0))
+    add_tot = add_act + max(0, _safe_int(reconciled_added_total, 0))
     latest_free_ts = max((float(r[1]) for r in (history_rows or ()) if r[4]), default=0.0)
     payload: dict[str, object] = {
         "last_activated_day": today if (activated or next_today_act > 0) else cur_norm["last_activated_day"],
