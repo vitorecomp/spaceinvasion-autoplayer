@@ -264,18 +264,19 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
         <div className="window-title-group">
           <span className="module-code tabular">FLT</span>
           <h2>Fleet Queue</h2>
-          <span className="module-meta tabular dash-q-count" id="dash-fleet-q-count">
-            {String(totalFilteredCount)}
-          </span>
           {fleetSlotUsage ? (
             <span
-              className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && fleetSlotUsage.used >= fleetSlotUsage.total ? " is-full" : ""}`}
+              className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && totalFilteredCount >= fleetSlotUsage.total ? " is-full" : ""}`}
               id="dash-fleet-slots-badge"
-              title={`Fleet slots in use: ${fleetSlotUsage.used} of ${fleetSlotUsage.total}`}
+              title={`Fleet queue / slots: ${totalFilteredCount} of ${fleetSlotUsage.total}`}
             >
-              {`${fleetSlotUsage.used}/${fleetSlotUsage.total} SLOTS`}
+              {`${totalFilteredCount}/${fleetSlotUsage.total} SLOTS`}
             </span>
-          ) : null}
+          ) : (
+            <span className="module-meta tabular dash-q-count" id="dash-fleet-slots-badge">
+              {String(totalFilteredCount)}
+            </span>
+          )}
           {scopeBadge ? (
             <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
           ) : null}
@@ -315,17 +316,18 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
               <div className="window-title-group">
                 <span className="module-code tabular">FLT</span>
                 <h2 id="dash-fleet-modal-title">Fleet Queue</h2>
-                <span className="module-meta tabular dash-q-count">
-                  {String(totalFilteredCount)}
-                </span>
                 {fleetSlotUsage ? (
                   <span
-                    className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && fleetSlotUsage.used >= fleetSlotUsage.total ? " is-full" : ""}`}
-                    title={`Fleet slots in use: ${fleetSlotUsage.used} of ${fleetSlotUsage.total}`}
+                    className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && totalFilteredCount >= fleetSlotUsage.total ? " is-full" : ""}`}
+                    title={`Fleet queue / slots: ${totalFilteredCount} of ${fleetSlotUsage.total}`}
                   >
-                    {`${fleetSlotUsage.used}/${fleetSlotUsage.total} SLOTS`}
+                    {`${totalFilteredCount}/${fleetSlotUsage.total} SLOTS`}
                   </span>
-                ) : null}
+                ) : (
+                  <span className="module-meta tabular dash-q-count">
+                    {String(totalFilteredCount)}
+                  </span>
+                )}
                 {scopeBadge ? (
                   <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
                 ) : null}

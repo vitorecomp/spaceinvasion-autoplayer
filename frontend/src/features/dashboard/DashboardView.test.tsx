@@ -1155,9 +1155,10 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(bldCard.querySelector("#btn-dash-add-queue")).toBeNull();
     expect(bldCard.querySelector('[data-goto-page="buildings"]')).toBeNull();
 
-    // Fleet Queue has Expand button, used/total fleet slots pill, and no + Queue or Fleet -> buttons
+    // Fleet Queue has Expand button, combined count/total fleet slots pill (no duplicate count badge), and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
-    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
+    expect(fleetCard.querySelector("#dash-fleet-q-count")).toBeNull();
+    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("4/14 SLOTS");
     expect(fleetCard.querySelector("#btn-dash-add-fleet-queue")).toBeNull();
     expect(fleetCard.querySelector('[data-goto-page="combat"]')).toBeNull();
     expect(fleetCard.querySelector("#btn-dash-fleet-expand")).not.toBeNull();
