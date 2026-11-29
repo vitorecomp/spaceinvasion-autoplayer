@@ -434,6 +434,16 @@ export const ConfigOptimizerTab: React.FC<ConfigOptimizerTabProps> = ({ hidden =
     planetRows,
   });
 
+  const heldB10Rows = planetRows.filter(
+    (r) => Boolean(r.b10GoalDetail?.held_below_wanted && r.b10GoalDetail.hold_reason)
+  );
+  const b10HoldSummary =
+    heldB10Rows.length === 0
+      ? null
+      : heldB10Rows.length === 1
+        ? `${heldB10Rows[0].name}: ${heldB10Rows[0].b10GoalDetail!.hold_reason}`
+        : `Held below goal on ${heldB10Rows.length}/${planetRows.length} planets (${heldB10Rows[0].name}: ${heldB10Rows[0].b10GoalDetail!.hold_reason})`;
+
   return (
     <div className="ag-tab-split" id="ag-pane-config-optimizer" hidden={hidden}>
       <article className="hud-window ag-main-window" id="ag-co-main-window">
@@ -539,6 +549,7 @@ export const ConfigOptimizerTab: React.FC<ConfigOptimizerTabProps> = ({ hidden =
         isSubmitting={isSubmitting}
         hasActiveResult={Boolean(activeResult)}
         totalLevelsToDemolish={totalLevelsToDemolish}
+        b10HoldSummary={b10HoldSummary}
         onResetDefaults={onResetDefaults}
         onOpenYearlyGraph={onOpenYearlyGraph}
         onRunOptimizer={() => void onRunOptimizer()}
