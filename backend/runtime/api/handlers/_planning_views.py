@@ -29,6 +29,7 @@ from backend.runtime.bridge._helpers_validation import validate_config_patch
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import (
     should_fetch_expired_research,
@@ -268,6 +269,8 @@ def resolve_plan_fetch_flags(
 ) -> tuple[bool, bool, bool, int | None]:
     """Return `(fast_resume, inc_buildings, inc_home, safety_research_pid)` for `plan`."""
     fast_resume = is_post_gate_fast_resume(ctx)
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono) and not force_refresh:
+        return fast_resume, False, should_fetch_home_page(ctx, now_mono=now_mono), None
     planets_only = fast_resume and not force_refresh and can_use_fast_resume_planets_only(ctx)
     hostile_docked = (
         not force_refresh and ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
@@ -297,6 +300,8 @@ def resolve_tick_once_fetch_flags(
     now_mono: float,
 ) -> tuple[bool, bool, bool, bool]:
     """Return `(inc_buildings, inc_home, inc_research, inc_shipyard)` for `tick_once`."""
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono):
+        return False, should_fetch_home_page(ctx, now_mono=now_mono), False, False
     planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
     hostile_docked = ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
     inc_b = (

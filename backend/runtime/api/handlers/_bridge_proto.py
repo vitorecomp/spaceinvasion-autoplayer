@@ -287,3 +287,16 @@ class BridgeApiFacade(Protocol):
         self,
         queue_items: Sequence[Mapping[str, object]],
     ) -> list[dict[str, object]]: ...
+
+    def evaluate_ai_planner_gate_locked(
+        self, state: GameState, *, cfg: StrategyConfig | None = None
+    ) -> dict[str, object]: ...
+
+    def start_ai_planner_job(
+        self,
+        *,
+        params: Mapping[str, object] | None = None,
+        sync: bool = False,
+        refresh: bool = False,
+        trigger_source: str = "manual",
+    ) -> dict[str, object]: ...
