@@ -8,6 +8,10 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._command_facade_intel import _CommandFacadeIntelMixin
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._message_budget import (
+    SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+    SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+)
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -340,14 +344,24 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     def ingest_messages_locked(
         self,
         client: GameBrowserClient,
-        state: GameState,
+        state: GameState | None,
         *,
         include_folders: bool = True,
         delete_processed: bool = False,
         priority: str = "interactive",
+        max_seconds: float = SYNC_MESSAGES_DEFAULT_MAX_SECONDS,
+        max_pages: int = SYNC_MESSAGES_DEFAULT_MAX_PAGES,
+        clock_fn: Callable[[], float] | None = None,
     ) -> dict[str, object]:
         return self._intel.ingest_messages_locked(
-            client, state, include_folders=include_folders, delete_processed=delete_processed, priority=priority
+            client,
+            state,
+            include_folders=include_folders,
+            delete_processed=delete_processed,
+            priority=priority,
+            max_seconds=max_seconds,
+            max_pages=max_pages,
+            clock_fn=clock_fn,
         )
 
     def ingest_and_delete_page_messages(

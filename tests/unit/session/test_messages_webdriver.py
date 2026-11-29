@@ -815,3 +815,210 @@ def test_real_msg_top_bar_select_all_and_single_checkbox_cap_never_alldeleted() 
     assert merged_exp is not None
     assert cli_exp.last_expand_fetch_count == 4
     assert sum(el.click_count for el in exp_links) == 4
+
+
+def test_v1665_checktop_all_persisted_uses_minimal_webdriver_calls() -> None:
+    ids_100 = [str(4218100000 + i) for i in range(100)]
+    rows_html = "".join(f'<tr><td><input name="check_{mid}" type="checkbox" value="1"/></td></tr>' for mid in ids_100)
+    page_html = (
+        '<html><body><form name="messages">'
+        '<input type="checkbox" name="checkTop" class="js-msg-all-top" value="1">'
+        '<select name="todo_top"><option value="DELETED">Delete</option></select>'
+        '<input type="submit" name="todoTopGo" value="Proceed">'
+        f"<table>{rows_html}</table>"
+        "</form></body></html>"
+    )
+    attr_calls = 0
+    in_css_match = False
+
+    class _CountingElement(_FakeWebElement):
+        def get_attribute(self, name: str) -> str | None:
+            nonlocal attr_calls
+            if not in_css_match:
+                attr_calls += 1
+            return super().get_attribute(name)
+
+    find_calls = 0
+
+    class _CountingForm(_CountingElement):
+        def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+            nonlocal find_calls, in_css_match
+            find_calls += 1
+            in_css_match = True
+            try:
+                return super().find_elements(by, value)
+            finally:
+                in_css_match = False
+
+    class _CountingDriver(_FakeMessageDriver):
+        def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+            nonlocal in_css_match
+            in_css_match = True
+            try:
+                return super().find_elements(by, value)
+            finally:
+                in_css_match = False
+
+    drv = _CountingDriver(page_html)
+    row_cbs = [
+        _CountingElement("input", attrs={"name": f"check_{mid}", "type": "checkbox", "value": "1"}) for mid in ids_100
+    ]
+
+    def _on_check_top(_el: _FakeWebElement) -> None:
+        for cb in row_cbs:
+            cb._selected = True
+
+    cb_top = _CountingElement(
+        "input",
+        attrs={"type": "checkbox", "name": "checkTop", "value": "1", "class": "js-msg-all-top"},
+        on_click=_on_check_top,
+    )
+    sel_top = _CountingElement("select", attrs={"name": "todo_top"}, options=[("DELETED", "Delete")])
+    btn_top = _CountingElement(
+        "input",
+        attrs={"type": "submit", "name": "todoTopGo", "value": "Proceed"},
+        on_click=lambda _el: drv.set_main_html("<html><body><form name='messages'>Empty</form></body></html>"),
+    )
+    form = _CountingForm("form", attrs={"name": "messages"}, children=[cb_top, sel_top, btn_top, *row_cbs])
+    drv.elements = [form, cb_top, sel_top, btn_top, *row_cbs]
+
+    cli = _make_client(drv)
+    ok, _ = cli.delete_messages_on_current_page(ids_100, all_on_page_persisted=True)
+    assert ok is True
+    assert cb_top.click_count == 1
+    assert cli.last_delete_single_clicks == 0
+    assert len(cli.last_deleted_server_msg_ids) == 100
+    assert find_calls <= 10
+    assert attr_calls <= 20
+
+
+def test_v1665_partial_20_delete_targets_only_matching_rows() -> None:
+    ids_100 = [str(4218200000 + i) for i in range(100)]
+    target_ids = ids_100[80:]
+    rows_html = "".join(f'<tr><td><input name="check_{mid}" type="checkbox" value="1"/></td></tr>' for mid in ids_100)
+    page_html = (
+        '<html><body><form name="messages">'
+        '<select name="todo_top"><option value="DELETED">Delete</option></select>'
+        '<input type="submit" name="todoTopGo" value="Proceed">'
+        f"<table>{rows_html}</table>"
+        "</form></body></html>"
+    )
+    skipped_attr_calls = 0
+    in_css_match = False
+
+    class _TrackedRow(_FakeWebElement):
+        def __init__(self, mid: str) -> None:
+            super().__init__("input", attrs={"name": f"check_{mid}", "type": "checkbox", "value": "1"})
+            self.is_target = mid in target_ids
+
+        def get_attribute(self, name: str) -> str | None:
+            nonlocal skipped_attr_calls
+            if (
+                not in_css_match
+                and not self.is_target
+                and name in ("name", "id", "class", "onclick", "onchange", "title", "value")
+            ):
+                skipped_attr_calls += 1
+            return super().get_attribute(name)
+
+    class _SelectorDriver(_FakeMessageDriver):
+        def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+            nonlocal in_css_match
+            in_css_match = True
+            try:
+                return super().find_elements(by, value)
+            finally:
+                in_css_match = False
+
+    class _SelectorForm(_FakeWebElement):
+        def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+            nonlocal in_css_match
+            in_css_match = True
+            try:
+                return super().find_elements(by, value)
+            finally:
+                in_css_match = False
+
+    drv = _SelectorDriver(page_html)
+    row_cbs = [_TrackedRow(mid) for mid in ids_100]
+    sel_top = _FakeWebElement("select", attrs={"name": "todo_top"}, options=[("DELETED", "Delete")])
+    btn_top = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "name": "todoTopGo", "value": "Proceed"},
+        on_click=lambda _el: drv.set_main_html("<html><body><form name='messages'>Partial</form></body></html>"),
+    )
+    form = _SelectorForm("form", attrs={"name": "messages"}, children=[sel_top, btn_top, *row_cbs])
+    drv.elements = [form, sel_top, btn_top, *row_cbs]
+
+    cli = _make_client(drv)
+    ok, _ = cli.delete_messages_on_current_page(target_ids, all_on_page_persisted=False)
+    assert ok is True
+    assert cli.last_delete_single_clicks == 20
+    assert list(cli.last_deleted_server_msg_ids) == target_ids
+    assert all(cb.click_count == 0 for cb in row_cbs[:80])
+    assert all(cb.click_count == 1 for cb in row_cbs[80:])
+    assert skipped_attr_calls == 0
+
+
+def test_partial_delete_honors_deadline_mono_between_clicks() -> None:
+    target_ids = [str(9100 + i) for i in range(6)]
+    rows_html = "".join(
+        f'<tr><td><input name="check_{mid}" type="checkbox" value="1"/></td></tr>' for mid in target_ids
+    )
+    page_html = (
+        '<html><body><form name="messages">'
+        f"<table>{rows_html}</table>"
+        '<select name="todo"><option value="DELETED">Delete</option></select>'
+        '<input type="submit" value="Proceed">'
+        "</form></body></html>"
+    )
+    drv = _FakeMessageDriver(page_html)
+    row_cbs = [
+        _FakeWebElement("input", attrs={"name": f"check_{mid}", "type": "checkbox", "value": "1"}) for mid in target_ids
+    ]
+    sel = _FakeWebElement("select", attrs={"name": "todo"}, options=[("DELETED", "Delete")])
+    sub = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "value": "Proceed"},
+        on_click=lambda _el: drv.set_main_html("<html><body><form name='messages'>After</form></body></html>"),
+    )
+    form = _FakeWebElement("form", attrs={"name": "messages"}, children=[*row_cbs, sel, sub])
+    drv.elements = [form, *row_cbs, sel, sub]
+
+    ticks = [0.0]
+
+    def _adv_clock() -> float:
+        ticks[0] += 0.25
+        return ticks[0]
+
+    cli = _make_client(drv)
+    ok, _ = cli.delete_messages_on_current_page(
+        target_ids,
+        all_on_page_persisted=False,
+        deadline_mono=1.5,
+        clock_fn=_adv_clock,
+    )
+    assert ok is True
+    assert 1 <= cli.last_delete_single_clicks < len(target_ids)
+    assert sub.click_count == 1
+    assert len(cli.last_deleted_server_msg_ids) == cli.last_delete_single_clicks
+
+    # Already expired deadline aborts cleanly without clicking checkboxes or submit
+    drv2 = _FakeMessageDriver(page_html)
+    row_cbs2 = [
+        _FakeWebElement("input", attrs={"name": f"check_{mid}", "type": "checkbox", "value": "1"}) for mid in target_ids
+    ]
+    sel2 = _FakeWebElement("select", attrs={"name": "todo"}, options=[("DELETED", "Delete")])
+    sub2 = _FakeWebElement("input", attrs={"type": "submit", "value": "Proceed"})
+    form2 = _FakeWebElement("form", attrs={"name": "messages"}, children=[*row_cbs2, sel2, sub2])
+    drv2.elements = [form2, *row_cbs2, sel2, sub2]
+    cli2 = _make_client(drv2)
+    ok2, _ = cli2.delete_messages_on_current_page(
+        target_ids,
+        all_on_page_persisted=False,
+        deadline_mono=1.0,
+        clock_fn=lambda: 5.0,
+    )
+    assert ok2 is False
+    assert cli2.last_delete_single_clicks == 0
+    assert sub2.click_count == 0
