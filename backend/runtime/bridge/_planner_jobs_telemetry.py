@@ -96,16 +96,25 @@ def compute_live_attack_telemetry(
     raid_rows, message_rows = snapshot_attack_history(ctx, ledgers)
     realized = ledgers.get_realized_loot_hourly_locked() if ctx.strategy_config.ai_adaptive_execution else None
     if realized is not None:
-        raw_hl = realized.get("hourly_loot")
-        hl_map = dict(raw_hl) if isinstance(raw_hl, Mapping) else None
-        mph = safe_api_float(realized.get("missions_per_hour"), 0.0)
+        raw_hl, raw_rh, raw_ch, raw_hb = (
+            realized.get("hourly_loot"),
+            realized.get("raid_hourly_loot"),
+            realized.get("recycle_hourly_loot"),
+            realized.get("history_buckets"),
+        )
         return dict(
             ai_mod.compute_attack_telemetry(
                 raid_rows,
                 message_rows,
                 state=state,
-                realized_hourly_loot=hl_map,
-                realized_missions_per_hour=mph,
+                realized_hourly_loot=dict(raw_hl) if isinstance(raw_hl, Mapping) else None,
+                realized_missions_per_hour=safe_api_float(realized.get("missions_per_hour"), 0.0),
+                realized_raid_hourly_loot=dict(raw_rh) if isinstance(raw_rh, Mapping) else None,
+                realized_recycle_hourly_loot=dict(raw_ch) if isinstance(raw_ch, Mapping) else None,
+                realized_history_buckets=[dict(b) for b in raw_hb if isinstance(b, Mapping)]
+                if isinstance(raw_hb, Sequence)
+                else None,
+                realized_window_hours=safe_api_float(realized.get("window_hours"), 24.0),
             )
         )
     return dict(ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=state))

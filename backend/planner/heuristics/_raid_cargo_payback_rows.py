@@ -25,6 +25,7 @@ class ShortfallTrip:
     rt_hours: float
     available: tuple[int, int, int, int] | None = None
     base_cap: int = 0
+    ts: float = 0.0
 
 
 def target_stock_map(state: GameState) -> dict[str, Mapping[str, object]]:
@@ -95,4 +96,4 @@ def shortfall_trip_from_row(
     won_total = extract_row_won_total(row)
     if won_total is not None and cargo_sent > 0 and (won_total * _HULL_FILL_DEN) < (_HULL_FILL_NUM * cargo_sent):
         return None
-    return ShortfallTrip(shortfall=shortfall, rt_hours=rt_hours, available=avail, base_cap=cargo_sent)
+    return ShortfallTrip(shortfall=shortfall, rt_hours=rt_hours, available=avail, base_cap=cargo_sent, ts=ts)

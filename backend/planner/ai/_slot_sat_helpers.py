@@ -12,6 +12,10 @@ from backend.planner._slot_saturation import (
     in_progress_b10_by_planet,
     is_planet_slot_saturated,
 )
+from backend.planner.ai._event_horizon import (
+    apply_event_horizon_to_b10_gain,
+    resolve_slot_saturation_event_vectors,
+)
 from backend.planner.ai._sim_types import Vec4, int_mapping
 
 _RES_KEYS: tuple[str, str, str, str] = ("pig_iron", "metal", "kryptonite", "spice")
@@ -155,10 +159,12 @@ def build_problem_slot_saturation_payload(
     slot_income: Mapping[str, float] | None,
     slot_saturation_enabled: bool = True,
     expand_targets: bool = False,
+    event_ctx: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Build slot-saturation tables for ``build_path_problem`` and raise targets on saturated planets."""
     if not slot_saturation_enabled:
         return {"slot_saturation_enabled": False}
+    sat_root = extract_sat_root(state, attack_telemetry)
     in_prog = in_progress_b10_by_planet(state)
     sat_fixed, marg_by_idx, max_b10, min_req = compute_problem_slot_saturation(
         state,
@@ -178,14 +184,23 @@ def build_problem_slot_saturation_payload(
             if isinstance(tl, dict) and coerce_int(tl.get("b10"), 0) < max_b10[idx]:
                 tl["b10"] = max_b10[idx]
     n = len(problem_planets)
-    return {
+    raw_list = [marg_by_idx.get(i, (0.0, 0.0, 0.0, 0.0)) for i in range(n)]
+    out: dict[str, object] = {
         "slot_saturation_enabled": True,
         "slot_saturation_fixed_attack": sat_fixed,
-        "planet_slot_attack": [marg_by_idx.get(i, (0.0, 0.0, 0.0, 0.0)) for i in range(n)],
+        "planet_slot_attack": raw_list,
         "planet_slot_max_b10": [max_b10.get(i, 0) for i in range(n)],
         "planet_slot_min_req_b10": [min_req.get(i, 1) for i in range(n)],
         "planet_slot_init_b10": init_b10,
     }
+    if isinstance(event_ctx, Mapping) and (
+        event_ctx.get("recycle_remaining_hours") is not None or event_ctx.get("raid_remaining_hours") is not None
+    ):
+        splits = [resolve_slot_saturation_event_vectors(v, sat_root, event_ctx) for v in raw_list]
+        out["planet_slot_attack_base"] = [s[0] for s in splits]
+        out["planet_slot_attack_event"] = [s[1] for s in splits]
+        out["planet_slot_event_rem_h"] = [s[2] for s in splits]
+    return out
 
 
 def resolve_sat_fixed_attack_vec(
@@ -205,7 +220,7 @@ def resolve_sat_fixed_attack_vec(
             max(0.0, coerce_finite_float(raw_sat_f[2], 0.0)),
             max(0.0, coerce_finite_float(raw_sat_f[3], 0.0)),
         )
-        if sum(cand) > 0.0:
+        if sum(cand) > 0.0 or isinstance(problem.get("event_income_horizon"), Mapping):
             return cand
     if any(x > 0.0 for x in slot_atk) and start_slots > 0:
         return (
@@ -261,6 +276,9 @@ def b10_slot_gain_vec(
     *,
     slot_attack: Vec4,
     fixed_cc: int | None,
+    horizon_hours: float = 0.0,
+    clock_hours: float = 0.0,
+    build_delay_hours: float = 0.0,
 ) -> Vec4:
     """Return hourly gross slot-loot gain for raising planet `b10` from `cur_b10` to `new_b10`."""
     if fixed_cc is not None or new_b10 <= cur_b10:
@@ -279,15 +297,33 @@ def b10_slot_gain_vec(
                 return (0.0, 0.0, 0.0, 0.0)
             raw = psa[planet]
             if isinstance(raw, (list, tuple)) and len(raw) >= 4:
-                return (
+                raw_vec: Vec4 = (
                     gained * coerce_finite_float(raw[0], 0.0),
                     gained * coerce_finite_float(raw[1], 0.0),
                     gained * coerce_finite_float(raw[2], 0.0),
                     gained * coerce_finite_float(raw[3], 0.0),
                 )
+                return apply_event_horizon_to_b10_gain(
+                    problem,
+                    planet,
+                    gained,
+                    raw_vec,
+                    horizon_hours=horizon_hours,
+                    clock_hours=clock_hours,
+                    build_delay_hours=build_delay_hours,
+                )
             return (0.0, 0.0, 0.0, 0.0)
     dl = max(0, int(new_b10) - int(cur_b10))
-    return (dl * slot_attack[0], dl * slot_attack[1], dl * slot_attack[2], dl * slot_attack[3])
+    raw_fb: Vec4 = (dl * slot_attack[0], dl * slot_attack[1], dl * slot_attack[2], dl * slot_attack[3])
+    return apply_event_horizon_to_b10_gain(
+        problem,
+        planet,
+        dl,
+        raw_fb,
+        horizon_hours=horizon_hours,
+        clock_hours=clock_hours,
+        build_delay_hours=build_delay_hours,
+    )
 
 
 def build_payback_is_econ_flags(
