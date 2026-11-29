@@ -27,15 +27,19 @@ def _station_dest_coords(job: object) -> str:
     return extract_coords_from_text(part) or extract_coords_from_text(name)
 
 
-def _escape_origin_coords(state: GameState, job: object) -> str:
-    comb = f"{getattr(job, 'name', '') or ''} {getattr(job, 'detail', '') or ''}".lower()
-    if "escape" not in comb and "flucht" not in comb:
-        return ""
+def _job_origin_coords(state: object, job: object) -> str:
     orig = normalize_coords(str(getattr(job, "origin_coords", "") or ""))
     if orig:
         return orig
     act = state.active_planet() if hasattr(state, "active_planet") else None
     return normalize_coords(str(getattr(act, "coords", "") or "")) if act is not None else ""
+
+
+def _escape_origin_coords(state: GameState, job: object) -> str:
+    comb = f"{getattr(job, 'name', '') or ''} {getattr(job, 'detail', '') or ''}".lower()
+    if "escape" not in comb and "flucht" not in comb:
+        return ""
+    return _job_origin_coords(state, job)
 
 
 def _convoy_origin_coords(state: GameState, job: object, hub_coords: str) -> str:
@@ -47,13 +51,30 @@ def _convoy_origin_coords(state: GameState, job: object, hub_coords: str) -> str
     if not any(tok in comb for tok in ("transport", "lieferung", "hub convoy")):
         return ""
     dest_c = normalize_coords(extract_coords_from_text(name) or extract_coords_from_text(detail))
-    orig_c = normalize_coords(str(getattr(job, "origin_coords", "") or ""))
-    if not orig_c:
-        act = state.active_planet() if hasattr(state, "active_planet") else None
-        orig_c = normalize_coords(str(getattr(act, "coords", "") or "")) if act is not None else ""
+    orig_c = _job_origin_coords(state, job)
     if orig_c and orig_c != hub_coords and (dest_c == hub_coords or "hub convoy" in comb):
         return orig_c
     return ""
+
+
+def hub_inflight_attack_s3(state: object, hub: PlanetState | None) -> int:
+    """Return `s3` count on active regular `ATTACK` fleet jobs originating from `hub`."""
+    if hub is None or not (hub_coords := normalize_coords(str(getattr(hub, "coords", "") or ""))):
+        return 0
+    total = 0
+    for job in getattr(state, "active_queues", ()) or ():
+        if not is_in_flight_fleet_job(job):
+            continue
+        name_l = str(getattr(job, "name", "") or "").strip().lower()
+        if not name_l or ("attack" not in name_l and "angriff" not in name_l):
+            continue
+        if any(tok in name_l for tok in ("alien", "escape", "flucht", "event")):
+            continue
+        if _job_origin_coords(state, job) != hub_coords:
+            continue
+        parsed = parse_ship_counts_text(str(getattr(job, "detail", "") or ""))
+        total += max(0, coerce_int(parsed.get(_TRANSMITTER_KEY, 0), 0))
+    return total
 
 
 def inflight_s3_maps(
@@ -142,7 +163,7 @@ def extract_hub_raid_keep_s3(
     ledger_staged_s3: int,
     hub_docked_s3: int,
 ) -> tuple[int, int]:
-    """Return `(hub_raid_keep_s3, hub_idle_surplus_s3)` protecting 24h Hub raid usage plus margin."""
+    """Return `(hub_raid_keep_s3, hub_idle_surplus_s3)` protecting active Hub raid demand plus margin."""
     if hub is None:
         return 0, 0
     rs = getattr(state, "raid_stats", None)
@@ -152,18 +173,23 @@ def extract_hub_raid_keep_s3(
         if isinstance(raw_hr, Mapping) and isinstance(raw_hr.get("by_planet"), Mapping)
         else raw_hr
     )
-    peak_24h = 0
+    peak_eff = 0
     if isinstance(by_planet, Mapping):
         coords = normalize_coords(str(getattr(hub, "coords", "") or ""))
         for key in (str(int(hub.planet_id)), coords):
             if key and isinstance(row := by_planet.get(key), Mapping):
-                peak_24h = max(
-                    peak_24h,
-                    coerce_int(row.get("peak_concurrent_s3"), 0),
-                    coerce_int(row.get("max_single_s3"), 0),
+                has_recent = "recent_peak_concurrent_s3" in row
+                peak_src = (
+                    coerce_int(row.get("recent_peak_concurrent_s3"), 0)
+                    if has_recent
+                    else coerce_int(row.get("peak_concurrent_s3"), 0)
                 )
-    keep_s3 = (
-        max(HUB_RAID_KEEP_FLOOR_S3, peak_24h + max(10, (peak_24h + 3) // 4)) if peak_24h > 0 else HUB_RAID_KEEP_FLOOR_S3
-    )
+                single_key = "recent_max_single_s3" if has_recent else "max_single_s3"
+                peak_eff = max(peak_eff, peak_src, coerce_int(row.get(single_key), 0))
+    if peak_eff > 0:
+        raw_target = max(HUB_RAID_KEEP_FLOOR_S3, peak_eff + max(10, (peak_eff + 3) // 4))
+        keep_s3 = max(HUB_RAID_KEEP_FLOOR_S3, raw_target - hub_inflight_attack_s3(state, hub))
+    else:
+        keep_s3 = HUB_RAID_KEEP_FLOOR_S3
     untagged = max(0, int(hub_docked_s3) - max(0, int(ledger_staged_s3)))
     return keep_s3, max(0, untagged - keep_s3)
