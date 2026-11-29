@@ -2,7 +2,11 @@ import React from "react";
 import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
-import { useConsoleActions,
+import {
+  needsOperatorAction,
+  normalizeNotifSeverityTier,
+  sortNotificationsForCenter,
+  useConsoleActions,
   useDashboard,
   useNotifCenterOpen,
   useNotifications,
@@ -41,6 +45,7 @@ export const NotificationCenterModal: React.FC = () => {
   } = useConsoleActions();
 
   const items = Array.isArray(notifications.items) ? notifications.items : [];
+  const sortedItems = sortNotificationsForCenter(items);
   const curFilter = uiPrefs.notifFilter || "active";
   const latestGate = normalizeGateEntry(dashboard?.latest_gate);
 
@@ -164,16 +169,18 @@ export const NotificationCenterModal: React.FC = () => {
               </div>
             </section>
           ) : null}
-          {items.length === 0 ? (
+          {sortedItems.length === 0 ? (
             <p className="muted">
               {curFilter === "unread"
                 ? "No unread notifications."
                 : "No notifications recorded in SQLite yet."}
             </p>
           ) : (
-            items.map((n) => {
+            sortedItems.map((n) => {
               const notifCode = formatNotificationCode(n);
+              const sevTier = normalizeNotifSeverityTier(n.severity);
               const sev = String(n.severity || "warning").toLowerCase();
+              const isActionNeeded = n.status === "unread" && needsOperatorAction(n);
               const cnt = Math.max(1, Math.round(safeFiniteNumber(n.occurrence_count, 1) ?? 1));
               const mParts: string[] = [];
               if (n.planet_coords) mParts.push(`[${n.planet_coords}]`);
@@ -184,7 +191,7 @@ export const NotificationCenterModal: React.FC = () => {
               return (
                 <div
                   key={n.id}
-                  className={`notif-item-row${n.status === "unread" ? " is-unread" : ""}`}
+                  className={`notif-item-row${n.status === "unread" ? " is-unread" : ""}${isActionNeeded ? " is-action-needed" : ""}`}
                   data-notification-id={n.id}
                 >
                   <div className="notif-item-head">
@@ -196,11 +203,14 @@ export const NotificationCenterModal: React.FC = () => {
                       >
                         {notifCode}
                       </span>
-                      <span
-                        className={`notif-sev-pill tabular ${sev === "error" ? "sev-error" : "sev-warning"}`}
-                      >
+                      <span className={`notif-sev-pill tabular sev-${sevTier}`}>
                         {sev.toUpperCase()}
                       </span>
+                      {isActionNeeded ? (
+                        <span className="notif-action-pill tabular" data-notif-action-tag="true">
+                          NEEDS YOUR ACTION
+                        </span>
+                      ) : null}
                       <span className="notif-item-title">
                         {String(n.title || "Notification")}
                       </span>
