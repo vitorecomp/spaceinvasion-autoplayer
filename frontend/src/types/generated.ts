@@ -1914,6 +1914,24 @@ export interface PadReserveData {
   total?: PadReserveResourcesData;
 }
 
+export interface HostileAttackHistoryItem {
+  alert_key?: string;
+  status?: string;
+  mission?: string;
+  attacker?: string;
+  attacker_id?: number | null;
+  origin_coords?: string;
+  target_coords?: string;
+  target_pids?: number[];
+  ships_detail?: string;
+  first_seen_ts?: number | null;
+  last_seen_ts?: number | null;
+  arrival_ts?: number | null;
+  resolved_ts?: number | null;
+  outcome?: string;
+  [key: string]: any;
+}
+
 export interface AlienStatusHoleData {
   hole_id: number;
   galaxy: number;
@@ -2275,6 +2293,7 @@ export interface DashboardPayload {
   operator_alerts?: OperatorAlertsStatusData | null;
   browser_restart?: BrowserRestartStatusData | null;
   latest_gate?: GateLedgerEventData | null;
+  hostile_attack_history?: HostileAttackHistoryItem[];
   universe_research_max?: UniverseResearchMaxRow[];
   notifications?: NotificationsState;
   instance_meta?: InstanceMetaData | null;

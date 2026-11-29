@@ -587,6 +587,19 @@
     grid-template-columns: 1fr;
   }
 
+  .dash-attacks-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .gann-modal-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .dash-attacks-search {
+    min-width: 0;
+    flex: 1 1 100%;
+  }
+
   .digital-readout-row,
   .sim-fields,
   .gann-metrics-grid,
@@ -621,6 +634,7 @@
   .gann-hud.is-active .gann-core-pulse,
   .gann-hud.is-calculating .gann-ring-outer,
   .gann-hud.is-calculating .gann-scan-sweep,
+  .gann-chart-expand-btn,
   .notif-bell-btn.has-unread.sev-error {
     animation: none;
   }

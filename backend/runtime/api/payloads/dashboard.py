@@ -10,6 +10,7 @@ from backend.runtime.api.payloads._events import EventCalendarData as EventCalen
 from backend.runtime.api.payloads._events import EventCalendarEntryData as EventCalendarEntryData
 from backend.runtime.api.payloads._events import SpecialEventItem as SpecialEventItem
 from backend.runtime.api.payloads._events import UniverseStatusData as UniverseStatusData
+from backend.runtime.api.payloads._hostile_history import HostileAttackHistoryItem as HostileAttackHistoryItem
 from backend.runtime.api.payloads._meta import OPT, JsonDict
 from backend.runtime.api.payloads._settings_schema import SettingGroupSchemaPayload as SettingGroupSchemaPayload
 from backend.runtime.api.payloads._settings_schema import SettingItemSchemaPayload as SettingItemSchemaPayload
@@ -366,6 +367,7 @@ class DashboardPayload:
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
     browser_restart: BrowserRestartStatusData | None = field(default=None, metadata=OPT)
     latest_gate: GateLedgerEventData | None = field(default=None, metadata=OPT)
+    hostile_attack_history: list[HostileAttackHistoryItem] = field(default_factory=list, metadata=OPT)
     universe_research_max: list[UniverseResearchMaxRow] = field(default_factory=list, metadata=OPT)
     notifications: NotificationsState = field(
         default_factory=lambda: NotificationsState(unread_count=0, items=[]),

@@ -250,7 +250,7 @@ export const DashboardView: React.FC = () => {
       : `Ready to claim: ${tut.reward_text || "Step reward"}`
     : "Loading tutorial steps...";
 
-  const { execBuildingJobs, execFleetJobs, execResearchJobs } = useMemo(
+  const { execBuildingJobs, execFleetJobs } = useMemo(
     () => partitionActiveQueues(activeQueues, planets, gs?.active_planet_id, effNowSec),
     [activeQueues, effNowSec, gs?.active_planet_id, planets]
   );
@@ -296,15 +296,14 @@ export const DashboardView: React.FC = () => {
 
   const dashQueueMaxRows = planets.length <= 1 ? 10 : undefined;
 
-  const { buildingActions, fleetActions, researchActions } = useMemo(() => {
+  const { buildingActions, fleetActions } = useMemo(() => {
     const bld: PlannedActionData[] = [];
     const flt: PlannedActionData[] = [];
-    const res: PlannedActionData[] = [];
     const scopePid = scopedDashPlanet ? Number(scopedDashPlanet.planet_id) : null;
     for (const act of allPlanActions) {
       const dom = dashboardQueueDomainForAction(act);
       if (dom === "research") {
-        res.push(act);
+        continue;
       } else if (scopePid !== null && Number(act.planet_id) !== scopePid) {
         continue;
       } else if (dom === "fleet") {
@@ -313,7 +312,7 @@ export const DashboardView: React.FC = () => {
         bld.push(act);
       }
     }
-    return { buildingActions: bld, fleetActions: flt, researchActions: res };
+    return { buildingActions: bld, fleetActions: flt };
   }, [allPlanActions, scopedDashPlanet]);
 
   const allBuildingResourceRequests = useMemo(
@@ -334,20 +333,6 @@ export const DashboardView: React.FC = () => {
       return Boolean(scopeCoordKey) && rCoordKey === scopeCoordKey;
     });
   }, [allBuildingResourceRequests, scopedDashPlanet]);
-
-  const cfgMode = String(
-    dashboard?.config?.planner_mode ||
-      dashboard?.planner_mode ||
-      dashboard?.effective_planner_mode ||
-      "priority"
-  ).toLowerCase();
-  const isAiPlanner = cfgMode === "ai_planner";
-  const isLegacyGa = cfgMode === "ga_nn";
-  const modeLabel = isAiPlanner
-    ? "MODE: AI-PLANNER"
-    : isLegacyGa
-      ? "MODE: AI-PLANNER"
-      : "MODE: PRIORITY";
 
   const colonyCountTag = dashboard
     ? `${String(planets.length).padStart(2, "0")}-${String(gs?.universe_id || 31)}`
@@ -380,9 +365,9 @@ export const DashboardView: React.FC = () => {
     [setActivePage, setUiPref, uiPrefs.mqPresetSeq]
   );
 
-  const handleGotoResearch = useCallback(() => {
+  const handleGotoFleetControl = useCallback(() => {
     flushSync(() => {
-      setActivePage("research");
+      setActivePage("fleet-control");
     });
   }, [setActivePage]);
 
@@ -547,6 +532,8 @@ export const DashboardView: React.FC = () => {
           colonyCountTag={colonyCountTag}
           matrixAccountLine={matrixAccountLine}
           activeQueues={activeQueues}
+          fleetAlerts={gs?.fleet_alerts ?? null}
+          hostileAttackHistory={dashboard?.hostile_attack_history ?? null}
           effNowSec={effNowSec}
           onToggleBlastFurnaceRate={toggleBlastFurnaceRate}
           onSelectColony={handleSelectColony}
@@ -558,8 +545,6 @@ export const DashboardView: React.FC = () => {
 
       <DashboardQueuesSection
         hasDashboard={Boolean(dashboard)}
-        isAiPlanner={isAiPlanner}
-        modeLabel={modeLabel}
         pinnedCount={pinnedCount}
         planets={planets}
         constructingPlanetIds={constructingPlanetIds}
@@ -574,14 +559,11 @@ export const DashboardView: React.FC = () => {
         scopedBuildingResourceRequests={scopedBuildingResourceRequests}
         scopedExecFleetJobs={scopedExecFleetJobs}
         fleetActions={fleetActions}
-        execResearchJobs={execResearchJobs}
-        researchActions={researchActions}
         onSelectAllScope={() => setUiPref("dashQueuePlanetScope", "all")}
         onSelectPlanetScope={handleSelectPlanetScope}
         onOpenComposerWithKind={openComposerWithKind}
         onGotoBuildings={() => setActivePage("buildings")}
-        onGotoCombat={() => setActivePage("combat")}
-        onGotoResearch={handleGotoResearch}
+        onGotoFleetControl={handleGotoFleetControl}
         onDispatch={handleDispatch}
         onUpdateQueue={handleUpdateQueue}
         onCancelQueue={handleCancelQueue}

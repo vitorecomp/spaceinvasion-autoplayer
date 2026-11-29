@@ -7373,6 +7373,26 @@
    "retry_after": 0.0,
    "url": "https://spaceinvasion.bitmeup.com/indexGame.es?sid=REDACTED"
   },
+  "hostile_attack_history": [
+   {
+    "alert_key": "ATTACK||03:120:07",
+    "arrival_ts": null,
+    "attacker": "",
+    "attacker_id": null,
+    "first_seen_ts": 1700000060.0,
+    "last_seen_ts": 1700000060.0,
+    "mission": "ATTACK",
+    "origin_coords": "",
+    "outcome": "",
+    "resolved_ts": null,
+    "ships_detail": "",
+    "status": "active",
+    "target_coords": "03:120:07",
+    "target_pids": [
+     20001
+    ]
+   }
+  ],
   "hourly_production_history": [
    {
     "active_builders": 0,

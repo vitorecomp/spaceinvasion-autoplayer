@@ -1,14 +1,27 @@
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   drawHourlyProductionLineChart,
   drawLootRecycleBarChart,
 } from "./scannerHudCharts";
+import {
+  ScannerHudChartModal,
+  type ScannerHudModalKind,
+} from "./ScannerHudChartModal";
 import {
   fmtCompactLocal,
   fmtIntLocal,
   type HourlyProdSummary,
   type LootRecycleSummary,
 } from "./scannerHudTelemetry";
+
+const FourArrowExpandIcon: React.FC = () => (
+  <span className="gann-expand-arrows" aria-hidden="true">
+    <span className="gann-exp-arr is-nw" />
+    <span className="gann-exp-arr is-ne" />
+    <span className="gann-exp-arr is-sw" />
+    <span className="gann-exp-arr is-se" />
+  </span>
+);
 
 export interface ScannerHudMetricsProps {
   isActiveHud: boolean;
@@ -63,6 +76,7 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
 }) => {
   const prodCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const lootCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [expandedChart, setExpandedChart] = useState<ScannerHudModalKind | null>(null);
 
   useEffect(() => {
     if (isLegacyGaSummaryMode) return;
@@ -150,6 +164,18 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
           </div>
         ) : (
           <div className="gann-mini-chart-wrap">
+            <button
+              type="button"
+              className="gann-chart-expand-btn is-mint"
+              id="btn-expand-prod-chart"
+              aria-label="Expand Hourly Production chart"
+              aria-haspopup="dialog"
+              aria-expanded={expandedChart === "production"}
+              title="Expand Hourly Production chart"
+              onClick={() => setExpandedChart("production")}
+            >
+              <FourArrowExpandIcon />
+            </button>
             <canvas
               ref={prodCanvasRef}
               id="gann-prod-chart"
@@ -196,6 +222,18 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
           </div>
         ) : (
           <div className="gann-mini-chart-wrap">
+            <button
+              type="button"
+              className="gann-chart-expand-btn is-gold"
+              id="btn-expand-loot-chart"
+              aria-label="Expand Stolen & Recycled chart"
+              aria-haspopup="dialog"
+              aria-expanded={expandedChart === "loot"}
+              title="Expand Stolen & Recycled chart"
+              onClick={() => setExpandedChart("loot")}
+            >
+              <FourArrowExpandIcon />
+            </button>
             <canvas
               ref={lootCanvasRef}
               id="gann-loot-chart"
@@ -243,6 +281,14 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
           {genomeSubText}
         </span>
       </div>
+      {expandedChart !== null ? (
+        <ScannerHudChartModal
+          kind={expandedChart}
+          hourlyProdData={hourlyProdData}
+          lootRecycleData={lootRecycleData}
+          onClose={() => setExpandedChart(null)}
+        />
+      ) : null}
     </div>
   );
 };
