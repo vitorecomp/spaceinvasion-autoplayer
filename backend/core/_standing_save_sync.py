@@ -175,7 +175,7 @@ def _best_k0_candidate(
     return best[1] if best is not None else None
 
 
-_K1Key = tuple[int, int, int, int, int, int, float, float, int, int, int, int]
+_K1Key = tuple[int, int, int, int, int, int, int, int, float, float, int, int, int, int]
 
 
 def _best_k1_pair(
@@ -188,17 +188,22 @@ def _best_k1_pair(
     eff_now: float,
 ) -> tuple[_SyncLegCandidate, _SyncLegCandidate] | None:
     best: tuple[_K1Key, _SyncLegCandidate, _SyncLegCandidate] | None = None
+    lull_w = ("23:00-06:00",) if night_windows else ()
     for c_b in cands_b:
         b_bad = int(bool(night_windows and is_timestamp_in_utc_windows(night_windows, ts=eff_now + c_b.rt_seconds)))
+        b_lull = int(bool(lull_w and is_timestamp_in_utc_windows(lull_w, ts=eff_now + c_b.rt_seconds)))
         for c_m in cands_m:
             target_t = rem_main_s + c_m.rt_seconds
             gap = abs(c_b.rt_seconds - target_t)
             if gap > tol_s:
                 continue
             m_bad = int(bool(night_windows and is_timestamp_in_utc_windows(night_windows, ts=eff_now + target_t)))
+            m_lull = int(bool(lull_w and is_timestamp_in_utc_windows(lull_w, ts=eff_now + target_t)))
             key = (
                 m_bad,
                 b_bad,
+                m_lull,
+                b_lull,
                 0 if c_m.is_nearest else 1,
                 0 if c_m.speed_pct == 100 else 1,
                 1 if (c_b.wave_unsafe or c_m.wave_unsafe) else 0,

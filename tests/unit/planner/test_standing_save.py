@@ -332,14 +332,15 @@ def test_standing_save_uses_normal_slot_preserves_reserved_escape_slot_and_p0_ov
     assert parse_escape_ships_note(acts_new[0].reason) == {"s16": 2}
     assert parse_escape_speed_note(acts_new[0].reason) == 100
 
-    # Inside quiet hours 03:00-13:30 UTC (night-save caps at <=8.0h: 50% = 6.80h on single colony), while Slot 2 sweeps at 100%!
+    # Inside quiet hours 03:00-13:30 UTC (night-save caps at <=8.0h: 50% = 6.80h on single colony), unsynced Slot 2
+    # ALSO falls through to night-save (while daytime missing-ETA Slot 2 above stays 100%).
     quiet_ts = datetime(2026, 11, 26, 3, 22, 0, tzinfo=timezone.utc).timestamp()
     cfg_quiet = replace(cfg, operator_quiet_hours_utc="03:00-13:30")
     acts_quiet_slot1 = plan_standing_starbase_save_actions(_state((hub, col)), cfg_quiet, now_ts=quiet_ts)
     assert len(acts_quiet_slot1) == 1 and parse_escape_speed_note(acts_quiet_slot1[0].reason) == 50
     acts_quiet_slot2 = plan_standing_starbase_save_actions(st_new, cfg_quiet, now_ts=quiet_ts)
     assert len(acts_quiet_slot2) == 1 and acts_quiet_slot2[0].executable_now is True
-    assert parse_escape_speed_note(acts_quiet_slot2[0].reason) == 100
+    assert parse_escape_speed_note(acts_quiet_slot2[0].reason) == 50
 
     # Returning SAVE landing within <=10 min holds newly docked s16 to consolidate on relaunch.
     returning_soon = (
