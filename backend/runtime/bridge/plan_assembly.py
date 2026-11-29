@@ -12,7 +12,7 @@ from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_probation import apply_ctx_gate_probation_to_plan
+from backend.runtime.bridge._gate_probation import apply_ctx_probation_and_night_flush_holds
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._hub_truth import note_hub_truth_plan
@@ -172,6 +172,7 @@ class PlanAssemblyService:
         include_manual_queue: bool = True,
         record_summary: bool = True,
         already_enriched: bool = False,
+        advance_flush_wait: bool = False,
     ) -> tuple[list[PlannedAction], dict[str, object] | None]:
         """Produce the prioritized action plan (hybrid AI-Planner or heuristic) and optional summary."""
         cfg = config or self._ctx.strategy_config
@@ -201,7 +202,13 @@ class PlanAssemblyService:
                     persist_auto_satisfied=persist_auto,
                     reconcile_metal_production=False,
                 )
-            actions = apply_ctx_gate_probation_to_plan(self._ctx, enriched_state, actions, cfg=cfg)
+            actions = apply_ctx_probation_and_night_flush_holds(
+                self._ctx,
+                enriched_state,
+                actions,
+                cfg=cfg,
+                advance_flush_wait=advance_flush_wait,
+            )
             if persist_auto:
                 self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
                 note_hub_truth_plan(self._ctx, enriched_state, actions)
@@ -237,7 +244,14 @@ class PlanAssemblyService:
                 persist_auto_satisfied=persist_auto,
                 reconcile_metal_production=True,
             )
-        actions = apply_ctx_gate_probation_to_plan(self._ctx, enriched_state, actions, cfg=cfg, now_ts=now_wall)
+        actions = apply_ctx_probation_and_night_flush_holds(
+            self._ctx,
+            enriched_state,
+            actions,
+            cfg=cfg,
+            now_ts=now_wall,
+            advance_flush_wait=advance_flush_wait,
+        )
         if persist_auto:
             self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
             note_hub_truth_plan(self._ctx, enriched_state, actions)
@@ -249,9 +263,10 @@ class PlanAssemblyService:
         state: GameState,
         *,
         config: StrategyConfig | None = None,
+        advance_flush_wait: bool = True,
     ) -> list[PlannedAction]:
         """Return the prioritized `PlannedAction` list for `state`."""
-        actions, _ = self.plan_with_summary(state, config=config)
+        actions, _ = self.plan_with_summary(state, config=config, advance_flush_wait=advance_flush_wait)
         return actions
 
     def build_action_graph_payload(

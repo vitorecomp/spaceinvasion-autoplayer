@@ -24,6 +24,7 @@ from backend.core.model import Resources
 
 SAVE_CARGO_SAFETY_FACTOR: float = 1.25
 SAVE_CARGO_MIN_STARBASES: int = 2
+NIGHT_SAVE_MAX_RESERVE_STARBASES: int = 2
 SAVE_CARGO_SPICE_FUEL_BUFFER: int = 500_000
 SAVE_CARGO_PACK_ORDER: tuple[str, ...] = ("kryptonite", "metal", "spice")
 
@@ -64,11 +65,19 @@ def starbase_unit_cost() -> Resources:
     )
 
 
-def expected_starbases_during_flight(s16_per_hour: float, flight_seconds: float) -> int:
-    """Starbases the hub expects to order while the save is out (forecast x flight x 1.25, floor 2)."""
+def expected_starbases_during_flight(
+    s16_per_hour: float,
+    flight_seconds: float,
+    *,
+    max_starbases: int | None = None,
+) -> int:
+    """Starbases the hub expects to order while the save is out (forecast x flight x 1.25, floor 2, optional cap)."""
     rate = max(0.0, coerce_finite_float(s16_per_hour, 0.0))
     hours = max(0.0, coerce_finite_float(flight_seconds, 0.0)) / 3600.0
-    return max(SAVE_CARGO_MIN_STARBASES, math.ceil(rate * hours * SAVE_CARGO_SAFETY_FACTOR))
+    raw = max(SAVE_CARGO_MIN_STARBASES, math.ceil(rate * hours * SAVE_CARGO_SAFETY_FACTOR))
+    if max_starbases is not None:
+        return max(0, min(raw, int(max_starbases)))
+    return raw
 
 
 def compute_save_cargo_reserve(
@@ -77,9 +86,10 @@ def compute_save_cargo_reserve(
     flight_seconds: float,
     planned_costs: Iterable[Resources] = (),
     pad_fuel_floor_spice: int = 0,
+    max_working_starbases: int | None = None,
 ) -> Resources:
     """Working stock kept on the hub for the flight (Pig iron is reported as 0: it is never loaded)."""
-    n_s16 = expected_starbases_during_flight(s16_per_hour, flight_seconds)
+    n_s16 = expected_starbases_during_flight(s16_per_hour, flight_seconds, max_starbases=max_working_starbases)
     unit = starbase_unit_cost()
     metal = n_s16 * unit.metal
     kryptonite = n_s16 * unit.kryptonite
@@ -224,6 +234,7 @@ def compute_pad_reserve_breakdown(
     extra_costs: Iterable[Resources] = (),
     include_working: bool = True,
     pad_fuel_floor_spice: int = 0,
+    max_working_starbases: int | None = None,
 ) -> PadReserveBreakdown:
     """Compute working + manual_queue + research + other pad-reserve components and total."""
     working = (
@@ -232,6 +243,7 @@ def compute_pad_reserve_breakdown(
             flight_seconds=flight_seconds,
             planned_costs=planned_costs,
             pad_fuel_floor_spice=pad_fuel_floor_spice,
+            max_working_starbases=max_working_starbases,
         )
         if include_working
         else Resources()
@@ -270,6 +282,7 @@ def replace_save_reserve_note(
 
 
 __all__ = [
+    "NIGHT_SAVE_MAX_RESERVE_STARBASES",
     "PadReserveBreakdown",
     "SAVE_CARGO_MIN_STARBASES",
     "SAVE_CARGO_PACK_ORDER",

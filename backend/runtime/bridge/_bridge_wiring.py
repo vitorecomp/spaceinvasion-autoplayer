@@ -141,7 +141,7 @@ def _wire_execution_and_views(
         on_publish_snapshot=publish_void,
     )
     execution.bind_hooks(
-        on_plan_with_context=plan_assembly.plan_with_context,
+        on_plan_with_context=lambda st: plan_assembly.plan_with_context(st, advance_flush_wait=False),
         on_serialize_action=plan_assembly.serialize_action,
         on_note_transmitter_activation=ledgers.record_transmitter_state_locked,
         on_record_building_upgrades_observed=ledgers.record_building_upgrades_observed_locked,
