@@ -281,13 +281,37 @@ def get_realized_loot_hourly(ctx: BridgeContext) -> dict[str, object] | None:
         return None
     win_h = float(max(1, safe_api_int(summ.get("window_hours"), BridgeConstants.REALIZED_LOOT_WINDOW_HOURS)))
     hourly: dict[str, float] = {}
+    raid_hourly: dict[str, float] = {}
+    recycle_hourly: dict[str, float] = {}
     for rk in ("pig_iron", "metal", "kryptonite", "spice"):
-        got = max(0.0, safe_api_float(summ.get(f"stolen_{rk}"), 0.0)) + max(
-            0.0, safe_api_float(summ.get(f"recycled_{rk}"), 0.0)
-        )
-        hourly[rk] = round(got / win_h, 2)
+        stolen = max(0.0, safe_api_float(summ.get(f"stolen_{rk}"), 0.0))
+        recycled = max(0.0, safe_api_float(summ.get(f"recycled_{rk}"), 0.0))
+        raid_hourly[rk] = round(stolen / win_h, 2)
+        recycle_hourly[rk] = round(recycled / win_h, 2)
+        hourly[rk] = round((stolen + recycled) / win_h, 2)
     missions = max(0, safe_api_int(summ.get("attack_count"), 0)) + max(0, safe_api_int(summ.get("recycle_count"), 0))
-    return {"hourly_loot": hourly, "missions_per_hour": round(float(missions) / win_h, 4), "window_hours": win_h}
+    raw_hist = tel.get("history")
+    buckets: list[dict[str, object]] = []
+    if isinstance(raw_hist, list):
+        for item in raw_hist:
+            if isinstance(item, Mapping):
+                buckets.append(
+                    {
+                        "hour_bucket": safe_api_int(item.get("hour_bucket"), 0),
+                        **{f"stolen_{rk}": max(0.0, safe_api_float(item.get(f"stolen_{rk}"), 0.0)) for rk in hourly},
+                        **{
+                            f"recycled_{rk}": max(0.0, safe_api_float(item.get(f"recycled_{rk}"), 0.0)) for rk in hourly
+                        },
+                    }
+                )
+    return {
+        "hourly_loot": hourly,
+        "raid_hourly_loot": raid_hourly,
+        "recycle_hourly_loot": recycle_hourly,
+        "history_buckets": buckets,
+        "missions_per_hour": round(float(missions) / win_h, 4),
+        "window_hours": win_h,
+    }
 
 
 def overlay_realized_loot(ctx: BridgeContext, atk_tel: Mapping[str, object] | None) -> dict[str, object]:
@@ -306,6 +330,10 @@ def overlay_realized_loot(ctx: BridgeContext, atk_tel: Mapping[str, object] | No
     hourly["spice_eq"] = round(float(game_data.spice_equivalent(hourly)), 2)
     out["hourly_loot"] = hourly
     out["income_basis"] = BridgeConstants.REALIZED_INCOME_BASIS
+    if isinstance(raw_rh := realized.get("raid_hourly_loot"), Mapping):
+        out["raid_hourly_loot"] = {str(k): safe_api_float(v, 0.0) for k, v in raw_rh.items()}
+    if isinstance(raw_ch := realized.get("recycle_hourly_loot"), Mapping):
+        out["recycle_hourly_loot"] = {str(k): safe_api_float(v, 0.0) for k, v in raw_ch.items()}
     return out
 
 
