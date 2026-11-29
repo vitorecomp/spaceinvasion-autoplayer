@@ -9,6 +9,7 @@ import re
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
+from backend.core.boost_prep import BOOST_PREP_REASON_PREFIX
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, PlanetState, PlannedAction
@@ -282,6 +283,8 @@ def pick_eligible_lender_step(
         if act.kind not in ("BUILD", "WAIT_RESOURCES") or act.executable_now or act.missing.is_zero():
             continue
         rsn = _safe_strategy_str(act.reason)
+        if rsn.startswith(BOOST_PREP_REASON_PREFIX):
+            continue
         is_cap = rsn.startswith(STARBASE_CAPACITY_PREFIX)
         tele_exempt = act.target_id == 18 or (act.target_id == 17 and (act.target_level or 0) <= 2 and teleporter_auto)
         pb_days = extract_action_payback_days(rsn)

@@ -32,6 +32,7 @@ from backend.core.model import (
     is_building_allowed_on_planet_type,
     normalize_planet_type,
 )
+from backend.planner._boost_prep_plan import merge_boost_prep_warehouse_actions
 from backend.planner._storage_truth_weights import (
     MAX_FLOAT_DIFF,
     RATE_KEY_BY_RESOURCE,
@@ -215,12 +216,7 @@ def build_storage_truth_action(
     allow_planet = (not is_remote) or allow_multi_planet
     offer = offers_by_id.get(dec.warehouse_id)
     wiki_raw = catalog.building_cost(dec.warehouse_id, dec.target_level)
-    wiki_cost = Resources(
-        pig_iron=max(0, coerce_int(wiki_raw.get("pig_iron"), 0)),
-        metal=max(0, coerce_int(wiki_raw.get("metal"), 0)),
-        kryptonite=max(0, coerce_int(wiki_raw.get("kryptonite"), 0)),
-        spice=max(0, coerce_int(wiki_raw.get("spice"), 0)),
-    )
+    wiki_cost = Resources(*(max(0, coerce_int(wiki_raw.get(rk), 0)) for rk in RESOURCE_KEYS))
     if offer is not None and coerce_optional_int(offer.target_level, dec.target_level) == dec.target_level:
         cost = offer.cost if not offer.cost.is_zero() else wiki_cost
         stale_ok = (not offer.can_build) and ("resource" in str(offer.status_text or "").lower()) and not cost.is_zero()
@@ -365,7 +361,17 @@ def merge_storage_truth_actions(
         exclude_planet_ids=exclude_planet_ids,
         now_ts=now_ts,
     )
-    return [*wh_acts, *actions] if wh_acts else actions
+    merged = [*wh_acts, *actions] if wh_acts else actions
+    return merge_boost_prep_warehouse_actions(
+        state,
+        cfg,
+        merged,
+        in_flight_buildings=in_flight_buildings,
+        planet_queue_counts=planet_queue_counts,
+        max_build_slots=max_build_slots,
+        exclude_planet_ids=exclude_planet_ids,
+        now_ts=now_ts,
+    )
 
 
 __all__ = [
