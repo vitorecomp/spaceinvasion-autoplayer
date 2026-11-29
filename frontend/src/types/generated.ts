@@ -1165,6 +1165,7 @@ export interface NotificationItem {
   created_ts?: number;
   updated_ts?: number;
   details?: Record<string, any>;
+  requires_action?: boolean;
   [key: string]: any;
 }
 
