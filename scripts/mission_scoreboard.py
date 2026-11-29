@@ -12,6 +12,9 @@ window-level gate-economics header:
   7. Hub loans vs Hub convoys (flights, cargo, and 6h return churn)
   8. Settings changed by hand vs automatic hot-reload hydrations, plus clean-day streak (G5)
 
+With `--gate-cost`, prints one line per gate check (exposure, landed assets, fleet loss,
+post-clear wave) and UTC day vs night (`23:00-06:00` UTC) totals.
+
 Exit codes: 0 scoreboard printed, 1 connection or SQL error, 2 bad arguments.
 """
 
@@ -665,14 +668,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--judge", action="store_true", help="print `[since, until)` vs 24 h earlier landing-judgment scoreboard"
     )
     parser.add_argument(
+        "--gate-cost",
+        action="store_true",
+        help="print per-gate exposure, landed assets, fleet loss, post-clear wave, and day/night UTC totals",
+    )
+    parser.add_argument(
         "--since", default=None, help="start UTC date/time (ISO 8601; default: --days back, or --hours with --judge)"
     )
     parser.add_argument("--until", default=None, help="end UTC date/time (ISO 8601; default: now)")
     parser.add_argument("--days", type=int, default=7, help="UTC days to show when --since is omitted (default: 7)")
     parser.add_argument(
-        "--hours", type=float, default=None, help="lookback hours ending at --until for --judge (default: 12)"
+        "--hours", type=float, default=None, help="lookback hours ending at --until (default: 12 with --judge)"
     )
-    parser.add_argument("--hub-planet-id", type=int, default=None, help="override hub planet ID for --judge")
+    parser.add_argument(
+        "--hub-planet-id", type=int, default=None, help="override hub planet ID for --judge or --gate-cost"
+    )
     parser.add_argument(
         "--dsn",
         default=None,
@@ -701,22 +711,43 @@ def _resolve_judge_window(args: argparse.Namespace, until: float) -> tuple[float
     return since, until
 
 
+def _resolve_gate_cost_window(args: argparse.Namespace, until: float) -> tuple[float, float]:
+    if args.since:
+        since = parse_utc(args.since)
+    elif args.hours is not None:
+        hrs = float(args.hours)
+        if not math.isfinite(hrs) or hrs <= 0.0:
+            raise ValueError("--hours must be positive")
+        since = until - hrs * 3600.0
+    else:
+        since = default_since_for_days(until, int(args.days))
+    if not (math.isfinite(since) and math.isfinite(until)) or since >= until:
+        raise ValueError("--since must be strictly earlier than --until")
+    return since, until
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     args = build_parser().parse_args(argv)
+    if args.judge and args.gate_cost:
+        LOG.error("--judge and --gate-cost are mutually exclusive")
+        return EXIT_USAGE
     try:
         until = parse_utc(args.until) if args.until else dt.datetime.now(dt.timezone.utc).timestamp()
+        gate_since = 0.0
+        judge_since = 0.0
+        days: list[Period] = []
         if args.judge:
             judge_since, until = _resolve_judge_window(args, until)
-            days: list[Period] = []
+        elif args.gate_cost:
+            gate_since, until = _resolve_gate_cost_window(args, until)
         else:
-            judge_since = 0.0
             since = parse_utc(args.since) if args.since else default_since_for_days(until, int(args.days))
             days = build_utc_days(since, until)
     except ValueError as exc:
         LOG.error("%s", exc)
         return EXIT_USAGE
-    if not args.judge and not days:
+    if not args.judge and not args.gate_cost and not days:
         LOG.error("--since must be strictly earlier than --until")
         return EXIT_USAGE
     try:
@@ -740,6 +771,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
                 board = build_judge_board(conn, since=judge_since, until=until, hub_planet_id=args.hub_planet_id)
                 _emit(emit_judge_json(board) if args.json else format_judge_board(board))
+                return EXIT_OK
+            if args.gate_cost:
+                from scripts._mission_scoreboard_gate_cost import build_gate_cost_report
+                from scripts._mission_scoreboard_gate_cost_fmt import emit_gate_cost_json, format_gate_cost_report
+
+                report = build_gate_cost_report(conn, since=gate_since, until=until, hub_planet_id=args.hub_planet_id)
+                _emit(emit_gate_cost_json(report) if args.json else format_gate_cost_report(report))
                 return EXIT_OK
             scoreboard = build_scoreboard(conn, days, until=until)
     except psycopg.Error as exc:
