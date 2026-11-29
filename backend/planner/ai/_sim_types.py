@@ -297,6 +297,7 @@ class SimulatorView(Protocol):
     solar: list[int]
     output: list[PlanetOutput]
     queue_step: list[int]
+    queue_end: list[float]
     supply: Vec4
     supply_version: int
     final_supply: Vec4

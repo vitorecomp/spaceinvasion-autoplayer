@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from backend.planner.ai._accel_eval import offer_accelerator_step
 from backend.planner.ai._payback_sim import flow_building_gain_and_energy
+from backend.planner.ai._sim_lab_jit import lab_build_blocked_by_jit_deadline, lab_jit_windows
 from backend.planner.ai._sim_types import PriorityKey, Proposal, SimulatorView, Vec4
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._solar_eval import is_backfill_b5_blocked_by_solar
@@ -84,6 +85,45 @@ def _offer_capacity_goal(
     return False
 
 
+def _offer_b8_lab_step(
+    sim: SimulatorView,
+    planet: int,
+    step: int,
+    level: int,
+    *,
+    urgent: float,
+    research_needs_speed: bool,
+    speed_weight: float,
+    values: Vec4,
+    income_value: float,
+    entries: list[Proposal],
+    requests: dict[int, PriorityKey],
+) -> None:
+    nothing: Vec4 = (0.0, 0.0, 0.0, 0.0)
+    jit_win = lab_jit_windows(sim, planet)
+    if jit_win is not None:
+        jit_reserve_h, jit_start_h = jit_win
+        if sim.clock < jit_reserve_h - 1e-6:
+            return
+        if jit_start_h > 1e-6:
+            b8_urg = max(urgent, speed_weight / (level + 1.0), 1.0)
+            offer_step(sim, step, nothing, b8_urg, entries, requests, values=values, income_value=income_value)
+            return
+    if research_needs_speed:
+        offer_step(
+            sim,
+            step,
+            nothing,
+            max(urgent, speed_weight / (level + 1.0)),
+            entries,
+            requests,
+            values=values,
+            income_value=income_value,
+        )
+    elif urgent > 0.0:
+        offer_step(sim, step, nothing, urgent, entries, requests, values=values, income_value=income_value)
+
+
 def scan_building_chain(
     sim: SimulatorView,
     planet: int,
@@ -106,6 +146,8 @@ def scan_building_chain(
         return
     step = sim.chain_steps[chain][position]
     level = sim.level_to[step]
+    if lab_build_blocked_by_jit_deadline(sim, planet, key, step):
+        return
     nothing: Vec4 = (0.0, 0.0, 0.0, 0.0)
     if _offer_capacity_goal(
         sim,
@@ -163,16 +205,19 @@ def scan_building_chain(
             values=values,
             income_value=income_value,
         )
-    elif key == "b8" and research_needs_speed:
-        offer_step(
+    elif key == "b8":
+        _offer_b8_lab_step(
             sim,
+            planet,
             step,
-            nothing,
-            max(urgent, speed_weight / (level + 1.0)),
-            entries,
-            requests,
+            level,
+            urgent=urgent,
+            research_needs_speed=research_needs_speed,
+            speed_weight=speed_weight,
             values=values,
             income_value=income_value,
+            entries=entries,
+            requests=requests,
         )
     elif urgent > 0.0:
         offer_step(sim, step, nothing, urgent, entries, requests, values=values, income_value=income_value)
