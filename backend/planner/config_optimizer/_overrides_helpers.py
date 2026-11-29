@@ -13,8 +13,12 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
 from backend.core.model import normalize_planet_type
 from backend.planner._slot_saturation import is_slot_saturation_enabled
-from backend.planner.config_optimizer._model_plans import build_planet_plans, plan_research_levels
+from backend.planner.config_optimizer._model_plans import (
+    build_planet_plans,
+    plan_research_levels,
+)
 from backend.planner.config_optimizer._params_norm import _json_ready, _normalize_params
+from backend.planner.config_optimizer._plan_b10_payback import resolve_co_payback_context
 from backend.planner.config_optimizer._protocols import (
     GameStateLike,
     PlanetLike,
@@ -365,6 +369,7 @@ def _prepare_override_setup(
         "r1_mining_tech": planned_lvls.get("r1", 0),
         "r2_energy_tech": planned_lvls.get("r2", 0),
     }
+    pb_ctx = resolve_co_payback_context(state, cfg, speedup_factor=speedup)
     planet_plans = build_planet_plans(
         roster_planets,
         owned_count=len(owned_normal),
@@ -383,6 +388,7 @@ def _prepare_override_setup(
         planet_names=as_str_dict(cfg.get("planet_names")),
         slot_saturation_state=state,
         slot_saturation_enabled=is_slot_saturation_enabled(cfg),
+        **pb_ctx,
     )
     return _OverrideSetup(
         cfg, len(owned_normal), own, uni_max, planned_rows, planned_lvls, speedup, account_ctx, planet_plans

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
+from backend.core.coercion import coerce_int
 from backend.planner.ai._accel_eval import offer_accelerator_step
 from backend.planner.ai._event_horizon import sim_effective_horizon_hours
 from backend.planner.ai._payback_sim import flow_building_gain_and_energy
@@ -13,6 +14,21 @@ from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._solar_eval import is_backfill_b5_blocked_by_solar
 from backend.planner.ai._strategy_eval import AcceleratorOption, energy_steps, offer_step
 from backend.planner.ai._types import PATH_ACCELERATOR_KEYS, PATH_FLOW_BUILDING_KEYS
+
+
+def _planet_reserved_b10(sim: SimulatorView, planet: int) -> int:
+    raw_planets = sim.problem.get("planets")
+    if not isinstance(raw_planets, Sequence) or not (0 <= planet < len(raw_planets)):
+        return 0
+    pp = raw_planets[planet]
+    if not isinstance(pp, Mapping):
+        return 0
+    rf = pp.get("reserved_floors")
+    df = pp.get("demolish_floors")
+    return max(
+        coerce_int(rf.get("b10"), 0) if isinstance(rf, Mapping) else 0,
+        coerce_int(df.get("b10"), 0) if isinstance(df, Mapping) else 0,
+    )
 
 
 def _offer_b10_slot_step(
@@ -39,13 +55,16 @@ def _offer_b10_slot_step(
         clock_hours=sim.clock,
         build_delay_hours=sim.duration(step),
     )
+    eff_urgent = (
+        max(urgent, 1.0) if (level <= _planet_reserved_b10(sim, planet) and not sim.is_economy_step[step]) else urgent
+    )
     if any(x > 0.0 for x in raw_gain):
         slot_gain: Vec4 = tuple(sim.keep[i] * raw_gain[i] for i in range(4))  # type: ignore[assignment]
         offer_step(
             sim,
             step,
             slot_gain,
-            urgent,
+            eff_urgent,
             entries,
             requests,
             values=values,
@@ -53,8 +72,10 @@ def _offer_b10_slot_step(
             bundle_planet=planet,
             accelerators=accelerators,
         )
-    elif urgent > 0.0:
-        offer_step(sim, step, (0.0, 0.0, 0.0, 0.0), urgent, entries, requests, values=values, income_value=income_value)
+    elif eff_urgent > 0.0:
+        offer_step(
+            sim, step, (0.0, 0.0, 0.0, 0.0), eff_urgent, entries, requests, values=values, income_value=income_value
+        )
 
 
 def _offer_capacity_goal(
