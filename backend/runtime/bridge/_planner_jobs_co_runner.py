@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 import logging
 import subprocess
 import time
@@ -11,10 +12,12 @@ from backend.core.catalog import normalize_solar_cells_mode, resolve_solar_param
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.planner import config_optimizer as co_mod
+from backend.planner.ai._payback import extract_prev_starbase_prices
 from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, safe_api_int
+from backend.runtime.bridge._ledgers_telemetry import attach_raid_stats
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._planner_jobs_handoff import (
     handoff_trigger_base,
@@ -39,6 +42,7 @@ from backend.runtime.bridge._planner_jobs_lifecycle import (
 )
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
+    get_active_ai_planner,
     get_active_config_optimizer,
     get_planet_specializations,
     get_planner_state,
@@ -269,6 +273,25 @@ def _run_config_opt_worker(
         )
 
 
+def enrich_co_payback_state(ctx: BridgeContext, snap_state: GameState, cfg: StrategyConfig) -> GameState:
+    """Attach telemetry raid stats and Config Optimizer payback settings onto ``snap_state``."""
+    with ctx.state_lock:
+        active_ai = get_active_ai_planner(ctx)
+    enriched = (
+        snap_state
+        if (isinstance(snap_state.raid_stats, Mapping) and "slot_saturation" in snap_state.raid_stats)
+        else attach_raid_stats(ctx, snap_state)
+    )
+    snap_rs = dict(enriched.raid_stats) if isinstance(enriched.raid_stats, Mapping) else {}
+    snap_rs["config_payback"] = {
+        "planner_valuation": str(cfg.planner_valuation),
+        "payback_window_days": float(cfg.payback_window_days),
+        "colony_escape_reserved_slots": int(cfg.colony_escape_reserved_slots),
+        "prev_starbase_prices": extract_prev_starbase_prices(active_ai),
+    }
+    return replace(enriched, raid_stats=snap_rs)
+
+
 def start_config_optimizer_job(
     ctx: BridgeContext,
     names: PlanetNameService,
@@ -303,6 +326,8 @@ def start_config_optimizer_job(
                         break
         cfg = ctx.strategy_config
         eff_max_p = effective_max_planets(ctx, cfg=cfg)
+
+    snap_state = enrich_co_payback_state(ctx, snap_state, cfg)
 
     base_params, merged_floors, previous_result = prepare_config_opt_params(
         active_co,

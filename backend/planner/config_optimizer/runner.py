@@ -11,6 +11,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int, coerce_option
 from backend.core.model import normalize_planet_type
 from backend.planner._slot_saturation import is_slot_saturation_enabled
 from backend.planner.config_optimizer._horizon_report import execute_horizon_optimizer
+from backend.planner.config_optimizer._plan_b10_payback import resolve_co_payback_context
 from backend.planner.config_optimizer._protocols import (
     PlanetLike,
     as_int_dict,
@@ -170,6 +171,7 @@ def _build_planet_plans_for_run(
     }
     opt_max = as_int_dict(cfg["optimized_building_max_levels"])
     min_wf = 0 if cfg.get("horizon_years") is not None else map_int(cfg, "min_weapons_factory_level", 0)
+    pb_ctx = resolve_co_payback_context(state, cfg, speedup_factor=speedup)
     planet_plans = build_planet_plans(
         prepared.roster_planets,
         owned_count=prepared.owned_count,
@@ -188,6 +190,7 @@ def _build_planet_plans_for_run(
         planet_names=as_str_dict(cfg["planet_names"]),
         slot_saturation_state=state,
         slot_saturation_enabled=is_slot_saturation_enabled(cfg),
+        **pb_ctx,
     )
     _apply_manual_planet_pins(
         planet_plans,

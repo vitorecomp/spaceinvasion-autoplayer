@@ -261,7 +261,8 @@ def get_active_ai_planner(ctx: BridgeContext) -> dict[str, object] | None:
             ctx.active_ai_cache_key = ckey
             ctx.active_ai_cache = clean_rec
         return dict(clean_rec) if clean_rec is not None else None
-    return dict(ctx.active_ai_plan_mem) if isinstance(ctx.active_ai_plan_mem, Mapping) else None
+    mem = getattr(ctx, "active_ai_plan_mem", None)
+    return dict(mem) if isinstance(mem, Mapping) else None
 
 
 def list_ai_planner_runs(ctx: BridgeContext, limit: int = 20) -> list[dict[str, object]]:

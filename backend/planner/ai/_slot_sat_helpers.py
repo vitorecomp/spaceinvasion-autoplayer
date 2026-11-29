@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from backend.core.coercion import coerce_finite_float, coerce_int
-from backend.core.coords import normalize_coords
 from backend.planner._slot_saturation import (
     extract_live_normal_by_pid,
     extract_sat_root,
     in_progress_b10_by_planet,
-    is_planet_slot_saturated,
+    planet_slot_saturation_detail,
+    resolve_planet_marginal_vec4,
 )
 from backend.planner.ai._event_horizon import (
     apply_event_horizon_to_b10_gain,
@@ -19,46 +19,24 @@ from backend.planner.ai._event_horizon import (
 from backend.planner.ai._sim_types import Vec4, int_mapping
 
 _RES_KEYS: tuple[str, str, str, str] = ("pig_iron", "metal", "kryptonite", "spice")
-_FALLBACK_MARGINAL_SHARE: float = 0.25
 
 
 def _resolve_marginal_vec4(
-    pid: int,
-    coords: str,
+    state: object,
+    live_p: object,
     sat_root: Mapping[str, object],
     emp_slot_vec: Vec4,
 ) -> Vec4:
-    emp_rph = sum(emp_slot_vec)
-    raw_mh = sat_root.get("marginal_hourly")
-    marg_h = raw_mh if isinstance(raw_mh, Mapping) else {}
-    base_vec: Vec4 = (
-        max(0.0, coerce_finite_float(marg_h.get("pig_iron"), 0.0)),
-        max(0.0, coerce_finite_float(marg_h.get("metal"), 0.0)),
-        max(0.0, coerce_finite_float(marg_h.get("kryptonite"), 0.0)),
-        max(0.0, coerce_finite_float(marg_h.get("spice"), 0.0)),
-    )
-    base_rph = sum(base_vec)
-    if base_rph > 0.0:
-        raw_bp = sat_root.get("by_planet")
-        by_p: Mapping[object, object] = raw_bp if isinstance(raw_bp, Mapping) else {}
-        entry = by_p.get(str(pid)) or (by_p.get(coords) if coords else None)
-        p_rph = coerce_finite_float(entry.get("marginal_rph"), base_rph) if isinstance(entry, Mapping) else base_rph
-        target_rph = max(0.0, p_rph if p_rph > 0.0 else base_rph)
-        if emp_rph > 0.0:
-            target_rph = min(target_rph, emp_rph)
-        scale = target_rph / base_rph
-        return (base_vec[0] * scale, base_vec[1] * scale, base_vec[2] * scale, base_vec[3] * scale)
-    if emp_rph > 0.0:
-        return (
-            emp_slot_vec[0] * _FALLBACK_MARGINAL_SHARE,
-            emp_slot_vec[1] * _FALLBACK_MARGINAL_SHARE,
-            emp_slot_vec[2] * _FALLBACK_MARGINAL_SHARE,
-            emp_slot_vec[3] * _FALLBACK_MARGINAL_SHARE,
-        )
-    return (0.0, 0.0, 0.0, 0.0)
+    slot_map = {
+        "pig_iron": emp_slot_vec[0],
+        "metal": emp_slot_vec[1],
+        "kryptonite": emp_slot_vec[2],
+        "spice": emp_slot_vec[3],
+    }
+    return resolve_planet_marginal_vec4(state, live_p, sat_override=sat_root, slot_income=slot_map)
 
 
-def compute_problem_slot_saturation(
+def _compute_problem_slot_saturation_with_shares(
     state: object,
     attack_telemetry: Mapping[str, object] | None,
     *,
@@ -66,8 +44,8 @@ def compute_problem_slot_saturation(
     fixed_income: Mapping[str, float],
     slot_income: Mapping[str, float],
     slot_saturation_enabled: bool = True,
-) -> tuple[Vec4, dict[int, Vec4], dict[int, int], dict[int, int]]:
-    """Compute `(fixed_attack_vec, per_planet_marginal_vec, max_b10_by_idx, min_req_b10_by_idx)`."""
+) -> tuple[Vec4, dict[int, Vec4], dict[int, int], dict[int, int], dict[int, float]]:
+    """Compute saturation tables plus per-planet running saturation ``share``."""
     sat_root = extract_sat_root(state, attack_telemetry)
     in_prog = in_progress_b10_by_planet(state)
     emp_slot_vec: Vec4 = (
@@ -83,7 +61,7 @@ def compute_problem_slot_saturation(
         max(0.0, coerce_finite_float(fixed_income.get("spice"), 0.0)),
     )
     if not slot_saturation_enabled:
-        return fixed_vec, {}, {}, {}
+        return fixed_vec, {}, {}, {}, {}
 
     hl = attack_telemetry.get("hourly_loot") if isinstance(attack_telemetry, Mapping) else None
     hl_applied = False
@@ -117,9 +95,9 @@ def compute_problem_slot_saturation(
     marg_by_idx: dict[int, Vec4] = {}
     max_b10_by_idx: dict[int, int] = {}
     min_req_b10_by_idx: dict[int, int] = {}
+    shares_by_idx: dict[int, float] = {}
     for idx, pp in enumerate(problem_planets):
         pid = coerce_int(pp.get("planet_id"), 0)
-        coords = normalize_coords(str(pp.get("coords") or ""))
         cur_b10 = max(0, int_mapping(pp.get("levels")).get("b10", 0))
         eff_b10 = max(cur_b10, in_prog.get(pid, 0))
         rf_map = pp.get("reserved_floors")
@@ -133,21 +111,47 @@ def compute_problem_slot_saturation(
         live_p = live_by_pid.get(pid)
         if live_p is None:
             marg_by_idx[idx] = (0.0, 0.0, 0.0, 0.0)
-            max_b10_by_idx[idx] = eff_b10
+            max_b10_by_idx[idx] = max(res_b10, eff_b10)
+            shares_by_idx[idx] = 0.0
             continue
-        sat, eff_slots, peak = is_planet_slot_saturated(
+        detail = planet_slot_saturation_detail(
             state, live_p, telemetry=attack_telemetry, sat_override=sat_root, in_prog_b10=in_prog
         )
-        if sat:
-            m_vec = _resolve_marginal_vec4(pid, coords, sat_root, emp_slot_vec)
-            marg_by_idx[idx] = m_vec
-            max_b10_by_idx[idx] = eff_b10 + 1
-            if sum(m_vec) <= 0.0 and eff_slots <= 3 and peak >= eff_slots:
-                min_req_b10_by_idx[idx] = max(req_floor_b10, eff_b10 + 1)
+        shares_by_idx[idx] = detail.share if detail.saturated else 0.0
+        if detail.saturated and detail.share > 0.0 and eff_b10 >= req_floor_b10:
+            raw_vec = _resolve_marginal_vec4(state, live_p, sat_root, emp_slot_vec)
+            marg_by_idx[idx] = (
+                detail.share * raw_vec[0],
+                detail.share * raw_vec[1],
+                detail.share * raw_vec[2],
+                detail.share * raw_vec[3],
+            )
+            max_b10_by_idx[idx] = max(res_b10, eff_b10 + 1)
         else:
             marg_by_idx[idx] = (0.0, 0.0, 0.0, 0.0)
-            max_b10_by_idx[idx] = eff_b10
-    return fixed_vec, marg_by_idx, max_b10_by_idx, min_req_b10_by_idx
+            max_b10_by_idx[idx] = max(res_b10, eff_b10)
+    return fixed_vec, marg_by_idx, max_b10_by_idx, min_req_b10_by_idx, shares_by_idx
+
+
+def compute_problem_slot_saturation(
+    state: object,
+    attack_telemetry: Mapping[str, object] | None,
+    *,
+    problem_planets: Sequence[Mapping[str, object]],
+    fixed_income: Mapping[str, float],
+    slot_income: Mapping[str, float],
+    slot_saturation_enabled: bool = True,
+) -> tuple[Vec4, dict[int, Vec4], dict[int, int], dict[int, int]]:
+    """Compute `(fixed_attack_vec, per_planet_marginal_vec, max_b10_by_idx, min_req_b10_by_idx)`."""
+    sat_fixed, marg_by_idx, max_b10, min_req, _shares = _compute_problem_slot_saturation_with_shares(
+        state,
+        attack_telemetry,
+        problem_planets=problem_planets,
+        fixed_income=fixed_income,
+        slot_income=slot_income,
+        slot_saturation_enabled=slot_saturation_enabled,
+    )
+    return sat_fixed, marg_by_idx, max_b10, min_req
 
 
 def build_problem_slot_saturation_payload(
@@ -161,12 +165,12 @@ def build_problem_slot_saturation_payload(
     expand_targets: bool = False,
     event_ctx: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    """Build slot-saturation tables for ``build_path_problem`` and raise targets on saturated planets."""
+    """Build slot-saturation tables for ``build_path_problem`` and align `b10` targets with share/floors."""
     if not slot_saturation_enabled:
         return {"slot_saturation_enabled": False}
     sat_root = extract_sat_root(state, attack_telemetry)
     in_prog = in_progress_b10_by_planet(state)
-    sat_fixed, marg_by_idx, max_b10, min_req = compute_problem_slot_saturation(
+    sat_fixed, marg_by_idx, max_b10, min_req, shares_by_idx = _compute_problem_slot_saturation_with_shares(
         state,
         attack_telemetry,
         problem_planets=problem_planets,
@@ -178,11 +182,21 @@ def build_problem_slot_saturation_payload(
     for idx, pp in enumerate(problem_planets):
         pid = coerce_int(pp.get("planet_id"), 0)
         cur_b10 = max(0, int_mapping(pp.get("levels")).get("b10", 0))
-        init_b10.append(max(cur_b10, in_prog.get(pid, 0)))
-        if expand_targets and max_b10.get(idx, 0) > cur_b10:
-            tl = pp.get("target_levels")
-            if isinstance(tl, dict) and coerce_int(tl.get("b10"), 0) < max_b10[idx]:
-                tl["b10"] = max_b10[idx]
+        eff_b10 = max(cur_b10, in_prog.get(pid, 0))
+        init_b10.append(eff_b10)
+        tl = pp.get("target_levels")
+        if isinstance(tl, dict):
+            rf_map = pp.get("reserved_floors")
+            res_b10 = max(0, coerce_int(rf_map.get("b10"), 0)) if isinstance(rf_map, Mapping) else 0
+            cur_tl = coerce_int(tl.get("b10"), 0)
+            max_allowed = max(cur_b10, max_b10.get(idx, eff_b10))
+            floor_keep = max(max_allowed, 1) if cur_tl >= 1 else max_allowed
+            if res_b10 > cur_tl:
+                tl["b10"] = res_b10
+            elif expand_targets and max_allowed > cur_b10 and cur_tl < max_allowed:
+                tl["b10"] = max_allowed
+            elif cur_tl > floor_keep:
+                tl["b10"] = floor_keep
     n = len(problem_planets)
     raw_list = [marg_by_idx.get(i, (0.0, 0.0, 0.0, 0.0)) for i in range(n)]
     out: dict[str, object] = {
@@ -196,7 +210,10 @@ def build_problem_slot_saturation_payload(
     if isinstance(event_ctx, Mapping) and (
         event_ctx.get("recycle_remaining_hours") is not None or event_ctx.get("raid_remaining_hours") is not None
     ):
-        splits = [resolve_slot_saturation_event_vectors(v, sat_root, event_ctx) for v in raw_list]
+        splits = [
+            resolve_slot_saturation_event_vectors(raw_list[i], sat_root, event_ctx, sat_share=shares_by_idx.get(i, 1.0))
+            for i in range(n)
+        ]
         out["planet_slot_attack_base"] = [s[0] for s in splits]
         out["planet_slot_attack_event"] = [s[1] for s in splits]
         out["planet_slot_event_rem_h"] = [s[2] for s in splits]
