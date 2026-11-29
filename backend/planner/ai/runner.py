@@ -16,7 +16,7 @@ from backend.planner.ai._runner_params import (
     resolve_attack_income_basis,
     resolve_plan_policy_settings,
     resolve_runner_planet_names,
-    resolve_runner_sim_attack,
+    resolve_runner_sim_attack_pair,
     resolve_runner_slot_saturation,
     resolve_runner_spare_map,
 )
@@ -353,10 +353,13 @@ def run_ai_planner(
         payback_window_hours=price_pb_h,
         has_end_date=(rem_end_h is not None),
     )
+    sim_fixed, sim_slot = resolve_runner_sim_attack_pair(
+        problem, income_meta[0], income_meta[1], sat_enabled=sat_enabled, eff_weeks=eff_weeks, horizon_cap_hours=h_cap
+    )
     simulator = EmpirePathSimulator(
         problem,
-        resolve_runner_sim_attack(problem, income_meta[0], sat_enabled),
-        slot_attack_income=income_meta[1],
+        sim_fixed,
+        slot_attack_income=sim_slot,
         fleet_command_center_level=fixed_cc,
         spare_percent=resolve_runner_spare_map(cfg),
         reward_weeks=eff_weeks,

@@ -18,6 +18,13 @@ from backend.combat._loot_split import (
 )
 from backend.combat.flight import estimate_fleet_flight_seconds
 from backend.core.config import StrategyConfig
+from backend.core.event_income_horizon import (
+    EventIncomeWindow,
+    cap_battle_reports_24h_per_hour,
+    event_income_horizon_factor,
+    extract_event_income_windows_from_state,
+    window_for_timestamp,
+)
 from backend.core.model import GameState, normalize_planet_type
 from backend.planner.heuristics._raid_cargo_helpers import (
     _eligible_raid_target_entries,
@@ -133,6 +140,17 @@ def _legacy_fallback_target(
     has_history, won_loot_24h = _won_raid_loot_24h(state, ref_now)
     if not has_history or cargo_have <= 0 or won_loot_24h <= 0:
         return 0, 0, 0.0, None
+    windows = extract_event_income_windows_from_state(state, now_ts=ref_now, lookback_hours=48.0)
+    if windows and any(w.matches_class("raid") for w in windows):
+        rs = getattr(state, "raid_stats", None)
+        raw_br = rs.get("battle_reports") if isinstance(rs, Mapping) else None
+        if isinstance(raw_br, Sequence) and not isinstance(raw_br, (str, bytes)):
+            capped_h = cap_battle_reports_24h_per_hour(
+                [r for r in raw_br if isinstance(r, Mapping)], windows, now_ts=ref_now, horizon_hours=payback_horizon_h
+            )
+            won_loot_24h = int(round(sum(capped_h) * 24.0))
+        if won_loot_24h <= 0:
+            return 0, 0, 0.0, None
     loot_per_cargo_h = _safe_fraction_float(won_loot_24h, 24 * cargo_have)
     hull_rph = loot_per_cargo_h * _safe_int_float(per_s3_cargo)
     if not math.isfinite(hull_rph):
@@ -245,15 +263,38 @@ def _score_marginal_runs(
     return settled_extra, next_rph
 
 
+def _trip_event_rate_scale(
+    trip: ShortfallTrip,
+    windows: Sequence[EventIncomeWindow],
+    *,
+    ref_now: float,
+    payback_horizon_h: float,
+) -> float:
+    if not windows:
+        return 1.0
+    ts_val = trip.ts if trip.ts > 0.0 else ref_now
+    win = window_for_timestamp(windows, ts_val, income_class="raid")
+    if win is None:
+        return 1.0
+    cap_f = event_income_horizon_factor(remaining_hours=win.remaining_hours(ref_now), horizon_hours=payback_horizon_h)
+    return (1.0 - win.event_share) + win.event_share * cap_f
+
+
 def _build_marginal_runs(
     trips: Sequence[ShortfallTrip],
     *,
     per_s3_cargo: int,
     headroom: int,
     resource_weights: Mapping[str, float] | None,
+    event_windows: Sequence[EventIncomeWindow] = (),
+    ref_now: float = 0.0,
+    payback_horizon_h: float = MARGINAL_PAYBACK_HOURS,
 ) -> list[tuple[float, float, int]]:
     runs: list[tuple[float, float, int]] = []
     for trip in trips:
+        scale = _trip_event_rate_scale(trip, event_windows, ref_now=ref_now, payback_horizon_h=payback_horizon_h)
+        if scale <= 0.0:
+            continue
         if trip.available is not None and resource_weights is not None:
             max_trip_steps = max(1, math.ceil((float(headroom) * _DAY_HOURS) / max(0.05, trip.rt_hours)))
             for gain_s, cnt in marginal_loot_steps(
@@ -263,13 +304,13 @@ def _build_marginal_runs(
                 max_steps=max_trip_steps,
                 resource_weights=resource_weights,
             ):
-                runs.append((_safe_rate(gain_s, trip.rt_hours), trip.rt_hours, cnt))
+                runs.append((_safe_rate(gain_s, trip.rt_hours) * scale, trip.rt_hours, cnt))
             continue
         full_n, tail = divmod(max(0, trip.shortfall), per_s3_cargo)
         if full_n > 0:
-            runs.append((_safe_rate(per_s3_cargo, trip.rt_hours), trip.rt_hours, full_n))
+            runs.append((_safe_rate(per_s3_cargo, trip.rt_hours) * scale, trip.rt_hours, full_n))
         if tail > 0:
-            runs.append((_safe_rate(tail, trip.rt_hours), trip.rt_hours, 1))
+            runs.append((_safe_rate(tail, trip.rt_hours) * scale, trip.rt_hours, 1))
     runs.sort(key=lambda item: (-item[0], item[1]))
     return runs
 
@@ -319,7 +360,16 @@ def evaluate_marginal_s3_need(
         )
     if not trips:
         return 0, 0, 0.0, None
-    runs = _build_marginal_runs(trips, per_s3_cargo=per_s3_cargo, headroom=headroom, resource_weights=resource_weights)
+    ev_windows = extract_event_income_windows_from_state(state, now_ts=ref_now, lookback_hours=48.0)
+    runs = _build_marginal_runs(
+        trips,
+        per_s3_cargo=per_s3_cargo,
+        headroom=headroom,
+        resource_weights=resource_weights,
+        event_windows=ev_windows,
+        ref_now=ref_now,
+        payback_horizon_h=payback_horizon_h,
+    )
     min_rate_per_h = (
         (_safe_int_float(unit_cost_mk) / payback_horizon_h) if (unit_cost_mk > 0 and payback_horizon_h > 0.0) else 0.0
     )

@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from backend.core import catalog as game_data
+from backend.planner.ai._event_horizon import colony_slot_attack_vec
 from backend.planner.ai._payback import starbase_adjusted_planet_gain
 from backend.planner.ai._payback_sim import (
     eval_research_gain,
@@ -229,26 +230,18 @@ def compute_colony_payback(
     if cached is not None:
         return cached
     mining, energy = sim.research["r1"], sim.research["r2"]
-    solar, keep, fixed_cc = sim.solar[planet], sim.keep, sim.fleet_command_center_level
+    solar, keep = sim.solar[planet], sim.keep
     cell_e = game_data.solar_cell_energy_per_unit(sim.temperature[planet], energy) if missing_s9 > 0 else 0.0
     s9_cost = game_data.solar_cell_cost()
     s9_price = sum(values[pos] * float(s9_cost.get(resource, 0)) for pos, resource in enumerate(RESOURCE_KEYS))
+    ship = sim.colonize_step[planet]
+    col_delay_h = sim.duration(ship) if ship >= 0 else 0.0
 
     def supply_value(levels: Mapping[str, int], solar_cnt: int = solar) -> float:
         totals = sim.planet_totals(planet, levels, solar_cnt, mining, energy)
         out4 = starbase_colony_output(sim, totals, planet_hourly_output(totals))
-        if sim.problem.get("planet_slot_attack") is not None:
-            atk4 = b10_slot_gain_vec(
-                sim.problem,
-                planet,
-                0,
-                levels.get("b10", 0),
-                slot_attack=sim.slot_attack,
-                fixed_cc=fixed_cc,
-            )
-            return sum(values[pos] * keep[pos] * (out4[pos] + atk4[pos]) for pos in range(4))
-        slots = 1 + (levels.get("b10", 0) if fixed_cc is None else fixed_cc)
-        return sum(values[pos] * keep[pos] * (out4[pos] + slots * sim.slot_attack[pos]) for pos in range(4))
+        atk4 = colony_slot_attack_vec(sim, planet, levels, b10_gain_fn=b10_slot_gain_vec, build_delay_hours=col_delay_h)
+        return sum(values[pos] * keep[pos] * (out4[pos] + atk4[pos]) for pos in range(4))
 
     def level_price(bkey: str, level: int) -> float:
         cost = full_cost(game_data.building_cost(int(bkey[1:]), level))
@@ -257,7 +250,6 @@ def compute_colony_payback(
     levels = dict(sim.levels[planet])
     solar_cur = solar
     solar_max = solar + missing_s9
-    ship = sim.colonize_step[planet]
     spent = value_of(values, sim.cost[ship]) if ship >= 0 else 0.0
     current = supply_value(levels, solar_cur)
     added = current
