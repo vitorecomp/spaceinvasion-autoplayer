@@ -11,6 +11,8 @@ import {
   execJobBaseKey,
 } from "../operations/planActions";
 
+import type { FleetSlotUsage } from "./dashboardDerivations";
+
 export type FleetFlightTypeFilter = "attack" | "transport" | "recycle" | "other";
 
 const FLIGHT_FILTER_BUTTONS: ReadonlyArray<{
@@ -43,6 +45,7 @@ export function classifyFleetActionType(act: PlannedActionData): FleetFlightType
 
 export interface DashboardFleetQueueCardProps {
   scopeBadge?: string;
+  fleetSlotUsage?: FleetSlotUsage | null;
   execJobs: QueueJobData[];
   plannedActions: PlannedActionData[];
   planets?: PlanetData[];
@@ -58,6 +61,7 @@ export interface DashboardFleetQueueCardProps {
 
 export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = ({
   scopeBadge,
+  fleetSlotUsage = null,
   execJobs,
   plannedActions,
   planets,
@@ -263,6 +267,15 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
           <span className="module-meta tabular dash-q-count" id="dash-fleet-q-count">
             {String(totalFilteredCount)}
           </span>
+          {fleetSlotUsage ? (
+            <span
+              className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && fleetSlotUsage.used >= fleetSlotUsage.total ? " is-full" : ""}`}
+              id="dash-fleet-slots-badge"
+              title={`Fleet slots in use: ${fleetSlotUsage.used} of ${fleetSlotUsage.total}`}
+            >
+              {`${fleetSlotUsage.used}/${fleetSlotUsage.total} SLOTS`}
+            </span>
+          ) : null}
           {scopeBadge ? (
             <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
           ) : null}
@@ -305,6 +318,14 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
                 <span className="module-meta tabular dash-q-count">
                   {String(totalFilteredCount)}
                 </span>
+                {fleetSlotUsage ? (
+                  <span
+                    className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && fleetSlotUsage.used >= fleetSlotUsage.total ? " is-full" : ""}`}
+                    title={`Fleet slots in use: ${fleetSlotUsage.used} of ${fleetSlotUsage.total}`}
+                  >
+                    {`${fleetSlotUsage.used}/${fleetSlotUsage.total} SLOTS`}
+                  </span>
+                ) : null}
                 {scopeBadge ? (
                   <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
                 ) : null}

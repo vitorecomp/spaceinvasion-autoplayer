@@ -119,6 +119,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     const dash = createBaseDashboard({
       state: {
         ...createBaseDashboard().state,
+        raid_stats: {
+          fleet_slot_limits: { "12476": 14 },
+        },
         active_queues: [
           {
             category: "building",
@@ -956,7 +959,7 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     });
   });
 
-  it("shows incoming hostile attacks on Empire Colonies card and lists active + historical attacks in the modal", async () => {
+  it("replaces the colony map with a dedicated Incoming Attacks card and opens the full-screen Attacks modal", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const dash = createBaseDashboard({
       state: {
@@ -1014,19 +1017,25 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       </SeededConsole>
     );
 
+    // Colony map table and active-queues footer strip are removed
+    expect(container.querySelector("#colony-tbody")).toBeNull();
+    expect(container.querySelector("#active-queues-list")).toBeNull();
+
+    // Dedicated Incoming Attacks card shows active & historical hostile attacks directly
     await waitFor(() => {
-      const strip = container.querySelector("#dash-incoming-attacks-strip") as HTMLElement;
-      expect(strip).not.toBeNull();
-      expect(strip.className).toContain("is-alert");
-      expect(strip.textContent).toContain("Bald Eagle");
-      expect(strip.textContent).toContain("2.390 Spaceships");
-      expect(strip.textContent).not.toContain("HarmlessScout");
+      const cardTbody = container.querySelector("#dash-attacks-card-tbody") as HTMLElement;
+      expect(cardTbody).not.toBeNull();
+      expect(cardTbody.textContent).toContain("Bald Eagle");
+      expect(cardTbody.textContent).toContain("2.390 Spaceships");
+      expect(cardTbody.textContent).toContain("Bodasee");
+      expect(cardTbody.textContent).not.toContain("HarmlessScout");
     });
 
-    // Targeted colony row highlights ATTACK
-    const colonyRow = container.querySelector("#colony-tbody tr[data-under-attack='true']");
-    expect(colonyRow).not.toBeNull();
-    expect(colonyRow?.textContent).toContain("ATTACK");
+    const activeRow = container.querySelector(
+      "#dash-attacks-card-tbody tr[data-under-attack='true']"
+    );
+    expect(activeRow).not.toBeNull();
+    expect(activeRow?.textContent).toContain("ACTIVE");
 
     // Corner button shows live attack count and opens full-screen modal
     const triggerBtn = container.querySelector("#btn-dash-attacks-modal") as HTMLButtonElement;
@@ -1077,6 +1086,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     const dash = createBaseDashboard({
       state: {
         ...createBaseDashboard().state,
+        raid_stats: {
+          fleet_slot_limits: { "12476": 14 },
+        },
         active_queues: [
           {
             category: "fleet",
@@ -1134,8 +1146,9 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#dash-planner-mode-badge")).toBeNull();
     expect(container.querySelector("#dash-builders-summary-badge")).toBeNull();
 
-    // Fleet Queue has Expand button and no + Queue or Fleet -> buttons
+    // Fleet Queue has Expand button, used/total fleet slots pill, and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
+    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
     expect(fleetCard.querySelector("#btn-dash-add-fleet-queue")).toBeNull();
     expect(fleetCard.querySelector('[data-goto-page="combat"]')).toBeNull();
     expect(fleetCard.querySelector("#btn-dash-fleet-expand")).not.toBeNull();

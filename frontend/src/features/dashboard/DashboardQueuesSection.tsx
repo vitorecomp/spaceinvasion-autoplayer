@@ -8,6 +8,7 @@ import type {
 import { DashboardFleetQueueCard } from "./DashboardFleetQueueCard";
 import { DashboardQueueCard } from "./DashboardQueueCard";
 import { DashboardResourceRequestsCard } from "./DashboardResourceRequestsCard";
+import type { FleetSlotUsage } from "./dashboardDerivations";
 
 export interface DashboardQueuesSectionProps {
   hasDashboard: boolean;
@@ -25,6 +26,7 @@ export interface DashboardQueuesSectionProps {
   scopedBuildingResourceRequests: BuildingResourceRequestItem[];
   scopedExecFleetJobs: QueueJobData[];
   fleetActions: PlannedActionData[];
+  fleetSlotUsage?: FleetSlotUsage | null;
   onSelectAllScope: () => void;
   onSelectPlanetScope: (planetId: number) => void;
   onOpenComposerWithKind: (kind: string) => void;
@@ -52,6 +54,7 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
   scopedBuildingResourceRequests,
   scopedExecFleetJobs,
   fleetActions,
+  fleetSlotUsage = null,
   onSelectAllScope,
   onSelectPlanetScope,
   onOpenComposerWithKind,
@@ -178,6 +181,7 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
           }
           execJobs={scopedExecFleetJobs}
           plannedActions={fleetActions}
+          fleetSlotUsage={fleetSlotUsage}
           planets={planets}
           customPlanetNames={customPlanetNames}
           maxRows={dashQueueMaxRows}

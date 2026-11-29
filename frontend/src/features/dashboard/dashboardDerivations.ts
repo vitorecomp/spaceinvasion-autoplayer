@@ -12,6 +12,7 @@ import {
   dashboardQueueDomainForJob,
   isActiveBuildingJob,
   normalizeCoordKey,
+  queueJobMatchesPlanet,
 } from "../operations/planActions";
 
 export function sumOptionalFinite(values: unknown[]): number | null {
@@ -143,6 +144,64 @@ export function partitionActiveQueues(
     }
   }
   return { execBuildingJobs: bld, execFleetJobs: flt, execResearchJobs: res };
+}
+
+export interface FleetSlotUsage {
+  used: number;
+  total: number;
+}
+
+export function computeScopedFleetSlotUsage(opts: {
+  planets: readonly PlanetData[];
+  scopedPlanet: PlanetData | null;
+  activeQueues: readonly QueueJobData[];
+  activePlanetId: number | null | undefined;
+  raidStats: Record<string, any> | null | undefined;
+}): FleetSlotUsage | null {
+  const { planets, scopedPlanet, activeQueues, activePlanetId, raidStats } = opts;
+  const targetPlanets = scopedPlanet
+    ? [scopedPlanet]
+    : planets.filter((p) => String(p.planet_type || "normal").toLowerCase() === "normal");
+  const effectivePlanets = targetPlanets.length > 0 ? targetPlanets : scopedPlanet ? [] : planets;
+  if (effectivePlanets.length === 0) return null;
+
+  const limitsMap =
+    raidStats && typeof raidStats.fleet_slot_limits === "object" && raidStats.fleet_slot_limits
+      ? (raidStats.fleet_slot_limits as Record<string, unknown>)
+      : null;
+  const filledMap =
+    raidStats && typeof raidStats.fleet_slots_filled === "object" && raidStats.fleet_slots_filled
+      ? (raidStats.fleet_slots_filled as Record<string, unknown>)
+      : null;
+
+  const fleetJobs = activeQueues.filter(
+    (q) => String(q.category || "").trim().toLowerCase() === "fleet"
+  );
+
+  let used = 0;
+  let total = 0;
+  for (const p of effectivePlanets) {
+    const pidKey = String(Number(p.planet_id));
+    const rawLimit = finiteNum(limitsMap?.[pidKey], null);
+    const b10 = Math.max(0, Math.trunc(finiteNum(p.buildings?.b10, 0) ?? 0));
+    const slotMax = rawLimit !== null && rawLimit >= 0 ? Math.trunc(rawLimit) : 1 + b10;
+    const parsedUsed = fleetJobs.filter((q) =>
+      queueJobMatchesPlanet(q, p, activePlanetId, false)
+    ).length;
+    const rawFilled = finiteNum(filledMap?.[pidKey], null);
+    const slotUsed =
+      rawFilled !== null && rawFilled >= 0
+        ? Math.max(parsedUsed, Math.trunc(rawFilled))
+        : parsedUsed;
+    used += slotUsed;
+    total += slotMax;
+  }
+
+  if (!scopedPlanet && fleetJobs.length > used) {
+    used = fleetJobs.length;
+  }
+
+  return { used, total };
 }
 
 export function deriveBuildingResourceRequests(

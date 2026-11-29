@@ -214,6 +214,31 @@ export function buildIncomingAttackEntries(
   return entries;
 }
 
+export function attackStatusBadgeLabel(entry: IncomingAttackEntry): string {
+  if (entry.status === "active") return "ACTIVE";
+  if (entry.status === "recalled") return "RECALLED";
+  if (entry.status === "impacted") return "IMPACTED";
+  if (entry.status === "expired") return "EXPIRED";
+  if (entry.status === "detected") return "DETECTED";
+  return (entry.outcome || "RESOLVED").toUpperCase();
+}
+
+export function attackStatusBadgeClass(entry: IncomingAttackEntry): string {
+  if (entry.status === "active") return "dash-atk-status is-active";
+  if (entry.status === "impacted") return "dash-atk-status is-impacted";
+  if (entry.status === "recalled") return "dash-atk-status is-recalled";
+  return "dash-atk-status";
+}
+
+export function formatAttackTargetLabel(entry: IncomingAttackEntry): string {
+  if (entry.targetCoords && entry.targetName) {
+    return `[${entry.targetCoords}] ${entry.targetName}`;
+  }
+  if (entry.targetCoords) return `[${entry.targetCoords}]`;
+  if (entry.targetName) return entry.targetName;
+  return "—";
+}
+
 export function indexActiveIncomingAttacksByPlanet(
   entries: readonly IncomingAttackEntry[],
   planets: readonly PlanetData[]
