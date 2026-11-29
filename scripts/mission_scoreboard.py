@@ -773,7 +773,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _emit(emit_judge_json(board) if args.json else format_judge_board(board))
                 return EXIT_OK
             if args.gate_cost:
-                from scripts._mission_scoreboard_gate_cost import build_gate_cost_report
+                from scripts._mission_scoreboard_gate_cost_db import build_gate_cost_report
                 from scripts._mission_scoreboard_gate_cost_fmt import emit_gate_cost_json, format_gate_cost_report
 
                 report = build_gate_cost_report(conn, since=gate_since, until=until, hub_planet_id=args.hub_planet_id)
