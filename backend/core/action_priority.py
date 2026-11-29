@@ -11,9 +11,8 @@ from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.hub_drain import (
-    HUB_SURPLUS_DRAIN_MIN_S11,
-    hub_docked_s11,
     is_hub_surplus_recycler_station,
+    is_hub_surplus_station_ready,
 )
 from backend.core.hub_slot_pricing import (
     extract_attack_rph,
@@ -299,9 +298,7 @@ def ai_tick_rank_key(
             return (1, is_manual, 1, 0.0, 2)
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
-        if is_hub_surplus_recycler_station(act) and (
-            state is None or hub_docked_s11(state) >= HUB_SURPLUS_DRAIN_MIN_S11
-        ):
+        if is_hub_surplus_station_ready(act, state):
             return (1, is_manual, 4, 0.0, 0)
         if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (1, is_manual, 5, 0.0, 0)
