@@ -239,7 +239,7 @@ def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bo
     if spec.kind == "str":
         if spec.key == "operator_quiet_hours_utc":
             return _normalize_quiet_hours_setting(raw)
-        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc"):
+        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc", "boost_day_start_utc"):
             if raw is None or raw == "":
                 return ""
             try:
