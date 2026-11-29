@@ -324,6 +324,8 @@ class BotControlSnapshot:
     browser_restart: dict[str, object] | None = None
     last_gate_cleared_ts: float | None = None
     seconds_since_gate_cleared: float | None = None
+    api_boot_ts: float | None = None
+    seconds_since_api_boot: float | None = None
     gate_probation: dict[str, object] | None = None
 
 
