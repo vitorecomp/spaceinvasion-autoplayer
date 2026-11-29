@@ -362,12 +362,19 @@ def extract_transmitter_exec_request(state: GameState) -> tuple[int, bool, bool,
     return play_count, include_frames, multi_locked, lock_reason
 
 
+def extract_transmitter_auto_batch(state: GameState) -> bool:
+    """Return True when the API/commander request enabled automatic `(10, 5, 1)` IDT batching."""
+    raw_req = state.raid_stats.get("transmitter_request") if isinstance(state.raid_stats, Mapping) else None
+    return bool(isinstance(raw_req, Mapping) and raw_req.get("auto_batch", False))
+
+
 __all__ = [
     "check_transmitter_live_dom_guard",
     "check_transmitter_pre_spin_guards",
     "click_free_transmitter_submit",
     "click_free_transmitter_submit_and_wait",
     "compute_transmitter_hold_state",
+    "extract_transmitter_auto_batch",
     "extract_transmitter_exec_request",
     "navigate_transmitter_on_homeworld",
     "resolve_homeworld_target",

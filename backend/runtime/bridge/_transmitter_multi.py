@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import asdict
 import time
 
-from backend.core.model import homeworld_planet_id
+from backend.core.model import PlannedAction, homeworld_planet_id
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 
 TRANSMITTER_MULTI_LOCK_META_KEY: str = "transmitter_multi_lock"
 
@@ -173,6 +174,80 @@ def handle_transmitter_multi_postprocess_alerts(
         )
 
 
+def build_activate_transmitter_planned_action(
+    *,
+    planet_id: int,
+    planet_coords: str,
+    play_count: int = 1,
+) -> PlannedAction:
+    """Build the canonical P2 `ACTIVATE_TRANSMITTER` `PlannedAction` for API/guard responses."""
+    cnt_lbl = f" x{play_count}" if play_count in (5, 10) else ""
+    return PlannedAction(
+        priority="P2",
+        kind="ACTIVATE_TRANSMITTER",
+        planet_id=planet_id,
+        planet_coords=planet_coords,
+        target_name="Interdimensional Transmitter",
+        reason=(
+            f"Collect Command Central daily bonus & activate daily free Interdimensional Transmitter spin{cnt_lbl} "
+            f"on Homeworld [{planet_coords}] (0 Urplasma)"
+        ),
+        executable_now=True,
+    )
+
+
+def build_pre_lock_activate_transmitter_guard_response(
+    ctx: BridgeContext,
+    *,
+    dry_run: bool,
+    play_count: int,
+    auto_batch: bool,
+    planet_id: object,
+    transmitter_status: dict[str, object],
+) -> dict[str, object] | None:
+    """Return immediate non-page guard response before `browser_lock` when live IDT cannot run."""
+    if dry_run:
+        return None
+    msg: str | None = None
+    val_err: str | None = None
+    if not bool(ctx.strategy_config.allow_transmitter):
+        msg = "Guarded: live ACTIVATE_TRANSMITTER requires allow_transmitter=true in config."
+    elif not auto_batch and play_count in (5, 10):
+        lock_info = load_transmitter_multi_lock(ctx)
+        if bool(lock_info.get("locked")):
+            reason_code = f"multi_spin_locked:{str(lock_info.get('reason') or 'urplasma_balance_changed')}"
+            val_err = reason_code
+            msg = f"Aborted: IDT x{play_count} guard blocked click ({reason_code})."
+    if msg is None:
+        return None
+    st = ctx.last_state
+    hw_pid = homeworld_planet_id(st) if st is not None else None
+    fallback_pid = planet_id if isinstance(planet_id, int) and not isinstance(planet_id, bool) else 0
+    resolved_pid = hw_pid if hw_pid is not None else fallback_pid
+    resolved_coords = _hw_coords(ctx)
+    action_dict = asdict(
+        build_activate_transmitter_planned_action(
+            planet_id=resolved_pid,
+            planet_coords=resolved_coords,
+            play_count=play_count,
+        )
+    )
+    return sanitize_json_dict(
+        {
+            "ok": True,
+            "command": "activate_transmitter",
+            "executed": False,
+            "validated": False,
+            "validation_error": val_err,
+            "dry_run": False,
+            "message": msg,
+            "action": action_dict,
+            "next_action": None,
+            "transmitter_status": transmitter_status,
+        }
+    )
+
+
 def build_unlock_transmitter_multi_response(
     ctx: BridgeContext,
     *,
@@ -201,6 +276,8 @@ def build_unlock_transmitter_multi_response(
 
 __all__ = [
     "TRANSMITTER_MULTI_LOCK_META_KEY",
+    "build_activate_transmitter_planned_action",
+    "build_pre_lock_activate_transmitter_guard_response",
     "build_unlock_transmitter_multi_response",
     "clear_transmitter_multi_lock",
     "handle_transmitter_multi_postprocess_alerts",

@@ -148,7 +148,7 @@ def _core_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: boo
             "dry_run": dry_run,
         }
     if action.kind == "ACTIVATE_TRANSMITTER":
-        return {"command": "activate_transmitter", "planet_id": pid, "dry_run": dry_run}
+        return {"command": "activate_transmitter", "planet_id": pid, "dry_run": dry_run, "auto_batch": True}
     if action.kind == "ACTIVATE_BUILDING_UPGRADE":
         bid = safe_cmd_opt_int(action.target_id)
         return {"command": "building_upgrade", "building_id": bid, "dry_run": dry_run}

@@ -21,6 +21,7 @@ from backend.session.executor._planet_state import (
     read_planets_overview_safe,
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
+from backend.session.executor._transmitter_batch import resolve_transmitter_guard_selection
 from backend.session.executor._transmitter_bonus import collect_daily_login_bonus_impl
 from backend.session.executor._transmitter_hold_eval import (
     build_transmitter_idle_extra,
@@ -30,12 +31,11 @@ from backend.session.executor._transmitter_multi import (
     build_multi_guard_outcome,
     capture_redacted_transmitter_frames,
     evaluate_post_spin_multi_metrics,
-    evaluate_transmitter_multi_guard,
 )
 from backend.session.executor._transmitter_spin import (
-    check_transmitter_pre_spin_guards,
     click_free_transmitter_submit_and_wait,
     compute_transmitter_hold_state,
+    extract_transmitter_auto_batch,
     extract_transmitter_exec_request,
     navigate_transmitter_on_homeworld,
     resolve_homeworld_target,
@@ -313,6 +313,7 @@ class TransmitterOps:
         act = as_planned_action(action)
         self.last_transmitter_info = None
         play_count, include_frames, multi_locked, lock_reason = extract_transmitter_exec_request(state)
+        auto_batch = extract_transmitter_auto_batch(state)
         call_with_interactive_priority(client.ensure_in_game)
         hw_pid, hw_coords, multi_planet, eff_act = resolve_homeworld_target(state, act)
         prep, err_res = self._prepare_transmitter_page(
@@ -332,32 +333,27 @@ class TransmitterOps:
             and isinstance(idle_extra, dict)
             and callable(meta_fn)
         )
-        if not dry_run and play_count == 1:
-            pre_res = check_transmitter_pre_spin_guards(
-                info,
-                eff_act,
-                daily_bonus_seen=bool(prep["daily_seen"]),
-                daily_bonus_collected=bool(prep["daily_collected"]),
-                hold_decision=hold_state,
-                play_count=1,
-            )
-            if pre_res is not None:
-                return pre_res
         frames_before = capture_redacted_transmitter_frames(client, fallback_html=html) if include_frames else None
-        verdict = evaluate_transmitter_multi_guard(
+        play_count, verdict, pre_res = resolve_transmitter_guard_selection(
             client,
             html,
             info,
             hold_state,
+            eff_act,
             play_count=play_count,
+            auto_batch=auto_batch,
             allowed_src_id=allowed_src_id,
-            multi_spin_locked=multi_locked,
+            multi_locked=multi_locked,
             lock_reason=lock_reason,
+            daily_seen=bool(prep["daily_seen"]),
+            daily_collected=bool(prep["daily_collected"]),
+            dry_run=dry_run,
         )
-        if dry_run:
-            return build_multi_guard_outcome(eff_act, verdict, dry_run=True, frames_before=frames_before)
-        if not bool(verdict.get("allowed")):
-            return build_multi_guard_outcome(eff_act, verdict, dry_run=False, frames_before=frames_before)
+        if pre_res is not None:
+            return pre_res
+        assert verdict is not None
+        if dry_run or not bool(verdict.get("allowed")):
+            return build_multi_guard_outcome(eff_act, verdict, dry_run=dry_run, frames_before=frames_before)
         clicked, after_html, timed_out, ajax_hint = click_free_transmitter_submit_and_wait(
             self._ctx, client, allowed_src_id=allowed_src_id, play_count=play_count
         )

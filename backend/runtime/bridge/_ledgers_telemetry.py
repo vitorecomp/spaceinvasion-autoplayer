@@ -56,6 +56,7 @@ from backend.runtime.bridge._shipyard_ledger import (
 )
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._starbase_cooldown import get_starbase_station_cooldowns
+from backend.runtime.bridge._transmitter_multi import load_transmitter_multi_lock
 from backend.runtime.bridge._value_plan import get_value_plan_dashboard_payload
 
 
@@ -314,6 +315,9 @@ def attach_raid_stats(
             base_rs["building_upgrades"] = get_building_upgrade_status(ctx)
         if ctx.strategy_config.allow_synth_nodes:
             base_rs["synth_status"] = get_synth_status(ctx)
+    tm_lock = load_transmitter_multi_lock(ctx)
+    if bool(tm_lock.get("locked")):
+        base_rs["transmitter_multi_lock"] = tm_lock
     base_rs["universe_status"] = get_universe_status(ctx)
     attach_event_rubble_stats(ctx, base_rs, space_pass_status=get_space_pass_status(ctx))
     base_rs["refusal_cap"] = get_colony_refusal_state(ctx)

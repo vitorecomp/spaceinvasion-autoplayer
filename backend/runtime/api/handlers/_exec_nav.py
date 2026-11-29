@@ -20,7 +20,11 @@ from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import parse_command_int, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
-from backend.runtime.bridge._transmitter_multi import build_unlock_transmitter_multi_response
+from backend.runtime.bridge._transmitter_multi import (
+    build_activate_transmitter_planned_action,
+    build_pre_lock_activate_transmitter_guard_response,
+    build_unlock_transmitter_multi_response,
+)
 
 
 @dataclass(frozen=True)
@@ -61,6 +65,7 @@ class ActivateTransmitterParams:
             )
         },
     )
+    auto_batch: bool = False
     include_frames: bool = False
 
     def __post_init__(self) -> None:
@@ -70,6 +75,8 @@ class ActivateTransmitterParams:
             or self.play_count not in (1, 5, 10)
         ):
             raise ApiRequestError("Command parameter 'play_count' must be 1, 5, or 10.", field="play_count")
+        if not isinstance(self.auto_batch, bool):
+            raise ApiRequestError("Command parameter 'auto_batch' must be a boolean.", field="auto_batch")
         if not isinstance(self.include_frames, bool):
             raise ApiRequestError("Command parameter 'include_frames' must be a boolean.", field="include_frames")
 
@@ -205,28 +212,31 @@ def _cmd_sync_planet_names(bridge: BrowserBridgeFacade, params: SyncPlanetNamesP
     )
 
 
+def _read_or_reuse_nav_state(bridge: BrowserBridgeFacade, session: BrowserCommandSession) -> GameState:
+    ctx = bridge.ctx
+    if ctx.last_state is not None and ctx.last_snapshot_at >= 0.0 and not session.force_refresh:
+        return ctx.last_state
+    live_client = session.get_client()
+    snap = bridge.state_cache.read_snapshot(
+        live_client,
+        include_buildings=False,
+        include_research=False,
+        include_shipyard=False,
+        include_home=False,
+        priority="interactive",
+    )
+    try:
+        obs_active = bool(live_client.last_snapshot_observed_active_planet)
+    except AttributeError:
+        obs_active = False
+    return bridge.state_cache.record_state(snap, fetched_home=False, observed_active_planet=obs_active)
+
+
 def _cmd_scan_galaxy(bridge: BrowserBridgeFacade, params: ScanGalaxyParams) -> dict[str, object]:
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
-        ctx = bridge.ctx
-        if ctx.last_state is not None and ctx.last_snapshot_at >= 0.0 and not session.force_refresh:
-            state = ctx.last_state
-        else:
-            live_client = session.get_client()
-            snap = bridge.state_cache.read_snapshot(
-                live_client,
-                include_buildings=False,
-                include_research=False,
-                include_shipyard=False,
-                include_home=False,
-                priority="interactive",
-            )
-            try:
-                obs_active = bool(live_client.last_snapshot_observed_active_planet)
-            except AttributeError:
-                obs_active = False
-            state = bridge.state_cache.record_state(snap, fetched_home=False, observed_active_planet=obs_active)
-        planet = ctx.resolve_planet(state, pid)
+        state = _read_or_reuse_nav_state(bridge, session)
+        planet = bridge.ctx.resolve_planet(state, pid)
         gal_arg = parse_command_int("galaxy", params.galaxy, allow_none=True, min_val=1, max_val=1000)
         sys_arg = parse_command_int("system", params.system, allow_none=True, min_val=1, max_val=1000)
         if gal_arg is not None and sys_arg is not None:
@@ -263,50 +273,44 @@ def _cmd_scan_galaxy(bridge: BrowserBridgeFacade, params: ScanGalaxyParams) -> d
     return run_browser_command(bridge, "scan_galaxy", {"dry_run": params.dry_run, "refresh": params.refresh}, _run)
 
 
+def _pre_lock_activate_transmitter_guard(
+    bridge: BrowserBridgeFacade, params: ActivateTransmitterParams
+) -> dict[str, object] | None:
+    return build_pre_lock_activate_transmitter_guard_response(
+        bridge.ctx,
+        dry_run=bool(params.dry_run),
+        play_count=int(params.play_count),
+        auto_batch=bool(params.auto_batch),
+        planet_id=params.planet_id,
+        transmitter_status=bridge.get_transmitter_status_locked(),
+    )
+
+
 def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTransmitterParams) -> dict[str, object]:
     play_count = int(params.play_count)
+    auto_batch = bool(params.auto_batch)
     include_frames = bool(params.include_frames)
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
         ctx = bridge.ctx
-        if ctx.last_state is not None and ctx.last_snapshot_at >= 0.0 and not session.force_refresh:
-            state = ctx.last_state
-        else:
-            live_client = session.get_client()
-            snap = bridge.state_cache.read_snapshot(
-                live_client,
-                include_buildings=False,
-                include_research=False,
-                include_shipyard=False,
-                include_home=False,
-                priority="interactive",
-            )
-            try:
-                obs_active = bool(live_client.last_snapshot_observed_active_planet)
-            except AttributeError:
-                obs_active = False
-            state = bridge.state_cache.record_state(snap, fetched_home=False, observed_active_planet=obs_active)
+        state = _read_or_reuse_nav_state(bridge, session)
         hw_pid = homeworld_planet_id(state)
         planet = ctx.resolve_planet(state, hw_pid if hw_pid is not None else pid)
-        cnt_lbl = f" x{play_count}" if play_count in (5, 10) else ""
-        planned = PlannedAction(
-            priority="P2",
-            kind="ACTIVATE_TRANSMITTER",
+        planned = build_activate_transmitter_planned_action(
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
-            target_name="Interdimensional Transmitter",
-            reason=(
-                f"Collect Command Central daily bonus & activate daily free Interdimensional Transmitter spin{cnt_lbl} "
-                f"on Homeworld [{planet.coords}] (0 Urplasma)"
-            ),
-            executable_now=True,
+            play_count=play_count,
         )
-        ctx.pending_transmitter_request = {"play_count": play_count, "include_frames": include_frames}
+        ctx.pending_transmitter_request = {
+            "play_count": play_count,
+            "auto_batch": auto_batch,
+            "include_frames": include_frames,
+        }
         try:
             exec_cli = (
                 session.get_client()
-                if (not params.dry_run or play_count in (5, 10) or include_frames)
+                if (not params.dry_run or auto_batch or play_count in (5, 10) or include_frames)
                 else session.exec_client(planned)
             )
             res_out = bridge.execute_and_summarize_browser(
@@ -324,6 +328,7 @@ def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTrans
             "dry_run": params.dry_run,
             "refresh": params.refresh,
             "play_count": play_count,
+            "auto_batch": auto_batch,
             "include_frames": include_frames,
         },
         _run,
@@ -366,6 +371,7 @@ def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> Non
     registry.command(
         "activate_transmitter",
         needs_browser=True,
+        pre_lock_guard_fn=_pre_lock_activate_transmitter_guard,
         mutates=True,
         summary="Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10).",
         params=ActivateTransmitterParams,
