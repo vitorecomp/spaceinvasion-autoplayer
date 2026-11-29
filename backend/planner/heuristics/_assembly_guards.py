@@ -274,7 +274,9 @@ def _append_post_throttle_actions(
     now_ts: float | None,
 ) -> None:
     from backend.planner import merchant, space_pass
+    from backend.planner._boost_prep_plan import plan_boost_prep_warehouse_actions
 
+    plan.extend(plan_boost_prep_warehouse_actions(state_for_plan, cfg, existing_plan=plan, now_ts=now_ts))
     plan.extend(
         merchant.plan_merchant_actions(
             state_for_plan, cfg, existing_plan=plan, merchant_status=merchant_status, now_ts=now_ts

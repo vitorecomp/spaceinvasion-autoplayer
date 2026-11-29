@@ -137,6 +137,7 @@ class StrategyConfig:
     allow_transport: bool = False
     allow_transmitter: bool = False
     transmitter_hold_deadline_utc: str = "2026-12-06T22:59Z"
+    boost_day_start_utc: str = ""
     allow_free_building_upgrades: bool = False
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
@@ -330,7 +331,7 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
                 return normalize_quiet_hours_utc(raw_val)
             except ValueError:
                 return str(spec.default)
-        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc"):
+        if spec.key in ("account_end_utc", "transmitter_hold_deadline_utc", "boost_day_start_utc"):
             from backend.core.account_end import normalize_account_end_utc
 
             return normalize_account_end_utc(
