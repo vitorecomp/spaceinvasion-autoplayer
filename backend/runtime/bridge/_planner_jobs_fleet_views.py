@@ -254,7 +254,9 @@ def _build_fleet_graph_for_state(
         elif raw_sp is not None:
             spare_pct = safe_api_float(raw_sp, float(effective_fp_cfg.ai_resource_spare_pct))
         ai_acts, _ = ai_mod.reconcile_live_ai_actions(enriched_fp, active_ai_res, effective_fp_cfg)
-        reserved_cost, priority_resource_need = extract_ai_resource_targets(ai_acts)
+        reserved_cost, priority_resource_need = extract_ai_resource_targets(
+            ai_acts, state=enriched_fp, plan_result=active_ai_res
+        )
 
     fp_adaptive_on = bool(effective_fp_cfg.ai_adaptive_execution)
     fp_transport_demand: dict[str, object] | None = None

@@ -345,3 +345,38 @@ def detect_ai_config_drift(eff_cfg: object, meta_p: object) -> str | None:
     if account_end_settings_effective_key(eff_cfg) != account_end_settings_effective_key(meta_p):
         return "end_date_config_changed"
     return None
+
+
+def extract_plan_speedup_factor(active_result: object) -> float | None:
+    """Return positive saved ``speedup_factor`` from an AI-Planner result, or ``None`` for legacy plans."""
+    if not isinstance(active_result, Mapping):
+        return None
+    for key in ("meta_parameters", "summary"):
+        section = active_result.get(key)
+        if isinstance(section, Mapping) and "speedup_factor" in section:
+            raw = section.get("speedup_factor")
+            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                val = coerce_finite_float(raw, 0.0)
+                if val > 0.0:
+                    return val
+    return None
+
+
+@runtime_checkable
+class _SpeedupStateLike(Protocol):
+    @property
+    def speedup_factor(self) -> float | None: ...
+
+
+def detect_ai_speedup_drift(state: object, active_result: object) -> str | None:
+    """Return ``'speedup_factor_changed'`` when live ``state.speedup_factor`` differs from the saved plan."""
+    plan_sp = extract_plan_speedup_factor(active_result)
+    if plan_sp is None or not isinstance(state, _SpeedupStateLike):
+        return None
+    raw_live = state.speedup_factor
+    if not isinstance(raw_live, (int, float)) or isinstance(raw_live, bool):
+        return None
+    live_sp = coerce_finite_float(raw_live, 0.0)
+    if live_sp > 0.0 and abs(live_sp - plan_sp) > 1e-6:
+        return "speedup_factor_changed"
+    return None
