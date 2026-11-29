@@ -13,7 +13,8 @@ from backend.core.action_priority import (
     extract_yardstick_r_hi_floor,
     is_own_planet_high_value_recycle,
 )
-from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.catch_up_value import is_blast_furnace_on_throttle
+from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -260,6 +261,8 @@ def hybrid_action_subrank(
     """Return intra-priority ordering tuple for hybrid AI-Planner + fleet/throttle plans."""
     if act.priority == "P0":
         return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
+    if is_blast_furnace_on_throttle(act):
+        return (0, -2)
     if act.priority == "P1":
         if act.kind == "ESCAPE_FLIGHT":
             return (0, -1)
@@ -287,7 +290,7 @@ def hybrid_action_subrank(
             return (0, 7)
         if is_hub_surplus_recycler_station(act):
             return (0, 8)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if act.kind == "TRANSPORT" or is_p1_colony_escape_reserve_station(act):
             return (0, 9)
         if act.kind == "SPY":
             return (0, 10)
@@ -338,7 +341,7 @@ def hybrid_action_subrank(
 def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
     rs = state.raid_stats
-    kinds_v = ("RECYCLE", "STATION", "ATTACK")
+    kinds_v = ("RECYCLE", "STATION", "ATTACK", "TRANSPORT")
     floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind in kinds_v}
     combined.sort(
         key=lambda a: (
