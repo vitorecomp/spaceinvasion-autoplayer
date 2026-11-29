@@ -40,6 +40,7 @@ from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
 from backend.runtime.bridge._ledgers_game_stats import get_game_stats_for_plan_eval
 from backend.runtime.bridge._ledgers_production import count_active_builders
 from backend.runtime.bridge._space_pass import build_space_pass_eval_tasks
+from backend.runtime.bridge.furnace_duty_watchdog import check_furnace_duty_watchdog
 from backend.runtime.bridge.merchant_status import build_merchant_eval_summary
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
@@ -211,7 +212,7 @@ def record_plan_eval_sample(
                 empire["game_stats"] = game_stats
             empire["space_pass"] = build_space_pass_eval_tasks(ctx)
             empire["merchant"] = build_merchant_eval_summary(ctx, now_ts=now)
-        return bool(
+        saved = bool(
             ctx.db.record_plan_eval_sample(
                 sample,
                 planner_mode=planner_mode,
@@ -220,6 +221,8 @@ def record_plan_eval_sample(
                 ts=now,
             )
         )
+        check_furnace_duty_watchdog(ctx, state, active_plan_result=active_plan_result, now_ts=now)
+        return saved
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.warning("Plan evaluation sample failed", exc_info=True)
         return False
