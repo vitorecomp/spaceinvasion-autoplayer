@@ -265,13 +265,79 @@ def format_transport_abort_no_hulls(coords: str, block: str | None, eff_rec_rese
     )
 
 
+def incoming_s11_within_window(state: object, planet: object, *, window_s: float = 3600.0) -> int:
+    """Return `s11` count returning or one-way `STATION`ing to `planet` within `window_s` seconds."""
+    norm_p = normalize_coords(str(getattr(planet, "coords", "") or ""))
+    if not norm_p or window_s <= 0.0:
+        return 0
+    active_pid = coerce_int(getattr(state, "active_planet_id", None), 0)
+    active_c = ""
+    for p in getattr(state, "planets", ()) or ():
+        if coerce_int(getattr(p, "planet_id", 0), 0) == active_pid:
+            active_c = normalize_coords(str(getattr(p, "coords", "") or ""))
+            break
+    total = 0
+    for job in getattr(state, "active_queues", ()) or ():
+        if str(getattr(job, "category", "") or "").lower() != "fleet" or bool(getattr(job, "hostile", False)):
+            continue
+        rem = getattr(job, "remaining_seconds", None)
+        if not isinstance(rem, (int, float)) or isinstance(rem, bool) or rem <= 0.0 or rem > window_s:
+            continue
+        q_name = str(getattr(job, "name", "") or "")
+        q_det = str(getattr(job, "detail", "") or "")
+        q_comb = f"{q_name} {q_det}"
+        q_l = q_comb.lower()
+        is_ret = "↩" in q_name or "return" in q_l or "rück" in q_l or "rueck" in q_l
+        if "station" in q_l and not is_ret:
+            dest_part = (
+                q_name.split("→", 1)[1] if "→" in q_name else (q_name.split("->", 1)[1] if "->" in q_name else q_name)
+            )
+            arrives_at = normalize_coords(extract_coords_from_text(dest_part) or extract_coords_from_text(q_name))
+        elif is_ret:
+            arrives_at = normalize_coords(str(getattr(job, "origin_coords", "") or "")) or active_c
+        else:
+            continue
+        if arrives_at != norm_p:
+            continue
+        for match in _RECYCLE_JOB_RE.finditer(q_comb):
+            total += max(0, coerce_int(match.group(1), 0))
+    return total
+
+
+def harvest_fragment_hold_reason(
+    *,
+    qty: int,
+    need_s11: int,
+    flight_s: float,
+    rem_debris: int,
+    incoming_1h: int,
+    max_other_docked: int = 0,
+) -> str | None:
+    """Return a concise hold reason when a harvest fragment is too small on a long or non-final trip."""
+    eff_need = max(1, int(need_s11))
+    if qty <= 0 or qty >= eff_need:
+        return None
+    min_meaningful = min(eff_need, max(40, eff_need // 2))
+    if qty >= min_meaningful:
+        return None
+    if flight_s >= 7_200.0 and incoming_1h >= max(10, qty // 2):
+        return f"Waiting for {incoming_1h} returning Recycler(s) within 1h"
+    if flight_s >= 14_400.0 and rem_debris >= 1_000_000:
+        return f"Fragment ({qty}x s11) too small for >=4h large-field harvest"
+    if flight_s >= 7_200.0 and rem_debris >= 1_000_000 and max_other_docked >= max(2 * qty, 40):
+        return f"More Recyclers docked on another origin ({max_other_docked}x s11)"
+    return None
+
+
 __all__ = [
     "HUB_SURPLUS_DRAIN_MIN_S11",
     "HUB_SURPLUS_STATION_TAG",
     "colony_has_ready_harvest_debris",
     "compute_hub_surplus_slot_reserves",
     "format_transport_abort_no_hulls",
+    "harvest_fragment_hold_reason",
     "hub_docked_s11",
+    "incoming_s11_within_window",
     "is_hub_surplus_recycler_station",
     "is_hub_transport_destination",
     "resolve_fleet_tier_hold",
