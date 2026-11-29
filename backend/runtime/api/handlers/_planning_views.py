@@ -28,6 +28,7 @@ from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import (
     should_fetch_expired_research,
@@ -128,7 +129,7 @@ def handle_action_graph(bridge: BrowserBridgeFacade, params: ActionGraphParams) 
             {"ok": True, "command": "action_graph", "action_graph": graph_obj, "custom_planet_names": custom_names}
         )
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("action_graph"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "action_graph", {"refresh": True}, _run_refresh)
 
 
@@ -215,7 +216,7 @@ def handle_buildings_eta(bridge: BrowserBridgeFacade, params: PlanetViewParams) 
             }
         )
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("buildings_eta"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "buildings_eta", {"refresh": params.refresh}, _run_live)
 
 
@@ -255,7 +256,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             attach_combat_planner_summaries(combat, disp_st, bridge.ctx.strategy_config)
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("combat_overview"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "combat_overview", {"refresh": params.refresh}, _run_live)
 
 

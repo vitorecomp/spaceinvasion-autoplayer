@@ -44,6 +44,7 @@ from backend.runtime.bridge._helpers import (
     safe_hourly_budget,
     safe_limiter_wait,
 )
+from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
 from backend.runtime.bridge._plan_eval_state import PlanEvalRuntime
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.snapshot import SnapshotPublisher
@@ -94,7 +95,7 @@ class BridgeContext:
             db_backend=db_backend,
             db_url=db_url,
         )
-        self.lock = threading.Lock()
+        self.lock = MeteredBrowserLock(self)
         self.state_lock = threading.RLock()
         self.intel_read_lock = threading.RLock()
         self.sweep_run_lock = threading.Lock()

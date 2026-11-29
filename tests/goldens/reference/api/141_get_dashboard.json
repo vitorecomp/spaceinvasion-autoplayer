@@ -6760,6 +6760,7 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
+    "lock_hold_stats",
     "merchant_status",
     "program_phase_latched",
     "strategy_config",
@@ -7214,7 +7215,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 13,
+     "meta": 14,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7222,7 +7223,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 142
+    "hot_total_rows": 143
    },
    "tutorial_history": [
     {
