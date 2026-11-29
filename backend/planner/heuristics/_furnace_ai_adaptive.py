@@ -18,6 +18,7 @@ from backend.planner.heuristics._cargo_helpers import (
     _inbound_resource_value,
 )
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._furnace_jit_value import DEFAULT_JIT_VALUE_CTX, JitValueContext
 from backend.planner.heuristics._furnace_starbase_pig import starbase_pig_colony_smelt_decision
 from backend.planner.heuristics._furnace_surplus import (
     _adaptive_empire_arm_reason,
@@ -57,6 +58,7 @@ class _AdaptiveEmpireContext:
     pig_mined_by_pid: Mapping[int, float] = field(default_factory=dict)
     pig_lookahead_by_pid: Mapping[int, PlanetPigLookahead] = field(default_factory=dict)
     projected_energy_net_by_pid: Mapping[int, int] = field(default_factory=dict)
+    jit_ctx: JitValueContext = field(default_factory=JitValueContext)
 
 
 def _fallback_queue_remaining_seconds(state: GameState, now_ts: float) -> tuple[dict[int, float], float]:
@@ -113,6 +115,7 @@ def _dispatch_adaptive_surplus(
     donor_hold: bool,
     donor_gap: int,
     empire_pig_tight: bool,
+    jit_ctx: JitValueContext = DEFAULT_JIT_VALUE_CTX,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None, bool]:
     if starbase_value_saturated:
         return starbase_pig_colony_smelt_decision(
@@ -125,6 +128,7 @@ def _dispatch_adaptive_surplus(
             local_b2_metal_per_hour=local_b2_metal_per_hour,
             pig_mined_per_hour=pig_mined_per_hour,
             w_pig=starbase_pig_weight,
+            jit_ctx=jit_ctx,
         )
     return _surplus_mode_decision(
         planet,
@@ -144,6 +148,7 @@ def _dispatch_adaptive_surplus(
         donor_hold=donor_hold,
         donor_gap=donor_gap,
         empire_pig_tight=empire_pig_tight,
+        jit_ctx=jit_ctx,
     )
 
 
@@ -173,6 +178,7 @@ def _adaptive_colony_smelt_decision(
     lookahead: PlanetPigLookahead | None = None,
     empire_horizon_covered: bool = False,
     lookahead_hours: float = 24.0,
+    jit_ctx: JitValueContext = DEFAULT_JIT_VALUE_CTX,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None, bool]:
     """Per-colony furnace decision: `(want_smelt, step, metal_gap, pig_gap, reason, p01_blocked_now)`."""
     need = _resolve_colony_need(
@@ -204,15 +210,7 @@ def _adaptive_colony_smelt_decision(
             donor_hold=donor_hold,
             donor_gap=donor_gap,
             empire_pig_tight=empire_pig_tight,
-        )
-    if pig_unprofitable and need.pig_gap > 0:
-        return (
-            False,
-            need.active_step,
-            need.local_metal_gap,
-            need.pig_gap,
-            None,
-            bool(need.active_step is not None and need.active_step.priority in ("P0", "P1") and need.eff_rem_h <= 0.0),
+            jit_ctx=jit_ctx,
         )
     if (
         loc := _surplus_local_metal_decision(
@@ -232,7 +230,7 @@ def _adaptive_colony_smelt_decision(
             donor_hold=donor_hold,
             donor_gap=donor_gap,
             empire_pig_tight=empire_pig_tight,
-            empire_pig_short=empire_pig_short or pig_unprofitable,
+            empire_pig_short=empire_pig_short,
             empire_energy_ok=empire_energy_ok,
             local_b2_metal_per_hour=local_b2_metal_per_hour,
         )
@@ -316,6 +314,7 @@ def _build_adaptive_empire_context(
     pig_unprofitable: bool = False,
     starbase_value_saturated: bool = False,
     starbase_pig_weight: float = 0.0,
+    jit_ctx: JitValueContext = DEFAULT_JIT_VALUE_CTX,
 ) -> _AdaptiveEmpireContext:
     fb_build_rem, fb_res_rem = _fallback_queue_remaining_seconds(state, ref_now)
     rem_q_map = in_progress_rem_by_planet if in_progress_rem_by_planet is not None else fb_build_rem
@@ -335,6 +334,7 @@ def _build_adaptive_empire_context(
             pig_unprofitable=pig_unprofitable,
             starbase_value_saturated=starbase_value_saturated,
             starbase_pig_weight=starbase_pig_weight,
+            jit_ctx=jit_ctx,
         )
 
     flying_cargo = [cargo for cargo, _d, _o, _r in _friendly_cargo_flights(state)]
@@ -382,4 +382,5 @@ def _build_adaptive_empire_context(
         pig_mined_by_pid=pig_mined,
         pig_lookahead_by_pid=lookahead,
         projected_energy_net_by_pid=proj_e,
+        jit_ctx=jit_ctx,
     )
