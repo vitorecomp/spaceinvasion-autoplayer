@@ -43,6 +43,7 @@ class _DebrisEntry:
     owner: str
     pname: str
     known_debris: int
+    debris_resources: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True)

@@ -13,6 +13,7 @@ from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_
 from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.combat.specs import plunder_percent_for_specs
+from backend.core._open_price_missions import evaluate_attack_open_price
 from backend.core.action_priority import extract_yardstick_r_hi_floor
 from backend.core.config import StrategyConfig
 from backend.core.hub_slot_pricing import (
@@ -51,6 +52,7 @@ class _AttackCandidate:
     weighted_res: float = 0.0
     priced_rph: float = 0.0
     hold_hub_slot_cost: tuple[float, float] | None = None
+    hold_open_price: str = ""
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,44 @@ def _low_yield_hold_candidate(
     )
 
 
+def _open_price_attack_hold_cand(
+    state: GameState,
+    ctx: _FleetContext,
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    ships: dict[str, int],
+    *,
+    hold_tut: bool,
+    total_res: int,
+    flight_s: float,
+    rph: float,
+    weighted_res: float,
+    eff_priced: float,
+) -> _AttackCandidate | None:
+    op_verdict = evaluate_attack_open_price(
+        state,
+        planet_id=origin.planet_id,
+        plunder_res=rec.combat.expected_loot,
+        is_tutorial=ctx.tutorial_fight_pending,
+        now_ts=ctx.ref_now,
+    )
+    if op_verdict.allowed or not op_verdict.hold_reason:
+        return None
+    return _AttackCandidate(
+        origin,
+        rec,
+        total_res,
+        flight_s,
+        rph,
+        False,
+        hold_tut,
+        ships,
+        weighted_res=weighted_res,
+        priced_rph=eff_priced,
+        hold_open_price=op_verdict.hold_reason,
+    )
+
+
 def _check_attack_holds(
     state: GameState,
     ctx: _FleetContext,
@@ -208,6 +248,22 @@ def _check_attack_holds(
     )
     if held is not None:
         return replace(held, priced_rph=eff_priced)
+    if not ctx.tutorial_fight_pending and not entry.res.is_zero():
+        op_cand = _open_price_attack_hold_cand(
+            state,
+            ctx,
+            origin,
+            rec,
+            ships,
+            hold_tut=hold_tut,
+            total_res=total_res,
+            flight_s=flight_s,
+            rph=rph,
+            weighted_res=weighted_res,
+            eff_priced=eff_priced,
+        )
+        if op_cand is not None:
+            return op_cand
     if not ctx.tutorial_fight_pending and not entry.res.is_zero():
         spy_r = slots.spy_res_for(ctx, origin) if slots is not None else 0
         free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - ctx.save_res_for(origin) - spy_r)

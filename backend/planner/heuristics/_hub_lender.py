@@ -8,6 +8,7 @@ import math
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
+from backend.core._open_price_missions import gate_transport_action_open_price
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.economy_focus import hub_lender_withholds_starbase_reserve
@@ -249,6 +250,7 @@ def _build_single_hub_loan(
     reserve_s16: int,
     prefer_fast_before_recycler: bool,
     raid_s3_reserve: int,
+    now_ts: float | None = None,
 ) -> PlannedAction | None:
     rem_cap = fleet_cargo_capacity(rem_ships, miner_spec_level=miner_spec)
     if rem_cap <= 0 or sum(rem_surp) <= 0:
@@ -270,20 +272,13 @@ def _build_single_hub_loan(
     )
     if packed is None:
         return None
-    cargo, cargo_tot, chosen_ships = packed
+    cargo, _cargo_tot, chosen_ships = packed
     flight_s = estimate_fleet_flight_seconds(
         hub.coords, cand.dest.coords, chosen_ships, researches=state.researches, round_trip=True
     )
     if not cand.infinite_wait and (flight_s / 3600.0) >= cand.wait_hours - 1e-6:
         return None
-    for sk, qty in chosen_ships.items():
-        if (left := max(0, rem_ships.get(sk, 0) - qty)) > 0:
-            rem_ships[sk] = left
-        else:
-            rem_ships.pop(sk, None)
-    for idx_r, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
-        rem_surp[idx_r] = max(0, rem_surp[idx_r] - getattr(cargo, rk))
-    return format_loan_action(
+    act = format_loan_action(
         state,
         hub,
         dest=cand.dest,
@@ -296,6 +291,17 @@ def _build_single_hub_loan(
         reserve_starbases=reserve_s16,
         prefix=HUB_LOAN_PREFIX,
     )
+    act = gate_transport_action_open_price(state, act, cargo, now_ts=now_ts)
+    if not act.executable_now:
+        return act
+    for sk, qty in chosen_ships.items():
+        if (left := max(0, rem_ships.get(sk, 0) - qty)) > 0:
+            rem_ships[sk] = left
+        else:
+            rem_ships.pop(sk, None)
+    for idx_r, rk in enumerate(("pig_iron", "metal", "kryptonite", "spice")):
+        rem_surp[idx_r] = max(0, rem_surp[idx_r] - getattr(cargo, rk))
+    return act
 
 
 def plan_hub_lender_loans(
@@ -378,10 +384,12 @@ def plan_hub_lender_loans(
             reserve_s16=reserve_s16,
             prefer_fast_before_recycler=prefer_fast_before_recycler,
             raid_s3_reserve=raid_s3_reserve,
+            now_ts=now_ts,
         )
         if act is not None:
             loans.append(act)
-            served_pids.add(cand.dest.planet_id)
+            if act.executable_now:
+                served_pids.add(cand.dest.planet_id)
     return loans, served_pids
 
 

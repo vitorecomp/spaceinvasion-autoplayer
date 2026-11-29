@@ -20,6 +20,7 @@ from backend.combat.harvest_floor import (
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
+from backend.core._open_price_missions import evaluate_recycle_open_price
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
@@ -70,12 +71,24 @@ def compute_wave_candidate_metrics(
     miner_spec: int,
     cost_gate: RecycleCostGate,
     yardstick: SlotYardstickSnapshot | None,
+    allow_open_price_hold: bool = False,
 ) -> _RecycleCandidate | None:
     """Recompute cargo, flight time, RPH, and cost/floor eligibility for a dynamically sized wave."""
     if qty <= 0:
         return None
     if qty == base.qty and (entry.known_debris <= 0 or rem_debris >= base.exp_rubble):
-        return base
+        if allow_open_price_hold:
+            return base
+        verdict = evaluate_recycle_open_price(
+            state,
+            planet_id=base.planet.planet_id,
+            known_debris=entry.known_debris,
+            exp_rubble=base.exp_rubble,
+            debris_resources=entry.debris_resources,
+            is_tutorial=ctx.tutorial_recycle_pending,
+            now_ts=ctx.ref_now,
+        )
+        return base if verdict.allowed else None
     cap = fleet_cargo_capacity({"s11": qty}, miner_spec_level=miner_spec)
     eff_known = rem_debris if rem_debris > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
     exp_rubble = min(cap, eff_known)
@@ -99,6 +112,18 @@ def compute_wave_candidate_metrics(
         is_tutorial=ctx.tutorial_recycle_pending,
     ):
         return None
+    if not allow_open_price_hold:
+        verdict = evaluate_recycle_open_price(
+            state,
+            planet_id=base.planet.planet_id,
+            known_debris=entry.known_debris,
+            exp_rubble=exp_rubble,
+            debris_resources=entry.debris_resources,
+            is_tutorial=ctx.tutorial_recycle_pending,
+            now_ts=ctx.ref_now,
+        )
+        if not verdict.allowed:
+            return None
     return _RecycleCandidate(base.planet, qty, exp_rubble, flight_s, rph, base.can_exec, base.hold_inflight)
 
 
@@ -135,17 +160,30 @@ def build_recycle_harvest_entry(
     elif not (cfg.allow_raids or cfg.allow_galaxy_scan):
         rec_reason += " [Hold: allow_raids/allow_galaxy_scan disabled in Config]"
     elif extra_hold_note:
-        rec_reason += f" [Hold: {extra_hold_note}]"
+        rec_reason += f" {extra_hold_note}" if extra_hold_note.startswith("[Hold:") else f" [Hold: {extra_hold_note}]"
+    eff_state = state or ctx.state
+    verdict = evaluate_recycle_open_price(
+        eff_state,
+        planet_id=rp.planet_id,
+        known_debris=entry.known_debris,
+        exp_rubble=best_rc.exp_rubble,
+        debris_resources=entry.debris_resources,
+        is_tutorial=ctx.tutorial_recycle_pending,
+        now_ts=ctx.ref_now,
+    )
+    eff_can_exec = bool(best_rc.can_exec and verdict.allowed)
+    if not verdict.allowed and verdict.hold_reason and verdict.hold_reason not in rec_reason:
+        rec_reason += f" {verdict.hold_reason}"
     base_sort = priced_slot_rph(
-        best_rc.rph, state=state or ctx.state, planet_id=rp.planet_id, duration_h=best_rc.flight_s / 3600.0
+        best_rc.rph, state=eff_state, planet_id=rp.planet_id, duration_h=best_rc.flight_s / 3600.0
     )
     sort_rph = (
         max(base_sort, OWN_PLANET_RUBBLE_SORT_FLOOR + base_sort)
-        if (own_same_planet_boost and best_rc.can_exec)
+        if (own_same_planet_boost and eff_can_exec)
         else base_sort
     )
     return (
-        (0 if best_rc.can_exec else 1, -sort_rph, -best_rc.exp_rubble, best_rc.flight_s),
+        (0 if eff_can_exec else 1, -sort_rph, -best_rc.exp_rubble, best_rc.flight_s),
         PlannedAction(
             priority="P2",
             kind="RECYCLE",
@@ -155,7 +193,7 @@ def build_recycle_harvest_entry(
             target_level=best_rc.qty,
             target_name=rec_lbl,
             reason=rec_reason,
-            executable_now=best_rc.can_exec,
+            executable_now=eff_can_exec,
         ),
     )
 
