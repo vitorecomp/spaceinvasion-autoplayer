@@ -20,6 +20,7 @@ from backend.runtime.bridge._intel_spio_folders import (
     open_and_ingest_folder,
     sync_discovered_secondary_folders,
 )
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._message_budget import (
     OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
@@ -262,26 +263,27 @@ def sync_spio_if_unread_for_ctx(
     )
     opened: set[str] = set()
     discovered_links: list[tuple[str, int]] = []
-    total_ingested, any_deleted, last_post_html = _sync_due_primary_folders(
-        fs,
-        due_folders=due_folders,
-        unread_map=unread_map,
-        unread_total=unread_total,
-        opened=opened,
-        discovered_links=discovered_links,
-    )
-    if discovered_links and (not catchup_fleet) and (budget is None or not budget.time_expired()):
-        sec_ing, sec_del, sec_post = sync_discovered_secondary_folders(
+    with bind_bridge_bounded_wait_sink(ctx, command="spio_sync"):
+        total_ingested, any_deleted, last_post_html = _sync_due_primary_folders(
             fs,
-            folder_links=discovered_links,
+            due_folders=due_folders,
+            unread_map=unread_map,
+            unread_total=unread_total,
             opened=opened,
-            spio_urgent=spio_urgent,
-            battle_urgent=battle_urgent,
-            rubble_goal_open=rubble_goal_open,
+            discovered_links=discovered_links,
         )
-        total_ingested += sec_ing
-        any_deleted = any_deleted or sec_del
-        last_post_html = sec_post or last_post_html
+        if discovered_links and (not catchup_fleet) and (budget is None or not budget.time_expired()):
+            sec_ing, sec_del, sec_post = sync_discovered_secondary_folders(
+                fs,
+                folder_links=discovered_links,
+                opened=opened,
+                spio_urgent=spio_urgent,
+                battle_urgent=battle_urgent,
+                rubble_goal_open=rubble_goal_open,
+            )
+            total_ingested += sec_ing
+            any_deleted = any_deleted or sec_del
+            last_post_html = sec_post or last_post_html
 
     if any_deleted:
         ctx.last_synced_unread_total = 0

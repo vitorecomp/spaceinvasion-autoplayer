@@ -8,6 +8,7 @@ from pathlib import Path
 import threading
 import time
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.session.auth import (
     DEFAULT_SESSIONS_DIR,
     AntiBotChallengeError,
@@ -91,10 +92,16 @@ def run_ensure_debug_browser_ready(
     is_remote = eff_host not in ("127.0.0.1", "localhost", "::1")
     eff_sessions = sessions_dir if sessions_dir is not None else DEFAULT_SESSIONS_DIR
     if is_remote:
-        deadline = time.monotonic() + 30.0
-        while time.monotonic() < deadline and not port_open_fn(debug_port, eff_host):
-            time.sleep(0.5)
-        if not port_open_fn(debug_port, eff_host):
+        _, timed_out = run_bounded_poll(
+            lambda: (bool(port_open_fn(debug_port, eff_host)), None),
+            timeout_s=30.0,
+            poll_s=0.5,
+            wait_label="bridge.remote_browser_port",
+            clock_fn=time.monotonic,
+            sleep_fn=time.sleep,
+            emit_timeout_event=True,
+        )
+        if timed_out:
             raise SpaceInvasionAuthError(f"Remote browser container at {eff_host}:{debug_port} is not reachable.")
     elif not port_open_fn(debug_port):
         _run_browser_login_attach(

@@ -14,6 +14,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.core.redaction import redact_text
@@ -177,27 +178,39 @@ def _sync_hidden_checkbox(client: BrowserClientLike, *, want_hidden: bool) -> st
 
 
 def _poll_attack_result(client: BrowserClientLike) -> tuple[bool, str, str, object]:
-    deadline = _exec_monotonic() + min(5.0, max(0.5, client.timeout * 0.5))
     last_err = ""
     last_att: object = False
-    while True:
+
+    def _step() -> tuple[bool, tuple[bool, str, str, object] | None]:
+        nonlocal last_err, last_att
         client._check_page_guards(client.driver.page_source or "")
         try:
             st = client.driver.execute_script(POLL_FLIGHT_OUTCOME_JS)
         except WebDriverException as exc:
-            return (False, f"Failed: polling flightAlien outcome errored: {exc}", "", False)
+            return True, (False, f"Failed: polling flightAlien outcome errored: {exc}", "", False)
         if isinstance(st, Mapping):
             last_err = redact_text(str(st.get("err") or "").strip())
             last_att = st.get("att")
             if last_err:
-                return (False, f"Failed: black hole attack rejected: {last_err}", last_err, last_att)
+                return True, (False, f"Failed: black hole attack rejected: {last_err}", last_err, last_att)
             att_truthy = bool(last_att) and str(last_att).strip().lower() not in ("false", "0", "")
             closed = (not bool(st.get("playerPlanAttack"))) or (not bool(st.get("planVisible")))
             if att_truthy or (closed and not bool(st.get("loading"))):
-                return (True, "Alien Black Hole attack dispatched.", "", last_att)
-        if _exec_monotonic() >= deadline:
-            break
-        _exec_sleep(0.05)
+                return True, (True, "Alien Black Hole attack dispatched.", "", last_att)
+        return False, None
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=min(5.0, max(0.5, client.timeout * 0.5)),
+        poll_s=0.05,
+        min_timeout_s=0.5,
+        wait_label="alien_attack.poll_result",
+        clock_fn=_exec_monotonic,
+        sleep_fn=_exec_sleep,
+        emit_timeout_event=True,
+    )
+    if not timed_out and res is not None:
+        return res
     return (False, "Failed: timed out waiting for black hole attack confirmation (no retry).", last_err, last_att)
 
 
@@ -283,14 +296,7 @@ def execute_alien_attack_impl(
     act = coerce_planned_action(action)
     if probe or act.kind == "ALIEN_PROBE":
         return execute_alien_probe_impl(
-            ctx,
-            client,
-            state,
-            act,
-            galaxy=galaxy,
-            system=system,
-            monotonic_fn=_exec_monotonic,
-            sleep_fn=_exec_sleep,
+            ctx, client, state, act, galaxy=galaxy, system=system, monotonic_fn=_exec_monotonic, sleep_fn=_exec_sleep
         )
     spec_g, spec_s, spec_ships = parse_alien_attack_spec(act.target_name)
     want_g = galaxy if galaxy is not None else spec_g
@@ -324,20 +330,11 @@ def execute_alien_attack_impl(
         if err is not None:
             return _fail_attack(dry_run, enriched_act, err, details)
         if dry_run:
+            dry_msg = format_dry_run_attack_message(
+                hole_id=hole_id, want_g=want_g, want_s=want_s, plan=plan, want_hidden=want_hidden, details=details
+            )
             return ExecutionResult(
-                executed=False,
-                dry_run=True,
-                action=enriched_act,
-                validated=True,
-                message=format_dry_run_attack_message(
-                    hole_id=hole_id,
-                    want_g=want_g,
-                    want_s=want_s,
-                    plan=plan,
-                    want_hidden=want_hidden,
-                    details=details,
-                ),
-                details=details,
+                executed=False, dry_run=True, action=enriched_act, validated=True, message=dry_msg, details=details
             )
 
         ok, live_msg, flight_err, att_after = _execute_live_attack_ui(
