@@ -246,11 +246,12 @@ def test_ai_tick_rank_value_floor_boosts_high_recycle_without_boosting_event_pre
         acts["rec_below"].target_name,
     ]
 
-    # P0 and P1 actions remain strictly ahead of even 2.05M res/h RECYCLE.
+    # P0 and urgent P1 actions remain strictly ahead of even 2.05M res/h RECYCLE;
+    # high-value RECYCLE shares Tier 2 with ATTACK so it beats non-pre-raid P1 SPY (#1251).
     rec_rank = ai_tick_rank_key(acts["rec_2054k"], set(), recycle_floor_rph=floor)
     assert ai_tick_rank_key(acts["p0_esc"], set(), recycle_floor_rph=floor) < rec_rank
     assert ai_tick_rank_key(acts["p1_tr"], set(), recycle_floor_rph=floor) < rec_rank
-    assert ai_tick_rank_key(acts["p1_spy"], set(), recycle_floor_rph=floor) < rec_rank
+    assert rec_rank < ai_tick_rank_key(acts["p1_spy"], set(), recycle_floor_rph=floor)
 
 
 @pytest.mark.usefixtures("pg_dsn")
