@@ -237,35 +237,52 @@
   opacity: 0.92;
 }
 
-/* Empire Colonies table: green status ONLY when building is under construction */
-#colony-tbody .status-word.is-constructing {
-  color: var(--mint);
-}
-
-#colony-tbody .status-word.is-active-idle {
-  color: var(--ink);
-}
-
-#colony-tbody .status-word.is-idle {
-  color: var(--ink-muted);
-}
-
-#colony-tbody .status-word.is-warn {
-  color: var(--red-text);
-}
-
-#colony-tbody tr.is-constructing td:first-child {
-  box-shadow: inset 3px 0 0 var(--mint);
-}
-
-#colony-tbody tr.is-under-attack td:first-child,
+/* Incoming Attacks card & modal active-row accent */
+#dash-attacks-card-tbody tr.is-under-attack td:first-child,
 #dash-attacks-tbody tr.is-under-attack td:first-child {
   box-shadow: inset 3px 0 0 var(--red);
 }
 
-#colony-tbody tr.is-under-attack,
+#dash-attacks-card-tbody tr.is-under-attack,
 #dash-attacks-tbody tr.is-under-attack {
   background: var(--surface-red-tint);
+}
+
+.dash-attacks-card .module-code.is-alert {
+  border-color: var(--red);
+  background: var(--red-surface);
+  color: var(--red-text);
+}
+
+.dash-attacks-card table th,
+.dash-attacks-card table td {
+  padding: 6px 8px;
+}
+
+.dash-attacks-card table th.th-sortable {
+  padding: 0;
+}
+
+.dash-attacks-card table th.th-sortable .th-sort-btn {
+  padding: 6px 8px;
+}
+
+.dash-atk-cell-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.dash-atk-sub {
+  font-size: 0.79rem;
+  color: var(--ink-muted);
+}
+
+.dash-atk-eta-live {
+  font-weight: 700;
+  color: var(--red-text);
+  white-space: nowrap;
 }
 
 /* Operations View aligned toolbar */

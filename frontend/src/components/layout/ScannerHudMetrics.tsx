@@ -153,17 +153,7 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
                   : `${fmtCompactLocal(hourlyProdData.latest.total)} /h`}
             </strong>
           </div>
-        </div>
-        {isLegacyGaSummaryMode ? (
-          <div className="meter-track">
-            <div
-              className="meter-fill gann-bar-mint"
-              id="gann-nn-bar"
-              style={{ transform: `scaleX(${nnPct / 100})` }}
-            />
-          </div>
-        ) : (
-          <div className="gann-mini-chart-wrap">
+          {!isLegacyGaSummaryMode ? (
             <button
               type="button"
               className="gann-chart-expand-btn is-mint"
@@ -176,6 +166,18 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
             >
               <FourArrowExpandIcon />
             </button>
+          ) : null}
+        </div>
+        {isLegacyGaSummaryMode ? (
+          <div className="meter-track">
+            <div
+              className="meter-fill gann-bar-mint"
+              id="gann-nn-bar"
+              style={{ transform: `scaleX(${nnPct / 100})` }}
+            />
+          </div>
+        ) : (
+          <div className="gann-mini-chart-wrap">
             <canvas
               ref={prodCanvasRef}
               id="gann-prod-chart"
@@ -211,17 +213,7 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
                   : fmtCompactLocal(lootRecycleData.grandTotal)}
             </strong>
           </div>
-        </div>
-        {isLegacyGaSummaryMode ? (
-          <div className="meter-track">
-            <div
-              className="meter-fill gann-bar-gold"
-              id="gann-fit-bar"
-              style={{ transform: `scaleX(${fitPct / 100})` }}
-            />
-          </div>
-        ) : (
-          <div className="gann-mini-chart-wrap">
+          {!isLegacyGaSummaryMode ? (
             <button
               type="button"
               className="gann-chart-expand-btn is-gold"
@@ -234,6 +226,18 @@ export const ScannerHudMetrics: React.FC<ScannerHudMetricsProps> = ({
             >
               <FourArrowExpandIcon />
             </button>
+          ) : null}
+        </div>
+        {isLegacyGaSummaryMode ? (
+          <div className="meter-track">
+            <div
+              className="meter-fill gann-bar-gold"
+              id="gann-fit-bar"
+              style={{ transform: `scaleX(${fitPct / 100})` }}
+            />
+          </div>
+        ) : (
+          <div className="gann-mini-chart-wrap">
             <canvas
               ref={lootCanvasRef}
               id="gann-loot-chart"

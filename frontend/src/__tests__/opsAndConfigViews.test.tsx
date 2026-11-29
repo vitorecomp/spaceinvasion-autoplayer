@@ -1071,15 +1071,6 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     expect(opsHome.classList.contains("is-constructing")).toBe(false);
     expect(opsHome.classList.contains("has-ready")).toBe(false);
     expect(opsOutpost.classList.contains("is-constructing")).toBe(false);
-
-    // Empire Colonies table: ONLY constructing colony gets BUILDING + .is-constructing
-    const colonyRows = Array.from(container.querySelectorAll("#colony-tbody tr"));
-    const forgeRow = colonyRows.find((r) => r.textContent?.includes("Forge Alpha"))!;
-    const homeRow = colonyRows.find((r) => r.textContent?.includes("02:380:12"))!;
-    expect(forgeRow.querySelector(".status-word")?.textContent).toBe("BUILDING");
-    expect(forgeRow.querySelector(".status-word")?.classList.contains("is-constructing")).toBe(true);
-    expect(homeRow.querySelector(".status-word")?.textContent).toBe("ONLINE");
-    expect(homeRow.querySelector(".status-word")?.classList.contains("is-constructing")).toBe(false);
   });
 
   it("displays Building Queue resource requests scoped by planet and EXPECTED / DELIVERED badges for ongoing flights", async () => {
@@ -1278,11 +1269,6 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
 
     expect(delivNullRow.querySelector('[data-cargo-variant="delivered"]')?.textContent).toContain("DELIVERED");
     expect(delivNullRow.textContent).toContain("Cargo unloaded");
-
-    // Active queues strip also surfaces EXPECTED and DELIVERED
-    const stripText = container.querySelector("#active-queues-list")?.textContent || "";
-    expect(stripText).toContain("EXPECTED:");
-    expect(stripText).toContain("DELIVERED:");
   });
 
   it("moves Active Colony selector to AppHeader, Execution Mode to ConfigView, wires Research & Fleet Build / Fleet Control nav, and supports renamePlanet API", async () => {

@@ -2,7 +2,12 @@ import React, { useEffect, useMemo, useState } from "react";
 import { SortableTh } from "../../components/SortableTh";
 import { coordsSortKey, useTableSort, type SortColumnMap } from "../../hooks/useTableSort";
 import { fmtClockTime, fmtHms, fmtInt, fmtShortDateTime, formatNotifAge } from "../../utils/formatters";
-import type { IncomingAttackEntry } from "./incomingAttacks";
+import {
+  attackStatusBadgeClass,
+  attackStatusBadgeLabel,
+  formatAttackTargetLabel,
+  type IncomingAttackEntry,
+} from "./incomingAttacks";
 
 type AttackFilterKey = "all" | "active" | "recalled" | "other";
 
@@ -10,31 +15,6 @@ export interface DashboardAttacksModalProps {
   entries: IncomingAttackEntry[];
   effNowSec: number;
   onClose: () => void;
-}
-
-function statusBadgeLabel(entry: IncomingAttackEntry): string {
-  if (entry.status === "active") return "ACTIVE";
-  if (entry.status === "recalled") return "RECALLED";
-  if (entry.status === "impacted") return "IMPACTED";
-  if (entry.status === "expired") return "EXPIRED";
-  if (entry.status === "detected") return "DETECTED";
-  return (entry.outcome || "RESOLVED").toUpperCase();
-}
-
-function statusBadgeClass(entry: IncomingAttackEntry): string {
-  if (entry.status === "active") return "dash-atk-status is-active";
-  if (entry.status === "impacted") return "dash-atk-status is-impacted";
-  if (entry.status === "recalled") return "dash-atk-status is-recalled";
-  return "dash-atk-status";
-}
-
-function formatTargetLabel(entry: IncomingAttackEntry): string {
-  if (entry.targetCoords && entry.targetName) {
-    return `[${entry.targetCoords}] ${entry.targetName}`;
-  }
-  if (entry.targetCoords) return `[${entry.targetCoords}]`;
-  if (entry.targetName) return entry.targetName;
-  return "—";
 }
 
 export const DashboardAttacksModal: React.FC<DashboardAttacksModalProps> = ({
@@ -231,7 +211,7 @@ export const DashboardAttacksModal: React.FC<DashboardAttacksModalProps> = ({
                         <strong>{entry.attacker}</strong>
                         {entry.originCoords ? ` [${entry.originCoords}]` : ""}
                         {" → "}
-                        <span>{formatTargetLabel(entry)}</span>
+                        <span>{formatAttackTargetLabel(entry)}</span>
                         {entry.shipsDetail ? ` · ${entry.shipsDetail}` : ""}
                       </span>
                       <span className="dash-attacks-active-eta">
@@ -373,8 +353,8 @@ export const DashboardAttacksModal: React.FC<DashboardAttacksModalProps> = ({
                           className={entry.status === "active" ? "is-under-attack" : undefined}
                         >
                           <td className="tabular">
-                            <span className={statusBadgeClass(entry)}>
-                              {statusBadgeLabel(entry)}
+                            <span className={attackStatusBadgeClass(entry)}>
+                              {attackStatusBadgeLabel(entry)}
                             </span>
                           </td>
                           <td className="tabular">
@@ -388,7 +368,7 @@ export const DashboardAttacksModal: React.FC<DashboardAttacksModalProps> = ({
                           <td className="tabular">
                             {entry.originCoords ? `[${entry.originCoords}]` : "—"}
                           </td>
-                          <td className="tabular">{formatTargetLabel(entry)}</td>
+                          <td className="tabular">{formatAttackTargetLabel(entry)}</td>
                           <td className="tabular">{entry.shipsDetail || "—"}</td>
                           <td className="col-right tabular">
                             {entry.status === "active" && remSec !== null && entry.arrivalTs !== null

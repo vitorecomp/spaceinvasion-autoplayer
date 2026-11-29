@@ -9,15 +9,10 @@ import {
   useConsoleActions,
   useDashboard,
   useNowEpochSec,
-  useSelectedPlanetId,
   useUiPrefs,
 } from "../../store";
 import type { PlannedActionData } from "../../types/api";
-import {
-  finiteNum,
-  fmtInt,
-  getSelectedBlastFurnacePct,
-} from "../../utils/formatters";
+import { finiteNum, fmtInt } from "../../utils/formatters";
 import {
   actionPayloadFor,
   buildPinPayloadFromAction,
@@ -26,7 +21,7 @@ import {
   normalizeCoordKey,
   queueJobMatchesPlanet,
 } from "../operations/planActions";
-import { DashboardColonyPanel } from "./DashboardColonyPanel";
+import { DashboardAttacksPanel } from "./DashboardAttacksPanel";
 import {
   computeScopedEcon,
   deriveBuildingResourceRequests,
@@ -40,7 +35,6 @@ import { DashboardTelemetryPanel } from "./DashboardTelemetryPanel";
 export const DashboardView: React.FC = () => {
   const dashboard = useDashboard();
   const activePage = useActivePage();
-  const selectedPlanetId = useSelectedPlanetId();
   const activePlanet = useActivePlanet();
   const nowEpochSec = useNowEpochSec();
   const uiPrefs = useUiPrefs();
@@ -52,13 +46,11 @@ export const DashboardView: React.FC = () => {
     apiCommand,
     loadDashboard,
     setUiPref,
-    toggleBlastFurnaceRate,
     enqueueManualCommand,
   } = useConsoleActions();
 
   const gs = dashboard?.state || null;
   const planets = useMemo(() => gs?.planets || [], [gs?.planets]);
-  const chosenId = activePlanet?.planet_id;
 
   const activeQueues = useMemo(
     () => (Array.isArray(gs?.active_queues) ? gs!.active_queues! : []),
@@ -155,8 +147,6 @@ export const DashboardView: React.FC = () => {
     };
   }, [isAllColoniesScope, planets, resourcePlanet]);
 
-  const b2Pct = getSelectedBlastFurnacePct(dashboard, selectedPlanetId, buildingsEtaData);
-
   // Energy readout (aggregated across all colonies when All Planets scope is active)
   const prodFinite = isAllColoniesScope
     ? sumOptionalFinite(
@@ -188,15 +178,6 @@ export const DashboardView: React.FC = () => {
     : resourcePlanet
       ? `SECTOR // [${resourcePlanet.coords || "--"}] ${String(resourcePlanet.name || "COLONY").toUpperCase()}`
       : "SECTOR // ACTIVE COLONY";
-
-  // Colony overview meta text
-  const pTemp = finiteNum(activePlanet?.temperature, null);
-  const pFieldsUsed = finiteNum(activePlanet?.fields_used, null);
-  const pFieldsMax = finiteNum(activePlanet?.fields_max, null);
-  const pType = String(activePlanet?.planet_type || "normal").toUpperCase();
-  const planetMetaText = activePlanet
-    ? `${pType} · ${pTemp === null ? "—" : `${pTemp}°C`} · ${pFieldsUsed === null ? "—" : pFieldsUsed}/${pFieldsMax === null ? "—" : pFieldsMax}`
-    : "COLONY STANDBY";
 
   // Ranking & hourly SpiceEq flow readouts
   const az = curRnk.attack_zone || {};
@@ -334,13 +315,6 @@ export const DashboardView: React.FC = () => {
     });
   }, [allBuildingResourceRequests, scopedDashPlanet]);
 
-  const colonyCountTag = dashboard
-    ? `${String(planets.length).padStart(2, "0")}-${String(gs?.universe_id || 31)}`
-    : "01-31";
-  const matrixAccountLine = dashboard
-    ? `CMD // ${gs?.nickname || "OPERATOR"} · :${dashboard.health?.debug_port || 9222}`
-    : "CMD // STANDBY";
-
   const handleClaimTutorial = useCallback(async () => {
     try {
       const res = await apiCommand({ command: "claim_tutorial", dry_run: false });
@@ -423,16 +397,6 @@ export const DashboardView: React.FC = () => {
     [enqueueManualCommand]
   );
 
-  const handleSelectColony = useCallback(
-    (planetId: number) => {
-      setSelectedPlanetId(planetId);
-      if (planets.length > 1) {
-        setUiPref("dashQueuePlanetScope", String(planetId));
-      }
-    },
-    [planets.length, setSelectedPlanetId, setUiPref]
-  );
-
   const handleSelectPlanetScope = useCallback(
     (planetId: number) => {
       setUiPref("dashQueuePlanetScope", String(planetId));
@@ -495,7 +459,7 @@ export const DashboardView: React.FC = () => {
         </button>
       </div>
 
-      {/* Upper Row: Resources + Colony Matrix */}
+      {/* Upper Row: Resources + Incoming Attacks */}
       <div className="dash-upper-grid">
         <DashboardTelemetryPanel
           sectorTitleText={sectorTitleText}
@@ -521,22 +485,12 @@ export const DashboardView: React.FC = () => {
           researchQueue={dashboard?.research_queue ?? null}
         />
 
-        <DashboardColonyPanel
+        <DashboardAttacksPanel
           hasDashboard={Boolean(dashboard)}
           planets={planets}
-          chosenId={chosenId}
-          constructingPlanetIds={constructingPlanetIds}
-          planetMetaText={planetMetaText}
-          b2Pct={b2Pct}
-          furnaceToggles24h={dashboard?.furnace_toggles_24h}
-          colonyCountTag={colonyCountTag}
-          matrixAccountLine={matrixAccountLine}
-          activeQueues={activeQueues}
           fleetAlerts={gs?.fleet_alerts ?? null}
           hostileAttackHistory={dashboard?.hostile_attack_history ?? null}
           effNowSec={effNowSec}
-          onToggleBlastFurnaceRate={toggleBlastFurnaceRate}
-          onSelectColony={handleSelectColony}
         />
       </div>
 
