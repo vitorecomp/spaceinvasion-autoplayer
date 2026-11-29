@@ -10,6 +10,11 @@ from backend.core import catalog as game_data
 from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
 from backend.core.model import GameState
 from backend.core.research_queue_state import is_research_slot_busy
+from backend.runtime.bridge._boot_probation import (
+    is_boot_probation_active,
+    is_snapshot_cache_fresh,
+    note_snapshot_wall_ts,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
@@ -284,6 +289,7 @@ def commit_recorded_state_metadata(
     ctx.invalidate_dashboard_cache()
     if update_snapshot_ts:
         ctx.last_snapshot_at = now
+        note_snapshot_wall_ts(ctx, now_wall=resolve_bridge_now_wall(ctx, merged))
     active_p = merged.active_planet()
     if fetched_buildings:
         ctx.last_buildings_fetched = True
@@ -359,9 +365,11 @@ def run_post_snapshot_syncs(
             ctx,
             raw_snap,
             lambda: sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority),
-            counts_toward_panel_cap=False,
+            counts_toward_panel_cap=is_boot_probation_active(ctx),
         )
-    if is_post_gate_sync_allowed("teleporter"):
+    if is_post_gate_sync_allowed("teleporter") and (
+        not is_boot_probation_active(ctx) or budget.can_run_panel(raw_snap)
+    ):
         budget.run_panel(ctx, raw_snap, lambda: sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority))
 
 
@@ -375,7 +383,12 @@ def resolve_get_state_cache_hit(
         return False, safety_lab_pid
     wall_now = resolve_bridge_now_wall(ctx, cached_state)
     can_hit = (
-        (now - ctx.last_snapshot_at) <= BridgeConstants.SNAPSHOT_CACHE_TTL_S
+        is_snapshot_cache_fresh(
+            ctx,
+            now_mono=now,
+            now_wall=wall_now,
+            ttl_s=BridgeConstants.SNAPSHOT_CACHE_TTL_S,
+        )
         and (not include_buildings or ctx.last_buildings_fetched or has_docked_hostile_escape_target(cached_state))
         and safety_lab_pid is None
         and (home_fresh or cached_state is not ctx.last_recorded_state_obj)

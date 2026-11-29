@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import time
+from unittest.mock import patch
 
 import pytest
 
@@ -18,13 +19,14 @@ from backend.runtime.bridge import GameApiBridge
 def _make_bridge(tmp_path: Path, **cfg_overrides: object) -> GameApiBridge:
     cfg_path = tmp_path / "config.json"
     save_strategy_config(StrategyConfig(**cfg_overrides), cfg_path)
-    return GameApiBridge(
-        debug_port=0,
-        config_path=cfg_path,
-        env_file=tmp_path / ".env",
-        log_dir=tmp_path / "logs",
-        db_path=tmp_path / "low_cap_raids.db",
-    )
+    with patch("time.time", return_value=time.time() - 601.0):
+        return GameApiBridge(
+            debug_port=0,
+            config_path=cfg_path,
+            env_file=tmp_path / ".env",
+            log_dir=tmp_path / "logs",
+            db_path=tmp_path / "low_cap_raids.db",
+        )
 
 
 def _state(now_ts: float) -> GameState:

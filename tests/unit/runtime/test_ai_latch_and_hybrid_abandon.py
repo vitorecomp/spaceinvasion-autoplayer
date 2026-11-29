@@ -365,12 +365,15 @@ def test_hybrid_plans_abandon_before_transports_and_skips_bootstrap_transport(
     # Hybrid AI-Planner mode: ABANDON_COLONY for 1001 planned AND ordered BEFORE TRANSPORT
     cfg_path = tmp_path / "hybrid.json"
     save_strategy_config(cfg, cfg_path)
+    t_clock = [1_795_000_000.0 - 601.0]
+    monkeypatch.setattr(time, "time", lambda: t_clock[0])
     bridge = GameApiBridge(
         client_factory=lambda _p: MagicMock(),
         config_path=cfg_path,
         db_path=tmp_path / "hybrid.db",
         log_dir=None,
     )
+    t_clock[0] = 1_795_000_000.0
     try:
         _seed_active_ai_plan(bridge, target_pid=1000, target_coords="02:380:01")
         hybrid_acts, _ = bridge.plan_assembly.plan_with_summary(state)

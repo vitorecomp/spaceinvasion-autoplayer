@@ -233,6 +233,7 @@ class TestGalaxyBudgetE2E(unittest.TestCase):
         self.addCleanup(PAGE_LEDGER.reset)
         with E2ETestHarness(server=srv, config=cfg) as h:
             assert h.bridge.ctx.db is not None
+            clock.advance(601.0)
             # 1) Seed 2 inactive player targets in (2, 380) and run two tick_once raids within 5m.
             for coords, owner in (("02:380:04", "SleepyOne"), ("02:380:08", "SleepyTwo")):
                 rep_data = _spy_reports()[coords]
