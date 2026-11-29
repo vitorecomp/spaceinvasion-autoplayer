@@ -7,6 +7,7 @@ import time
 
 from backend.core.coercion import coerce_int, coerce_optional_finite_float
 from backend.core.transmitter_hold import (
+    MAX_TRANSMITTER_SPINS_PER_HOUR,
     TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC,
     TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED,
     best_multiplier_in_lookback,
@@ -16,7 +17,11 @@ from backend.core.transmitter_hold import (
     resolve_today_yield_multiplier,
     server_day_key,
 )
-from backend.parsing._transmitter_extras import parse_transmitter_date_day, parse_transmitter_history_entries
+from backend.parsing._transmitter_extras import (
+    parse_transmitter_date_day,
+    parse_transmitter_history_entries,
+    parse_transmitter_history_rows,
+)
 from backend.parsing.models import GameState
 from backend.session.executor._types import safe_str
 
@@ -40,6 +45,12 @@ def compute_transmitter_hold_state(
         else 1
     )
     hourly_limited = bool(tm_status is not None and tm_status.get("hourly_rate_limited"))
+    spins_1h = coerce_int(tm_status.get("activations_last_hour"), 0) if tm_status is not None else 0
+    hourly_cap = (
+        coerce_int(tm_status.get("hourly_spin_cap"), MAX_TRANSMITTER_SPINS_PER_HOUR)
+        if tm_status is not None
+        else MAX_TRANSMITTER_SPINS_PER_HOUR
+    )
     act_today = coerce_int(tm_status.get("activations_today"), 0) if tm_status is not None else 0
     deadline_utc = safe_str(
         state.raid_stats.get("transmitter_hold_deadline_utc") or TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC
@@ -96,7 +107,10 @@ def compute_transmitter_hold_state(
         "deadline_utc": deadline_utc,
         "login_streak_day": streak_day,
         "home_yield_multiplier": home_mult,
-        "hourly_rate_limited": hourly_limited,
+        "activations_last_hour": spins_1h,
+        "hourly_spin_cap": hourly_cap,
+        "activations_today": act_today,
+        "hourly_rate_limited": hourly_limited or spins_1h >= hourly_cap,
         "daily_rate_limited": act_today >= daily_cap,
     }
 
@@ -147,4 +161,20 @@ def compute_post_spin_hold_extras(
         "untracked_gift_pool_src_id": hold_state.get("untracked_gift_pool_src_id"),
         "gift_pool_note": safe_str(hold_state.get("gift_pool_note") or ""),
         "login_streak_day": hold_state.get("login_streak_day"),
+    }
+
+
+def build_transmitter_idle_extra(
+    html: str,
+    info: Mapping[str, object],
+    hold_state: Mapping[str, object],
+) -> dict[str, object]:
+    """Build combined pre-spin telemetry dictionary for `last_transmitter_info`."""
+    return {
+        **info,
+        **hold_state,
+        "latest_reward_day": parse_transmitter_date_day(info.get("latest_date")),
+        "history_entries": parse_transmitter_history_entries(html) if html else [],
+        "history_rows": parse_transmitter_history_rows(html) if html else [],
+        "activated": False,
     }

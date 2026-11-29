@@ -54,6 +54,7 @@ class _LedgersTxBuMixin:
         self,
         *,
         activated: bool,
+        activation_count: int = 1,
         free_spins_remaining: int | None = None,
         reward: str = "",
         latest_reward_day: str = "",
@@ -74,6 +75,7 @@ class _LedgersTxBuMixin:
         return _tx.record_transmitter_state(
             self._ctx,
             activated=activated,
+            activation_count=activation_count,
             free_spins_remaining=free_spins_remaining,
             reward=reward,
             latest_reward_day=latest_reward_day,

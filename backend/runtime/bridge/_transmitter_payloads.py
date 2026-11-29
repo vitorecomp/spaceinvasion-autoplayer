@@ -166,6 +166,7 @@ def reconcile_transmitter_counts_from_rows(
     history_rows: Sequence[tuple[str, float, str, str, bool]] | None,
     *,
     activated: bool,
+    activation_count: int = 1,
     today: str,
     now_ts: float,
     reconciled_free_timestamps: Sequence[float] | None = None,
@@ -173,12 +174,14 @@ def reconcile_transmitter_counts_from_rows(
     """Merge live CET win-table rows into today's activation count and 1h timestamp pacing."""
     rows = list(history_rows or ())
     today_free = sum(1 for _ts_s, r_ts, _dk, _rew, is_free in rows if is_free and server_day_key(float(r_ts)) == today)
-    base_today = _safe_int(cur_norm.get("activations_today"), 0) + (1 if activated else 0)
+    add_act = max(0, _safe_int(activation_count, 1)) if activated else 0
+    base_today = _safe_int(cur_norm.get("activations_today"), 0) + add_act
     next_today = max(base_today, today_free)
     base_recent, _, _, _ = compute_hourly_spin_pacing(
         cur_norm.get("recent_activation_timestamps"),
         now_ts=now_ts,
-        extra_spin_ts=(now_ts if activated else None),
+        extra_spin_ts=(now_ts if add_act > 0 else None),
+        extra_spin_count=add_act,
     )
     if reconciled_free_timestamps is not None:
         cutoff, upper = now_ts - TRANSMITTER_SPIN_RATE_WINDOW_SECONDS, now_ts + 60.0
