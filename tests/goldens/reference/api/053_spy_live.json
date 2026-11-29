@@ -112,6 +112,7 @@
      "queue_slot": 1,
      "remaining_seconds": 1800.0,
      "remaining_text": "in transit",
+     "return_finish_ts": null,
      "target_level": null
     }
    ],
