@@ -363,6 +363,7 @@ class TestTier2R2(unittest.TestCase):
         srv = FakeSpaceInvasionServer(planets=planets, clock=clock)
         cfg = StrategyConfig(auto_throttle_blast_furnace=True)
         with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+            h.clock.advance(601.0)
             # Load initial internalEconomy rates into the bridge without touching throttle_cooldowns
             h.api.send_command({"command": "navigate", "action": "internalEconomy"})
             h.api.get_state(include_buildings=True)

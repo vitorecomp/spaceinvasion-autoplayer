@@ -825,14 +825,17 @@ class TestApiAndCommander(unittest.TestCase):
             )
             fake_client.read_full_snapshot.return_value = leaky_state
 
-            bridge = GameApiBridge(
-                debug_port=9222,
-                config_path=cfg_path,
-                log_dir=None,
-                db_path=db_path,
-                client_factory=lambda _port: fake_client,
-                ensure_session_fn=lambda: None,
-            )
+            import time as _boot_time
+
+            with patch("time.time", return_value=_boot_time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=9222,
+                    config_path=cfg_path,
+                    log_dir=None,
+                    db_path=db_path,
+                    client_factory=lambda _port: fake_client,
+                    ensure_session_fn=lambda: None,
+                )
             try:
                 assert bridge._db is not None
                 bridge._db.record_galaxy_slots(
@@ -3198,13 +3201,14 @@ class TestApiAndCommander(unittest.TestCase):
             def _fail_factory(_port: int) -> object:
                 raise AssertionError("should not open browser")
 
-            bridge = GameApiBridge(
-                db_path=Path(tmp) / "bridge.db",
-                config_path=Path(tmp) / "missing_cfg.json",
-                log_dir=Path(tmp) / "logs",
-                client_factory=_fail_factory,
-                ensure_session_fn=lambda: None,
-            )
+            with patch("time.time", return_value=time.time() - 601.0):
+                bridge = GameApiBridge(
+                    db_path=Path(tmp) / "bridge.db",
+                    config_path=Path(tmp) / "missing_cfg.json",
+                    log_dir=Path(tmp) / "logs",
+                    client_factory=_fail_factory,
+                    ensure_session_fn=lambda: None,
+                )
             try:
                 bridge.state_cache.record_state(
                     st,
@@ -4117,14 +4121,17 @@ class TestApiAndCommander(unittest.TestCase):
             fake_client.__enter__.return_value = fake_client
             fake_client.read_full_snapshot.return_value = dc_replace(st_no_rec, planets=(p_with_rec,))
 
-            bridge = GameApiBridge(
-                debug_port=9222,
-                config_path=cfg_path,
-                log_dir=None,
-                db_path=db_path,
-                client_factory=lambda _port: fake_client,
-                ensure_session_fn=lambda: None,
-            )
+            import time as _boot_time
+
+            with patch("time.time", return_value=_boot_time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=9222,
+                    config_path=cfg_path,
+                    log_dir=None,
+                    db_path=db_path,
+                    client_factory=lambda _port: fake_client,
+                    ensure_session_fn=lambda: None,
+                )
             try:
                 assert bridge._db is not None
                 bridge._db.record_galaxy_slots(
@@ -4366,14 +4373,17 @@ class TestApiAndCommander(unittest.TestCase):
             # Banner-only unread count (`total=13`, no `spio` counter) reads main inbox directly without blind spio tab load
             fake_client.open_messages.side_effect = [inbox_html]
 
-            bridge = GameApiBridge(
-                debug_port=9222,
-                config_path=cfg_path,
-                log_dir=None,
-                db_path=db_path,
-                client_factory=lambda _port: fake_client,
-                ensure_session_fn=lambda: None,
-            )
+            import time as _boot_time
+
+            with patch("time.time", return_value=_boot_time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=9222,
+                    config_path=cfg_path,
+                    log_dir=None,
+                    db_path=db_path,
+                    client_factory=lambda _port: fake_client,
+                    ensure_session_fn=lambda: None,
+                )
             try:
                 # Live executor does NOT enforce hourly cap when using action_batch_interval_seconds
                 self.assertFalse(bridge._live_executor.enforce_hourly_cap)
@@ -5082,14 +5092,15 @@ class TestApiAndCommander(unittest.TestCase):
 
             holder: list[Any] = [None]
             client = _FakeDeletingClient(holder)
-            bridge = GameApiBridge(
-                debug_port=9222,
-                config_path=cfg_path,
-                log_dir=log_dir,
-                db_path=db_path,
-                client_factory=lambda _port: client,
-                ensure_session_fn=lambda: None,
-            )
+            with patch("time.time", return_value=time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=9222,
+                    config_path=cfg_path,
+                    log_dir=log_dir,
+                    db_path=db_path,
+                    client_factory=lambda _port: client,
+                    ensure_session_fn=lambda: None,
+                )
             holder[0] = bridge
             try:
                 assert bridge._db is not None
@@ -7461,15 +7472,16 @@ class TestApiAndCommander(unittest.TestCase):
                 '{"planner_mode": "ai_planner", "max_planets": 2, "allow_transport": true, "allow_shipyard": true, "allow_transmitter": true}',
                 encoding="utf-8",
             )
-            bridge = GameApiBridge(
-                debug_port=19999,
-                env_file=td_path / "no.env",
-                config_path=cfg_path,
-                db_path=db_path,
-                log_dir=None,
-                client_factory=lambda _: MagicMock(),
-                ensure_session_fn=lambda: None,
-            )
+            with patch("time.time", return_value=time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=19999,
+                    env_file=td_path / "no.env",
+                    config_path=cfg_path,
+                    db_path=db_path,
+                    log_dir=None,
+                    client_factory=lambda _: MagicMock(),
+                    ensure_session_fn=lambda: None,
+                )
             try:
 
                 def _seed_state(st_obj: GameState) -> None:
@@ -8962,15 +8974,16 @@ class TestApiAndCommander(unittest.TestCase):
                 '{"planner_mode": "ai_planner", "max_planets": 2, "allow_transport": true, "allow_shipyard": false, "allow_raids": false, "allow_galaxy_scan": false, "planner_valuation": "merchant", "payback_window_days": 0.0}',
                 encoding="utf-8",
             )
-            bridge = GameApiBridge(
-                debug_port=19999,
-                env_file=td_path / "no.env",
-                config_path=cfg_path,
-                db_path=td_path / "early.db",
-                log_dir=None,
-                client_factory=client_factory,
-                ensure_session_fn=lambda: None,
-            )
+            with patch("time.time", return_value=time.time() - 601.0):
+                bridge = GameApiBridge(
+                    debug_port=19999,
+                    env_file=td_path / "no.env",
+                    config_path=cfg_path,
+                    db_path=td_path / "early.db",
+                    log_dir=None,
+                    client_factory=client_factory,
+                    ensure_session_fn=lambda: None,
+                )
             try:
 
                 def _seed(st_obj: GameState) -> None:

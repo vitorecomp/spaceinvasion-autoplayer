@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 import random
 import threading
 import time
@@ -16,9 +16,25 @@ from backend.core._limiter_coercion import (
     _safe_bounded_float,
     _safe_clamp_cooldown,
     _safe_clamped_int,
-    decode_seeded_hour_buckets,
     is_server_rate_limit_html,
     serialize_hour_view_buckets,
+)
+from backend.core._limiter_persist import (
+    DEFAULT_LIMITER_STALE_SECONDS,
+    compute_acquire_wait_seconds,
+    compute_cautious_overhead,
+)
+from backend.core._limiter_persist import (
+    export_limiter_runtime_state as _export_limiter_runtime_state,
+)
+from backend.core._limiter_persist import (
+    restore_limiter_runtime_state as _restore_limiter_runtime_state,
+)
+from backend.core._limiter_recovery import (
+    begin_limiter_recovery_or_wait,
+    finish_limiter_recovery,
+    seed_limiter_hour_buckets,
+    wait_limiter_recovery_in_flight,
 )
 from backend.core.page_purpose import note_page_views
 
@@ -45,9 +61,8 @@ class PageViewLimiter:
         rng: Callable[[float, float], float] = random.uniform,
     ) -> None:
         self.min_delay_range = min_delay_range
-        self.max_views_per_minute = _safe_clamped_int(
-            max_views_per_minute, DEFAULT_MAX_VIEWS_PER_MINUTE, min_val=1, max_val=100_000
-        )
+        cap = _safe_clamped_int(max_views_per_minute, DEFAULT_MAX_VIEWS_PER_MINUTE, min_val=1, max_val=100_000)
+        self.max_views_per_minute = cap
         reserve = reserved_interactive_views if interactive_reserve is None else interactive_reserve
         self.reserved_interactive_views = _safe_clamped_int(
             reserve, DEFAULT_RESERVED_INTERACTIVE_VIEWS, min_val=0, max_val=100_000
@@ -72,6 +87,8 @@ class PageViewLimiter:
         self._throttle_recovery_in_flight: bool = False
         self._throttle_recovery_token: int = 0
         self._throttle_recovery_generation: int = 0
+        self._cautious_until: float = 0.0
+        self._cautious_overhead: int = 0
 
     @property
     def last_view_at(self) -> float:
@@ -101,6 +118,10 @@ class PageViewLimiter:
                 self.reserved_interactive_views = _safe_clamped_int(
                     reserved_interactive_views, DEFAULT_RESERVED_INTERACTIVE_VIEWS, min_val=0, max_val=100_000
                 )
+            if self._cautious_overhead > 0:
+                self._cautious_overhead = compute_cautious_overhead(
+                    self.max_views_per_minute, self.reserved_interactive_views
+                )
 
     def _prune_locked(self, now: float) -> None:
         cutoff = now - self.window_seconds
@@ -116,11 +137,15 @@ class PageViewLimiter:
         self._hour_views_total += n
         self._total_views += n
 
-    def _effective_cap(self, priority: str) -> int:
+    def _effective_cap(self, priority: str, *, now: float | None = None) -> int:
         if str(priority or "normal").strip().lower() == "interactive":
             return self.max_views_per_minute
         reserved = min(self.reserved_interactive_views, max(0, self.max_views_per_minute - 1))
-        return max(1, self.max_views_per_minute - reserved)
+        base = max(1, self.max_views_per_minute - reserved)
+        cur = self._clock() if now is None else now
+        if self._cautious_overhead > 0 and cur < self._cautious_until:
+            return max(1, base - self._cautious_overhead)
+        return base
 
     def _apply_throttle_locked(self, now: float, dur: float) -> float:
         self._rate_limit_until = max(self._rate_limit_until, now + dur)
@@ -158,21 +183,34 @@ class PageViewLimiter:
 
     def seed_hour_view_buckets(self, buckets: Sequence[Sequence[int]], *, now_wall: float | None = None) -> None:
         """Restore persisted rolling-hour buckets without altering `_views` (60s) or `_total_views`."""
-        wall = time.time() if now_wall is None else float(now_wall)
-        with self._lock:
-            now = self._clock()
-            self._prune_locked(now)
-            seeded = decode_seeded_hour_buckets(buckets, now_mono=now, now_wall=wall)
-            if not seeded:
-                return
-            merged = sorted((*seeded, *self._hour_views), key=lambda item: item[0])
-            self._hour_views = deque(merged)
-            self._hour_views_total = sum(cnt for _, cnt in merged)
+        seed_limiter_hour_buckets(self, buckets, now_wall=now_wall)
 
     def available_budget(self, priority: str = "normal") -> int:
         with self._lock:
-            self._prune_locked(self._clock())
-            return max(0, self._effective_cap(priority) - len(self._views))
+            now = self._clock()
+            self._prune_locked(now)
+            return max(0, self._effective_cap(priority, now=now) - len(self._views))
+
+    def export_runtime_state(self, *, now_wall: float | None = None) -> dict[str, object]:
+        """Serialize rolling 60s views, pacing gap, rate cooldown, and 1h buckets for reboot persistence."""
+        return _export_limiter_runtime_state(self, now_wall=now_wall)
+
+    def restore_runtime_state(
+        self,
+        payload: Mapping[str, object] | None,
+        *,
+        now_wall: float | None = None,
+        stale_after_seconds: float = DEFAULT_LIMITER_STALE_SECONDS,
+        seed_cautious_if_stale: bool = True,
+    ) -> str:
+        """Restore persisted rolling state or activate cautious startup if missing/stale."""
+        return _restore_limiter_runtime_state(
+            self,
+            payload,
+            now_wall=now_wall,
+            stale_after_seconds=stale_after_seconds,
+            seed_cautious_if_stale=seed_cautious_if_stale,
+        )
 
     def record_view(self, count: int = 1) -> None:
         n = _safe_clamped_int(count, 1, min_val=1, max_val=10_000)
@@ -183,7 +221,7 @@ class PageViewLimiter:
             self._record_hour_locked(now, n)
             if self._last_view_at is None or now > self._last_view_at:
                 self._last_view_at = now
-        note_page_views(n)
+        note_page_views(n, now_wall=time.time())
 
     def record_rate_limit(self, retry_after: float | None = None) -> float:
         dur = _safe_clamp_cooldown(retry_after, self.default_cooldown_seconds)
@@ -228,68 +266,23 @@ class PageViewLimiter:
                 self._throttle_recovery_generation += 1
                 self._recovery_cond.notify_all()
 
-    def _wait_deadline(self, wait_timeout: float | None) -> float | None:
-        if wait_timeout is None:
-            return None
-        return time.monotonic() + _safe_bounded_float(wait_timeout, 15.0, min_val=0.0, max_val=300.0)
-
-    def _cond_wait_until(self, deadline: float | None) -> bool:
-        if deadline is None:
-            self._recovery_cond.wait()
-            return True
-        rem = deadline - time.monotonic()
-        if rem <= 0.0:
-            return False
-        self._recovery_cond.wait(timeout=rem)
-        return True
-
     def wait_if_throttle_recovery_in_flight(self, *, wait_timeout: float | None = 15.0) -> str:
-        deadline = self._wait_deadline(wait_timeout)
-        with self._recovery_cond:
-            if not self._throttle_recovery_in_flight:
-                return "idle"
-            start_gen = self._throttle_recovery_generation
-            while self._throttle_recovery_in_flight and self._throttle_recovery_generation == start_gen:
-                if self._rate_limit_until > self._clock():
-                    return "cooldown"
-                if not self._cond_wait_until(deadline):
-                    return "timeout"
-            return "cooldown" if self._rate_limit_until > self._clock() else "waited"
+        return wait_limiter_recovery_in_flight(self, wait_timeout=wait_timeout)
 
     def begin_or_wait_throttle_recovery(self, *, wait_timeout: float | None = 15.0) -> tuple[str, int]:
-        deadline = self._wait_deadline(wait_timeout)
-        with self._recovery_cond:
-            while True:
-                if self._rate_limit_until > self._clock():
-                    return ("cooldown", self._throttle_recovery_generation)
-                if self._throttle_recovery_pending and not self._throttle_recovery_in_flight:
-                    self._throttle_recovery_in_flight = True
-                    self._throttle_recovery_token += 1
-                    return ("leader", self._throttle_recovery_token)
-                if not self._throttle_recovery_in_flight:
-                    return ("none", self._throttle_recovery_generation)
-                start_gen = self._throttle_recovery_generation
-                if not self._cond_wait_until(deadline):
-                    return ("timeout", start_gen)
-                if not self._throttle_recovery_in_flight or self._throttle_recovery_generation != start_gen:
-                    state = "cooldown" if self._rate_limit_until > self._clock() else "waited"
-                    return (state, self._throttle_recovery_generation)
+        return begin_limiter_recovery_or_wait(self, wait_timeout=wait_timeout)
 
     def finish_throttle_recovery(self, token: int, *, recovered: bool, rearm: bool = False) -> None:
-        with self._recovery_cond:
-            if self._throttle_recovery_token != token:
-                return
-            self._throttle_recovery_in_flight = False
-            self._throttle_recovery_pending = False if recovered else bool(rearm)
-            self._throttle_recovery_generation += 1
-            self._recovery_cond.notify_all()
+        finish_limiter_recovery(self, token, recovered=recovered, rearm=rearm)
 
-    def _compute_target_gap(self, delay_range: tuple[float, float] | None) -> float:
+    def _compute_target_gap(self, delay_range: tuple[float, float] | None, *, cautious: bool = False) -> float:
         low, high = delay_range if delay_range is not None else self.min_delay_range
         safe_low = _safe_bounded_float(low, 0.0, min_val=0.0, max_val=60.0)
         safe_high = _safe_bounded_float(high, 0.0, min_val=0.0, max_val=60.0)
         if safe_high <= 0.0:
             return 0.0
+        if cautious:
+            return max(safe_low, safe_high)
         return safe_low if safe_low >= safe_high else self._rng(safe_low, safe_high)
 
     def acquire(
@@ -302,7 +295,6 @@ class PageViewLimiter:
         record: bool = True,
     ) -> float:
         n = _safe_clamped_int(cost, 1, min_val=1, max_val=10_000)
-        target_gap = self._compute_target_gap(delay_range)
         safe_max_wait = None if max_wait is None else _safe_bounded_float(max_wait, 60.0, min_val=0.0, max_val=3600.0)
         waited_total = 0.0
         while True:
@@ -318,19 +310,26 @@ class PageViewLimiter:
                     )
                     err.recorded_limiter_id = id(self)
                     raise err
-                eff_cap = self._effective_cap(priority)
-                budget_wait = 0.0
-                if len(self._views) + n > eff_cap and self._views:
-                    expire_idx = min(len(self._views) - 1, (len(self._views) + n) - eff_cap - 1)
-                    budget_wait = max(0.0, (self._views[expire_idx] + self.window_seconds) - now)
-                gap_wait = max(0.0, target_gap - (now - self._last_view_at)) if self._last_view_at is not None else 0.0
-                wait_s = max(budget_wait, gap_wait)
+                in_cautious = self._cautious_overhead > 0 and now < self._cautious_until
+                eff_cap = self._effective_cap(priority, now=now)
+                wait_s = compute_acquire_wait_seconds(
+                    self._views,
+                    count=n,
+                    eff_cap=eff_cap,
+                    cautious_overhead=self._cautious_overhead,
+                    cautious_until=self._cautious_until,
+                    in_cautious=in_cautious,
+                    window_seconds=self.window_seconds,
+                    target_gap=self._compute_target_gap(delay_range, cautious=in_cautious),
+                    last_view_at=self._last_view_at,
+                    now=now,
+                )
                 if wait_s <= 0.0:
                     if record:
                         self._views.extend([now] * n)
                         self._record_hour_locked(now, n)
                         self._last_view_at = now
-                        note_page_views(n)
+                        note_page_views(n, now_wall=time.time())
                     return waited_total
                 if safe_max_wait is not None and (waited_total + wait_s) > safe_max_wait:
                     win_s = max(1, int(round(self.window_seconds)))
@@ -354,6 +353,7 @@ class PageViewLimiter:
                 "rate_limited": cd_rem > 0.0,
                 "retry_after": round(cd_rem, 1),
                 "rate_limit_hits": self._rate_limit_hits,
+                "cautious_startup": now < self._cautious_until,
             }
 
     def reset(self) -> None:
@@ -362,6 +362,7 @@ class PageViewLimiter:
             self._hour_views.clear()
             self._hour_views_total, self._total_views = 0, 0
             self._last_view_at, self._rate_limit_until, self._rate_limit_hits = None, 0.0, 0
+            self._cautious_until, self._cautious_overhead = 0.0, 0
             self._throttle_recovery_pending, self._throttle_recovery_in_flight = False, False
             self._throttle_recovery_token += 1
             self._throttle_recovery_generation += 1

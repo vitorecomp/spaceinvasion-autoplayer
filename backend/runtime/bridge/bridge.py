@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from backend.core.config import StrategyConfig
 from backend.runtime.api.registry import CommandRegistry
+from backend.runtime.bridge._boot_probation import ensure_boot_probation_initialized
 from backend.runtime.bridge._bridge_wiring import wire_bridge_collaborators
 from backend.runtime.bridge._command_facade import BridgeCommandFacade
 from backend.runtime.bridge._context import BridgeContext, ClientFactory
@@ -144,6 +145,7 @@ class ModularGameApiBridge:
             views=self.views,
         )
         self.lifecycle.hydrate_persisted_bridge_state()
+        ensure_boot_probation_initialized(self.ctx)
         check_specialization_env_on_startup(self.ctx)
         self.ctx.init_executors()
         if self.ctx.db is not None:
