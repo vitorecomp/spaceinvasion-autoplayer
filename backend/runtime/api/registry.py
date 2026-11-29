@@ -6,16 +6,27 @@ from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import MISSING, dataclass, fields, is_dataclass
 from types import UnionType
-from typing import Any, Generic, TypeVar, Union, get_args, get_origin, get_type_hints
+from typing import Any, Generic, Protocol, TypeVar, Union, get_args, get_origin, get_type_hints, runtime_checkable
 
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict, sanitize_json_tree
 from backend.core.page_purpose import RANK_COMMAND, page_purpose
+from backend.runtime._lock_hold_context import browser_lock_context, resolve_command_lock_priority
 from backend.runtime._lock_timing import current_browser_cmd_timing, timed_cmd_phase
 from backend.runtime.api.validation import (
     ApiRequestError,
     FieldBounds,
     coerce_params,
 )
+
+
+class _BridgeCtxStateHolder(Protocol):
+    last_state: object
+
+
+@runtime_checkable
+class _BridgeWithCtx(Protocol):
+    ctx: _BridgeCtxStateHolder
+
 
 B = TypeVar("B")
 P = TypeVar("P")
@@ -131,7 +142,14 @@ class CommandRegistry(Generic[B]):
         lock_ctx: AbstractContextManager[object] = (
             browser_lock if (needs_browser_now and browser_lock is not None) else nullcontext()
         )
-        with lock_ctx, page_purpose(cmd, rank=RANK_COMMAND), timed_cmd_phase("handler_s"):
+        last_state = bridge.ctx.last_state if isinstance(bridge, _BridgeWithCtx) else None
+        lock_prio = resolve_command_lock_priority(last_state, cmd, payload)
+        lock_scope: AbstractContextManager[None] = (
+            browser_lock_context(cmd, priority=lock_prio)
+            if (needs_browser_now and browser_lock is not None)
+            else nullcontext()
+        )
+        with lock_scope, lock_ctx, page_purpose(cmd, rank=RANK_COMMAND), timed_cmd_phase("handler_s"):
             result = spec.handler(bridge, parsed_params)
 
         with timed_cmd_phase("post_serialize_s"):

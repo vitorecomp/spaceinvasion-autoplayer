@@ -11,6 +11,7 @@ from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._sweep_finalize import run_galaxy_sweep_workflow
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, resolve_ctx_home_galaxy
 from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
@@ -273,7 +274,7 @@ class GalaxySweepService:
     def stop_galaxy_sweep_now(self) -> dict[str, object]:
         """Explicitly stop any in-progress galaxy sweep or pending manual multi-block cycle."""
         was_running = self.preempt_galaxy_sweep_if_running("Galaxy sweep stopped by operator.", wait_timeout=3.0)
-        with self._ctx.lock:
+        with browser_lock_context("galaxy_sweep_stop"), self._ctx.lock:
             cur_st = self.get_galaxy_sweep_state_locked(include_smart=False)
             had_manual_cycle = bool(cur_st.get("home_manual_active")) or bool(cur_st.get("universe_manual_active"))
             if had_manual_cycle:

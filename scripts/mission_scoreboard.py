@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import scripts._mission_scoreboard_lock_hold as _lh_mod  # noqa: E402
 from scripts._mission_scoreboard_metrics import (  # noqa: E402
     CHURN_RETURN_WINDOW_SECONDS,
     BattleRow,
@@ -91,17 +92,7 @@ def _f(value: object, default: float = float("nan")) -> float:
     return out if math.isfinite(out) else default
 
 
-def _json_obj(value: object) -> dict[str, object]:
-    if isinstance(value, Mapping):
-        return {str(k): v for k, v in value.items()}
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
+_json_obj = _lh_mod.json_obj
 
 
 def _json_list(value: object) -> list[object]:
@@ -217,6 +208,7 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "SELECT id, ts, config_json::text FROM config_history WHERE ts < %s ORDER BY id",
             until_only,
         ),
+        "lock_hold_stats": ("SELECT value FROM meta WHERE key = %s", ("lock_hold_stats",)),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
 
@@ -430,6 +422,9 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
     ]
     manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
+    lh_by_day, lh_summary = _lh_mod.build_lock_hold_scoreboard_fields(
+        raw.get("lock_hold_stats", ()), [d.label for d in days]
+    )
 
     win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
     day_out: list[dict[str, object]] = []
@@ -480,6 +475,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                     running_hours=inc["running_hours"],
                 ),
                 "manual_settings": manual_settings_for_day(manual_changes, day),
+                "lock_hold_stats": lh_by_day.get(day.label, {}),
             }
         )
 
@@ -491,6 +487,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         ),
         "manual_settings_streak": manual_settings_streak(manual_changes, until=until),
         "schema_hydrations": hydrations,
+        "lock_hold_stats": lh_summary,
         "days": day_out,
     }
 
@@ -647,6 +644,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"(n={int(_f(cf.get('raid_wait_samples'), 0.0))}); "
         f"sweep-deferred {int(_f(cf.get('sweep_deferred_ticks'), 0.0))}",
         f"  settings changed by hand     {int(_f(ms.get('count'), 0.0))} ({key_txt})",
+        _lh_mod.format_lock_hold_day_line(_json_obj(rec.get("lock_hold_stats"))),
         "",
     ]
 
@@ -659,7 +657,7 @@ def format_scoreboard(scoreboard: Mapping[str, object]) -> str:
         for rec in raw_days:
             if isinstance(rec, Mapping):
                 lines.extend(_format_day(rec))
-    return "\n".join(lines)
+    return _lh_mod.format_scoreboard_with_lock_hold(lines, scoreboard)
 
 
 def build_parser() -> argparse.ArgumentParser:
