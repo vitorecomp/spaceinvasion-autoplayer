@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import json
 import re
 
@@ -23,6 +23,7 @@ from backend.db.models import ActionHistory, PlanetSnapshot
 from backend.db.repos._helpers import normalize_coords, to_float, to_int
 
 _WINDOW_24H_S: float = 86_400.0
+_RECENT_RAID_WINDOW_S: float = 12.0 * 3600.0
 _WINDOW_1H_S: float = 3600.0
 _RAID_LOOKBACK_PAD_S: float = 6.0 * 3600.0
 _CLOCK_SKEW_S: float = 60.0
@@ -166,10 +167,20 @@ def _extract_attack_s3_qty(det: Mapping[str, object], reason: str, msg: str) -> 
     return max(0, to_int(parse_ship_counts_text(msg).get("s3"), 0))
 
 
+def _sweep_peak_concurrent(events: Sequence[tuple[float, int, int]]) -> int:
+    cur = peak = 0
+    for _t, _ord, delta in sorted(events, key=lambda item: (item[0], item[1])):
+        cur = max(0, cur + delta)
+        if cur > peak:
+            peak = cur
+    return peak
+
+
 def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, object]:
-    """Return trailing 24h peak concurrent & max single-launch `ATTACK` `s3` counts per origin planet."""
+    """Return trailing 24h & 12h-launch peak concurrent and max single `ATTACK` `s3` per origin planet."""
     ref = max(0.0, float(now))
     cutoff = max(0.0, ref - _WINDOW_24H_S)
+    recent_cutoff = max(0.0, ref - _RECENT_RAID_WINDOW_S)
     fetch_lo = max(0.0, cutoff - _RAID_LOOKBACK_PAD_S)
     rows = session.execute(
         select(
@@ -190,7 +201,9 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
         .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
     ).all()
     events_by_key: dict[str, list[tuple[float, int, int]]] = {}
+    recent_events_by_key: dict[str, list[tuple[float, int, int]]] = {}
     max_single_by_key: dict[str, int] = {}
+    recent_max_single_by_key: dict[str, int] = {}
     cnt_by_key: dict[str, int] = {}
     for ts_r, pid_r, pc_r, rsn_r, msg_r, det_r in rows:
         ts_val = to_float(ts_r, 0.0)
@@ -211,6 +224,7 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
             continue
         opid = to_int(det.get("origin_planet_id"), 0) or to_int(pid_r, 0)
         ocoords = normalize_coords(str(det.get("origin_coords") or pc_r or ""))
+        is_recent_launch = ts_val >= recent_cutoff
         for key in (str(opid) if opid > 0 else "", ocoords):
             if not key:
                 continue
@@ -218,18 +232,23 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
             buf.append((start, 1, s3_qty))
             buf.append((end, -1, -s3_qty))
             max_single_by_key[key] = max(max_single_by_key.get(key, 0), s3_qty)
+            if is_recent_launch:
+                r_end = min(ref, ts_val + rt_s)
+                r_buf = recent_events_by_key.setdefault(key, [])
+                r_buf.append((ts_val, 1, s3_qty))
+                r_buf.append((r_end, -1, -s3_qty))
+                recent_max_single_by_key[key] = max(recent_max_single_by_key.get(key, 0), s3_qty)
             if ts_val >= cutoff:
                 cnt_by_key[key] = cnt_by_key.get(key, 0) + 1
     by_planet: dict[str, dict[str, int]] = {}
     for key, evs in events_by_key.items():
-        cur = peak = 0
-        for _t, _ord, delta in sorted(evs, key=lambda item: (item[0], item[1])):
-            cur = max(0, cur + delta)
-            if cur > peak:
-                peak = cur
+        peak = _sweep_peak_concurrent(evs)
+        recent_peak = _sweep_peak_concurrent(recent_events_by_key.get(key, ()))
         by_planet[key] = {
             "peak_concurrent_s3": cap_json_int(peak),
+            "recent_peak_concurrent_s3": cap_json_int(recent_peak),
             "max_single_s3": cap_json_int(max_single_by_key.get(key, 0)),
+            "recent_max_single_s3": cap_json_int(recent_max_single_by_key.get(key, 0)),
             "attack_count": cap_json_int(cnt_by_key.get(key, 0)),
         }
     return {"window_hours": 24, "by_planet": by_planet}

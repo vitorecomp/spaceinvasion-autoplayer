@@ -16,8 +16,10 @@ from backend.core.colony_escape_reserve import (
     COLONY_PEAK_MKS_24H_META_KEY,
     COLONY_RESERVE_HUB_RAID_24H_META_KEY,
     COLONY_RESERVE_LEDGER_META_KEY,
+    HUB_RAID_KEEP_FLOOR_S3,
     colony_reserve_target,
     compute_colony_escape_reserves,
+    is_p1_colony_escape_reserve_station,
     reserved_s3_for_planet,
 )
 from backend.core.config import StrategyConfig, save_strategy_config
@@ -1291,3 +1293,152 @@ def test_live_shape_reserve_station_p1_transport_slot_priority_and_plan_eval_sam
         assert tm_resv_idx < tm_spin_idx
     finally:
         bridge.close()
+
+
+def test_hub_draws_idle_docked_s3_before_ordering_under_stale_raid_peak_and_inflight_attacks() -> None:
+    """Hub draws colony escape reserves from idle docked `s3` before any `BUILD_SHIP` even after stale 24h raid peaks."""
+    harness = get_shared_pg_harness()
+    dsn = harness.create_database(prefix="esc_resv_stale", from_template=True)
+    engine = create_engine(dsn)
+    try:
+        with Session(engine) as session:
+            # Stale 18h-ago high-concurrency wave (peak_concurrent_s3=220) + smaller 12h wave (peak=80).
+            stale_rows = [
+                ActionHistory(
+                    ts=BASE_TS - 18.0 * 3600.0 + idx * 120.0,
+                    source="commander",
+                    command="attack",
+                    priority="P2",
+                    kind="ATTACK",
+                    planet_id=1,
+                    planet_coords="02:380:12",
+                    target_id=0,
+                    target_name=f"02:15{idx}:15",
+                    reason="Raid [Fleet: 55x s3]",
+                    executed=1,
+                    dry_run=0,
+                    message="Dispatched attack (55x s3)",
+                    details_json='{"origin_planet_id": 1, "ships": {"s3": 55}, "flight_seconds_round_trip": 43200}',
+                )
+                for idx in range(4)
+            ]
+            recent_rows = [
+                ActionHistory(
+                    ts=BASE_TS - 2.0 * 3600.0 + idx * 60.0,
+                    source="commander",
+                    command="attack",
+                    priority="P2",
+                    kind="ATTACK",
+                    planet_id=1,
+                    planet_coords="02:380:12",
+                    target_id=0,
+                    target_name=f"02:20{idx}:12",
+                    reason="Raid [Fleet: 20x s3]",
+                    executed=1,
+                    dry_run=0,
+                    message="Dispatched attack (20x s3)",
+                    details_json='{"origin_planet_id": 1, "ships": {"s3": 20}, "flight_seconds_round_trip": 36000}',
+                )
+                for idx in range(4)
+            ]
+            session.add_all([*stale_rows, *recent_rows])
+            session.commit()
+            rs_db = query_raid_stats_detailed(session, now=BASE_TS)
+    finally:
+        engine.dispose()
+
+    hr = rs_db[COLONY_RESERVE_HUB_RAID_24H_META_KEY]["by_planet"]["1"]
+    assert hr["peak_concurrent_s3"] == 220
+    assert hr["recent_peak_concurrent_s3"] == 80
+
+    # Hub has 360 docked `s3` + 80 active on in-flight `ATTACK` queues, while colonies need 55 (17+25+12+1) + cargo helper.
+    hub = _planet(
+        1,
+        "02:380:12",
+        "Hub",
+        b7=12,
+        b8=12,
+        b9=13,
+        resources=Resources(500_000, 8_000_000, 6_000_000, 2_000_000),
+        ships={"s3": 360, "s16": 2},
+    )
+    col_tb = _planet(2, "02:380:06", "#TB", b9=8, resources=Resources(0, 6_250_000, 0, 0), ships={"s3": 0})
+    col_def = _planet(3, "02:378:08", "Colony", b9=8, resources=Resources(0, 6_250_000, 0, 0), ships={"s3": 0})
+    col_small = _planet(4, "02:382:04", "Col2", b9=8, resources=Resources(0, 3_000_000, 0, 0), ships={"s3": 0})
+    col_cargo = _planet(5, "02:379:06", "#TG", b9=8, resources=Resources(0, 12_000_000, 0, 0), ships={"s3": 25})
+    inflight_raids = (
+        QueueJob(
+            "fleet",
+            "Attack ↩ [02:200:12] Spacia Planet",
+            detail="Returning · 20 Transmitter",
+            origin_coords="02:380:12",
+            remaining_seconds=3600.0,
+        ),
+        QueueJob(
+            "fleet",
+            "Attack -> [02:201:12] Spacia Planet",
+            detail="Outbound · 60 Transmitter",
+            origin_coords="02:380:12",
+            remaining_seconds=5400.0,
+        ),
+        QueueJob(
+            "fleet",
+            "Station → [02:380:06] #TB Planet",
+            detail="Outbound · 8 Transmitter",
+            origin_coords="02:380:12",
+            remaining_seconds=900.0,
+        ),
+    )
+    rs_full = {
+        **rs_db,
+        "hub_lender_inflow": {"by_planet": {"1": {"kryptonite_per_h": 1_000_000}}},
+    }
+    st_live = _state(hub, col_tb, col_def, col_small, col_cargo, queues=inflight_raids, raid_stats=rs_full)
+    cfg = _cfg(max_planets=5)
+    plan = compute_colony_escape_reserves(st_live, cfg, now_ts=BASE_TS)
+    # 80 recent peak -> 100 target minus 80 in-flight ATTACK `s3` -> clamped to HUB_RAID_KEEP_FLOOR_S3 (25).
+    assert plan.hub_raid_keep_s3 == HUB_RAID_KEEP_FLOOR_S3
+    assert plan.hub_staged_s3 == 54  # (25-8=17) + 25 + 12; col_cargo already 25/25
+    assert plan_colony_escape_build_actions(st_live, cfg, now_ts=BASE_TS) == []
+    st_acts = plan_colony_escape_station_actions(st_live, cfg, now_ts=BASE_TS)
+    p1_resv = [a for a in st_acts if is_p1_colony_escape_reserve_station(a)]
+    p2_cargo = [a for a in st_acts if not is_p1_colony_escape_reserve_station(a)]
+    assert {a.target_id: a.priority for a in st_acts} == {2: "P1", 3: "P1", 4: "P1", 5: "P2"}
+    assert sum(1 for a in p1_resv) == 3
+    assert len(p2_cargo) == 1 and "+cargo" not in p2_cargo[0].reason and "cargo s3" in p2_cargo[0].reason
+
+    # Adversarial extreme: even when recent peak exceeds docked stock (`keep=375`, `0` in-flight -> `idle_surplus=0`),
+    # P0 escape deficits still draw from idle docked `s3` above HUB_RAID_KEEP_FLOOR_S3 (no BUILD_SHIP, 0 Pass-2 cargo).
+    rs_spike = {
+        COLONY_RESERVE_HUB_RAID_24H_META_KEY: {
+            "by_planet": {
+                "1": {"peak_concurrent_s3": 300, "recent_peak_concurrent_s3": 300, "recent_max_single_s3": 80}
+            }
+        }
+    }
+    st_spike = _state(replace(hub, ships={"s3": 310}), col_def, col_cargo, raid_stats=rs_spike)
+    plan_spike = compute_colony_escape_reserves(st_spike, _cfg(max_planets=3), now_ts=BASE_TS)
+    assert plan_spike.hub_raid_keep_s3 == 375 and plan_spike.hub_idle_surplus_s3 == 0
+    assert plan_spike.hub_staged_s3 == 25
+    assert plan_colony_escape_build_actions(st_spike, _cfg(max_planets=3), now_ts=BASE_TS) == []
+    spike_st = plan_colony_escape_station_actions(st_spike, _cfg(max_planets=3), now_ts=BASE_TS)
+    assert len(spike_st) == 1 and spike_st[0].target_id == 3 and "25x s3" in spike_st[0].reason
+
+    # Existing P1 hub transport commitment reduces uncommitted idle stock before BUILD_SHIP shortfall calculation.
+    st_small = _state(
+        replace(hub, ships={"s3": 35}), col_def, raid_stats={COLONY_RESERVE_HUB_RAID_24H_META_KEY: {"by_planet": {}}}
+    )
+    p1_hub_tr = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=5,
+        target_name="02:379:06",
+        reason="Urgent supply via 30x s3",
+        executable_now=True,
+    )
+    builds_committed = plan_colony_escape_build_actions(
+        st_small, _cfg(max_planets=2), existing_plan=[p1_hub_tr], now_ts=BASE_TS
+    )
+    assert len(builds_committed) == 1 and "backlog 20" in builds_committed[0].reason
