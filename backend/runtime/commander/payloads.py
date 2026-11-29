@@ -14,18 +14,14 @@ from backend.core.action_priority import (
 )
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.escape_recall import build_recall_fleet_command_payload
+from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import PlannedAction, Resources
 from backend.core.raid_slots import extract_slot_rph
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._payloads_alien import build_alien_action_payload
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
-from backend.runtime.commander.errors import (
-    safe_cmd_int,
-    safe_cmd_opt_int,
-    safe_cmd_str,
-    safe_finite_float,
-)
+from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_opt_int, safe_cmd_str, safe_finite_float
 
 _TAction = TypeVar("_TAction", bound=PlannedActionCmdLike)
 
@@ -35,7 +31,7 @@ _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORE
 _INT_KEY_RE = re.compile(r"-?\d{1,18}", re.ASCII)
 _VALID_STATION_SHIP_KEYS: frozenset[str] = frozenset({f"s{i}" for i in range(1, 17)} - {"s9"})
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
-_P1_KIND_SUBRANK: dict[str, int] = {"ABANDON_COLONY": 0, "SPECIALIZATION_SPEND": 1, "MERCHANT_TRADE": 3, "COLONIZE": 5}
+_P1_KIND_SUBRANK: dict[str, int] = {"ABANDON_COLONY": 0, "SPECIALIZATION_SPEND": 1, "MERCHANT_TRADE": 3, "COLONIZE": 6}
 
 
 def parse_station_ships_spec(text: str) -> dict[str, int]:
@@ -317,11 +313,13 @@ def _cmd_fleet_subrank(
             return (1 if "(free slot)" in safe_cmd_str(act.target_name).lower() else 2, 0)
         if is_own_planet_high_value_recycle(act, state=state, rph_floor=eff_floor):
             return (3, 0)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act):
             return (4, 0)
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+            return (5, 0)
         if act.kind == "BUILD_SHIP" and "[Raid cargo target]" in safe_cmd_str(act.reason):
-            return (6, 0)
-        return (7, 0)
+            return (7, 0)
+        return (8, 0)
     if act.priority == "P2":
         if act.kind == "MERCHANT_TRADE":
             return (-1, 0)

@@ -22,6 +22,7 @@ from backend.core.action_priority import (
 )
 from backend.core.coercion import coerce_finite_float
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import PlannedAction
 
 # Note in the reason of a raid that is first in line for a fleet slot of its colony.
@@ -117,7 +118,7 @@ def keep_slots_for_large_raids(
         if not act.executable_now or act.kind not in _WAITING_KINDS or is_priority_raid_slot_action(act):
             out.append(act)
             continue
-        if is_colony_escape_reserve_station(act):
+        if is_colony_escape_reserve_station(act) or is_hub_surplus_recycler_station(act):
             alien_wait = ready_alien.get(pid, 0)
             own_rec_wait = ready_own_hi_rubble.get(pid, 0)
             waiting = alien_wait + own_rec_wait
