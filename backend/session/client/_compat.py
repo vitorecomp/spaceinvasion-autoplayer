@@ -274,6 +274,10 @@ class ClientCompatMixin:
     def extract_selected_planet_id(html: str, url: str = "") -> int | None:
         return extract_selected_planet_id(html, url)
 
+    @property
+    def last_economy_stacking_reading(self) -> dict[str, object] | None:
+        return self._state.last_economy_stacking_reading
+
     @staticmethod
     def _extract_selected_planet_id(html: str, url: str = "") -> int | None:
         return extract_selected_planet_id(html, url)

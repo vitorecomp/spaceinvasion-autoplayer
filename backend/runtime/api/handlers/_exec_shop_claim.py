@@ -328,6 +328,21 @@ def _execute_live_claim_with_finally(
 
         add_transmitter_hold_reserve_spins(bridge.ctx, tx_games)
         bridge.publish_snapshot()
+    if bool(claim_res.executed):
+        from backend.core.economy_stacking import parse_multi_production_win_text
+        from backend.runtime.bridge._stacking_check import note_multi_production_detected
+
+        for candidate in (*claim_res.received.items, str(state_box.get("card_title") or "")):
+            matched, fac, hrs = parse_multi_production_win_text(candidate)
+            if matched:
+                note_multi_production_detected(
+                    bridge.ctx,
+                    source="shop_claim_free",
+                    reward_text=str(candidate),
+                    factor=fac,
+                    duration_hours=hrs,
+                )
+                break
     final_cleanup = state_box["cleanup_res"]
     assert isinstance(final_cleanup, MissionPageCleanupResult)
     return build_live_shop_claim_response(claim_res, state_box=state_box, final_cleanup=final_cleanup)
