@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from backend.core.model import GameState, PlanetState, PlannedAction, homeworld_planet_id
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
@@ -16,10 +16,11 @@ from backend.runtime.api.handlers._exec_nav_pages import (
     cmd_sync_messages,
 )
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import parse_command_int, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._transmitter_multi import build_unlock_transmitter_multi_response
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,30 @@ class ActivateTransmitterParams:
     planet_id: object = None
     dry_run: bool = False
     refresh: bool = False
+    play_count: int = field(
+        default=1,
+        metadata={
+            "bounds": FieldBounds(
+                min_val=1, max_val=10, description="Number of free IDT charges per click: 1, 5, or 10."
+            )
+        },
+    )
+    include_frames: bool = False
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.play_count, bool)
+            or not isinstance(self.play_count, int)
+            or self.play_count not in (1, 5, 10)
+        ):
+            raise ApiRequestError("Command parameter 'play_count' must be 1, 5, or 10.", field="play_count")
+        if not isinstance(self.include_frames, bool):
+            raise ApiRequestError("Command parameter 'include_frames' must be a boolean.", field="include_frames")
+
+
+@dataclass(frozen=True)
+class UnlockTransmitterMultiParams:
+    """Parameters for `unlock_transmitter_multi`."""
 
 
 def _resolve_planet_name_sync_targets(
@@ -239,6 +264,9 @@ def _cmd_scan_galaxy(bridge: BrowserBridgeFacade, params: ScanGalaxyParams) -> d
 
 
 def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTransmitterParams) -> dict[str, object]:
+    play_count = int(params.play_count)
+    include_frames = bool(params.include_frames)
+
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
         ctx = bridge.ctx
@@ -261,24 +289,54 @@ def _cmd_activate_transmitter(bridge: BrowserBridgeFacade, params: ActivateTrans
             state = bridge.state_cache.record_state(snap, fetched_home=False, observed_active_planet=obs_active)
         hw_pid = homeworld_planet_id(state)
         planet = ctx.resolve_planet(state, hw_pid if hw_pid is not None else pid)
+        cnt_lbl = f" x{play_count}" if play_count in (5, 10) else ""
         planned = PlannedAction(
             priority="P2",
             kind="ACTIVATE_TRANSMITTER",
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
             target_name="Interdimensional Transmitter",
-            reason=f"Collect Command Central daily bonus & activate daily free Interdimensional Transmitter spin on Homeworld [{planet.coords}] (0 Urplasma)",
+            reason=(
+                f"Collect Command Central daily bonus & activate daily free Interdimensional Transmitter spin{cnt_lbl} "
+                f"on Homeworld [{planet.coords}] (0 Urplasma)"
+            ),
             executable_now=True,
         )
-        res_out = bridge.execute_and_summarize_browser(
-            "activate_transmitter", session.exec_client(planned), state, planned, dry_run=params.dry_run
-        )
+        ctx.pending_transmitter_request = {"play_count": play_count, "include_frames": include_frames}
+        try:
+            exec_cli = (
+                session.get_client()
+                if (not params.dry_run or play_count in (5, 10) or include_frames)
+                else session.exec_client(planned)
+            )
+            res_out = bridge.execute_and_summarize_browser(
+                "activate_transmitter", exec_cli, state, planned, dry_run=params.dry_run
+            )
+        finally:
+            ctx.pending_transmitter_request = None
         res_out["transmitter_status"] = bridge.get_transmitter_status_locked()
         return res_out
 
     return run_browser_command(
-        bridge, "activate_transmitter", {"dry_run": params.dry_run, "refresh": params.refresh}, _run
+        bridge,
+        "activate_transmitter",
+        {
+            "dry_run": params.dry_run,
+            "refresh": params.refresh,
+            "play_count": play_count,
+            "include_frames": include_frames,
+        },
+        _run,
     )
+
+
+def _cmd_unlock_transmitter_multi(
+    bridge: BrowserBridgeFacade, _params: UnlockTransmitterMultiParams
+) -> dict[str, object]:
+    payload = build_unlock_transmitter_multi_response(
+        bridge.ctx, transmitter_status=bridge.get_transmitter_status_locked()
+    )
+    return sanitize_json_dict(payload)
 
 
 def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
@@ -309,9 +367,16 @@ def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> Non
         "activate_transmitter",
         needs_browser=True,
         mutates=True,
-        summary="Collect daily login bonus and activate the free Interdimensional Transmitter spin.",
+        summary="Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10).",
         params=ActivateTransmitterParams,
     )(_cmd_activate_transmitter)
+    registry.command(
+        "unlock_transmitter_multi",
+        needs_browser=False,
+        mutates=True,
+        summary="Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection.",
+        params=UnlockTransmitterMultiParams,
+    )(_cmd_unlock_transmitter_multi)
     registry.command(
         "sync_messages",
         needs_browser=True,

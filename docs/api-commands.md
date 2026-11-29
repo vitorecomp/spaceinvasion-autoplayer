@@ -6,7 +6,7 @@ Generated automatically from `CommandRegistry`.
 | --- | :---: | :---: | --- | --- |
 | `abandon_colony` | Yes | Yes | `AbandonColonyParams` | Safely delete an undersized newly settled colony. |
 | `action_graph` | No | No | `ActionGraphParams` | Build the Kahn dependency DAG for current or simulated strategy settings. |
-| `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and activate the free Interdimensional Transmitter spin. |
+| `activate_transmitter` | Yes | Yes | `ActivateTransmitterParams` | Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10). |
 | `ai_planner_get` | No | No | `AiPlannerGetParams` | Read active AI-Planner graph, steps, and adaptive status. |
 | `ai_planner_run` | No | Yes | `AiPlannerRunParams` | Start or synchronously execute an AI-Planner run. |
 | `alien_attack` | Yes | Yes | `AlienAttackParams` | Inspect, plan, or launch one guarded Alien Wave Black Hole attack (dry_run defaults to true). |
@@ -91,6 +91,7 @@ Generated automatically from `CommandRegistry`.
 | `tick_once` | Yes | Yes | `TickOnceParams` | Refresh live state and execute the highest-priority ready action once. |
 | `transport` | Yes | Yes | `TransportParams` | Transport resources between own planets. |
 | `universe_research_max` | No | No | `UniverseResearchMaxParams` | Return universe-wide max research levels. |
+| `unlock_transmitter_multi` | No | Yes | `UnlockTransmitterMultiParams` | Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection. |
 | `update_config` | No | Yes | `UpdateConfigParams` | Validate, persist, and propagate a StrategyConfig patch. |
 
 ## `abandon_colony`
@@ -119,13 +120,15 @@ Build the Kahn dependency DAG for current or simulated strategy settings.
 
 ## `activate_transmitter`
 
-Collect daily login bonus and activate the free Interdimensional Transmitter spin.
+Collect daily login bonus and inspect or activate free Interdimensional Transmitter spins (`play_count` 1, 5, or 10).
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
+| `play_count` | `int` | No | `1` | min=1, max=10 |
+| `include_frames` | `bool` | No | `False` | — |
 
 ## `ai_planner_get`
 
@@ -1009,6 +1012,13 @@ Return universe-wide max research levels.
 | --- | --- | :---: | --- | --- |
 | `sync` | `bool` | No | `False` | — |
 | `dry_run` | `bool` | No | `False` | — |
+
+## `unlock_transmitter_multi`
+
+Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
 
 ## `update_config`
 

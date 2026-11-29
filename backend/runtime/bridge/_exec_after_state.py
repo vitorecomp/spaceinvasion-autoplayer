@@ -34,9 +34,10 @@ _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
         "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
         "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
         "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
-        "probe verdict page_text from_particles_before from_particles_after "
-        "to_particles_before to_particles_after cargo_moved form_controls "
-        "flight_id confirmed_returning already_returning remaining_outbound_s operator_note"
+        "probe verdict page_text from_particles_before from_particles_after to_particles_before to_particles_after "
+        "cargo_moved form_controls flight_id confirmed_returning already_returning remaining_outbound_s operator_note "
+        "play_count charges_before charges_after charges_dropped urplasma_before urplasma_after urplasma_changed "
+        "multi_spin_locked prizes raw_banner_text guard_verdict frames_before frames_after"
     ).split()
 )
 

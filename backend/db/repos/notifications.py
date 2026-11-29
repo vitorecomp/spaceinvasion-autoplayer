@@ -13,7 +13,7 @@ from backend.db.models import UiNotification
 from backend.db.repos._helpers import affected_rows, dumps_json, round_ts, sanitize_text
 
 _NOTIF_CODE_RE = re.compile(r"#?(?:(?:ntf|notif|notification)[-_:\s#]*)?0*(\d{1,18})", re.IGNORECASE | re.ASCII)
-_VALID_SEVERITIES: frozenset[str] = frozenset({"error", "warning", "info"})
+_VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "error", "warning", "info"})
 _VALID_ACK_STATUSES: frozenset[str] = frozenset({"read", "dismissed", "unread"})
 _MAX_NOTIF_ID = 2**62
 

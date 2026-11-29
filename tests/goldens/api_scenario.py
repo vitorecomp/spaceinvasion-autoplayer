@@ -569,6 +569,7 @@ API_STEPS: tuple[ApiStep, ...] = (
         command={"command": "inventory_inspect"},
         before=_enable_inventory_inspect,
     ),
+    _cmd("149v_unlock_transmitter_multi", "unlock_transmitter_multi"),
 )
 
 
