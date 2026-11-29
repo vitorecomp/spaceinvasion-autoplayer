@@ -346,6 +346,11 @@ class _StateGatewayMixin(_GatewayCore):
         with self._store.session() as session:
             return list(_dbq.query_recent_executed_action_kinds(session, limit=limit))
 
+    def count_spy_fleet_opens_since(self, *, since_ts: float, until_ts: float | None = None) -> int:
+        """Count non-dry-run `SPY` rows in `[since_ts, until_ts]` that opened `internalFleet`."""
+        with self._store.session() as s:
+            return int(_dbq.query_spy_fleet_opens_since(s, since_ts=since_ts, until_ts=until_ts))
+
     def record_action(
         self,
         *,
@@ -359,31 +364,26 @@ class _StateGatewayMixin(_GatewayCore):
         ts: float | None = None,
     ) -> None:
         """Append one commander action audit record to `action_history`."""
-        act_map: dict[str, object]
         if is_dataclass(action) and not isinstance(action, type):
-            act_map = asdict(action)
+            act_map: dict[str, object] = asdict(action)
         elif isinstance(action, Mapping):
             act_map = {str(k): v for k, v in action.items()}
         else:
             act_map = {}
 
-        def _s(k: str) -> str | None:
-            return _clean_str(act_map[k]) if act_map.get(k) is not None else None
-
-        def _i(k: str) -> int | None:
-            return _safe_int(act_map[k]) if act_map.get(k) is not None else None
-
         with self._store.repositories() as repos:
             repos.telemetry.record_action(
                 source=source,
                 command=command,
-                priority=_s("priority"),
+                priority=_clean_str(act_map.get("priority")),
                 kind=_clean_str(act_map.get("kind")) or _clean_str(command).upper(),
-                planet_id=_i("planet_id"),
-                planet_coords=_s("planet_coords"),
-                target_id=_i("target_id"),
-                target_name=_s("target_name"),
-                target_level=_i("target_level"),
+                planet_id=_safe_int(act_map.get("planet_id")) if act_map.get("planet_id") is not None else None,
+                planet_coords=_clean_str(act_map.get("planet_coords")),
+                target_id=_safe_int(act_map.get("target_id")) if act_map.get("target_id") is not None else None,
+                target_name=_clean_str(act_map.get("target_name")),
+                target_level=_safe_int(act_map.get("target_level"))
+                if act_map.get("target_level") is not None
+                else None,
                 executed=executed,
                 dry_run=dry_run,
                 reason=_clean_str(act_map.get("reason")),

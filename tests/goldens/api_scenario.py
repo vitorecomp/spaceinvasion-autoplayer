@@ -616,7 +616,7 @@ def run_api_session(*, timeout: float = 600.0) -> dict[str, Any]:
         if step.command is not None and step.command.get("command") in REMOVED_COMMANDS:
             raise AssertionError(f"{step.case} uses a command removed by Decision D5")
 
-    clock = FrozenClock(GOLDEN_EPOCH)
+    clock = FrozenClock(GOLDEN_EPOCH - 601.0)
     server = build_server(clock)
     out: dict[str, Any] = {}
     http = requests.Session()
@@ -630,6 +630,7 @@ def run_api_session(*, timeout: float = 600.0) -> dict[str, Any]:
             if "time" in getattr(module, "__dict__", {}):
                 stack.enter_context(mock.patch.object(module, "time", proxy))
         h = stack.enter_context(harness)
+        clock.advance(601.0)
         for step in API_STEPS:
             if step.case == "141_get_dashboard":
                 _send(http, h.base_url, step, server, clock, timeout)

@@ -330,6 +330,8 @@ def test_gate_detected_details_ledger_and_dashboard_latest_gate(tmp_path: Path) 
                 "command_kind": "tick_once",
                 "requested_page": "internalBuildings",
                 "seconds_since_previous_gate_cleared": None,
+                "seconds_since_api_boot": 200.0,
+                "spy_opens_last_60m": 1,
                 "page_views_last_60s": 2,
                 "pages_last_hour": 2,
                 "pages_since_previous_gate": None,

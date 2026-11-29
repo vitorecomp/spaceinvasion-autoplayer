@@ -10,18 +10,20 @@ from typing import cast
 import requests
 
 from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
-from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState as ModelGameState
-from backend.core.model import PlannedAction, Resources, is_asteroid_planet, normalize_planet_type
+from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
-from backend.planner.heuristics import _count_planet_building_queues, merge_manual_queue_actions, plan_actions
+from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.commander._executor_hostile import (
     build_urgent_p0_escape_actions,
     filter_hostile_locked_candidates,
     has_hostile_attack_in_state,
+)
+from backend.runtime.commander._executor_wait import (
+    should_refresh_buildings_for_wait as should_refresh_buildings_for_wait,
 )
 from backend.runtime.commander._types import (
     PARALLEL_BUILD_KINDS,
@@ -221,6 +223,19 @@ def sync_active_planet_economy(
     return state
 
 
+def _opt_str_map(val: Mapping[str, object] | None) -> dict[str, object] | None:
+    return dict(val) if val is not None else None
+
+
+def _keep_mapping(res: Mapping[str, object], key: str, cur: Mapping[str, object] | None) -> Mapping[str, object] | None:
+    val = res.get(key)
+    return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else cur
+
+
+def _opt_float_map(val: Mapping[str, float] | None) -> dict[str, float] | None:
+    return dict(val) if val is not None else None
+
+
 def compute_tick_actions(
     api: CommanderApiLike,
     cur_st: GameStateCmdLike,
@@ -241,6 +256,7 @@ def compute_tick_actions(
     attempted_keys: Collection[ActionDedupKey] | None = None,
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None,
     last_gate_cleared_ts: float | None = None,
+    api_boot_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Compute tick actions via urgent P0 escape short-circuit, remote AI plan, or local heuristics."""
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -274,16 +290,16 @@ def compute_tick_actions(
         raw_base = plan_actions(
             st_for_plan,
             config=cfg,
-            scanned_systems=dict(scanned_systems) if scanned_systems is not None else None,
+            scanned_systems=_opt_float_map(scanned_systems),
             throttle_cooldowns=dict(throttle_cooldowns) if throttle_cooldowns is not None else None,
             now_ts=eff_now,
-            transmitter_status=dict(transmitter_status) if transmitter_status is not None else None,
-            building_upgrades=dict(building_upgrades) if building_upgrades is not None else None,
-            synth_status=dict(synth_status) if synth_status is not None else None,
-            alien_status=dict(alien_status) if alien_status is not None else None,
-            merchant_status=dict(merchant_status) if merchant_status is not None else None,
-            space_pass_status=dict(space_pass_status) if space_pass_status is not None else None,
-            specialization_status=dict(specialization_status) if specialization_status is not None else None,
+            transmitter_status=_opt_str_map(transmitter_status),
+            building_upgrades=_opt_str_map(building_upgrades),
+            synth_status=_opt_str_map(synth_status),
+            alien_status=_opt_str_map(alien_status),
+            merchant_status=_opt_str_map(merchant_status),
+            space_pass_status=_opt_str_map(space_pass_status),
+            specialization_status=_opt_str_map(specialization_status),
         )
         chosen = hold_busy_fleet_slots(
             [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
@@ -294,46 +310,13 @@ def compute_tick_actions(
                 [to_canonical_action(a) for a in merged_raw], active_fsc, re_sort_priority=False
             )
     return apply_tick_gate_probation(
-        cur_st, cfg.gate_probation_minutes, chosen, last_gate_cleared_ts=last_gate_cleared_ts, now_ts=eff_now
+        cur_st,
+        cfg.gate_probation_minutes,
+        chosen,
+        last_gate_cleared_ts=last_gate_cleared_ts,
+        api_boot_ts=api_boot_ts,
+        now_ts=eff_now,
     )
-
-
-def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence[PlannedAction]) -> bool:
-    """Return True when resources now cover a non-queued wait item on the active planet."""
-    active_p = state.active_planet()
-    if active_p is None:
-        return False
-    st_legacy = _to_legacy_state(state)
-    b_queued = _count_planet_building_queues(st_legacy, st_legacy.active_planet(), is_active_planet=True)
-    is_astro = is_asteroid_planet(active_p.planet_type)
-    has_cmd = coerce_int((state.specs or {}).get("construction_commander", 0), 0) > 0
-    queue_cap = 1 if is_astro else (6 if has_cmd else 5)
-    if b_queued >= queue_cap:
-        return False
-    for act in actions:
-        if act.kind not in ("WAIT_RESOURCES", "BUILD") or act.target_id is None or act.cost.is_zero():
-            continue
-        reason_l = (act.reason or "").lower()
-        if any(
-            marker in reason_l
-            for marker in ("build queue full", "waiting/queued", "not currently visible/unlocked", "future/queued")
-        ):
-            continue
-        if act.planet_id != active_p.planet_id:
-            continue
-        res = active_p.resources
-        if not (
-            res.pig_iron >= act.cost.pig_iron
-            and res.metal >= act.cost.metal
-            and res.kryptonite >= act.cost.kryptonite
-            and res.spice >= act.cost.spice
-        ):
-            continue
-        offer = next((o for o in active_p.building_offers if o.building_id == act.target_id), None)
-        if offer is not None and offer.can_build:
-            continue
-        return True
-    return False
 
 
 @dataclass
@@ -354,6 +337,7 @@ class TickPlanContext:
     space_pass_status: Mapping[str, object] | None = None
     specialization_status: Mapping[str, object] | None = None
     last_gate_cleared_ts: float | None = None
+    api_boot_ts: float | None = None
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None
 
@@ -377,16 +361,13 @@ class TickPlanContext:
             attempted_keys=self.attempted_keys,
             on_plan_response=self.on_plan_response,
             last_gate_cleared_ts=self.last_gate_cleared_ts,
+            api_boot_ts=self.api_boot_ts,
         )
 
     def on_telemetry(self, res_dict: Mapping[str, object]) -> None:
-        def _keep(key: str, cur: Mapping[str, object] | None) -> Mapping[str, object] | None:
-            val = res_dict.get(key)
-            return {str(k): v for k, v in val.items()} if isinstance(val, Mapping) else cur
-
-        self.transmitter_status = _keep("transmitter_status", self.transmitter_status)
-        self.building_upgrades = _keep("building_upgrades", self.building_upgrades)
-        self.synth_status = _keep("synth_status", self.synth_status)
+        self.transmitter_status = _keep_mapping(res_dict, "transmitter_status", self.transmitter_status)
+        self.building_upgrades = _keep_mapping(res_dict, "building_upgrades", self.building_upgrades)
+        self.synth_status = _keep_mapping(res_dict, "synth_status", self.synth_status)
         if isinstance(raw_alien := res_dict.get("alien_status"), Mapping):
             self.alien_status = {str(k): v for k, v in raw_alien.items()}
         else:
@@ -394,6 +375,6 @@ class TickPlanContext:
             st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
             if isinstance(st_al := st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None, Mapping):
                 self.alien_status = {str(k): v for k, v in st_al.items()}
-        self.merchant_status = _keep("merchant_status", self.merchant_status)
-        self.space_pass_status = _keep("space_pass_status", self.space_pass_status)
-        self.specialization_status = _keep("specialization", self.specialization_status)
+        self.merchant_status = _keep_mapping(res_dict, "merchant_status", self.merchant_status)
+        self.space_pass_status = _keep_mapping(res_dict, "space_pass_status", self.space_pass_status)
+        self.specialization_status = _keep_mapping(res_dict, "specialization", self.specialization_status)

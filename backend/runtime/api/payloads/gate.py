@@ -21,6 +21,8 @@ class GateLedgerEventData:
     command_kind: str | None = field(default=None, metadata=OPT)
     requested_page: str | None = field(default=None, metadata=OPT)
     seconds_since_previous_gate_cleared: float | None = field(default=None, metadata=OPT)
+    seconds_since_api_boot: float | None = field(default=None, metadata=OPT)
+    spy_opens_last_60m: int | None = field(default=None, metadata=OPT)
     page_views_last_60s: int = field(default=0, metadata=OPT)
     pages_last_hour: int | None = field(default=None, metadata=OPT)
     pages_since_previous_gate: int | None = field(default=None, metadata=OPT)
@@ -30,7 +32,7 @@ class GateLedgerEventData:
 
 @dataclass(frozen=True)
 class GateProbationData:
-    """Active post-gate probation status surfaced in `/bot_status` and `/dashboard`."""
+    """Active post-gate & post-boot probation status surfaced in `/bot_status` and `/dashboard`."""
 
     _ts_open_record: ClassVar[bool] = True
 
@@ -45,6 +47,12 @@ class GateProbationData:
     label: str = field(default="", metadata=OPT)
     reason: str = field(default="", metadata=OPT)
     hostile_override_planet_ids: list[int] = field(default_factory=list, metadata=OPT)
+    gate_active: bool = field(default=False, metadata=OPT)
+    boot_active: bool = field(default=False, metadata=OPT)
+    boot_minutes: int = field(default=10, metadata=OPT)
+    boot_ts: float | None = field(default=None, metadata=OPT)
+    boot_until_ts: float | None = field(default=None, metadata=OPT)
+    seconds_since_api_boot: float | None = field(default=None, metadata=OPT)
 
 
 __all__ = ["GateLedgerEventData", "GateProbationData"]
