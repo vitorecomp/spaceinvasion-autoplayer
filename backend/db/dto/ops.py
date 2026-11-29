@@ -26,6 +26,7 @@ class NotificationRecord:
     status: str
     acknowledged_ts: float | None
     details_json: str
+    requires_action: bool = False
 
 
 @dataclass(frozen=True)
