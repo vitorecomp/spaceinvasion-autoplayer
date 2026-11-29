@@ -361,3 +361,10 @@ def test_the_bridge_does_not_hold_colony_escape_reserve_station_for_large_raid()
         [reserve_st, off_hi_rec], {HUB: 2}, {HUB: 3}, state=st_own, recycle_floor_rph=200_000.0
     )
     assert out_off[0].executable_now is True and out_off[1].executable_now is True
+
+    # P2 pure-cargo helper `[Colony escape reserve]` STATION still yields to [Large raid].
+    p2_cargo_st = replace(
+        _action("STATION", reason="Station 53x s3 (+53 cargo s3) [Colony escape reserve]"), priority="P2"
+    )
+    out_p2 = keep_slots_for_large_raids([p2_cargo_st, LARGE], {HUB: 1}, {HUB: 3}, state=st_own)
+    assert out_p2[0].executable_now is False and LARGE_RAID_HOLD_MARKER in out_p2[0].reason
