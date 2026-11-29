@@ -21,6 +21,7 @@ from backend.runtime.bridge._helpers_sig import (
     is_commander_automation_request,
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -346,6 +347,7 @@ def run_browser_command(
     now_mono = time.monotonic()
     try:
         with contextlib.ExitStack() as stack:
+            stack.enter_context(bind_bridge_bounded_wait_sink(ctx, command=cmd))
             session = BrowserCommandSession(
                 bridge,
                 cmd=cmd,

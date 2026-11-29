@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 from selenium.common.exceptions import NoAlertPresentException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.page_purpose import note_requested_page
 from backend.core.redaction import redact_text
 from backend.parsing.missions import (
@@ -148,17 +149,26 @@ def _click_close_once_in_context(driver: WebDriverLike, frames: FrameNavigator, 
         ctrl.click()
     except SELENIUM_NAV_ERRORS:
         return True, False
-    deadline = client_monotonic() + 1.2
-    while True:
+
+    def _step_close() -> tuple[bool, bool]:
         after_html = str(driver.page_source or "")
         if not has_visible_mission_modal(after_html):
             return True, True
         if inspect_dialog_close_candidates(after_html) != spec:
             return True, False
-        now = client_monotonic()
-        if now >= deadline:
-            return True, False
-        client_sleep(min(0.15, max(0.01, deadline - now)))
+        return False, False
+
+    closed, timed_out = run_bounded_poll(
+        _step_close,
+        timeout_s=1.2,
+        poll_s=0.15,
+        max_timeout_s=1.2,
+        wait_label="missions.close_overlay",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=False,
+    )
+    return True, (False if timed_out else bool(closed))
 
 
 def try_close_dialog_stack(driver: WebDriverLike, frames: FrameNavigator, *, in_top: bool) -> tuple[bool, bool]:
@@ -194,20 +204,26 @@ def reload_top_document(state: ClientSessionState, driver: WebDriverLike, frames
     else:
         driver.execute_script("location.reload();")
     wait_budget = safe_positive_timeout(state.timeout, 12.0, min_val=0.05, max_val=20.0)
-    deadline = client_monotonic() + wait_budget
-    while True:
+
+    def _step_reload() -> tuple[bool, None]:
         driver.switch_to.default_content()
         try:
             ready = str(driver.execute_script("return document.readyState;") or "")
         except SELENIUM_NAV_ERRORS:
             ready = ""
         top_html = str(driver.page_source or "")
-        if ready == "complete" and not has_visible_mission_modal(top_html):
-            break
-        now = client_monotonic()
-        if now >= deadline:
-            break
-        client_sleep(min(0.15, max(0.01, deadline - now)))
+        return (ready == "complete" and not has_visible_mission_modal(top_html)), None
+
+    run_bounded_poll(
+        _step_reload,
+        timeout_s=wait_budget,
+        poll_s=0.15,
+        max_timeout_s=20.0,
+        wait_label="missions.reload_top_document",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
     frames.wait_frame_ready("F_Hauptframe", expected_action=None, nav_token=nav_token)
 
 
