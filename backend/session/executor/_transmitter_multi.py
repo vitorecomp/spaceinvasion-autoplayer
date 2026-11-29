@@ -156,6 +156,26 @@ def _check_selenium_button_visible(
     return True, True, None
 
 
+def resolve_active_tab_free_and_spendable(
+    info: Mapping[str, object],
+    hold_state: Mapping[str, object],
+    *,
+    allowed_src_id: int = 1,
+) -> tuple[int, int]:
+    """Return `(active_tab_free, spendable_spins)` bounded strictly to the active tab pool."""
+    allowed = resolve_allowed_src_id(allowed_src_id)
+    raw_gift_id = info.get("gift_src_id")
+    gift_id = int(raw_gift_id) if isinstance(raw_gift_id, int) and not isinstance(raw_gift_id, bool) else None
+    if allowed == 1:
+        tab_free = max(0, coerce_int(info.get("charges"), coerce_int(info.get("free_spins"), 0)))
+    elif gift_id is not None and allowed == gift_id:
+        tab_free = max(0, coerce_int(info.get("gift_spins"), 0))
+    else:
+        tab_free = 0
+    raw_spendable = coerce_int(hold_state.get("spendable_spins"), tab_free)
+    return tab_free, min(tab_free, max(0, raw_spendable))
+
+
 def evaluate_transmitter_multi_guard(
     client: BrowserClientLike,
     html: str,
@@ -170,8 +190,7 @@ def evaluate_transmitter_multi_guard(
     """Evaluate all safety, headroom, Urplasma, and DOM visibility checks without clicking."""
     cnt = normalize_tm_play_count(play_count)
     btn_id = TM_BUTTON_ID_BY_PLAY_COUNT[cnt]
-    free_before = coerce_int(info.get("free_spins"), 0)
-    spendable = coerce_int(hold_state.get("spendable_spins"), free_before)
+    free_before, spendable = resolve_active_tab_free_and_spendable(info, hold_state, allowed_src_id=allowed_src_id)
     spins_1h = coerce_int(hold_state.get("activations_last_hour"), 0)
     acts_today = coerce_int(hold_state.get("activations_today"), 0)
     daily_cap = coerce_int(hold_state.get("daily_spin_cap"), 10)
@@ -430,6 +449,7 @@ __all__ = [
     "evaluate_post_spin_multi_metrics",
     "evaluate_transmitter_multi_guard",
     "normalize_tm_play_count",
+    "resolve_active_tab_free_and_spendable",
     "resolve_allowed_src_id",
     "run_tm_dom_guard",
 ]

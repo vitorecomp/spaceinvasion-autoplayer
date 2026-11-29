@@ -15,6 +15,7 @@ from backend.core.model import (
     homeworld_planet_id,
     normalize_planet_type,
 )
+from backend.core.transmitter_batch import select_transmitter_batch_from_status
 from backend.core.transmitter_hold import transmitter_action_priority
 from backend.planner.heuristics._common import (
     _is_building_allowed_on_planet,
@@ -309,14 +310,11 @@ def _plan_transmitter_action(
     """Emit once-a-day free Interdimensional Transmitter (`ACTIVATE_TRANSMITTER`) action when due."""
     if state.tutorial is not None and state.tutorial.can_complete:
         return None
-    eff_tm: Mapping[str, object] | None = transmitter_status if isinstance(transmitter_status, Mapping) else None
-    if eff_tm is None:
-        state_rs = getattr(state, "raid_stats", None)
-        if isinstance(state_rs, Mapping):
-            cand_tm = state_rs.get("transmitter_status")
-            if isinstance(cand_tm, Mapping):
-                eff_tm = cand_tm
-    if eff_tm is None or not bool(eff_tm.get("due", False)):
+    state_rs = getattr(state, "raid_stats", None)
+    rs_map = state_rs if isinstance(state_rs, Mapping) else None
+    cand_tm = rs_map.get("transmitter_status") if rs_map is not None else None
+    eff_tm = transmitter_status if isinstance(transmitter_status, Mapping) else cand_tm
+    if not isinstance(eff_tm, Mapping) or not bool(eff_tm.get("due", False)):
         return None
     hw_pid = homeworld_planet_id(state)
     target_planet = (
@@ -332,11 +330,8 @@ def _plan_transmitter_action(
     mult_val = _safe_strategy_int(eff_tm.get("yield_multiplier"), 1)
     rel_why = _safe_strategy_str(eff_tm.get("hold_release_reason"))
     disp_charges = spend_rem if isinstance(spend_rem, int) and not isinstance(spend_rem, bool) else free_rem
-    charges_hint = (
-        f" ({_safe_strategy_int(disp_charges, 1)} free charge(s) ready)"
-        if isinstance(disp_charges, int) and not isinstance(disp_charges, bool) and disp_charges > 0
-        else ""
-    )
+    has_disp = isinstance(disp_charges, int) and not isinstance(disp_charges, bool) and disp_charges > 0
+    charges_hint = f" ({_safe_strategy_int(disp_charges, 1)} free charge(s) ready)" if has_disp else ""
     hold_note = ""
     if mult_val >= 2 and held_rem == 0 and isinstance(free_rem, int) and free_rem > 0:
         hold_note = f" [{mult_val}x yield day]"
@@ -345,14 +340,17 @@ def _plan_transmitter_action(
     elif held_rem > 0:
         hold_note = f" [holding {held_rem} gift]"
     hw_coords = _safe_strategy_str(target_planet.coords)
+    batch_cnt = select_transmitter_batch_from_status(eff_tm, raid_stats=rs_map)
+    batch_lbl = f" x{batch_cnt}" if batch_cnt in (5, 10) else ""
     return PlannedAction(
         priority=(transmitter_action_priority(eff_tm) if state.tutorial is None else "P2"),
         kind="ACTIVATE_TRANSMITTER",
         planet_id=target_planet.planet_id,
         planet_coords=hw_coords,
         target_name="Interdimensional Transmitter",
+        target_level=(batch_cnt if batch_cnt in (5, 10) else None),
         reason=(
-            f"Collect Command Central daily bonus & activate free Interdimensional Transmitter spin "
+            f"Collect Command Central daily bonus & activate free Interdimensional Transmitter spin{batch_lbl} "
             f"on Homeworld [{hw_coords}]{charges_hint}{hold_note} (0 Urplasma)"
         ),
         executable_now=True,
