@@ -14,9 +14,12 @@ from backend.core import catalog as game_data
 from backend.core.coercion import coerce_finite_float
 from backend.core.coords import coords_distance as _parse_coords_distance
 from backend.core.model import normalize_planet_type
+from backend.planner.ai._event_horizon_telemetry import (
+    apply_realized_loot_overlay,
+    attach_event_income_horizon_to_telemetry,
+)
 from backend.planner.ai._types import (
     DEFAULT_MEDIAN_ROUND_TRIP_SECONDS,
-    REALIZED_INCOME_BASIS,
     GameStateLike,
     is_valid_coords,
     parse_json_dict,
@@ -273,6 +276,33 @@ def _extract_slot_saturation_payload(state: GameStateLike | None) -> dict[str, o
     return None
 
 
+def _summarize_loot_medians(
+    loot_samples: Mapping[str, list[float]],
+    spice_eq_samples: list[float],
+    rt_samples: list[float],
+) -> tuple[int, float, dict[str, float], dict[str, float]]:
+    sample_count = len(spice_eq_samples)
+    median_rt = (
+        float(np.median(np.asarray(rt_samples, dtype=np.float64))) if rt_samples else DEFAULT_MEDIAN_ROUND_TRIP_SECONDS
+    )
+    median_rt = median_rt if (math.isfinite(median_rt) and median_rt > 0.0) else DEFAULT_MEDIAN_ROUND_TRIP_SECONDS
+    median_loot = {
+        **{
+            r: float(np.median(np.asarray(loot_samples[r], dtype=np.float64))) if sample_count > 0 else 0.0
+            for r in RESOURCE_KEYS
+        },
+        "spice_eq": float(np.median(np.asarray(spice_eq_samples, dtype=np.float64))) if sample_count > 0 else 0.0,
+    }
+    mean_loot = {
+        **{
+            r: float(np.mean(np.asarray(loot_samples[r], dtype=np.float64))) if sample_count > 0 else 0.0
+            for r in RESOURCE_KEYS
+        },
+        "spice_eq": float(np.mean(np.asarray(spice_eq_samples, dtype=np.float64))) if sample_count > 0 else 0.0,
+    }
+    return sample_count, median_rt, median_loot, mean_loot
+
+
 def compute_attack_telemetry(
     raid_rows: Sequence[Mapping[str, object]],
     message_rows: Sequence[Mapping[str, object]] | None = None,
@@ -280,6 +310,10 @@ def compute_attack_telemetry(
     state: GameStateLike | None = None,
     realized_hourly_loot: Mapping[str, object] | None = None,
     realized_missions_per_hour: float | None = None,
+    realized_raid_hourly_loot: Mapping[str, object] | None = None,
+    realized_recycle_hourly_loot: Mapping[str, object] | None = None,
+    realized_history_buckets: Sequence[Mapping[str, object]] | None = None,
+    realized_window_hours: float = 24.0,
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Compute live median attack loot, round-trip flight time, fleet slots, and hourly loot."""
@@ -310,52 +344,28 @@ def compute_attack_telemetry(
         loot_samples = {r: [] for r in RESOURCE_KEYS}
         spice_eq_samples, rt_samples, wins, losses = [], [], 0, 0
 
-    sample_count = len(spice_eq_samples)
-    median_rt = (
-        float(np.median(np.asarray(rt_samples, dtype=np.float64))) if rt_samples else DEFAULT_MEDIAN_ROUND_TRIP_SECONDS
+    sample_count, median_rt, median_loot, mean_loot = _summarize_loot_medians(
+        loot_samples, spice_eq_samples, rt_samples
     )
-    if not math.isfinite(median_rt) or median_rt <= 0.0:
-        median_rt = DEFAULT_MEDIAN_ROUND_TRIP_SECONDS
-
-    median_loot = {
-        r: float(np.median(np.asarray(loot_samples[r], dtype=np.float64))) if sample_count > 0 else 0.0
-        for r in RESOURCE_KEYS
-    }
-    median_loot["spice_eq"] = (
-        float(np.median(np.asarray(spice_eq_samples, dtype=np.float64))) if sample_count > 0 else 0.0
-    )
-    mean_loot = {
-        r: float(np.mean(np.asarray(loot_samples[r], dtype=np.float64))) if sample_count > 0 else 0.0
-        for r in RESOURCE_KEYS
-    }
-    mean_loot["spice_eq"] = float(np.mean(np.asarray(spice_eq_samples, dtype=np.float64))) if sample_count > 0 else 0.0
-
     attacks_per_slot_per_hour = (3600.0 / median_rt) if (sample_count > 0 and median_rt > 0.0) else 0.0
     estimated_attacks_per_hour = float(current_fleet_slots) * attacks_per_slot_per_hour
     income_per_slot_per_hour = {r: median_loot[r] * attacks_per_slot_per_hour for r in RESOURCE_KEYS}
     hourly_loot: dict[str, float] = {r: income_per_slot_per_hour[r] * float(current_fleet_slots) for r in RESOURCE_KEYS}
     hourly_loot["spice_eq"] = float(game_data.spice_equivalent({r: hourly_loot[r] for r in RESOURCE_KEYS}))
-
-    realized_extra: dict[str, object] = {}
-    if isinstance(realized_hourly_loot, Mapping):
-        modelled_hourly_loot = dict(hourly_loot)
-        realized = {r: max(0.0, coerce_finite_float(realized_hourly_loot.get(r), 0.0)) for r in RESOURCE_KEYS}
-        slot_div = float(max(1, current_fleet_slots))
-        income_per_slot_per_hour = {r: realized[r] / slot_div for r in RESOURCE_KEYS}
-        hourly_loot = dict(realized)
-        hourly_loot["spice_eq"] = float(game_data.spice_equivalent(realized))
-        realized_mph = coerce_finite_float(realized_missions_per_hour, -1.0)
-        if realized_missions_per_hour is not None and realized_mph >= 0.0:
-            estimated_attacks_per_hour = realized_mph
-            attacks_per_slot_per_hour = realized_mph / slot_div
-        realized_extra = {
-            "income_basis": REALIZED_INCOME_BASIS,
-            "modelled_hourly_loot": {k: round(v, 2) for k, v in modelled_hourly_loot.items()},
-        }
+    hourly_loot, income_per_slot_per_hour, estimated_attacks_per_hour, attacks_per_slot_per_hour, realized_extra = (
+        apply_realized_loot_overlay(
+            realized_hourly_loot,
+            realized_missions_per_hour,
+            current_fleet_slots=current_fleet_slots,
+            hourly_loot=hourly_loot,
+            income_per_slot_per_hour=income_per_slot_per_hour,
+            estimated_attacks_per_hour=estimated_attacks_per_hour,
+            attacks_per_slot_per_hour=attacks_per_slot_per_hour,
+        )
+    )
 
     slot_sat_payload = _extract_slot_saturation_payload(state)
-
-    return {
+    out: dict[str, object] = {
         "source": source,
         "sample_count": int(sample_count),
         "wins": int(wins),
@@ -373,3 +383,13 @@ def compute_attack_telemetry(
         **({"slot_saturation": slot_sat_payload} if slot_sat_payload is not None else {}),
         **realized_extra,
     }
+    return attach_event_income_horizon_to_telemetry(
+        out,
+        state=state,
+        raid_hourly=realized_raid_hourly_loot,
+        recycle_hourly=realized_recycle_hourly_loot,
+        history_buckets=realized_history_buckets,
+        battle_rows=battle_rows,
+        window_hours=realized_window_hours,
+        now_ts=now_ts,
+    )

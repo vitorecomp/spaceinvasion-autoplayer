@@ -112,6 +112,7 @@
      "queue_slot": 1,
      "remaining_seconds": 1800.0,
      "remaining_text": "in transit",
+     "return_finish_ts": null,
      "target_level": null
     }
    ],
@@ -1115,6 +1116,12 @@
      "respy": 0,
      "unspied": 1
     },
+    "spy_hygiene": {
+     "raids_24h": 0,
+     "recent_spy_launches": {
+      "03:120:03": 1700000000.0
+     }
+    },
     "starbase_station_cooldowns": {},
     "station_s11_peak_48h": {},
     "station_s11_received_6h": {},
@@ -1422,12 +1429,14 @@
      "activations_today": 0,
      "activations_today_day": "",
      "best_14d_multiplier": 1,
+     "consecutive_failures": 0,
      "daily_bonus_available": false,
      "daily_bonus_available_day": "",
      "daily_bonus_checked_day": "",
      "daily_bonus_collected_day": "",
      "daily_spin_cap": 10,
      "due": true,
+     "failure_cooldown_until_ts": 0.0,
      "free_spins_remaining": null,
      "gift_pool_note": "",
      "held_spins": 0,

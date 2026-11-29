@@ -10,17 +10,16 @@ import time
 
 from backend.core import catalog as game_data
 from backend.core.action_priority import (
-    extract_attack_rph,
     extract_yardstick_r_hi_floor,
-    is_high_value_recycle,
     is_own_planet_high_value_recycle,
 )
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
+from backend.core.hub_drain import is_hub_surplus_recycler_station
+from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
-from backend.core.raid_slots import is_large_raid
 from backend.planner import ai as ai_mod
 from backend.planner.heuristics import (
     AI_ALIEN_FLEET_TAG,
@@ -272,9 +271,7 @@ def hybrid_action_subrank(
             if "negative energy" in rsn_l or "metal storage full" in rsn_l or "metal overflow cleared" in rsn_l:
                 return (0, 0)
             return (1, 0)
-        if act.kind == "ABANDON_COLONY":
-            return (0, 1)
-        if act.kind == "SPECIALIZATION_SPEND":
+        if act.kind in ("ABANDON_COLONY", "SPECIALIZATION_SPEND"):
             return (0, 1)
         rsn_str = str(act.reason or "")
         if act.kind == "BUILD_SHIP" and AI_RAID_CARGO_TAG in rsn_str:
@@ -291,10 +288,12 @@ def hybrid_action_subrank(
             return (0, 7)
         if act.kind == "MERCHANT_TRADE":
             return (0, 7)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if is_hub_surplus_recycler_station(act):
             return (0, 8)
-        if act.kind == "SPY":
+        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
             return (0, 9)
+        if act.kind == "SPY":
+            return (0, 10)
         if act.kind == "WAIT_RESOURCES":
             return (1, 1)
         return (2, 0)
@@ -315,12 +314,13 @@ def hybrid_action_subrank(
             return (0, 7)
         if act.kind == "SPACE_PASS_CLAIM":
             return (0, 8)
-        if is_high_value_recycle(act, rph_floor=recycle_floor_rph):
-            return (1, -max(1, round(extract_attack_rph(act))))
+        val_sub = p2_value_sort_key(
+            act, state=state, recycle_floor_rph=recycle_floor_rph, require_floor_for_attack=False
+        )
+        if val_sub is not None:
+            return val_sub
         if act.kind == "SPY":
             return (1, 0)
-        if act.kind == "ATTACK" and is_large_raid(act):
-            return (1, 5)
         if act.kind == "COLONIZE":
             return (1, 8)
         if act.kind == "ALIEN_PROBE":
@@ -330,7 +330,8 @@ def hybrid_action_subrank(
         if act.kind == "STATION":
             return (3, 0)
         if act.kind in ("ATTACK", "RECYCLE"):
-            return (4, 0)
+            rph_i = min(1_000_000_000, max(0, round(priced_action_rph(act, state=state))))
+            return (4, -rph_i if act.kind == "ATTACK" else 0)
         if act.kind == "BUILD_SHIP" and str(act.reason or "").startswith(("Starbase program:", "Starbase sink:")):
             return (5, 1)
         return (5, 0)
@@ -340,13 +341,14 @@ def hybrid_action_subrank(
 def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
     rs = state.raid_stats
-    floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind == "RECYCLE"}
+    kinds_v = ("RECYCLE", "STATION", "ATTACK")
+    floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind in kinds_v}
     combined.sort(
         key=lambda a: (
             _PRIO_RANK.get(a.priority, 9),
             -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
             hybrid_action_subrank(
-                a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind == "RECYCLE" else None
+                a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind in kinds_v else None
             ),
         )
     )
@@ -366,19 +368,14 @@ def has_urgent_p0_escape_flight(ctx: BridgeContext) -> tuple[bool, str]:
         return False, ""
     st = ctx.last_state
     if st is not None:
-        targets, _ = plan_ready_escape_targets(
-            st,
-            now_ts=time.time(),
-            first_seen_map=ctx.hostile_watch_first_rem,
-        )
+        targets, _ = plan_ready_escape_targets(st, now_ts=time.time(), first_seen_map=ctx.hostile_watch_first_rem)
         for planet, _alert, launch_now in targets:
             if not launch_now:
                 continue
             other_coords = pick_escape_destination(st, planet, prefer_hub=False)
-            escape = plan_hostile_escape_preview(
+            if plan_hostile_escape_preview(
                 st, planet, ctx.strategy_config, now_ts=time.time(), dest_coords=other_coords
-            )
-            if escape.feasible:
+            ).feasible:
                 return True, f"Preempted galaxy scan for P0 hostile Escape Flight on [{planet.coords}]."
     if ctx.db is not None:
         try:

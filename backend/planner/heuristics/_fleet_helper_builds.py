@@ -11,6 +11,7 @@ from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
+from backend.core.spy_hygiene import check_spy_probe_hygiene, extract_recent_spy_launch_map
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _parse_gal_sys_pos,
@@ -277,6 +278,18 @@ def _enqueue_colony_probe_candidate(
         and ctx.pools.can_plan_spy
         and (_safe_strategy_float(raw.get("blocked_until_ts"), 0.0) <= ctx.ref_now or attack_exempt_banner)
         and (ctx.bash_tracker.can_attack(norm_coords, is_inactive=True, timestamp=ctx.ref_now) or attack_exempt_banner)
+    ):
+        return
+    recent_launches = extract_recent_spy_launch_map(ctx.stats_sources)
+    if (
+        check_spy_probe_hygiene(
+            coords=norm_coords,
+            in_flight=(norm_coords in ctx.in_flight_spy_coords),
+            last_spied_ts=spied_ts_col,
+            last_spy_launch_ts=recent_launches.get(norm_coords, 0.0),
+            now_ts=ctx.ref_now,
+        )
+        is not None
     ):
         return
     probe_planet = ctx.pools.probe_planet

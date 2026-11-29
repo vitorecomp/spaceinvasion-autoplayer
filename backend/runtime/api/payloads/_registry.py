@@ -89,13 +89,16 @@ from backend.runtime.api.payloads.intel import (
     ShipLedgerSummary,
     UniverseResearchMaxRow,
 )
-from backend.runtime.api.payloads.merchant import MerchantStatusData, MerchantTradeResponse
-from backend.runtime.api.payloads.navigate import (
+from backend.runtime.api.payloads.inventory import (
     EcoOverviewTimersPayload,
-    HomeCheckPayload,
+    InventoryActivatePayload,
     InventoryInspectPayload,
     InventoryStockRowPayload,
     InventoryStockSectionPayload,
+)
+from backend.runtime.api.payloads.merchant import MerchantStatusData, MerchantTradeResponse
+from backend.runtime.api.payloads.navigate import (
+    HomeCheckPayload,
     MenuLinkItem,
     MenuRefreshPayload,
     MissionConfirmControlPayload,
@@ -172,6 +175,11 @@ from backend.runtime.api.payloads.statistics import (
     RaidSliceStatsPayload,
     RaidStatsPayload,
     RaidTargetPayload,
+)
+from backend.runtime.api.payloads.synth import (
+    SynthUpgradePayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
 )
 from backend.runtime.api.payloads.teleporter import (
     TeleporterCandidateData,
@@ -338,6 +346,10 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     InventoryStockRowPayload,
     InventoryStockSectionPayload,
     InventoryInspectPayload,
+    InventoryActivatePayload,
+    SynthUpgradePlanItemPayload,
+    SynthUpgradeStepPayload,
+    SynthUpgradePayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]

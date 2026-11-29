@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 from dataclasses import replace
+import math
+import time
 
 from backend.combat.fuel import compute_planet_escape_fuel_floor
+from backend.core._standing_save_night import effective_night_save_windows
+from backend.core._standing_save_sync import is_standing_save_sync_fuel_only_reason
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlannedAction, Resources
+from backend.core.night_save_flush import reconcile_night_standing_save_flush_holds
+from backend.core.quiet_hours import is_in_night_save_window
 from backend.core.save_cargo import (
+    NIGHT_SAVE_MAX_RESERVE_STARBASES,
     PadReserveBreakdown,
     compute_pad_reserve_breakdown,
     normalize_extra_reserves_mapping,
@@ -103,6 +110,45 @@ def _planned_hub_costs(
     return costs
 
 
+def _resolve_save_cargo_now_ts(state: GameState | None, now_ts: float | None) -> float:
+    if now_ts is not None and math.isfinite(float(now_ts)) and float(now_ts) > 0.0:
+        return float(now_ts)
+    if state is not None:
+        st_ts = coerce_finite_float(getattr(state, "timestamp", 0.0), 0.0)
+        if st_ts > 0.0:
+            return st_ts
+    return time.time()
+
+
+def _night_working_starbases_cap(
+    state: GameState | None,
+    cfg: StrategyConfig,
+    *,
+    now_ts: float | None = None,
+) -> int | None:
+    eff_now = _resolve_save_cargo_now_ts(state, now_ts)
+    windows = effective_night_save_windows(str(getattr(cfg, "operator_quiet_hours_utc", "") or ""))
+    return NIGHT_SAVE_MAX_RESERVE_STARBASES if is_in_night_save_window(windows, now_ts=eff_now) else None
+
+
+def hold_night_standing_save_for_starbase_flush(
+    state: GameState,
+    actions: Sequence[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    extra_plan: Sequence[PlannedAction] = (),
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Hold non-P0 standing saves inside night window until ready `BUILD_SHIP` s16 orders finish flushing."""
+    return reconcile_night_standing_save_flush_holds(
+        state,
+        actions,
+        cfg,
+        extra_plan=extra_plan,
+        now_ts=now_ts,
+    )
+
+
 def _hub_pad_reserve_breakdown(
     state: GameState,
     pool: Sequence[PlannedAction],
@@ -115,6 +161,7 @@ def _hub_pad_reserve_breakdown(
     extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
     manual_queue: Sequence[Mapping[str, object]] = (),
     s16_per_hour: float | None = None,
+    now_ts: float | None = None,
 ) -> PadReserveBreakdown:
     extra_map = normalize_extra_reserves_mapping(extra_reserves, extra_costs=extra_costs)
     mq_costs = compute_manual_queue_pad_reserve_costs(
@@ -152,6 +199,7 @@ def _hub_pad_reserve_breakdown(
         extra_costs=extra_costs,
         include_working=include_working,
         pad_fuel_floor_spice=pad_floor,
+        max_working_starbases=_night_working_starbases_cap(state, cfg, now_ts=now_ts),
     )
 
 
@@ -165,6 +213,7 @@ def attach_save_cargo_reserves(
     extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
     manual_queue: Sequence[Mapping[str, object]] = (),
     replace_existing: bool = False,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Add/update `[Reserve: ...]` on the hub's standing-save actions (including manual queue and extra reserves)."""
     out = list(actions)
@@ -178,6 +227,7 @@ def attach_save_cargo_reserves(
         if act.kind == "ESCAPE_FLIGHT"
         and coerce_int(act.planet_id, 0) == int(hub_id)
         and is_standing_save_reason(act.reason)
+        and not is_standing_save_sync_fuel_only_reason(act.reason)
         and (has_updates or parse_save_reserve_note(act.reason) is None)
     ]
     if not hub_idx:
@@ -200,6 +250,7 @@ def attach_save_cargo_reserves(
             extra_reserves=extra_reserves,
             manual_queue=manual_queue,
             s16_per_hour=s16_per_hour,
+            now_ts=now_ts,
         )
         new_reason = replace_save_reserve_note(
             act.reason,
@@ -220,6 +271,7 @@ def summarize_hub_pad_reserve(
     extra_costs: Iterable[Resources] = (),
     extra_reserves: Mapping[str, Resources | Iterable[Resources]] | None = None,
     manual_queue: Sequence[Mapping[str, object]] = (),
+    now_ts: float | None = None,
 ) -> dict[str, object] | None:
     """Return dashboard breakdown `{working, manual_queue, research, other, total}` for the hub pad reserve."""
     if state is None:
@@ -242,6 +294,7 @@ def summarize_hub_pad_reserve(
         extra_costs=extra_costs,
         extra_reserves=extra_reserves,
         manual_queue=manual_queue,
+        now_ts=now_ts,
     )
     if not has_save and bd.total.is_zero():
         return None
@@ -261,6 +314,7 @@ def summarize_hub_pad_reserve(
 __all__ = [
     "attach_save_cargo_reserves",
     "forecast_starbases_per_hour",
+    "hold_night_standing_save_for_starbase_flush",
     "register_pad_reserve",
     "summarize_hub_pad_reserve",
 ]

@@ -8,8 +8,10 @@ import time
 
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._boot_probation import note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks
+from backend.runtime.bridge._exec_preflight_slots import note_live_spy_dispatch
 from backend.runtime.bridge._helpers import redact_api_payload, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, is_commander_automation_request
 from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
@@ -27,19 +29,18 @@ from backend.session.executor import ExecutionResult
 
 _PROMOTED_DETAIL_KEYS: tuple[str, ...] = tuple(
     (
-        "row_text has_cancel_anchor cancel_text cancel_href other_anchor_hrefs "
-        "abort_handler_where abort_handler_source abort_handler_callees abort_layer_visible "
-        "abort_layer_html parsed planned_counts total_power total_cargo_room unused_power html "
-        "origin_planet_id origin_coords galaxy system hole_level hole_keys hole my issue planned_ships "
-        "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error "
-        "att si_galaxy si_sun result_type has_result has_position has_start_time result_galaxy "
-        "result_sun result_keys hole_type si_hole_json result_hole_json hole_container_displayed polls "
-        "probe verdict page_text from_particles_before from_particles_after "
-        "to_particles_before to_particles_after cargo_moved form_controls "
-        "flight_id confirmed_returning already_returning remaining_outbound_s operator_note"
+        "row_text has_cancel_anchor cancel_text cancel_href other_anchor_hrefs abort_handler_where abort_handler_source "
+        "abort_handler_callees abort_layer_visible abort_layer_html parsed planned_counts total_power total_cargo_room "
+        "unused_power html origin_planet_id origin_coords galaxy system hole_level hole_keys hole my issue planned_ships "
+        "planned_power planned_capacity expected_rewards invisible_attack last_alien_flight_error att si_galaxy si_sun "
+        "result_type has_result has_position has_start_time result_galaxy result_sun result_keys hole_type si_hole_json "
+        "result_hole_json hole_container_displayed polls probe verdict page_text from_particles_before "
+        "from_particles_after to_particles_before to_particles_after cargo_moved form_controls flight_id "
+        "confirmed_returning already_returning remaining_outbound_s operator_note play_count charges_before "
+        "charges_after charges_dropped urplasma_before urplasma_after urplasma_changed multi_spin_locked prizes "
+        "raw_banner_text guard_verdict frames_before frames_after"
     ).split()
 )
-
 
 _NO_REREAD_KINDS: frozenset[str] = frozenset(
     {"SCAN_GALAXY", "ALIEN_WAVE_SETUP", "SYNTH_PLACE_NODES", "ALIEN_ATTACK", "SPECIALIZATION_SPEND", "RECALL_FLEET"}
@@ -133,15 +134,14 @@ def _record_after_spy(
     state_cache: StateCacheService,
     state: GameState,
     *,
+    action: PlannedAction | None = None,
     valid_obs_pid: int | None,
     obs_conf_bool: bool | None,
 ) -> GameState:
-    ctx.pending_spy_sync = True
-    ctx.last_spy_dispatched_at = time.monotonic()
+    note_live_spy_dispatch(ctx, action, now_mono=time.monotonic(), now_ts=time.time())
     state_to_record = state
-    obs_flag = False
-    if obs_conf_bool is True:
-        obs_flag = True
+    obs_flag = obs_conf_bool is True
+    if obs_flag:
         if (
             valid_obs_pid is not None
             and any(p.planet_id == valid_obs_pid for p in state.planets)
@@ -172,6 +172,7 @@ def _reread_snapshot_after_exec(
     obs_conf_bool: bool | None,
 ) -> GameState:
     ctx.last_snapshot_at = 0.0
+    note_snapshot_wall_ts(ctx, now_wall=0.0)
     if res.action.kind == "BUILD" and res.action.target_id == 9:
         ctx.last_shipyard_sync_at = 0.0
         ctx.last_shipyard_sync_sig = None
@@ -270,8 +271,7 @@ def refresh_after_state_and_plan(
         if state.tutorial is not None and not state.tutorial.can_complete and res.action.kind != "CLAIM_TUTORIAL":
             ctx.last_home_at = None
         if res.action.kind == "SPY":
-            ctx.pending_spy_sync = True
-            ctx.last_spy_dispatched_at = time.monotonic()
+            note_live_spy_dispatch(ctx, res.action, now_mono=time.monotonic(), now_ts=time.time())
 
     cmd_paused = is_commander_automation_request() and bool(ctx.bot_control.get("paused"))
     if res.executed and (
@@ -293,7 +293,7 @@ def refresh_after_state_and_plan(
         after_plan = _plan_after(hooks, after_state)
     elif res.executed and res.action.kind == "SPY":
         after_state = _record_after_spy(
-            ctx, state_cache, state, valid_obs_pid=valid_obs_pid, obs_conf_bool=obs_conf_bool
+            ctx, state_cache, state, action=res.action, valid_obs_pid=valid_obs_pid, obs_conf_bool=obs_conf_bool
         )
         after_plan = _plan_after(hooks, after_state)
     elif res.executed and client is not None:
@@ -373,14 +373,15 @@ def build_execution_summary(
             for key in _PROMOTED_DETAIL_KEYS:
                 if key in redacted_details:
                     summary[key] = redacted_details[key]
-    if res.action.kind in ("ALIEN_ATTACK", "ALIEN_PROBE", "ALIEN_WAVE_SETUP"):
-        summary["alien_status"] = get_alien_status(ctx)
-    if res.action.kind == "MERCHANT_TRADE":
-        summary["merchant_status"] = get_merchant_public_status(ctx)
-    if res.action.kind == "SPACE_PASS_CLAIM" and not res.dry_run:
-        summary["space_pass_status"] = get_space_pass_status(ctx)
-        if res.executed:
+    if res.action.kind in ("SPACE_PASS_CLAIM", "MERCHANT_TRADE", "ALIEN_ATTACK", "ALIEN_PROBE", "ALIEN_WAVE_SETUP"):
+        if res.action.kind == "MERCHANT_TRADE" or (
+            res.action.kind == "SPACE_PASS_CLAIM" and not res.dry_run and res.executed
+        ):
             summary["merchant_status"] = get_merchant_public_status(ctx)
+        if res.action.kind == "SPACE_PASS_CLAIM" and not res.dry_run:
+            summary["space_pass_status"] = get_space_pass_status(ctx)
+        if res.action.kind.startswith("ALIEN_"):
+            summary["alien_status"] = get_alien_status(ctx)
     if res.action.kind == "SPECIALIZATION_SPEND":
         summary["specialization"] = get_specialization_dashboard_status(ctx)
     if res.action.kind in ("TELEPORTER_INSPECT", "TELEPORTER_JUMP"):

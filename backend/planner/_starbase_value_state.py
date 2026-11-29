@@ -10,6 +10,11 @@ from backend.core.account_end import effective_horizon_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.event_income_horizon import (
+    event_income_horizon_factor,
+    extract_event_income_windows_from_state,
+    window_for_timestamp,
+)
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -48,13 +53,25 @@ def _resolve_ref_ts(state: GameState, now_ts: float | None) -> float:
     return st_ts if st_ts > 0.0 else time.time()
 
 
-def _raid_and_recycle_inflow_24h_per_hour(state: GameState, *, ref_now: float) -> tuple[float, float, float, float]:
+def _raid_and_recycle_inflow_24h_per_hour(
+    state: GameState, *, ref_now: float, horizon_hours: float = DEFAULT_STARBASE_WINDOW_HOURS
+) -> tuple[float, float, float, float]:
     """Return hourly `(pig_iron, metal, kryptonite, spice)` inflow from last 24h won raids + recycles."""
     rs = state.raid_stats
     if not isinstance(rs, Mapping):
         return (0.0, 0.0, 0.0, 0.0)
     cutoff, skew_max = ref_now - 86_400.0, ref_now + 60.0
+    windows = extract_event_income_windows_from_state(state, now_ts=ref_now, lookback_hours=48.0)
     totals = [0.0, 0.0, 0.0, 0.0]
+
+    def _row_mult(ts_val: float, ic: str) -> float:
+        if not windows:
+            return 1.0
+        win = window_for_timestamp(windows, ts_val, income_class=ic)
+        if win is None:
+            return 1.0
+        cap_f = event_income_horizon_factor(remaining_hours=win.remaining_hours(ref_now), horizon_hours=horizon_hours)
+        return (1.0 - win.event_share) + win.event_share * cap_f
 
     raw_battles = rs.get("battle_reports")
     if isinstance(raw_battles, Sequence) and not isinstance(raw_battles, (str, bytes)):
@@ -68,10 +85,11 @@ def _raid_and_recycle_inflow_24h_per_hour(state: GameState, *, ref_now: float) -
             is_win = bool(won_v) if won_v is not None else str(row.get("outcome") or "").strip().lower() == "win"
             if not is_win:
                 continue
+            mult = _row_mult(ts, "raid")
             raw_l = row.get("loot")
             lmap: Mapping[str, object] = raw_l if isinstance(raw_l, Mapping) else row
             for idx, rk in enumerate(RESOURCE_KEYS):
-                totals[idx] += max(0.0, coerce_finite_float(lmap.get(rk), 0.0))
+                totals[idx] += max(0.0, coerce_finite_float(lmap.get(rk), 0.0)) * mult
 
     raw_rec = rs.get("recycle_reports")
     if isinstance(raw_rec, Sequence) and not isinstance(raw_rec, (str, bytes)):
@@ -81,10 +99,11 @@ def _raid_and_recycle_inflow_24h_per_hour(state: GameState, *, ref_now: float) -
             ts = coerce_finite_float(row.get("ts", row.get("ingested_ts")), 0.0)
             if ts <= 0.0 or ts < cutoff or ts > skew_max:
                 continue
+            mult = _row_mult(ts, "recycle")
             raw_r = row.get("resources")
             rmap: Mapping[str, object] = raw_r if isinstance(raw_r, Mapping) else row
             for idx, rk in enumerate(RESOURCE_KEYS):
-                totals[idx] += max(0.0, coerce_finite_float(rmap.get(rk), 0.0))
+                totals[idx] += max(0.0, coerce_finite_float(rmap.get(rk), 0.0)) * mult
 
     return (totals[0] / 24.0, totals[1] / 24.0, totals[2] / 24.0, totals[3] / 24.0)
 
@@ -244,7 +263,9 @@ def compute_state_starbase_value(
         return hub_truth
     normal_planets = [p for p in (state.planets or ()) if normalize_planet_type(p) == "normal"]
     gross_pig, furn_pig_cap, kry_hr, spice_hr, spare_pig_raw = _empire_steady_flows(state, normal_planets)
-    loot_p, loot_m, loot_k, loot_s = _raid_and_recycle_inflow_24h_per_hour(state, ref_now=ref_now)
+    loot_p, loot_m, loot_k, loot_s = _raid_and_recycle_inflow_24h_per_hour(
+        state, ref_now=ref_now, horizon_hours=eff_window_h
+    )
     col_need, hub_lend, p01_pig_need = _extract_p01_colony_need_and_hub_lendable(
         hub, eff_cfg, existing_plan, state=state, now_ts=ref_now
     )

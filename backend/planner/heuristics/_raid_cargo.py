@@ -36,7 +36,13 @@ from backend.planner.heuristics._raid_cargo_helpers import (
 from backend.planner.heuristics._raid_cargo_helpers import (
     _max_units_in_48h as _max_units_in_48h,
 )
-from backend.planner.heuristics._raid_cargo_orders import _eligible_cargo_yards, _fmt_compact_amount
+from backend.planner.heuristics._raid_cargo_orders import (
+    _eligible_cargo_yards,
+    _fmt_compact_amount,
+    empire_idle_docked_s3,
+    idle_s3_exceeds_order,
+    is_hub_slots_saturated,
+)
 from backend.planner.heuristics._raid_cargo_payback import evaluate_marginal_s3_need
 from backend.planner.heuristics._types import AI_RAID_CARGO_TAG
 
@@ -180,6 +186,7 @@ def _build_yard_orders(
     additional_needed: int,
     lootable_now: int,
     cargo_have: int,
+    per_s3_cargo: int,
     want: int,
     loot_rate: float,
     payback_hours: float | None,
@@ -191,11 +198,14 @@ def _build_yard_orders(
     if not cfg.allow_shipyard or additional_needed <= 0 or not raid_cargo_payback_clears(payback_hours, rem_end_h):
         return ()
 
+    idle_docked = empire_idle_docked_s3(state, cfg, now_ts=ref_now)
     orders: list[PlannedAction] = []
     remaining = additional_needed
     for yard, is_hub in idle_yards:
         if remaining <= 0:
             break
+        if is_hub and is_hub_slots_saturated(state, yard, cfg):
+            continue
         fit_end = max_s3_before_end(yard, state, rem_end_h, micro_id=_MICRO_SYSTEM_ID)
         if fit_end is not None and fit_end <= 0:
             continue
@@ -213,7 +223,9 @@ def _build_yard_orders(
         if fit_end is not None:
             batch_qty = min(batch_qty, fit_end)
         min_qty = min(_MIN_ORDER_QTY, remaining) if (fit_end is None or fit_end >= _MIN_ORDER_QTY) else 1
-        if batch_qty < min_qty:
+        if batch_qty < min_qty or idle_s3_exceeds_order(
+            idle_docked, batch_qty, lootable_now=lootable_now, per_s3_cargo=per_s3_cargo
+        ):
             continue
         reason = (
             f"{AI_RAID_CARGO_TAG} {batch_qty} Transmitters: lootable {_fmt_compact_amount(lootable_now)}, "
@@ -302,6 +314,7 @@ def compute_raid_cargo_target(
         additional_needed=additional,
         lootable_now=lootable_now,
         cargo_have=cargo_have,
+        per_s3_cargo=per_s3_cargo,
         want=want,
         loot_rate=loot_rate,
         payback_hours=payback_hours,

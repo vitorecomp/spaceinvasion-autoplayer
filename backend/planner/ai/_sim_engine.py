@@ -6,6 +6,7 @@ import heapq
 
 from backend.core.coercion import coerce_int
 from backend.planner.ai._late_game_horizon import accrue_weekly_starbase_flows
+from backend.planner.ai._sim_lab_jit import has_unstarted_lab_step, next_lab_jit_wakeup_hours
 from backend.planner.ai._sim_queries import SimMutableState
 from backend.planner.ai._sim_smelting import SmeltingTracker
 from backend.planner.ai._sim_transport import TransportScheduler
@@ -104,7 +105,8 @@ class RolloutEngine:
             )
             else PATH_NEVER
         )
-        elapsed = min(until_done, until_transit, until_stock, until_early, until_review)
+        until_lab_jit = next_lab_jit_wakeup_hours(self._data, sim)
+        elapsed = min(until_done, until_transit, until_stock, until_early, until_review, until_lab_jit)
         return elapsed, until_done, until_transit
 
     def accrue_weekly(self, sim: SimMutableState, start_hour: float, elapsed: float) -> None:
@@ -191,6 +193,8 @@ class RolloutEngine:
     def advance(self, sim: SimMutableState, elapsed: float, *, ends_a_step: bool, ends_a_transit: bool = False) -> None:
         """Advance simulation clock by ``elapsed`` hours, accrue resources, deliver cargo, and complete jobs."""
         data = self._data
+        jit_wake_h = next_lab_jit_wakeup_hours(data, sim)
+        target_jit_clock = (sim.clock + jit_wake_h) if jit_wake_h < PATH_NEVER else PATH_NEVER
         if elapsed > 0.0:
             self.accrue_weekly(sim, sim.clock, elapsed)
             rates = sim.rate_on if sim.smelting else sim.rate_off
@@ -216,6 +220,9 @@ class RolloutEngine:
         self._transport.deliver_arrivals(sim.clock, sim.stock, sim.planet_stock)
         while sim.heap and sim.heap[0][0] <= sim.clock + 1e-12:
             self.complete_step(sim, heapq.heappop(sim.heap)[1])
+        if target_jit_clock < PATH_NEVER and sim.clock >= target_jit_clock - 1e-6 and data.lab_planet >= 0:
+            sim.dirty.add(data.lab_planet)
+            sim.dirty.add(data.research_queue)
         if sim.completions_since_review >= sim.review_every or sim.clock >= sim.review_at:
             sim._review()
 
@@ -265,6 +272,8 @@ class RolloutEngine:
             self.sync_demolish_work(sim, planet)
         if planet < 0:
             sim.dirty.add(data.research_queue)
+            if has_unstarted_lab_step(data, sim):
+                sim.dirty.add(data.lab_planet)
 
     def complete_initial_job(self, sim: SimMutableState, job_idx: int) -> None:
         """Complete a pre-loaded live in-progress building or research job."""
@@ -281,6 +290,8 @@ class RolloutEngine:
             rkey = str(job.get("key") or "")
             sim.research[rkey] = max(sim.research.get(rkey, 0), coerce_int(job.get("level_to"), 0))
             sim.dirty.add(data.research_queue)
+            if has_unstarted_lab_step(data, sim):
+                sim.dirty.add(data.lab_planet)
             sim.dirty.update(data.chains.research_dependents.get(rkey, ()))
             if rkey in ("r1", "r2"):
                 for other in range(data.planet_count):
@@ -318,6 +329,8 @@ class RolloutEngine:
         if kind == "research":
             sim.research[key] = data.level_to[step]
             sim.dirty.add(data.research_queue)
+            if has_unstarted_lab_step(data, sim):
+                sim.dirty.add(data.lab_planet)
             sim.dirty.update(data.chains.research_dependents.get(key, ()))
             if key in ("r1", "r2"):
                 for other in range(data.planet_count):

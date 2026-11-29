@@ -166,6 +166,42 @@ class ValuePlanResult:
         }
 
 
+def _projected_bucket_flow(
+    fl_val: float,
+    rk: str,
+    bucket_events: Sequence[Mapping[str, object]] | None,
+    *,
+    now_ts: float,
+    fwd_h: float,
+    horizon_h: float,
+) -> float:
+    if not bucket_events or fl_val <= 0.0 or fwd_h <= 0.0:
+        return fl_val * fwd_h
+    pairs: list[tuple[float, float]] = []
+    tot_ev = 0.0
+    for item in bucket_events:
+        raw_ph = item.get("per_hour")
+        if not isinstance(raw_ph, Mapping):
+            continue
+        ev_r = _nonneg(raw_ph.get(rk))
+        if ev_r <= 0.0:
+            continue
+        ev_end = _finite(item.get("end_ts"))
+        pairs.append((ev_r, ev_end))
+        tot_ev += ev_r
+    if tot_ev <= 0.0:
+        return fl_val * fwd_h
+    clamp = min(1.0, fl_val / tot_ev)
+    base_fl = max(0.0, fl_val - tot_ev * clamp)
+    eff_horizon = max(fwd_h, horizon_h)
+    proj = base_fl * fwd_h
+    for ev_r, ev_end in pairs:
+        rem_h = max(0.0, (ev_end - now_ts) / 3600.0)
+        cap_f = min(1.0, rem_h / eff_horizon) if eff_horizon > 0.0 else 1.0
+        proj += (ev_r * clamp) * fwd_h * cap_f
+    return proj
+
+
 def compute_slow_hub_target_w123(
     hours: Sequence[SlowHubHourLike],
     *,
@@ -177,11 +213,14 @@ def compute_slow_hub_target_w123(
     gamma: float = VALUE_PLAN_GAMMA,
     min_active_hours: int = VALUE_PLAN_MIN_ACTIVE_HOURS,
     min_active_stock: float = VALUE_PLAN_MIN_ACTIVE_STOCK,
+    event_inflows_by_bucket: Mapping[int, Sequence[Mapping[str, object]]] | None = None,
+    event_horizon_hours: float | None = None,
 ) -> SlowHubTarget | None:
     """Compute slow multi-day `(w_metal, w_kryptonite, w_spice)` target from trailing hub-ledger hours."""
     eff_now = _finite(now_ts)
     hl = max(1.0, _nonneg(half_life_hours) or VALUE_PLAN_HALF_LIFE_HOURS)
     fwd = _nonneg(forward_hours)
+    ev_horizon = _nonneg(event_horizon_hours) if event_horizon_hours is not None else fwd
     prior_w = _nonneg(prior_hours)
     lookback_s = max(3600.0, (_nonneg(lookback_hours) or VALUE_PLAN_LOOKBACK_HOURS) * 3600.0)
     eff_gamma = max(0.0, _finite(gamma))
@@ -207,11 +246,18 @@ def compute_slow_hub_target_w123(
         if sum(st_vals.values()) < max(0.0, min_active_stock):
             continue
         fl_vals = {rk: _nonneg(fl_map.get(rk)) if isinstance(fl_map, Mapping) else 0.0 for rk in STARBASE_RESOURCE_KEYS}
+        b_events: Sequence[Mapping[str, object]] | None = None
+        if isinstance(event_inflows_by_bucket, Mapping) and event_inflows_by_bucket:
+            b_end_i = int(round(b_end))
+            b_events = event_inflows_by_bucket.get(b_end_i)
+            if b_events is None:
+                b_events = event_inflows_by_bucket.get(b_end_i - 3600)
         wt = math.exp(-age / tau_s)
         w_obs += wt
         n_active += 1
         for rk in STARBASE_RESOURCE_KEYS:
-            u_obs[rk] += wt * (st_vals[rk] + fl_vals[rk] * fwd) / float(STARBASE_RECIPE_COST[rk])
+            proj_fl = _projected_bucket_flow(fl_vals[rk], rk, b_events, now_ts=eff_now, fwd_h=fwd, horizon_h=ev_horizon)
+            u_obs[rk] += wt * (st_vals[rk] + proj_fl) / float(STARBASE_RECIPE_COST[rk])
 
     if n_active < max(1, int(min_active_hours)) or w_obs <= 0.0:
         return None

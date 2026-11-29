@@ -133,10 +133,16 @@ class TestSecurityInvariants(unittest.TestCase):
     def test_inventory_read_is_operator_only_no_automated_references(self) -> None:
         forbidden = (
             "inventory_inspect",
+            "inventory_activate",
             "setting-multi",
             "_inventory_inspect",
+            "_inventory_activate",
             "_exec_inventory",
+            "_exec_inventory_activate",
             "INVENTORY_INSPECT",
+            "INVENTORY_ACTIVATE",
+            "enableProd",
+            "enableAlienBonus",
         )
         offenders: list[str] = []
         for rel_dir in _DISALLOWED_SHOP_DIRS:

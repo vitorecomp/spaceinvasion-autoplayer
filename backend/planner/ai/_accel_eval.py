@@ -7,6 +7,7 @@ import weakref
 
 from backend.planner._accelerator_payback import evaluate_accelerator_builder_payback
 from backend.planner.ai._end_date import effective_payback_window_hours
+from backend.planner.ai._event_horizon import sim_effective_horizon_hours
 from backend.planner.ai._payback import (
     empire_pig_iron_surplus_hr,
     starbase_adjusted_planet_gain,
@@ -83,7 +84,7 @@ def _eval_coupled_candidate(
         for idx in range(4):
             cost_acc[idx] += sim.cost[s5][idx]
         next_b5_pos += 1
-    raw_gain = _step_raw_gain(sim, planet, ck, lvl_s, before_t, after_t)
+    raw_gain = _step_raw_gain(sim, planet, ck, lvl_s, before_t, after_t, build_delay_hours=dur_h)
     adj_gain = (
         starbase_adjusted_planet_gain(
             sim,
@@ -240,6 +241,8 @@ def _step_raw_gain(
     lvl_to: int,
     before_t: list[float],
     after_t: list[float],
+    *,
+    build_delay_hours: float = 0.0,
 ) -> Vec4:
     keep = sim.keep
     if c_key == "b10":
@@ -252,6 +255,9 @@ def _step_raw_gain(
             lvl_to,
             slot_attack=sim.slot_attack,
             fixed_cc=sim.fleet_command_center_level,
+            horizon_hours=sim_effective_horizon_hours(sim),
+            clock_hours=sim.clock,
+            build_delay_hours=build_delay_hours,
         )
         return (keep[0] * atk[0], keep[1] * atk[1], keep[2] * atk[2], keep[3] * atk[3])
     out0 = planet_hourly_output(before_t)

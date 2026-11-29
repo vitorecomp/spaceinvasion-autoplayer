@@ -10,6 +10,11 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY, resolve_unit, safe_int
 from backend.core.coercion import coerce_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.flight_math import estimate_fleet_flight_seconds
+from backend.core.hub_drain import (
+    colony_has_ready_harvest_debris,
+    format_transport_abort_no_hulls,
+    is_hub_transport_destination,
+)
 from backend.core.transport_hulls import (
     resolve_transport_exec_prefer_fast,
     resolve_transport_exec_recycler_flags,
@@ -171,6 +176,25 @@ def p1_rubble_s11_keep_for_trip(
     return keep
 
 
+def transport_s11_block_reason(
+    state: object,
+    origin: object,
+    *,
+    target_id: int | None = None,
+    dest_coords: object = "",
+    target_name: str = "",
+    reason: str = "",
+) -> str:
+    """Return `'hub-bound'` or `'colony-harvest'` when `s11` is forbidden on this transport, else `''`."""
+    if is_hub_transport_destination(
+        state, target_id=target_id, dest_coords=dest_coords, target_name=target_name, reason=reason
+    ):
+        return "hub-bound"
+    if colony_has_ready_harvest_debris(state, origin):
+        return "colony-harvest"
+    return ""
+
+
 def trim_pool_for_p1_rubble(
     state: object,
     origin: object,
@@ -180,10 +204,17 @@ def trim_pool_for_p1_rubble(
     cargo_tot: int,
     *,
     researches: Mapping[str, object] | None = None,
+    target_id: int | None = None,
+    target_name: str = "",
+    reason: str = "",
 ) -> dict[str, int] | None:
-    """Return `pool_ships` with `s11` capped when local fast rubble beats `chosen_ships` per `s11·h`, else None."""
+    """Return `pool_ships` with `s11` withheld when forbidden (`hub-bound`/`colony-harvest`) or slower than rubble."""
     if safe_int(chosen_ships.get("s11", 0), 0) <= 0:
         return None
+    if transport_s11_block_reason(
+        state, origin, target_id=target_id, dest_coords=dest_coords, target_name=target_name, reason=reason
+    ):
+        return {k: safe_int(v, 0) for k, v in pool_ships.items() if k != "s11" and safe_int(v, 0) > 0}
     keep = p1_rubble_s11_keep_for_trip(
         state,
         origin,
@@ -217,8 +248,11 @@ def select_p1_rubble_safe_ships(
     raid_s3_reserve: int,
     select_fn: Callable[..., dict[str, int]],
     researches: Mapping[str, object] | None = None,
+    target_id: int | None = None,
+    target_name: str = "",
+    reason: str = "",
 ) -> dict[str, int]:
-    """Select transport hulls via `select_fn`, withholding `s11` when local fast rubble yields higher per `s11·h`."""
+    """Select transport hulls via `select_fn`, withholding `s11` for hub/harvest blocks or fast local rubble."""
     chosen = select_fn(
         ships,
         cargo_units,
@@ -226,7 +260,18 @@ def select_p1_rubble_safe_ships(
         prefer_fast_before_recycler=prefer_fast_before_recycler,
         raid_s3_reserve=raid_s3_reserve,
     )
-    trimmed = trim_pool_for_p1_rubble(state, origin, dest_coords, ships, chosen, cargo_units, researches=researches)
+    trimmed = trim_pool_for_p1_rubble(
+        state,
+        origin,
+        dest_coords,
+        ships,
+        chosen,
+        cargo_units,
+        researches=researches,
+        target_id=target_id,
+        target_name=target_name,
+        reason=reason,
+    )
     if trimmed is None:
         return chosen
     if not trimmed:
@@ -258,6 +303,10 @@ def resolve_transport_exec_s11_limits(
     )
     ships = getattr(origin, "ships", None) or {}
     docked_s11 = max(0, coerce_int(ships.get("s11", 0), 0))
+    if transport_s11_block_reason(
+        state, origin, target_id=target_id, dest_coords=dest_c, target_name=target_name, reason=reason
+    ):
+        return max(eff_rec_reserve, docked_s11), True, 0, True
     keep = p1_rubble_s11_keep_for_trip(
         state, origin, dest_c, researches=getattr(state, "researches", None), transport_cargo_tot=total_units
     )
@@ -323,6 +372,21 @@ def select_exec_transport_ships(
     )
 
 
+def transport_abort_no_hulls_message(
+    state: object,
+    origin: object,
+    *,
+    target_id: int | None = None,
+    target_name: str = "",
+    reason: str = "",
+    eff_rec_reserve: int = 0,
+) -> str:
+    """Return specific aborted `ExecutionResult` reason when zero transport cargo hulls remain."""
+    coords = str(getattr(origin, "coords", "") or "")
+    block = transport_s11_block_reason(state, origin, target_id=target_id, target_name=target_name, reason=reason)
+    return format_transport_abort_no_hulls(coords, block, eff_rec_reserve)
+
+
 __all__ = [
     "MAX_P1_RUBBLE_WITHHOLD_RT_SECONDS",
     "p1_rubble_s11_keep_for_trip",
@@ -330,5 +394,7 @@ __all__ = [
     "s11_cargo_per_hull",
     "select_exec_transport_ships",
     "select_p1_rubble_safe_ships",
+    "transport_abort_no_hulls_message",
+    "transport_s11_block_reason",
     "trim_pool_for_p1_rubble",
 ]

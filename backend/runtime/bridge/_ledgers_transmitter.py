@@ -13,15 +13,25 @@ from backend.core.transmitter_hold import (
     detect_untracked_gift_jump,
     server_day_key,
 )
-from backend.parsing._transmitter_extras import parse_transmitter_date_day, parse_transmitter_history_entries
+from backend.parsing._transmitter_extras import (
+    parse_transmitter_date_day,
+    parse_transmitter_history_entries,
+    parse_transmitter_history_rows,
+)
 from backend.parsing.account_pages import parse_transmitter_page
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float
+from backend.runtime.bridge._stacking_check import maybe_detect_transmitter_multi_prod
 from backend.runtime.bridge._transmitter_common import (
     apply_daily_bonus_seen_payload,
     build_transmitter_record_payload,
     build_transmitter_reserve_payload,
     build_transmitter_status,
+)
+from backend.runtime.bridge._transmitter_multi import load_transmitter_multi_lock
+from backend.runtime.bridge._transmitter_reconcile import (
+    persist_transmitter_failure,
+    reconcile_transmitter_history_rows,
 )
 
 
@@ -33,15 +43,16 @@ def _deadline_from_ctx(ctx: BridgeContext) -> str:
 
 
 def attach_transmitter_execution_state(ctx: BridgeContext, state: GameState) -> GameState:
-    """Attach current `transmitter_status` and `transmitter_hold_deadline_utc` onto `state.raid_stats`."""
-    return replace(
-        state,
-        raid_stats={
-            **state.raid_stats,
-            "transmitter_status": get_transmitter_status(ctx),
-            "transmitter_hold_deadline_utc": _deadline_from_ctx(ctx),
-        },
-    )
+    """Attach `transmitter_status`, hold deadline, and active multi-spin request/lock onto `state.raid_stats`."""
+    extra_rs: dict[str, object] = {
+        **state.raid_stats,
+        "transmitter_status": get_transmitter_status(ctx),
+        "transmitter_hold_deadline_utc": _deadline_from_ctx(ctx),
+        "transmitter_multi_lock": load_transmitter_multi_lock(ctx),
+    }
+    if ctx.pending_transmitter_request is not None:
+        extra_rs["transmitter_request"] = dict(ctx.pending_transmitter_request)
+    return replace(state, raid_stats=extra_rs)
 
 
 def get_transmitter_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
@@ -60,10 +71,12 @@ def record_transmitter_state(
     ctx: BridgeContext,
     *,
     activated: bool,
+    activation_count: int = 1,
     free_spins_remaining: int | None = None,
     reward: str = "",
     latest_reward_day: str = "",
     history_entries: Sequence[tuple[str, str, int | None]] | None = None,
+    history_rows: Sequence[tuple[str, float, str, str, bool]] | None = None,
     daily_bonus_checked: bool | None = None,
     daily_bonus_collected: bool | None = None,
     daily_bonus_available: bool | None = None,
@@ -80,14 +93,26 @@ def record_transmitter_state(
     ctx.transmitter_boot_page_synced = True
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
     deadline = _deadline_from_ctx(ctx)
+    added_reconciled, added_free_ts = reconcile_transmitter_history_rows(
+        ctx,
+        history_rows,
+        exclude_live_ts=(eff_now if activated else None),
+        exclude_live_reward=(reward if activated else ""),
+        exclude_live_count=(max(1, int(activation_count)) if activated else 1),
+        now_ts=eff_now,
+    )
     if ctx.db is not None:
-        return dict(
+        res_st = dict(
             ctx.db.record_transmitter_state(
                 activated=activated,
+                activation_count=activation_count,
                 free_spins_remaining=free_spins_remaining,
                 reward=reward,
                 latest_reward_day=latest_reward_day,
                 history_entries=history_entries,
+                history_rows=history_rows,
+                reconciled_added_total=added_reconciled,
+                reconciled_free_timestamps=added_free_ts,
                 daily_bonus_checked=daily_bonus_checked,
                 daily_bonus_collected=daily_bonus_collected,
                 daily_bonus_available=daily_bonus_available,
@@ -102,13 +127,19 @@ def record_transmitter_state(
                 deadline_utc=deadline,
             )
         )
+        maybe_detect_transmitter_multi_prod(ctx, reward=reward, history_entries=history_entries, ts=eff_now)
+        return res_st
     _, payload = build_transmitter_record_payload(
         ctx.transmitter_state_mem,
         activated=activated,
+        activation_count=activation_count,
         free_spins_remaining=free_spins_remaining,
         reward=reward,
         latest_reward_day=latest_reward_day,
         history_entries=history_entries,
+        history_rows=history_rows,
+        reconciled_added_total=added_reconciled,
+        reconciled_free_timestamps=added_free_ts,
         daily_bonus_checked=daily_bonus_checked,
         daily_bonus_collected=daily_bonus_collected,
         daily_bonus_available=daily_bonus_available,
@@ -125,6 +156,21 @@ def record_transmitter_state(
     ctx.transmitter_state_mem.clear()
     ctx.transmitter_state_mem.update(payload)
     return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline)
+
+
+def record_transmitter_failure(
+    ctx: BridgeContext,
+    *,
+    reason: str,
+    history_rows: Sequence[tuple[str, float, str, str, bool]] | None = None,
+    ts: float | None = None,
+) -> dict[str, object]:
+    """Reconcile any visible wins, then apply 30m / next-UTC-day failure cooldown and alert at >=2."""
+    ctx.transmitter_boot_page_synced = True
+    eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
+    if history_rows:
+        record_transmitter_state(ctx, activated=False, history_rows=history_rows, ts=eff_now)
+    return persist_transmitter_failure(ctx, reason=reason, get_status_fn=get_transmitter_status, ts=eff_now)
 
 
 def add_transmitter_hold_reserve_spins(
@@ -217,6 +263,7 @@ def observe_transmitter_html(
     latest_rew = str(tm.get("latest_reward") or "")
     latest_day = parse_transmitter_date_day(latest_date)
     hist_entries = parse_transmitter_history_entries(html)
+    hist_rows = parse_transmitter_history_rows(html)
     raw_exp = tm.get("expiry_ts")
     exp_val = float(raw_exp) if isinstance(raw_exp, (int, float)) and not isinstance(raw_exp, bool) else None
     return record_transmitter_state(
@@ -226,6 +273,7 @@ def observe_transmitter_html(
         reward=(latest_rew if latest_day == today else ""),
         latest_reward_day=latest_day,
         history_entries=hist_entries,
+        history_rows=hist_rows,
         yield_multiplier=max(1, coerce_int(tm.get("yield_multiplier"), 1)),
         expiry_ts=exp_val,
         untracked_jump_added=jump_added,

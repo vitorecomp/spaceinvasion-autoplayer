@@ -105,12 +105,20 @@ def compute_ai_telemetry(
     if realized_loot is not None:
         raw_hl = realized_loot.get("hourly_loot")
         hl_map = dict(raw_hl) if isinstance(raw_hl, Mapping) else None
+        raw_rh = realized_loot.get("raid_hourly_loot")
+        raw_ch = realized_loot.get("recycle_hourly_loot")
+        raw_hb = realized_loot.get("history_buckets")
+        hb_list = [dict(b) for b in raw_hb if isinstance(b, Mapping)] if isinstance(raw_hb, Sequence) else None
         return ai_mod.compute_attack_telemetry(
             raid_rows,
             message_rows,
             state=display_state,
             realized_hourly_loot=hl_map,
             realized_missions_per_hour=safe_api_float(realized_loot.get("missions_per_hour"), 0.0),
+            realized_raid_hourly_loot=dict(raw_rh) if isinstance(raw_rh, Mapping) else None,
+            realized_recycle_hourly_loot=dict(raw_ch) if isinstance(raw_ch, Mapping) else None,
+            realized_history_buckets=hb_list,
+            realized_window_hours=safe_api_float(realized_loot.get("window_hours"), 24.0),
         )
     return ai_mod.compute_attack_telemetry(raid_rows, message_rows, state=display_state)
 

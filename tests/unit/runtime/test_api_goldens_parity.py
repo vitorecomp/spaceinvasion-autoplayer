@@ -57,7 +57,7 @@ def _run_modular_api_session(*, timeout: float = 600.0) -> dict[str, object]:
         if step.command is not None and step.command.get("command") in REMOVED_COMMANDS:
             raise AssertionError(f"{step.case} uses a command removed by Decision D5")
 
-    clock = FrozenClock(GOLDEN_EPOCH)
+    clock = FrozenClock(GOLDEN_EPOCH - 601.0)
     server = build_server(clock)
     out: dict[str, object] = {}
     http = requests.Session()
@@ -73,6 +73,7 @@ def _run_modular_api_session(*, timeout: float = 600.0) -> dict[str, object]:
                 stack.enter_context(mock.patch.object(module, "time", proxy))
 
         h = stack.enter_context(harness)
+        clock.advance(601.0)
         for step in API_STEPS:
             if step.case == "141_get_dashboard":
                 _send(http, h.base_url, step, server, clock, timeout)
@@ -87,10 +88,10 @@ def test_modular_bridge_matches_all_94_api_goldens() -> None:
     """Prove ModularGameApiBridge + create_modular_api_server match 94/94 reference API goldens."""
     api_ref_dir = REFERENCE_DIR / "api"
     expected_files = sorted(api_ref_dir.glob("*.json"))
-    assert len(expected_files) == 124, f"Expected 124 reference API goldens, found {len(expected_files)}"
+    assert len(expected_files) == 127, f"Expected 127 reference API goldens, found {len(expected_files)}"
 
     captured = _run_modular_api_session()
-    assert len(captured) == 124
+    assert len(captured) == 127
 
     mismatches: list[str] = []
     for ref_path in expected_files:

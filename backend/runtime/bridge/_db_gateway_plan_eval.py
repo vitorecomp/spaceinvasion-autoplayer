@@ -6,11 +6,13 @@ from collections.abc import Mapping, Sequence
 import time
 
 from backend.core import catalog as game_data
+from backend.core.event_income_horizon import EventIncomeWindow
 from backend.db.queries import (
     query_commander_flow_metrics,
     query_discovery_refusal_state,
     query_executed_escape_actions,
     query_galaxy_scan_count_since,
+    query_hub_event_inflows_hourly,
     query_hub_ship_inflow_hourly,
     query_latest_runtime_event,
     query_realized_furnace_duty,
@@ -189,6 +191,25 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         with self._store.session() as session:
             return query_hub_ship_inflow_hourly(
                 session, since_ts=since_ts, until_ts=until_ts, bucket_seconds=3600, hub_planet_id=hub_planet_id
+            )
+
+    def get_hub_event_inflows(
+        self,
+        *,
+        hub_planet_id: int,
+        since_ts: float,
+        until_ts: float,
+        windows: Sequence[EventIncomeWindow],
+    ) -> dict[int, list[dict[str, object]]]:
+        """Return per-hour hub event-class inflow components keyed by bucket end for `value-plan`."""
+        with self._store.session() as session:
+            return query_hub_event_inflows_hourly(
+                session,
+                hub_planet_id=hub_planet_id,
+                since_ts=since_ts,
+                until_ts=until_ts,
+                windows=windows,
+                bucket_seconds=3600,
             )
 
     def get_realized_furnace_duty(

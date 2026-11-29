@@ -164,6 +164,7 @@ def _queues_and_offers_from_mapping(
         q_tgt = coerce_optional_int(q.get("target_level"), None)
         q_rem = coerce_optional_finite_float(q.get("remaining_seconds"), None)
         q_fin = coerce_optional_finite_float(q.get("finish_ts"), None)
+        q_ret_fin = coerce_optional_finite_float(q.get("return_finish_ts"), None)
         rc, rec, rdc = q.get("cargo"), q.get("expected_cargo"), q.get("delivered_cargo")
         queues.append(
             QueueJob(
@@ -181,6 +182,7 @@ def _queues_and_offers_from_mapping(
                 expected_cargo=_resources_from_mapping(rec) if isinstance(rec, Mapping) else None,
                 delivered_cargo=_resources_from_mapping(rdc) if isinstance(rdc, Mapping) else None,
                 delivered=bool(q.get("delivered", False)),
+                return_finish_ts=q_ret_fin if (q_ret_fin is not None and q_ret_fin > 0.0) else None,
             )
         )
     alerts = tuple(

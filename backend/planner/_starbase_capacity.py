@@ -11,6 +11,10 @@ from typing import Protocol, runtime_checkable
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.event_income_horizon import (
+    cap_battle_reports_24h_per_hour,
+    extract_event_income_windows_from_state,
+)
 from backend.core.model import Resources, normalize_planet_type
 from backend.core.ship_timing import ship_unit_build_seconds
 from backend.planner._starbase_counts import (
@@ -187,7 +191,9 @@ def _state_speedup(state: object) -> float:
     return 1.0
 
 
-def _won_loot_24h_from_state(state: object) -> PriceVec4:
+def _won_loot_24h_from_state(
+    state: object, *, payback_window_hours: float = 336.0, now_ts: float | None = None
+) -> PriceVec4:
     if not isinstance(state, _CapRaidStatsStateProto):
         return (0.0, 0.0, 0.0, 0.0)
     rs = state.raid_stats
@@ -195,7 +201,15 @@ def _won_loot_24h_from_state(state: object) -> PriceVec4:
     if not isinstance(raw_reports, Sequence) or isinstance(raw_reports, (str, bytes)):
         return (0.0, 0.0, 0.0, 0.0)
     st_ts = coerce_finite_float(state.timestamp, 0.0)
-    ref_now = st_ts if st_ts > 0.0 else time.time()
+    ref_now = (
+        coerce_finite_float(now_ts, 0.0)
+        if now_ts is not None and coerce_finite_float(now_ts, 0.0) > 0.0
+        else (st_ts if st_ts > 0.0 else time.time())
+    )
+    windows = extract_event_income_windows_from_state(state, now_ts=ref_now, lookback_hours=48.0)
+    if windows and any(w.matches_class("raid") for w in windows):
+        rows = [r for r in raw_reports if isinstance(r, Mapping)]
+        return cap_battle_reports_24h_per_hour(rows, windows, now_ts=ref_now, horizon_hours=payback_window_hours)
     cutoff, skew_max = ref_now - 86_400.0, ref_now + 60.0
     totals = [0.0, 0.0, 0.0, 0.0]
     for row in raw_reports:
@@ -219,6 +233,8 @@ def empire_potential_and_weights(
     state: object,
     *,
     prev_prices: object = None,
+    payback_window_hours: float = 336.0,
+    now_ts: float | None = None,
 ) -> tuple[float, PriceVec4, dict[str, object]]:
     """Compute `(potential_s16_per_day, bottleneck_weights, meta)` directly from live `GameState`."""
     speedup = _state_speedup(state)
@@ -268,7 +284,7 @@ def empire_potential_and_weights(
         kryptonite_per_hour=kry_hr,
         spice_per_hour=spice_hr,
         spare_pig_stock=spare_pig,
-        won_loot_24h_per_hour=_won_loot_24h_from_state(state),
+        won_loot_24h_per_hour=_won_loot_24h_from_state(state, payback_window_hours=payback_window_hours, now_ts=now_ts),
         prev_prices=prev_prices,
     )
     pot = max(0.0, coerce_finite_float(meta.get("potential_starbases_per_day"), 0.0))
@@ -340,7 +356,8 @@ def evaluate_starbase_capacity(
     col_on = bool(config.starbase_colony_shipyards_enabled) if isinstance(config, _CapConfigProto) else True
     hub = select_hub_planet(state)  # type: ignore[arg-type]
     hub_pid = int(hub.planet_id) if hub is not None else -1
-    eff_pot, auto_w, _ = empire_potential_and_weights(state)
+    pb_h = max(0.0, float(config.payback_window_days)) * 24.0 if isinstance(config, _CapConfigProto) else 336.0
+    eff_pot, auto_w, _ = empire_potential_and_weights(state, payback_window_hours=pb_h, now_ts=now_ts)
     pot = max(0.0, float(potential_s16_per_day)) if potential_s16_per_day is not None else eff_pot
     w = price_weights if price_weights is not None else auto_w
     stock_sb, _ = empire_starbase_stock_above_reserves(state, existing_plan=existing_plan)

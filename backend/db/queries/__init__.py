@@ -14,6 +14,12 @@ from backend.db.queries._furnace_queries import (
     query_last_throttle_events,
     query_last_throttle_timestamps,
 )
+from backend.db.queries._hub_event_inflows import query_hub_event_inflows_hourly
+from backend.db.queries._spy_hygiene import (
+    query_raids_24h_count,
+    query_recent_spy_launches,
+    query_spy_hygiene_state,
+)
 from backend.db.queries.colonies import (
     ColonyAttemptCoordSummary,
     ColonyAttemptsSummary,
@@ -52,6 +58,7 @@ from backend.db.queries.gateway_reads import (
     query_recent_executed_action_kinds,
     query_recent_raids_for_bash,
     query_recycle_debris_candidates,
+    query_spy_fleet_opens_since,
     query_spy_research_observations,
 )
 from backend.db.queries.hub_ledger import (
@@ -137,6 +144,7 @@ __all__ = [
     "query_galaxy_scan_count_since",
     "query_galaxy_sector_intel",
     "query_galaxy_sector_intel_detailed",
+    "query_hub_event_inflows_hourly",
     "query_hub_ledger",
     "query_hub_ship_inflow_hourly",
     "query_last_throttle_events",
@@ -150,14 +158,18 @@ __all__ = [
     "query_planner_raid_targets",
     "query_raid_stats",
     "query_raid_stats_detailed",
+    "query_raids_24h_count",
     "query_realized_furnace_duty",
     "query_recent_executed_action_kinds",
     "query_recent_own_battle_debris_systems",
     "query_recent_raids_for_bash",
+    "query_recent_spy_launches",
     "query_reconciled_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_ship_ledger",
     "query_spy_budget_24h",
+    "query_spy_fleet_opens_since",
+    "query_spy_hygiene_state",
     "query_spy_research_observations",
     "query_spy_targets",
     "query_target_raid_risks",

@@ -1,0 +1,68 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "synth_upgrade",
+   "dry_run": true
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "action_recorded": false,
+  "affordable": true,
+  "balance_unchanged": true,
+  "balances_after": {
+   "bits_shown": null,
+   "global_urplasma": 1250,
+   "uni_urplasma": null,
+   "urplasma_shown": null
+  },
+  "balances_before": {
+   "bits_shown": null,
+   "global_urplasma": 1250,
+   "uni_urplasma": null,
+   "urplasma_shown": null
+  },
+  "cleanup_error": "",
+  "cleanup_method": "none",
+  "cleanup_ok": false,
+  "command": "synth_upgrade",
+  "critical_alert": false,
+  "current_tier_after": 0,
+  "current_tier_before": 0,
+  "deleted": false,
+  "dry_run": true,
+  "enemy_spy_watch_active": false,
+  "energy_after": 25000,
+  "energy_before": 25000,
+  "executed": false,
+  "max_tiers": 30,
+  "message": "Dry run: Tier 0, 25,000 Synth energy; would upgrade 2 tier(s) up to Tier 2.",
+  "next_cost": 10000,
+  "next_tier": 1,
+  "notification_id": null,
+  "ok": true,
+  "over_budget_after": 0,
+  "over_budget_before": 0,
+  "place_message": "",
+  "placed_node_ids": [],
+  "placed_nodes": false,
+  "planet_switch_verified": false,
+  "planned_tiers": [
+   {
+    "cost": 10000,
+    "tier": 1
+   },
+   {
+    "cost": 15000,
+    "tier": 2
+   }
+  ],
+  "purchased_tiers": [],
+  "seconds_since_last_valid_home_observation": 60.0,
+  "tiers_bought": 0,
+  "warning": "",
+  "would_click": true
+ }
+}

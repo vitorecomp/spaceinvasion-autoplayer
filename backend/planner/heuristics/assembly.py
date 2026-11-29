@@ -9,17 +9,15 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, specialization, teleporter_program
-from backend.planner._escape_recall import plan_escape_recall_actions
-from backend.planner._standing_save import plan_standing_starbase_save_actions
 from backend.planner._urplasma_co import (
     append_starbase_sink_with_research_reserve,
     attach_save_cargo_reserves_with_research,
 )
 from backend.planner.eta import attach_action_etas as _attach_etas_impl
 from backend.planner.heuristics._actions import _plan_synth_action, _plan_transmitter_action
+from backend.planner.heuristics._assembly_escape import init_fleet_escape_and_save
 from backend.planner.heuristics._assembly_guards import (
     _append_post_throttle_actions,
-    append_hostile_escape_actions,
     hold_hostile_locked_fleet_actions,
 )
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
@@ -37,6 +35,7 @@ from backend.planner.heuristics._cargo_helpers import (
 )
 from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _ship_offer_map
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_actions
+from backend.planner.heuristics._hub_raid_s3_station import log_raid_origin_telemetry
 from backend.planner.heuristics._shipyard_quota_guards import collect_empire_shipyard_targets
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
@@ -130,24 +129,6 @@ def _append_alien_fleet_actions(
         actions.append(w_act)
 
 
-def _init_fleet_escape_and_save(
-    state_for_plan: GameState,
-    active: PlanetState,
-    cfg: StrategyConfig,
-    existing_plan: Sequence[PlannedAction],
-    now_ts: float | None,
-) -> list[PlannedAction]:
-    actions: list[PlannedAction] = []
-    append_hostile_escape_actions(state_for_plan, active, cfg, actions, now_ts=now_ts)
-    actions.extend(
-        plan_standing_starbase_save_actions(
-            state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts
-        )
-    )
-    actions.extend(plan_escape_recall_actions(state_for_plan, cfg, now_ts=now_ts))
-    return actions
-
-
 def plan_fleet_and_attack_actions(
     state: GameState,
     *,
@@ -173,7 +154,7 @@ def plan_fleet_and_attack_actions(
     if active is None:
         return []
 
-    actions = _init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
+    actions = init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
     raid_cargo_acts = plan_raid_cargo_actions(
         state_for_plan,
         cfg,
@@ -268,7 +249,7 @@ def _finalize_fleet_and_attack_actions(
         )
     actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
     actions.sort(key=lambda a: fleet_action_sort_key(a, state=state_for_plan))
-    return attach_save_cargo_reserves_with_research(
+    out = attach_save_cargo_reserves_with_research(
         state,
         attach_action_etas(state, dedupe_actions(actions)),
         cfg,
@@ -276,6 +257,8 @@ def _finalize_fleet_and_attack_actions(
         extra_plan=existing_plan,
         now_ts=now_ts,
     )
+    log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
+    return out
 
 
 def _append_auxiliary_plan_actions(
@@ -390,6 +373,8 @@ def plan_actions(
     plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
     plan.sort(key=lambda a: plan_band_sort_key(a, state=state_for_plan))
     acts = attach_action_etas(state, dedupe_actions(plan))
-    return attach_save_cargo_reserves_with_research(
+    out = attach_save_cargo_reserves_with_research(
         state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts
     )
+    log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
+    return out
