@@ -1,0 +1,157 @@
+"""Thread-local fresh-login recovery scope and browser readiness helper implementation."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
+from pathlib import Path
+import threading
+import time
+
+from backend.session.auth import (
+    DEFAULT_SESSIONS_DIR,
+    AntiBotChallengeError,
+    Credentials,
+    LoginRejectedError,
+    SpaceInvasionAuthError,
+    TwoFactorRequiredError,
+)
+from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_PROFILE_ROOT, BrowserConfig
+from backend.session.client import RateLimitError
+
+_EXPECT_LOGIN_FORM_LOCAL = threading.local()
+
+
+def is_expect_login_form_scope() -> bool:
+    """Return True inside an explicit restart recovery scope expecting the portal login form."""
+    return bool(_EXPECT_LOGIN_FORM_LOCAL.__dict__.get("active", False))
+
+
+@contextmanager
+def expect_login_form_scope(*, enabled: bool = True) -> Iterator[None]:
+    """Thread-local marker telling default `ensure_session_fn` to expect portal login form."""
+    prev = bool(_EXPECT_LOGIN_FORM_LOCAL.__dict__.get("active", False))
+    _EXPECT_LOGIN_FORM_LOCAL.active = bool(prev or enabled)
+    try:
+        yield
+    finally:
+        _EXPECT_LOGIN_FORM_LOCAL.active = prev
+
+
+def _run_browser_login_attach(
+    *,
+    eff_host: str,
+    debug_port: int,
+    env_file: Path,
+    account: str,
+    sessions_dir: Path,
+    attach: bool,
+    fresh_login: bool,
+    expect_login_form: bool,
+    load_credentials_fn: Callable[..., Credentials],
+    login_fn: Callable[..., object],
+    record_universe_fn: Callable[[str, int, object], None],
+) -> None:
+    creds = load_credentials_fn(env_path=env_file, account=account)
+    cfg = BrowserConfig(
+        profile_dir=DEFAULT_PROFILE_ROOT / creds.account_name,
+        debug_port=debug_port,
+        debug_host=eff_host,
+        attach=attach,
+        detach=True,
+    )
+    res = login_fn(
+        creds=creds,
+        config=cfg,
+        session_dir=sessions_dir,
+        require_in_game=True,
+        fresh_login=fresh_login,
+        expect_login_form=expect_login_form,
+    )
+    record_universe_fn(eff_host, debug_port, res)
+
+
+def run_ensure_debug_browser_ready(
+    *,
+    debug_port: int,
+    debug_host: str,
+    env_file: Path,
+    account: str,
+    sessions_dir: Path | None,
+    fresh_login: bool,
+    expect_login_form: bool,
+    port_open_fn: Callable[..., bool],
+    attach_fn: Callable[..., AbstractContextManager[object]],
+    load_credentials_fn: Callable[..., Credentials],
+    login_fn: Callable[..., object],
+    record_universe_fn: Callable[[str, int, object], None],
+) -> None:
+    """Ensure Chrome stays open on `debug_host:debug_port` and logged into the configured universe."""
+    eff_host = str(debug_host or DEFAULT_DEBUG_HOST).strip() or "127.0.0.1"
+    is_remote = eff_host not in ("127.0.0.1", "localhost", "::1")
+    eff_sessions = sessions_dir if sessions_dir is not None else DEFAULT_SESSIONS_DIR
+    if is_remote:
+        deadline = time.monotonic() + 30.0
+        while time.monotonic() < deadline and not port_open_fn(debug_port, eff_host):
+            time.sleep(0.5)
+        if not port_open_fn(debug_port, eff_host):
+            raise SpaceInvasionAuthError(f"Remote browser container at {eff_host}:{debug_port} is not reachable.")
+    elif not port_open_fn(debug_port):
+        _run_browser_login_attach(
+            eff_host=eff_host,
+            debug_port=debug_port,
+            env_file=env_file,
+            account=account,
+            sessions_dir=eff_sessions,
+            attach=False,
+            fresh_login=fresh_login,
+            expect_login_form=expect_login_form,
+            load_credentials_fn=load_credentials_fn,
+            login_fn=login_fn,
+            record_universe_fn=record_universe_fn,
+        )
+        return
+    if expect_login_form:
+        _run_browser_login_attach(
+            eff_host=eff_host,
+            debug_port=debug_port,
+            env_file=env_file,
+            account=account,
+            sessions_dir=eff_sessions,
+            attach=True,
+            fresh_login=fresh_login,
+            expect_login_form=True,
+            load_credentials_fn=load_credentials_fn,
+            login_fn=login_fn,
+            record_universe_fn=record_universe_fn,
+        )
+        return
+    try:
+        attach_ctx = (
+            attach_fn(port=debug_port) if eff_host == "127.0.0.1" else attach_fn(port=debug_port, host=eff_host)
+        )
+        with attach_ctx as client:
+            client.ensure_in_game()  # type: ignore[attr-defined]
+    except (RateLimitError, AntiBotChallengeError, TwoFactorRequiredError, LoginRejectedError):
+        raise
+    except SpaceInvasionAuthError:
+        _run_browser_login_attach(
+            eff_host=eff_host,
+            debug_port=debug_port,
+            env_file=env_file,
+            account=account,
+            sessions_dir=eff_sessions,
+            attach=True,
+            fresh_login=fresh_login,
+            expect_login_form=fresh_login,
+            load_credentials_fn=load_credentials_fn,
+            login_fn=login_fn,
+            record_universe_fn=record_universe_fn,
+        )
+
+
+__all__ = [
+    "expect_login_form_scope",
+    "is_expect_login_form_scope",
+    "run_ensure_debug_browser_ready",
+]

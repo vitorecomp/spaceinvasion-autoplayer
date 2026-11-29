@@ -22,6 +22,7 @@ from backend.runtime.cli_support import maybe_reexec_venv, safe_cli_str  # noqa:
 
 maybe_reexec_venv(_REPO_ROOT)
 
+from backend.core.browser_restart import fresh_login_flag_path  # noqa: E402
 from backend.core.env import get_env  # noqa: E402
 from backend.core.instances import (  # noqa: E402
     resolve_account_name,
@@ -131,15 +132,27 @@ def _safe_err_text(exc: BaseException) -> str:
 
 
 def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseException | None]:
+    sessions_dir = Path(get_env("SPACEINVASION_SESSIONS_DIR", "data/sessions"))
+    fresh_mode = fresh_login_flag_path(sessions_dir, args.account).exists()
     try:
         if args.debug_host == "127.0.0.1":
-            ensure_debug_browser_ready(debug_port=args.debug_port, env_file=args.env_file, account=args.account)
+            ensure_debug_browser_ready(
+                debug_port=args.debug_port,
+                env_file=args.env_file,
+                account=args.account,
+                sessions_dir=sessions_dir,
+                fresh_login=fresh_mode,
+                expect_login_form=fresh_mode,
+            )
         else:
             ensure_debug_browser_ready(
                 debug_port=args.debug_port,
                 debug_host=args.debug_host,
                 env_file=args.env_file,
                 account=args.account,
+                sessions_dir=sessions_dir,
+                fresh_login=fresh_mode,
+                expect_login_form=fresh_mode,
             )
         return True, None
     except _STARTUP_ERRORS as exc:

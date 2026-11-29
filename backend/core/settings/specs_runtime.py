@@ -6,6 +6,7 @@ from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption
 from backend.core.settings.specs_ai_policy import ACCOUNT_END_SPECS, AI_POLICY_SPECS
 from backend.core.settings.specs_runtime_alerts import OPERATOR_ALERT_SPECS
 from backend.core.settings.specs_runtime_flow import COMMANDER_FLOW_SPECS
+from backend.core.settings.specs_runtime_restart import BROWSER_RESTART_POLICY_SPECS
 
 RUNTIME_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
@@ -352,6 +353,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "before quiet hours begin. Set to 0 to disable scheduled restarts."
         ),
     ),
+    *BROWSER_RESTART_POLICY_SPECS,
     *ACCOUNT_END_SPECS,
     SettingSpec(
         key="ai_use_measured_travel_law",

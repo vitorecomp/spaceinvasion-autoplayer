@@ -30,6 +30,10 @@ from backend.runtime.api.handlers._research_queue import (
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._fresh_login import (
+    clear_fresh_login_attempt_latch,
+    detect_and_recover_self_restart_locked,
+)
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     build_post_gate_sync_eligibility,
@@ -46,7 +50,12 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
 from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
 from backend.runtime.bridge._tick_sync_budget import tick_sync_budget_scope
-from backend.session.auth import AntiBotChallengeError
+from backend.session.auth import (
+    AntiBotChallengeError,
+    LoginRejectedError,
+    SpaceInvasionAuthError,
+    TwoFactorRequiredError,
+)
 from backend.session.client import RateLimitError
 
 
@@ -113,14 +122,26 @@ def _cmd_ensure_session(bridge: BrowserBridgeFacade, _params: EnsureSessionParam
     if bridge.is_galaxy_scan_blocking_locked():
         raise GalaxyScanInProgressError(bridge.galaxy_scan_busy_error_message())
     bridge.ctx.raise_if_rate_limited()
+    fresh_mode = bool(bridge.ctx.strategy_config.browser_fresh_login_on_restart)
     try:
-        bridge.ctx.ensure_session_fn()
+        recovered = detect_and_recover_self_restart_locked(
+            bridge.ctx, bridge.state_cache, bridge.lifecycle, reason="self_restart"
+        )
+        if not recovered:
+            bridge.ctx.ensure_session_fn()
+            if fresh_mode:
+                clear_fresh_login_attempt_latch(bridge.ctx)
     except AntiBotChallengeError as exc:
         bridge.lifecycle.record_antibot_pause(exc)
         bridge.publish_snapshot()
         raise
     except RateLimitError as exc:
         bridge.ctx.record_server_rate_limit(exc)
+        raise
+    except SpaceInvasionAuthError as exc:
+        if fresh_mode or isinstance(exc, (TwoFactorRequiredError, LoginRejectedError)):
+            bridge.lifecycle.record_login_pause(exc)
+            bridge.publish_snapshot()
         raise
     return sanitize_json_dict({"ok": True, "command": "ensure_session", "message": "Session verified."})
 

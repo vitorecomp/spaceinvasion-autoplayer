@@ -32,6 +32,7 @@ from backend.session._browser_driver import (
     configure_driver_timeouts,
     finite_bounded_timeout,
     safe_browser_err,
+    start_and_configure_driver,
     webdriver,
 )
 from backend.session._browser_portal import (
@@ -138,6 +139,16 @@ def is_debug_port_open(port: int, host: str = DEFAULT_DEBUG_HOST, timeout: float
         return False
 
 
+def _chrome_common_args(config: BrowserConfig) -> tuple[str, ...]:
+    args = (
+        f"--user-data-dir={os.path.abspath(config.profile_dir)}",
+        f"--window-size={config.window_size[0]},{config.window_size[1]}",
+        "--no-first-run",
+        "--no-default-browser-check",
+    )
+    return (*args, "--headless=new") if config.headless else args
+
+
 def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subprocess.Popen[bytes]:
     """Launch Google Chrome with `--remote-debugging-port` bound to localhost."""
     binary = find_chrome_binary(config.chrome_binary)
@@ -149,14 +160,9 @@ def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subproces
         binary,
         f"--remote-debugging-port={port}",
         f"--remote-debugging-address={config.debug_host}",
-        f"--user-data-dir={os.path.abspath(config.profile_dir)}",
-        f"--window-size={config.window_size[0]},{config.window_size[1]}",
-        "--no-first-run",
-        "--no-default-browser-check",
+        *_chrome_common_args(config),
+        "about:blank",
     ]
-    if config.headless:
-        cmd.append("--headless=new")
-    cmd.append("about:blank")
 
     proc = subprocess.Popen(
         cmd,
@@ -183,38 +189,19 @@ def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subproces
     raise SpaceInvasionAuthError(f"Timed out waiting for Chrome debug port {config.debug_host}:{port}.")
 
 
-def _start_and_configure_driver(options: Any, timeout: float, err_prefix: str) -> Any:
-    service = _build_chrome_service()
-    driver: Any = None
-    driver_ready = False
-    try:
-        try:
-            driver = (
-                webdriver.Chrome(options=options, service=service)
-                if service is not None
-                else webdriver.Chrome(options=options)
-            )
-        except WebDriverException as exc:
-            raise SpaceInvasionAuthError(f"{err_prefix}: {safe_browser_err(exc)}") from exc
-        configure_driver_timeouts(driver, timeout)
-        driver_ready = True
-        return driver
-    finally:
-        if not driver_ready:
-            if driver is not None:
-                _close_driver_executor(driver)
-                _stop_service_process(getattr(driver, "service", None) or service)
-            else:
-                _stop_service_process(service)
-
-
 def attach_chrome_driver(port: int = DEFAULT_DEBUG_PORT, timeout: float = 25.0, host: str = DEFAULT_DEBUG_HOST) -> Any:
     """Attach Selenium WebDriver to a Chrome instance listening on `host:port`."""
     _require_selenium()
     resolved_host = _resolve_cdp_host(host, DEFAULT_DEBUG_HOST)
     options = ChromeOptions()
     options.debugger_address = f"{resolved_host}:{port}"
-    return _start_and_configure_driver(options, timeout, f"Failed to attach Selenium to Chrome at {host}:{port}")
+    return start_and_configure_driver(
+        webdriver.Chrome,
+        options,
+        _build_chrome_service(),
+        timeout,
+        f"Failed to attach Selenium to Chrome at {host}:{port}",
+    )
 
 
 def create_chrome_driver(config: BrowserConfig) -> Any:
@@ -224,13 +211,15 @@ def create_chrome_driver(config: BrowserConfig) -> Any:
     options = ChromeOptions()
     if binary := find_chrome_binary(config.chrome_binary):
         options.binary_location = binary
-    options.add_argument(f"--user-data-dir={os.path.abspath(config.profile_dir)}")
-    options.add_argument(f"--window-size={config.window_size[0]},{config.window_size[1]}")
-    options.add_argument("--no-first-run")
-    options.add_argument("--no-default-browser-check")
-    if config.headless:
-        options.add_argument("--headless=new")
-    return _start_and_configure_driver(options, config.timeout, "Failed to start Chrome via Selenium")
+    for arg in _chrome_common_args(config):
+        options.add_argument(arg)
+    return start_and_configure_driver(
+        webdriver.Chrome,
+        options,
+        _build_chrome_service(),
+        config.timeout,
+        "Failed to start Chrome via Selenium",
+    )
 
 
 def open_browser_session(config: BrowserConfig) -> tuple[object, Optional[subprocess.Popen[bytes]], bool]:
@@ -300,6 +289,8 @@ def login_with_browser(
     require_in_game: bool = False,
     driver_factory: Optional[Callable[[BrowserConfig], object]] = None,
     on_session_ready: Optional[Callable[[object, BrowserLoginResult], None]] = None,
+    fresh_login: bool = False,
+    expect_login_form: bool = False,
 ) -> BrowserLoginResult:
     """Log in to SpaceInvasion using a real Chrome browser controlled by Selenium."""
     cfg = config or BrowserConfig(profile_dir=DEFAULT_PROFILE_ROOT / creds.account_name)
@@ -329,6 +320,8 @@ def login_with_browser(
                 allow_join=allow_join,
                 require_in_game=require_in_game,
                 sync_cookies_fn=sync_browser_cookies,
+                fresh_login=fresh_login,
+                expect_login_form=expect_login_form,
             )
         )
         if entered_universe and current_page_purpose() == "browser_restart":
