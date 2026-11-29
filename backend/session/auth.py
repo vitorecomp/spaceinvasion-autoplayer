@@ -265,6 +265,35 @@ def verify_saved_session(
         _close_http_session(sess)
 
 
+def saved_session_cookie_paths(session_dir: Path, account: object) -> tuple[Path, ...]:
+    """Return candidate cookie-jar JSON paths for `account` inside `session_dir` without reading them."""
+    raw_acct = str(account or "default").strip() or "default"
+    candidates: list[Path] = []
+    try:
+        tag = _normalize_account_tag(raw_acct).lower()
+        candidates.append(session_dir / f"{tag}.json")
+    except ConfigurationError:
+        candidates.append(session_dir / "default.json")
+    lowered = raw_acct.lower()
+    if all(ch.isalnum() or ch in ("_", "-", ".") for ch in lowered):
+        alt = session_dir / f"{lowered}.json"
+        if alt not in candidates:
+            candidates.append(alt)
+    return tuple(candidates)
+
+
+def delete_saved_session_cookies(session_dir: Path, account: object) -> bool:
+    """Unlink saved session cookie JSON files for `account` without reading or logging contents."""
+    removed = False
+    for path in saved_session_cookie_paths(session_dir, account):
+        try:
+            path.unlink()
+            removed = True
+        except FileNotFoundError:
+            continue
+    return removed
+
+
 __all__ = [
     "AntiBotChallengeError",
     "BASE_URL",
@@ -286,6 +315,7 @@ __all__ = [
     "_safe_portal_speed",
     "_split_js_object_array",
     "build_http_session",
+    "delete_saved_session_cookies",
     "detect_antibot_challenge",
     "extract_universes",
     "load_credentials",
@@ -295,6 +325,7 @@ __all__ = [
     "safe_portal_label",
     "safe_portal_speed",
     "save_session_cookies",
+    "saved_session_cookie_paths",
     "universes_from_portal_data",
     "verify_saved_session",
 ]

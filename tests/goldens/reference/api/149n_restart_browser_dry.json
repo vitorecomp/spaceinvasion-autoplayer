@@ -11,10 +11,12 @@
  "response": {
   "all_conditions_hold": true,
   "blockers": [],
+  "boot_probation_active": false,
   "boot_ts": 1699999399.0,
   "browser_restart": {
    "all_conditions_hold": true,
    "blockers": [],
+   "boot_probation_active": false,
    "boot_ts": 1699999399.0,
    "conditions": {
     "cooldown_and_interval_safe": true,
@@ -49,6 +51,8 @@
     }
    ],
    "enabled": true,
+   "fresh_login_on_restart": false,
+   "gate_probation_active": false,
    "in_progress": false,
    "interval_hours": 8,
    "last_attempt_ts": null,
@@ -66,6 +70,7 @@
    "quiet_note": "",
    "quiet_shifted": false,
    "reason": "manual",
+   "restart_in_quiet_hours": true,
    "scheduled_due": false,
    "scheduled_ready": false,
    "standing_save": {
@@ -118,6 +123,8 @@
   "eligible": true,
   "enabled": true,
   "executed": false,
+  "fresh_login_on_restart": false,
+  "gate_probation_active": false,
   "in_progress": false,
   "interval_hours": 8,
   "last_attempt_ts": null,
@@ -137,6 +144,7 @@
   "quiet_note": "",
   "quiet_shifted": false,
   "reason": "manual",
+  "restart_in_quiet_hours": true,
   "scheduled_due": false,
   "scheduled_ready": false,
   "standing_save": {

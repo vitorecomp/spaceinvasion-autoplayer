@@ -34,6 +34,7 @@ from scripts._mission_scoreboard_metrics import (
 )
 from scripts._plan_outcomes_metrics import PageSample, Period
 from scripts.mission_scoreboard import build_scoreboard, format_scoreboard, main
+from scripts.mission_scoreboard_furnace import format_furnace_duty_line, furnace_duty_for_day
 
 HOUR: float = 3600.0
 DAY0: float = parse_utc("2026-11-24T00:00:00Z")
@@ -420,6 +421,7 @@ def test_scoreboard_cli_reads_disposable_postgres_and_prints_text_and_strict_jso
 
     rendered = format_scoreboard(sb)
     assert "ordered 3, finished 1, owned 1 (docked 1, in flight 0" in rendered
+    assert "furnace duty" in rendered
     assert "galaxy hits by kind" in rendered
     assert "02:380:12 100% [pig_iron]" in rendered
     assert "cost of 1 page" in rendered
@@ -467,3 +469,31 @@ def test_cli_rejects_bad_arguments_with_usage_exit_code() -> None:
     assert main(["--days", "0"]) == 2
     assert main(["--since", "not-a-timestamp"]) == 2
     assert main(["--since", "2026-11-25T00:00Z", "--until", "2026-11-24T00:00Z"]) == 2
+
+
+def test_furnace_duty_for_day_and_format_line_measure_duty_metal_rate_and_jit_off_hours() -> None:
+    day = Period("2026-11-28", DAY1, DAY1 + 24.0 * HOUR)
+    samples = [
+        (DAY1 + 600.0, 6.0, 2_400_000.0, 1_200_000.0),
+        (DAY1 + 1200.0, 8.0, 2_400_000.0, 1_200_000.0),
+    ]
+    b2_actions = [
+        # Started JIT save 1h before midnight, resumed 3h after midnight -> 3.0h inside day.
+        (DAY1 - 1.0 * HOUR, 101, 0, "AI-Planner: Fusion plant needs 5M more Pig iron (JIT save) — disable"),
+        (DAY1 + 3.0 * HOUR, 101, 100, "AI-Planner surplus: resume smelting Metal"),
+        # Energy stop for 2h -> counted in total_off_hours, NOT jit_off_hours.
+        (DAY1 + 4.0 * HOUR, 102, 0, "AI-Planner: insufficient free energy — disable"),
+        (DAY1 + 6.0 * HOUR, 102, 100, "AI-Planner surplus: resume"),
+    ]
+    res = furnace_duty_for_day(samples, b2_actions, day)
+    assert res["samples"] == 2
+    assert res["duty_pct"] == pytest.approx(50.0)
+    assert res["furnaces_on_mean"] == pytest.approx(7.0)
+    assert res["metal_per_hour"] == pytest.approx(1_200_000.0)
+    assert res["installed_metal_per_hour"] == pytest.approx(2_400_000.0)
+    assert res["jit_off_hours"] == pytest.approx(3.0)
+    assert res["total_off_hours"] == pytest.approx(5.0)
+    line = format_furnace_duty_line(res)
+    assert "50.0% (7.0 ON)" in line
+    assert "Metal 1.20M/h real vs 2.40M/h installed" in line
+    assert "JIT off 3.0 h" in line

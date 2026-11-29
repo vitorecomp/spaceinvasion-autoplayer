@@ -121,7 +121,7 @@ def choose_standing_save_night_decision(
     ships = {"s16": max(1, int(docked_s16_count))}
     best: (
         tuple[
-            tuple[int, int, float, int, int, int, int],
+            tuple[int, int, int, float, int, int, int, int],
             PlanetState,
             int,
             float,
@@ -141,11 +141,14 @@ def choose_standing_save_night_decision(
             rt_s = estimate_starbase_round_trip_seconds(origin_c, dest_c, warp_level=warp_level, speed_pct=pct)
             if rt_s > max_rt_s:
                 continue
-            avoids_win = not is_timestamp_in_utc_windows(windows, ts=eff_now + rt_s)
-            wave_gap = min(abs((eff_now + rt_s) - w) for w in clean_waves) if (clean_waves and margin_s > 0.0) else None
+            land_ts = eff_now + rt_s
+            avoids_win = not is_timestamp_in_utc_windows(windows, ts=land_ts)
+            avoids_lull = not is_timestamp_in_utc_windows((NIGHT_CHECK_LULL_WINDOW_UTC,), ts=land_ts)
+            wave_gap = min(abs(land_ts - w) for w in clean_waves) if (clean_waves and margin_s > 0.0) else None
             wave_ok = wave_gap is None or wave_gap > margin_s
             key = (
                 0 if avoids_win else 1,
+                0 if avoids_lull else 1,
                 0 if wave_ok else 1,
                 -rt_s,
                 0 if is_near else 1,

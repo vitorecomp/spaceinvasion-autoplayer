@@ -13,6 +13,7 @@ from backend.core._standing_save_sync import (
 from backend.core.coercion import coerce_finite_float, coerce_optional_finite_float
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, PlanetState
+from backend.core.quiet_hours import NIGHT_CHECK_LULL_WINDOW_UTC, is_timestamp_in_utc_windows
 from backend.core.standing_save import choose_standing_save_speed_decision, estimate_starbase_round_trip_seconds
 from backend.core.wave_predict import predict_next_hostile_wave_timestamps
 
@@ -111,6 +112,20 @@ def resolve_standing_save_plan_leg(
     predicted_waves, _cadence_s = predict_next_hostile_wave_timestamps(
         state, planet, now_ts=ref_now, horizon_seconds=48.0 * 3600.0
     )
+    night_dec = choose_standing_save_night_decision(
+        state,
+        planet,
+        nearest_target,
+        docked_s16_count=docked_s16,
+        warp_level=warp_lvl,
+        max_rt_hours=target_rt_h,
+        quiet_hours_utc=quiet_window,
+        now_ts=ref_now,
+        excluded_planet_ids=locked_planet_ids,
+        available_spice=res_spice,
+        reserve_floor_spice=min_spice,
+        predicted_wave_ts=predicted_waves,
+    )
     if in_flight.count == 1:
         sync_dec = choose_standing_save_sync_decision(
             state,
@@ -130,30 +145,29 @@ def resolve_standing_save_plan_leg(
             predicted_wave_ts=predicted_waves,
             merge_window_seconds=merge_window_seconds,
         )
-        note = sync_dec.sync_note
-        if sync_dec.synced and not sync_dec.wave_avoided:
-            note = f"{note}; no wave-safe step in range" if note else "no wave-safe step in range"
-        return (
-            sync_dec.target_planet,
-            sync_dec.speed_pct,
-            sync_dec.est_rt_seconds,
-            note,
-            bool(sync_dec.synced and sync_dec.longer_than_normal),
+        sync_in_lull = is_timestamp_in_utc_windows((NIGHT_CHECK_LULL_WINDOW_UTC,), ts=ref_now + sync_dec.est_rt_seconds)
+        night_clears_lull = night_dec is not None and not is_timestamp_in_utc_windows(
+            (NIGHT_CHECK_LULL_WINDOW_UTC,), ts=ref_now + night_dec.est_rt_seconds
         )
-    night_dec = choose_standing_save_night_decision(
-        state,
-        planet,
-        nearest_target,
-        docked_s16_count=docked_s16,
-        warp_level=warp_lvl,
-        max_rt_hours=target_rt_h,
-        quiet_hours_utc=quiet_window,
-        now_ts=ref_now,
-        excluded_planet_ids=locked_planet_ids,
-        available_spice=res_spice,
-        reserve_floor_spice=min_spice,
-        predicted_wave_ts=predicted_waves,
-    )
+        if sync_dec.synced and not (sync_in_lull and night_clears_lull):
+            note = sync_dec.sync_note
+            if not sync_dec.wave_avoided:
+                note = f"{note}; no wave-safe step in range" if note else "no wave-safe step in range"
+            return (
+                sync_dec.target_planet,
+                sync_dec.speed_pct,
+                sync_dec.est_rt_seconds,
+                note,
+                bool(sync_dec.longer_than_normal),
+            )
+        if night_dec is None:
+            return (
+                sync_dec.target_planet,
+                sync_dec.speed_pct,
+                sync_dec.est_rt_seconds,
+                sync_dec.sync_note,
+                False,
+            )
     if night_dec is not None:
         note = night_dec.note
         if not night_dec.wave_avoided:

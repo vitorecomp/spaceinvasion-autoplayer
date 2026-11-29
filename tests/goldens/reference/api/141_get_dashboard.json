@@ -35,6 +35,8 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "browser_fresh_login_on_restart": false,
+    "browser_restart_in_quiet_hours": true,
     "browser_restart_interval_hours": 8,
     "colony_escape_reserve_max_per_planet": 25,
     "colony_escape_reserved_slots": 1,
@@ -439,6 +441,8 @@
     "auto_throttle_blast_furnace": true,
     "autonomy_profile": "safe",
     "blast_pig_iron_max_share": 0.7,
+    "browser_fresh_login_on_restart": false,
+    "browser_restart_in_quiet_hours": true,
     "browser_restart_interval_hours": 8,
     "colony_escape_reserve_max_per_planet": 25,
     "colony_escape_reserved_slots": 1,
@@ -1696,6 +1700,7 @@
    "blockers": [
     "active hostile attack (03:120:07)"
    ],
+   "boot_probation_active": false,
    "boot_ts": 1699999399.0,
    "conditions": {
     "cooldown_and_interval_safe": true,
@@ -1730,6 +1735,8 @@
     }
    ],
    "enabled": true,
+   "fresh_login_on_restart": false,
+   "gate_probation_active": false,
    "in_progress": false,
    "interval_hours": 8,
    "last_attempt_ts": null,
@@ -1747,6 +1754,7 @@
    "quiet_note": "",
    "quiet_shifted": false,
    "reason": "scheduled",
+   "restart_in_quiet_hours": true,
    "scheduled_due": false,
    "scheduled_ready": false,
    "standing_save": {
@@ -6385,6 +6393,8 @@
    "auto_throttle_blast_furnace": true,
    "autonomy_profile": "safe",
    "blast_pig_iron_max_share": 0.7,
+   "browser_fresh_login_on_restart": false,
+   "browser_restart_in_quiet_hours": true,
    "browser_restart_interval_hours": 8,
    "colony_escape_reserve_max_per_planet": 25,
    "colony_escape_reserved_slots": 1,

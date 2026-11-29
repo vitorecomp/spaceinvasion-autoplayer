@@ -16,6 +16,7 @@ from backend.runtime.bridge._browser_restart_state import hydrate_browser_restar
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
+from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
 from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
@@ -136,6 +137,12 @@ class BridgeLifecycleService:
         if rt_map:
             hydrate_hostile_watch_payload(ctx, rt_map)
         hydrate_browser_restart_state(ctx, rt_map)
+        sync_fresh_login_disk_state(
+            ctx.sessions_dir,
+            ctx.account,
+            enabled=bool(ctx.strategy_config.browser_fresh_login_on_restart),
+        )
+        seed_initial_browser_boot_id(ctx)
         hydrate_db_auxiliary_caches(ctx, db)
 
     def persist_runtime_state(self) -> None:

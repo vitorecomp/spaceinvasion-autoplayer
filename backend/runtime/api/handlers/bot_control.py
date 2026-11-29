@@ -12,6 +12,7 @@ from backend.runtime.api.handlers._browser_restart import register_browser_resta
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._commander_flow import record_commander_telemetry_for_ctx
+from backend.runtime.bridge._fresh_login import clear_fresh_login_attempt_latch
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
     parse_command_int,
@@ -164,6 +165,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
                         mark_gate_resuming(bridge.ctx)
                     bridge.lifecycle.ack_captcha_notifications_locked()
                     bridge.lifecycle.ack_login_notifications_locked()
+                    clear_fresh_login_attempt_latch(bridge.ctx)
                     bridge.ctx.invalidate_dashboard_cache()
             if mode_ov is not _UNSET:
                 bridge.ctx.bot_control["mode_override"] = mode_ov

@@ -115,7 +115,18 @@ class BridgeContext:
         )
         self._init_runtime_caches()
         self._init_control_and_planner_state()
-        self._init_browser_factories(client_factory=client_factory, ensure_session_fn=ensure_session_fn)
+        self.client_factory, self.ensure_session_fn = build_default_browser_factories(
+            debug_host=self.debug_host,
+            debug_port=self.debug_port,
+            env_file=self.env_file,
+            account=self.account,
+            page_limiter=self.page_limiter,
+            max_limiter_wait=self.max_limiter_wait,
+            client_factory=client_factory,
+            ensure_session_fn=ensure_session_fn,
+            sessions_dir=self.sessions_dir,
+            fresh_login_fn=lambda: bool(self.strategy_config.browser_fresh_login_on_restart),
+        )
         self.live_executor: ActionExecutor
         self.dry_executor: ActionExecutor
         self.init_executors()
@@ -256,23 +267,6 @@ class BridgeContext:
         self.tracked_browser_lock = TrackedBrowserLock(self)
         now_boot = time.time()
         self.browser_restart = BrowserRestartRuntimeState(boot_ts=now_boot, timer_anchor_ts=now_boot)
-
-    def _init_browser_factories(
-        self,
-        *,
-        client_factory: ClientFactory | None,
-        ensure_session_fn: Callable[[], None] | None,
-    ) -> None:
-        self.client_factory, self.ensure_session_fn = build_default_browser_factories(
-            debug_host=self.debug_host,
-            debug_port=self.debug_port,
-            env_file=self.env_file,
-            account=self.account,
-            page_limiter=self.page_limiter,
-            max_limiter_wait=self.max_limiter_wait,
-            client_factory=client_factory,
-            ensure_session_fn=ensure_session_fn,
-        )
 
     def init_executors(self) -> None:
         """Build or refresh live and dry-run `ActionExecutor` instances from current strategy config."""
