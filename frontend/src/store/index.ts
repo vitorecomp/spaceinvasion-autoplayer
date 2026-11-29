@@ -34,6 +34,16 @@ export { ConsoleProvider } from "./ConsoleProvider";
 export type { ConsoleProviderProps } from "./ConsoleProvider";
 export { buildClientFallbackActionGraph, selectActivePlanet } from "./fallbackActionGraph";
 export {
+  isCaptchaGateCategory,
+  isGateActionCategory,
+  isLoginGateCategory,
+  needsOperatorAction,
+  normalizeNotifSeverityTier,
+  sortNotificationsForCenter,
+  summarizeUnreadBell,
+} from "./notifications";
+export type { NotificationSeverityTier, UnreadBellSummary } from "./notifications";
+export {
   ConsoleActionsContext,
   ConsoleStoreInstanceContext,
   shallowEqual,
