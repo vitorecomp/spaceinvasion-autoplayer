@@ -123,7 +123,7 @@ def _gate_hub_convoys(
             tr_dispatch[exec_p.planet_id] = tr_dispatch.get(exec_p.planet_id, 0) + 1
             if is_low_hc and low_dispatched is not None:
                 low_dispatched[exec_p.planet_id] = low_dispatched.get(exec_p.planet_id, 0) + 1
-        if allow_tr:
+        if allow_tr and act_hc.executable_now:
             cur_res = tr_res_by_planet.get(exec_p.planet_id, 0)
             tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - spy_res))
         gated.append(replace(act_hc, executable_now=can_hc, reason=rsn))
