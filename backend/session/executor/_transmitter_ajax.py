@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
+import math
 import time
 
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
@@ -142,9 +143,12 @@ def wait_for_tm_ajax_or_reload(
         except SELENIUM_NAV_ERRORS:
             return "", True, ""
 
-    deadline = eff_monotonic() + max(0.5, float(timeout_s))
+    eff_timeout = max(0.5, float(timeout_s))
+    deadline = eff_monotonic() + eff_timeout
     step = max(0.02, float(poll_s))
-    while True:
+    # Cap iterations independently of monotonic() so a stalled/frozen clock never holds the lock forever.
+    max_iters = math.ceil(eff_timeout / step) + 5
+    for _ in range(max_iters):
         landed = poll_method(client, "F_Hauptframe", "internalTransmitter", nav_token=nav_token)
         if isinstance(landed, str) and landed:
             return landed, False, ""
@@ -164,6 +168,7 @@ def wait_for_tm_ajax_or_reload(
         if rem <= 0.0:
             return "", True, ""
         eff_sleep(min(step, rem))
+    return "", True, ""
 
 
 __all__ = [
