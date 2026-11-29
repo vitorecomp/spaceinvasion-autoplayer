@@ -14,6 +14,7 @@ from backend.db.queries._furnace_queries import (
     query_last_throttle_events,
     query_last_throttle_timestamps,
 )
+from backend.db.queries._hub_event_inflows import query_hub_event_inflows_hourly
 from backend.db.queries.colonies import (
     ColonyAttemptCoordSummary,
     ColonyAttemptsSummary,
@@ -138,6 +139,7 @@ __all__ = [
     "query_galaxy_scan_count_since",
     "query_galaxy_sector_intel",
     "query_galaxy_sector_intel_detailed",
+    "query_hub_event_inflows_hourly",
     "query_hub_ledger",
     "query_hub_ship_inflow_hourly",
     "query_last_throttle_events",

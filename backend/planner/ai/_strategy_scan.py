@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from backend.planner.ai._accel_eval import offer_accelerator_step
+from backend.planner.ai._event_horizon import sim_effective_horizon_hours
 from backend.planner.ai._payback_sim import flow_building_gain_and_energy
 from backend.planner.ai._sim_lab_jit import lab_build_blocked_by_jit_deadline, lab_jit_windows
 from backend.planner.ai._sim_types import PriorityKey, Proposal, SimulatorView, Vec4
@@ -34,6 +35,9 @@ def _offer_b10_slot_step(
         level,
         slot_attack=sim.slot_attack,
         fixed_cc=sim.fleet_command_center_level,
+        horizon_hours=sim_effective_horizon_hours(sim),
+        clock_hours=sim.clock,
+        build_delay_hours=sim.duration(step),
     )
     if any(x > 0.0 for x in raw_gain):
         slot_gain: Vec4 = tuple(sim.keep[i] * raw_gain[i] for i in range(4))  # type: ignore[assignment]
