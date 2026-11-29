@@ -498,7 +498,6 @@ export const DashboardView: React.FC = () => {
         onSelectAllScope={() => setUiPref("dashQueuePlanetScope", "all")}
         onSelectPlanetScope={handleSelectPlanetScope}
         onOpenComposerWithKind={openComposerWithKind}
-        onGotoBuildings={() => setActivePage("buildings")}
         onGotoFleetControl={handleGotoFleetControl}
         onDispatch={handleDispatch}
         onUpdateQueue={handleUpdateQueue}

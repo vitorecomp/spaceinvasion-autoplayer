@@ -30,7 +30,6 @@ export interface DashboardQueuesSectionProps {
   onSelectAllScope: () => void;
   onSelectPlanetScope: (planetId: number) => void;
   onOpenComposerWithKind: (kind: string) => void;
-  onGotoBuildings: () => void;
   onGotoFleetControl: () => void;
   onDispatch: (action: PlannedActionData, dryRun: boolean) => void;
   onUpdateQueue: (queueId: number, patch: Record<string, any>) => void;
@@ -58,7 +57,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
   onSelectAllScope,
   onSelectPlanetScope,
   onOpenComposerWithKind,
-  onGotoBuildings,
   onGotoFleetControl,
   onDispatch,
   onUpdateQueue,
@@ -142,12 +140,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
           title="Building Queue"
           scopeBadge={planetScopeBadge}
           countId="dash-bld-q-count"
-          addBtnId="btn-dash-add-queue"
-          addBtnAriaLabel="Queue building command"
-          onAddQueueClick={() => onOpenComposerWithKind("BUILD")}
-          gotoLabel="Buildings →"
-          gotoPageAttr="buildings"
-          onGotoClick={onGotoBuildings}
           execTbodyId="dash-exec-building-tbody"
           planTbodyId="dash-plan-tbody"
           execJobs={scopedExecBuildingJobs}

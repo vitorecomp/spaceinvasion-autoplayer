@@ -1150,6 +1150,11 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#dash-planner-mode-badge")).toBeNull();
     expect(container.querySelector("#dash-builders-summary-badge")).toBeNull();
 
+    // Building Queue has no + Queue or Buildings -> header buttons
+    const bldCard = container.querySelector("#dash-queue-card-building") as HTMLElement;
+    expect(bldCard.querySelector("#btn-dash-add-queue")).toBeNull();
+    expect(bldCard.querySelector('[data-goto-page="buildings"]')).toBeNull();
+
     // Fleet Queue has Expand button, used/total fleet slots pill, and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
     expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
