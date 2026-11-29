@@ -10,6 +10,7 @@ import math
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
+from backend.planner._boost_prep_plan import plan_boost_prep_furnace_lock_for_planet
 from backend.planner._starbase_prices import PriceVec4
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._furnace_ai_adaptive import (
@@ -360,11 +361,13 @@ def _run_ai_colony_throttles(
         if adaptive
         else None
     )
-    out = [
-        act
-        for planet in target_planets
-        if (
-            act := _plan_single_colony_ai_throttle(
+    out: list[PlannedAction] = []
+    for planet in target_planets:
+        locked, lock_act = plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
+        act = (
+            lock_act
+            if locked
+            else _plan_single_colony_ai_throttle(
                 planet,
                 speedup=speedup,
                 ref_now=ref_now,
@@ -382,8 +385,8 @@ def _run_ai_colony_throttles(
                 toggles_24h_map=toggles_24h_map,
             )
         )
-        is not None
-    ]
+        if act is not None:
+            out.append(act)
     for held_step, held_reason in held_save_sink.values():
         annotate_held_save_step(ai_actions, held_step, held_reason)
     return out
