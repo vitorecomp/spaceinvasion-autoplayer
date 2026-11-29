@@ -12,6 +12,7 @@ import weakref
 from backend.core.env import get_env
 from backend.core.instances import detect_expected_universe_conflict, resolve_db_name_from_dsn
 from backend.core.model import GameState
+from backend.core.notifications import notification_requires_action
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import (
@@ -313,6 +314,11 @@ def build_universe_mismatch_notification(ctx: BridgeContext) -> dict[str, object
     br_uid = safe_api_int(mismatch.get("browser_universe_id"), 0)
     msg = str(mismatch.get("message") or format_universe_mismatch_message(db_uid, br_uid))
     detected_ts = safe_api_float(mismatch.get("detected_ts"), 0.0)
+    details: dict[str, object] = {
+        "db_universe_id": db_uid,
+        "browser_universe_id": br_uid,
+        "restart_required": True,
+    }
     return {
         "id": 0,
         "notification_code": UNIVERSE_MISMATCH_NOTIFICATION_CODE,
@@ -333,11 +339,8 @@ def build_universe_mismatch_notification(ctx: BridgeContext) -> dict[str, object
         "occurrence_count": 1,
         "status": "unread",
         "acknowledged_ts": None,
-        "details": {
-            "db_universe_id": db_uid,
-            "browser_universe_id": br_uid,
-            "restart_required": True,
-        },
+        "details": details,
+        "requires_action": notification_requires_action(UNIVERSE_MISMATCH_CATEGORY, details),
     }
 
 
