@@ -9,11 +9,14 @@
  },
  "response": {
   "archived_messages": 1,
+  "budget_exhausted": false,
   "command": "sync_messages",
   "deleted_in_game": false,
   "enemy_spy_watch_active": false,
+  "exhausted_reason": null,
   "folder_counts": {},
   "ok": true,
+  "pages_processed": 1,
   "reports": [
    {
     "buildings": {},
