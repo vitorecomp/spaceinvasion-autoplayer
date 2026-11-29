@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
 from scripts._mission_scoreboard_metrics import (  # noqa: E402
     CHURN_RETURN_WINDOW_SECONDS,
     BattleRow,
@@ -81,14 +82,8 @@ class _ConnLike(Protocol):
     def execute(self, query: str, params: Sequence[object] | None = None) -> _CursorLike: ...
 
 
-def _f(value: object, default: float = float("nan")) -> float:
-    if isinstance(value, bool) or value is None:
-        return default
-    try:
-        out = float(str(value))
-    except ValueError:
-        return default
-    return out if math.isfinite(out) else default
+_f = _msf.safe_float
+_num = _msf.fmt_num
 
 
 def _json_obj(value: object) -> dict[str, object]:
@@ -178,7 +173,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "(empire_json->'starbase_shipyards')::text AS shipyards_txt, "
             "(empire_json->'slot_yardstick')::text AS yardstick_txt, "
             "(empire_json->'fleet')::text AS fleet_txt, "
-            "(empire_json->'pages'->'galaxy_views'->'by_purpose')::text AS galaxy_pages_txt "
+            "(empire_json->'pages'->'galaxy_views'->'by_purpose')::text AS galaxy_pages_txt, "
+            "furnaces_on, furnace_capacity_per_hour, metal_per_hour "
             "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
             span,
         ),
@@ -426,6 +422,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     sweep_deferred_ts = [ts for ts, kind in gate_events if kind == "sweep_deferred_tick"]
     intervals = pair_gate_intervals(gate_events, until=until)
     gscan_ts = [_f(r[0], 0.0) for r in raw["galaxy_scans"]]
+    furn_samples, b2_actions = _msf.unpack_furnace_samples_and_actions(raw["empire_samples"], raw["actions"])
     cfg_rows: list[ConfigHistoryRow] = [
         (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
     ]
@@ -466,6 +463,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "starbases": starbases_for_day(sb_orders, sb_samples, day),
                 "raids": raids_for_day(attack_ts, battles, day),
                 "builders": builder_waits_for_day(colonies, bindings, day),
+                "furnace": _msf.furnace_duty_for_day(furn_samples, b2_actions, day),
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
@@ -493,11 +491,6 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         "schema_hydrations": hydrations,
         "days": day_out,
     }
-
-
-def _num(value: object, *, scale: float = 1.0, digits: int = 0, suffix: str = "") -> str:
-    val = _f(value)
-    return "-" if val != val else f"{val / scale:,.{digits}f}{suffix}"
 
 
 def _shares(value: object, *, top: int = 4) -> str:
@@ -621,6 +614,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"worst {bld.get('worst_colony') or '-'} {_num(bld.get('max_colony_wait_share'), scale=0.01, digits=1, suffix='%')} "
         f"({int(_f(bld.get('colonies_over_10pct'), 0.0))} colonies >=10%); missing {_shares(bld.get('shortfall_by_resource'))}",
         f"    top waiting colonies       {', '.join(col_bits) or 'none'}",
+        _msf.format_furnace_duty_line(_json_obj(rec.get("furnace"))),
         f"  pages by purpose             {pg_line}",
         f"  galaxy hits by kind          {gv_line}",
         f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "
