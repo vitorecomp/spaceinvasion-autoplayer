@@ -12,21 +12,22 @@ import sys
 import threading
 from typing import TextIO
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from backend.core.coercion import sanitize_json_tree
 from backend.core.env import PLANNER_PROC_DB_DSN_ENV, pop_env, scrub_configured_webhook
 from backend.core.redaction import redact_sensitive
-from backend.db.dsn import redact_db_url
 from backend.planner.parallel import (
     PlannerPoolAbortedError,
     abort_active_planner_pools,
+    ensure_single_thread_blas_env,
     install_pdeathsig,
     reset_planner_pool_abort,
+    signal_planner_pool_abort,
 )
-from backend.runtime._planner_proc_jobs import ChildCancelledError, run_ai_job, run_co_job
 
-_CHILD_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
+# Keep module-level imports free of `sqlalchemy` / `backend.db` / `backend.runtime`:
+# `multiprocessing.forkserver` re-imports `__main__` as `__mp_main__` in every Tier-B
+# worker process, so top-level DB/ORM imports would run N times per planner job.
+_BASE_CHILD_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
     OSError,
     RuntimeError,
     ValueError,
@@ -42,7 +43,6 @@ _CHILD_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
     MemoryError,
     ImportError,
     json.JSONDecodeError,
-    SQLAlchemyError,
 )
 
 
@@ -59,6 +59,8 @@ def apply_child_memory_limit(max_mem_mb: int) -> None:
 
 
 def _redact_error(exc: BaseException) -> str:
+    from backend.db.dsn import redact_db_url
+
     raw = str(redact_sensitive(str(exc))) or type(exc).__name__
     return redact_db_url(scrub_configured_webhook(raw))[:500]
 
@@ -100,6 +102,7 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute one Config Optimizer or AI-Planner child request and write NDJSON events."""
     args = _parse_args(argv)
+    ensure_single_thread_blas_env()
     install_pdeathsig(signal.SIGKILL)
     reset_planner_pool_abort()
     db_dsn = pop_env(PLANNER_PROC_DB_DSN_ENV, "").strip()
@@ -108,7 +111,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     def _on_sigterm(_signum: int, _frame: object) -> None:
         cancel_event.set()
-        abort_active_planner_pools()
+        signal_planner_pool_abort()
 
     signal.signal(signal.SIGTERM, _on_sigterm)
     res_stream = os.fdopen(args.result_fd, "w", encoding="utf-8", buffering=1)
@@ -121,32 +124,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     cancel_thread.start()
     try:
-        apply_child_memory_limit(int(args.max_mem_mb))
-        raw = sys.stdin.buffer.read().decode("utf-8")
-        req_obj = json.loads(raw)
-        if not isinstance(req_obj, Mapping):
-            raise ValueError("Planner worker request must be a JSON object.")
-        kind = str(req_obj.get("kind") or "")
-        if kind == "config_optimizer":
-            done = run_co_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
-        elif kind == "ai_planner":
-            done = run_ai_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
-        else:
-            raise ValueError(f"Unsupported planner worker job kind: {kind!r}")
-        emit(done)
-        return 0
-    except (ChildCancelledError, PlannerPoolAbortedError) as exc:
+        from sqlalchemy.exc import SQLAlchemyError
+
+        from backend.runtime._planner_proc_jobs import ChildCancelledError, run_ai_job, run_co_job
+
+        child_errors: tuple[type[BaseException], ...] = (*_BASE_CHILD_RUNTIME_ERRORS, SQLAlchemyError)
         try:
-            emit({"type": "cancelled", "error": _redact_error(exc)})
-        except OSError:
-            pass
-        return 0
-    except _CHILD_RUNTIME_ERRORS as exc:
-        try:
-            emit({"type": "error", "error": _redact_error(exc)})
-        except OSError:
-            pass
-        return 1
+            apply_child_memory_limit(int(args.max_mem_mb))
+            raw = sys.stdin.buffer.read().decode("utf-8")
+            req_obj = json.loads(raw)
+            if not isinstance(req_obj, Mapping):
+                raise ValueError("Planner worker request must be a JSON object.")
+            kind = str(req_obj.get("kind") or "")
+            if kind == "config_optimizer":
+                done = run_co_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
+            elif kind == "ai_planner":
+                done = run_ai_job(req_obj, cancel_event, emit, db_dsn=db_dsn)
+            else:
+                raise ValueError(f"Unsupported planner worker job kind: {kind!r}")
+            emit(done)
+            return 0
+        except (ChildCancelledError, PlannerPoolAbortedError) as exc:
+            try:
+                emit({"type": "cancelled", "error": _redact_error(exc)})
+            except OSError:
+                pass
+            return 0
+        except child_errors as exc:
+            try:
+                emit({"type": "error", "error": _redact_error(exc)})
+            except OSError:
+                pass
+            return 1
     finally:
         abort_active_planner_pools()
         try:
