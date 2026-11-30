@@ -45,12 +45,13 @@ def _origin_has_raid_slot(
     pid = origin.planet_id
     used_now = ctx.used_slots_for(origin) + raids_taken.get(pid, 0)
     max_p = ctx.max_slots_for(origin)
+    save_res = ctx.save_res_for(origin)
     col_res = slots.col_res_by_planet.get(pid, 0)
-    if used_now >= max_p - col_res:
+    if used_now >= max_p - save_res - col_res:
         return False
     if cand is None or cand.large:
         return True
-    reserved = slots.spy_res_for(ctx, origin) + slots.tr_res_by_planet.get(pid, 0) + col_res
+    reserved = save_res + slots.spy_res_for(ctx, origin) + slots.tr_res_by_planet.get(pid, 0) + col_res
     if used_now >= max_p - reserved:
         return False
     rem_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken.get(pid, 0))

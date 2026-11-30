@@ -10,6 +10,10 @@ from typing import Protocol, runtime_checkable
 from backend.core.alien_attack import pick_alien_origin_planet
 from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import GameState, PlanetState, PlannedAction
+from backend.core.standing_save_slots import (
+    resolve_standing_save_bridge_now_ts,
+    standing_save_relaunch_reserved_slots,
+)
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._exec_alien import _validate_ships_mapping
@@ -67,18 +71,22 @@ class AlienAttackParams:
 
 def _free_fleet_slots_by_pid(bridge: BrowserBridgeFacade, state: GameState) -> dict[int, int]:
     now_mono = time.monotonic()
-    col_res = max(0, safe_api_int(bridge.ctx.strategy_config.colony_escape_reserved_slots, 1))
+    cfg = bridge.ctx.strategy_config
+    now_save = resolve_standing_save_bridge_now_ts(state)
+    col_res = max(0, safe_api_int(cfg.colony_escape_reserved_slots, 1))
     out: dict[int, int] = {}
     for planet in state.planets:
         pid = int(planet.planet_id or 0)
         if pid <= 0:
             continue
-        max_sl = effective_non_escape_slots(
-            bridge.max_fleet_slots_for_planet_locked(planet), planet, state=state, colony_reserved=col_res
+        phys_sl = bridge.max_fleet_slots_for_planet_locked(planet)
+        max_sl = effective_non_escape_slots(phys_sl, planet, state=state, colony_reserved=col_res)
+        save_res = standing_save_relaunch_reserved_slots(
+            state, planet, cfg, now_ts=now_save, physical_slots=phys_sl, colony_reserved=col_res
         )
         used_sl = effective_used_fleet_slots(bridge.ctx, state, planet)
         cd_rem = float(bridge.ctx.fleet_slot_cooldown_until.get(pid, 0.0)) - now_mono
-        out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - used_sl)
+        out[pid] = 0 if cd_rem > 0.0 else max(0, max_sl - save_res - used_sl)
     return out
 
 

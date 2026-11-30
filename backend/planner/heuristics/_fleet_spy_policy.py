@@ -33,6 +33,7 @@ from backend.core.page_cost import (
 )
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
 from backend.core.spy_hygiene import extract_raids_24h
+from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.core.target_blocks import is_discovery_scan_fresh
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import (
@@ -118,6 +119,8 @@ def _enqueue_raid_spy_action(
         return
     t_gal, t_sys, _ = _parse_gal_sys_pos(norm_coords)
     max_spy_slots = ctx.max_slots_for(probe_planet)
+    save_res = ctx.save_res_for(probe_planet)
+    max_non_save_spy = max(0, max_spy_slots - save_res)
     used_spy = ctx.used_slots_for(probe_planet)
     s10_flight_s = estimate_fleet_flight_seconds(
         probe_planet.coords,
@@ -126,7 +129,7 @@ def _enqueue_raid_spy_action(
         researches=ctx.state.researches,
         round_trip=True,
     )
-    can_exec_spy = bool(cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_spy_slots)
+    can_exec_spy = bool(cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_non_save_spy)
     spy_reason = (
         f"{'Tutorial spy: ' if ctx.tutorial_spy_pending else ''}Send Spy probe (s10) to scout {tag} {coords}"
         + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else " before raiding")
@@ -135,6 +138,8 @@ def _enqueue_raid_spy_action(
         spy_reason += " [Hold: No Spy probes (s10) stationed on designated spy colony]"
     elif used_spy >= max_spy_slots:
         spy_reason += f" [Hold: Fleet slots full ({used_spy}/{max_spy_slots} in flight)]"
+    elif save_res > 0 and used_spy >= max_non_save_spy:
+        spy_reason = append_standing_save_relaunch_hold(spy_reason, used_spy, max_spy_slots, save_res)
     elif not cfg.allow_galaxy_scan:
         spy_reason += " [Hold: allow_galaxy_scan=false in Config]"
     target_list.append(
