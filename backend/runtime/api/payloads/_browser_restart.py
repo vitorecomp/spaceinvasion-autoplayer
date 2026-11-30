@@ -76,6 +76,8 @@ class BrowserRestartStatusData:
     reason: str | None = field(default=None, metadata=OPT)
     last_restart_ts: float | None = field(default=None, metadata=OPT)
     last_attempt_ts: float | None = field(default=None, metadata=OPT)
+    last_login_ts: float | None = field(default=None, metadata=OPT)
+    session_age_seconds: float | None = field(default=None, metadata=OPT)
     last_result: str | None = field(default=None, metadata=OPT)
     last_reason: str | None = field(default=None, metadata=OPT)
     last_elapsed_seconds: float | None = field(default=None, metadata=OPT)

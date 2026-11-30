@@ -321,6 +321,8 @@ class FakeSpaceInvasionServer:
         space_pass: Optional[dict[str, Any]] = None,
         merchant: Optional[dict[str, Any]] = None,
         specialization: Optional[dict[str, Any]] = None,
+        toplist_pages: Optional[dict[int, Sequence[dict[str, Any]]]] = None,
+        toplist_pages_by_type: Optional[dict[str, dict[int, Sequence[dict[str, Any]]]]] = None,
     ) -> None:
         self.clock = clock or FakeClock()
         self.universe_id = universe_id
@@ -457,6 +459,17 @@ class FakeSpaceInvasionServer:
         self.merchant: Optional[dict[str, Any]] = dict(merchant) if merchant is not None else None
         self.specialization: Optional[dict[str, Any]] = (
             copy.deepcopy(specialization) if specialization is not None else None
+        )
+        self.toplist_pages: Optional[dict[int, list[dict[str, Any]]]] = (
+            {int(k): [dict(r) for r in v] for k, v in toplist_pages.items()} if toplist_pages is not None else None
+        )
+        self.toplist_pages_by_type: Optional[dict[str, dict[int, list[dict[str, Any]]]]] = (
+            {
+                str(pt): {int(k): [dict(r) for r in v] for k, v in pages.items()}
+                for pt, pages in toplist_pages_by_type.items()
+            }
+            if toplist_pages_by_type is not None
+            else None
         )
         self._render_counter_lock = threading.Lock()
         self._active_renders = 0
@@ -757,6 +770,10 @@ class FakeSpaceInvasionServer:
                 nav_items.append(("internalSpecs", "Specialization"))
             if self.merchant is not None and not any(act == "internalTrade" for act, _ in nav_items):
                 nav_items.append(("internalTrade", "Merchant"))
+            if (self.toplist_pages is not None or self.toplist_pages_by_type is not None) and not any(
+                act == "internalToplist" for act, _ in nav_items
+            ):
+                nav_items.append(("internalToplist", "Toplist"))
             nav_links = " ".join(f'<a href="indexInternal.es?action={act}{sq_amp}">{lbl}</a>' for act, lbl in nav_items)
             gal_link = '<a href="#" onclick="p_galaxy()">Galaxy</a>'
             html = (
@@ -1091,7 +1108,64 @@ class FakeSpaceInvasionServer:
         if action == "internalUniverse" and self.universe_hub_enabled:
             return url, self._render_universe_hub_html()
 
+        if action == "internalToplist" and (self.toplist_pages is not None or self.toplist_pages_by_type is not None):
+            raw_pt = str((qs.get("pointType") or ["1"])[-1]).strip() or "1"
+            raw_place = (qs.get("place") or ["0"])[-1]
+            place_val = int(raw_place) if str(raw_place).isdigit() else 0
+            return url, self._render_toplist_html(place_val, sq_amp, point_type=raw_pt)
+
         return url, f"<html><body><div>Screen: {action}</div></body></html>"
+
+    def _render_toplist_html(self, place: int, sq_amp: str, *, point_type: str = "1") -> str:
+        eff_pt = str(point_type or "1").strip() or "1"
+        pages = (
+            self.toplist_pages_by_type[eff_pt]
+            if self.toplist_pages_by_type is not None and eff_pt in self.toplist_pages_by_type
+            else (self.toplist_pages or {})
+        )
+        eff_place = place if place in pages else (sorted(pages)[0] if pages else 0)
+        opts_html = "".join(
+            f'<option value="{p}"{" selected" if p == eff_place else ""}>{p + 1}-{p + 100}</option>'
+            for p in sorted(pages)
+        )
+        pt_labels = {
+            "1": "Total",
+            "2": "Spaceship/Defence",
+            "3": "Building",
+            "4": "Research",
+            "6": "Spice",
+        }
+        pt_opts_html = "".join(
+            f'<option value="{code}"{" selected" if code == eff_pt else ""}>{lbl}</option>'
+            for code, lbl in pt_labels.items()
+        )
+        rows = pages.get(eff_place, [])
+        tr_html = "".join(
+            f'<tr class="hover-gray-gab">'
+            f'<td class="avatar-cell"></td>'
+            f'<td align="center"><div>{int(r["rank"])}</div></td>'
+            f'<td align="left"><div class="usercell"><a class="usercell-link" href="indexInternal.es?action=internalProfile{sq_amp}">{r["name"]}</a></div>'
+            f'<div class="usercell-actions"><a href="#">Profile</a></div></td>'
+            f'<td align="center">{r.get("alliance", "")}</td>'
+            f'<td align="right">{_fmt_dot_int(int(r["points"]))}</td>'
+            f"</tr>"
+            for r in rows
+        )
+        return (
+            f"<html><head><script>"
+            f"function change(value,type){{location.href='indexInternal.es?action=internalToplist&playerType=1&pointType=1&place=0&'+type+'='+value+'{sq_amp}';}}"
+            f"</script></head><body>"
+            f'<div id="spaceinvasion-menu">'
+            f'<select name="pointType" onchange="change(this.options[this.selectedIndex].value, \'pointType\')">'
+            f"{pt_opts_html}</select>"
+            f'<select name="place" onchange="change(this.options[this.selectedIndex].value, \'place\')">{opts_html}</select>'
+            f"</div>"
+            f"<table><tbody>"
+            f"<tr><th>Avatar</th><th>Rank</th><th>Name</th><th>Alliance</th><th>Points</th></tr>"
+            f'<tr><th colspan="5">Attack zone 20</th></tr>'
+            f"{tr_html}"
+            f"</tbody></table></body></html>"
+        )
 
     def _render_universe_hub_html(self) -> str:
         pio_view = {
