@@ -71,6 +71,13 @@ export function normalizePlanetRows(
       if (n > 0) reservedFloors[bk] = n;
     }
 
+    const b10GoalDetail =
+      p.b10_goal_detail && typeof p.b10_goal_detail === "object" ? p.b10_goal_detail : null;
+    const b10HoldReason =
+      b10GoalDetail?.held_below_wanted && b10GoalDetail.hold_reason
+        ? String(b10GoalDetail.hold_reason)
+        : "";
+
     let maxLastSec: number | null = null;
     let maxLastTxt = "";
     let builtSum = 0;
@@ -128,6 +135,7 @@ export function normalizePlanetRows(
           toDemolish,
           reserved: resLvl,
           lastTimeText: ltText,
+          ...(bk === "b10" && b10HoldReason ? { holdReason: b10HoldReason } : {}),
         });
       }
     } else if (p.buildings && typeof p.buildings === "object") {
@@ -173,6 +181,7 @@ export function normalizePlanetRows(
             typeof entry === "object" && entry?.last_level_time
               ? String(entry.last_level_time)
               : "—",
+          ...(bk === "b10" && b10HoldReason ? { holdReason: b10HoldReason } : {}),
         });
       }
     }
@@ -267,6 +276,7 @@ export function normalizePlanetRows(
       reservedFloors,
       levelsToDemolish: prodLevelsToDemolish,
       demolitionsWhenFull: prodDemolishWhenFull,
+      b10GoalDetail,
       buildingsDetail,
     };
   });
@@ -379,6 +389,9 @@ export function buildEditableModalPlanet(opts: {
       builtLevels: fromPlan.builtLevels,
       targetLevels: fromPlan.targetLevels,
       reservedFloors: fromPlan.reservedFloors,
+      ...(fromPlan.b10GoalDetail?.held_below_wanted && fromPlan.b10GoalDetail.hold_reason
+        ? { b10HoldReason: String(fromPlan.b10GoalDetail.hold_reason) }
+        : {}),
     };
   }
   const dashNorms = dashboardPlanets.filter((p) => {

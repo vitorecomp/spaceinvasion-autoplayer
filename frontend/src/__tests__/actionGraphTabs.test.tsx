@@ -1944,4 +1944,96 @@ describe("ActionGraph 4-Tab Workspace", () => {
     ).toBe(0);
     expect(container.querySelectorAll("canvas#co-yearly-graph-canvas").length).toBe(0);
   });
+
+  it("shows why Fleet base (b10) minimum goal is held everywhere it renders in Config Optimizer", async () => {
+    const holdReason = "Minimum 15, held at 7: mean 2.0 / peak 4 of 6 usable slots in 48 h";
+    const mockDash = makeDashboard({ coloniesOwned: 1, maxPlanets: 1 });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, opts?: RequestInit) => {
+        if (String(url).startsWith("/dashboard")) {
+          return { ok: true, status: 200, text: async () => JSON.stringify(mockDash) };
+        }
+        const body = opts?.body ? JSON.parse(String(opts.body)) : {};
+        if (body.command === "config_optimizer_get") {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                ok: true,
+                command: "config_optimizer_get",
+                default_params: { misc_building_levels: { b10: 15 } },
+                active: {
+                  params: { misc_building_levels: { b10: 15 } },
+                  result: {
+                    schema_version: 1,
+                    meta_parameters: {},
+                    inputs: { own_research_levels: {}, universe_research_max_levels: {} },
+                    summary: {},
+                    search: {},
+                    limits: [],
+                    planets: [
+                      {
+                        slot: 1,
+                        planet_id: 100,
+                        name: "Homeworld",
+                        coords: "02:380:1",
+                        temperature: 25,
+                        fields_max: 300,
+                        fields_used_target: 180,
+                        is_central_planet: true,
+                        detected_specialization: "kryptonite",
+                        locked_specialization: "auto",
+                        built_floors: { b10: 7 },
+                        reserved_floors: {},
+                        buildings: [{ key: "b10", built_level: 7, target_level: 7, levels_to_build: 0 }],
+                        warehouses: [],
+                        production: {},
+                        b10_goal_detail: {
+                          wanted_level: 15,
+                          target_level: 7,
+                          floor_level: 7,
+                          held_below_wanted: true,
+                          hold_reason: holdReason,
+                          sat_share: 0,
+                          sat_samples: 0,
+                          samples: 80,
+                          min_samples: 60,
+                          usable_slots: 6,
+                          mean_flights: 2.0,
+                          peak_flights: 4,
+                          window_hours: 48,
+                        },
+                      },
+                    ],
+                  },
+                },
+              }),
+          };
+        }
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+      })
+    );
+
+    render(
+      <Harness initialDashboard={mockDash}>
+        <ActionGraphView />
+      </Harness>
+    );
+
+    fireEvent.click(document.getElementById("ag-tab-btn-config-optimizer")!);
+    await waitFor(() => {
+      expect(document.querySelector('[data-co-b10-hold="100"]')?.textContent).toContain(holdReason);
+    });
+    expect(document.getElementById("co-planet-detail")?.textContent).toContain(holdReason);
+    expect(document.getElementById("co-param-misc-b10-hold")?.textContent).toContain(holdReason);
+
+    fireEvent.click(document.querySelector('[data-co-planet-slot="1"]') as HTMLElement);
+    await waitFor(() => {
+      expect(document.querySelector('[data-co-modal-b10-hold="true"]')?.textContent).toContain(
+        holdReason
+      );
+    });
+  });
 });

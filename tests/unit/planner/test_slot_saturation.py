@@ -1007,3 +1007,100 @@ def test_reserved_b10_builds_ungated_in_ai_planner_when_non_critical_and_14d_gat
     ]
     assert col_b10_lvls == [5, 6, 7, 8, 9]
     assert [s for s in ai_res["steps"] if s.get("entity_key") == "b10" and s.get("planet_id") == 501] == []
+
+
+def test_config_optimizer_exposes_b10_goal_detail_when_held_and_validated() -> None:
+    from backend.runtime.api.payloads.planners import ConfigOptimizerB10GoalDetail, ConfigOptimizerPlanetRecord
+
+    now_ts = 1_700_000_000.0
+    col = _planet(601, "02:381:04", "ColonyHold", b10=7, b1=28, b2=26, b3=28, b4=24, b5=24, b7=12, b8=12, b9=6)
+    sat_zero = {
+        "window_hours": 48.0,
+        "marginal_rph": 20_000.0,
+        "marginal_hourly": {"pig_iron": 5_000.0, "metal": 5_000.0, "kryptonite": 5_000.0, "spice": 5_000.0},
+        "by_planet": {
+            "601": {
+                "samples": 80,
+                "min_samples": MIN_SLOT_SAT_SAMPLES,
+                "sat_samples": 0,
+                "last_limit": 7,
+                "last_level": 7,
+                "usable_limit": 6,
+                "mean_flights_48h": 2.0,
+                "peak_flights_48h": 4,
+                "marginal_rph": 20_000.0,
+            }
+        },
+    }
+    st_zero = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="HoldUI",
+        timestamp=now_ts,
+        planets=(col,),
+        active_planet_id=601,
+        researches={"r1": 12, "r2": 12},
+        speedup_factor=20.0,
+        raid_stats={"slot_saturation": sat_zero, "fleet_slot_limits": {601: 7}},
+    )
+    co_zero = co_mod.run_config_optimizer(
+        st_zero,
+        universe_research_max={"r1": 12, "r2": 12},
+        params={
+            "misc_building_levels": {**co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS["misc_building_levels"], "b10": 15},
+            "ga_population_size": 10,
+            "ga_generations": 2,
+            "catalogue_grid_size": 200,
+        },
+    )
+    det_zero = co_zero["planets"][0]["b10_goal_detail"]
+    assert det_zero["wanted_level"] == 15
+    assert det_zero["target_level"] == 7
+    assert det_zero["held_below_wanted"] is True
+    assert det_zero["hold_reason"] == "Minimum 15, held at 7: mean 2.0 / peak 4 of 6 usable slots in 48 h"
+    rec = ConfigOptimizerPlanetRecord(
+        planet_id=601,
+        b10_goal_detail=ConfigOptimizerB10GoalDetail(**det_zero),
+    )
+    assert rec.b10_goal_detail is not None
+    assert rec.b10_goal_detail.hold_reason == det_zero["hold_reason"]
+
+    # Payback rejection also records the share and payback verdict in hold_reason.
+    sat_pb_fail = {
+        **sat_zero,
+        "by_planet": {
+            "601": {
+                **sat_zero["by_planet"]["601"],
+                "sat_samples": 2,
+                "mean_flights_48h": 3.5,
+                "peak_flights_48h": 6,
+            }
+        },
+    }
+    st_pb = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="HoldPB",
+        timestamp=now_ts,
+        planets=(col,),
+        active_planet_id=601,
+        researches={"r1": 12, "r2": 12},
+        speedup_factor=20.0,
+        raid_stats={"slot_saturation": sat_pb_fail, "fleet_slot_limits": {601: 7}},
+    )
+    co_pb = co_mod.run_config_optimizer(
+        st_pb,
+        universe_research_max={"r1": 12, "r2": 12},
+        params={
+            "misc_building_levels": {**co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS["misc_building_levels"], "b10": 15},
+            "ga_population_size": 10,
+            "ga_generations": 2,
+            "catalogue_grid_size": 200,
+            "payback_window_days": 14.0,
+            "planner_valuation": "starbase",
+        },
+    )
+    det_pb = co_pb["planets"][0]["b10_goal_detail"]
+    assert det_pb["held_below_wanted"] is True
+    assert det_pb["payback_passes"] is False
+    assert "2/80" in det_pb["hold_reason"] and "> 14d" in det_pb["hold_reason"]
