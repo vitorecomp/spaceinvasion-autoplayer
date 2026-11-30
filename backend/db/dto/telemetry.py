@@ -275,6 +275,21 @@ class RankSnapshotRecord:
     planets: int
 
 
+@dataclass(frozen=True)
+class ToplistSnapshotRecord:
+    """Typed daily `internalToplist` rank row (`toplist_snapshots`)."""
+
+    id: int
+    ts: float
+    day_utc: str
+    point_type: str
+    page_place: int
+    rank: int
+    name: str
+    alliance: str
+    points: int
+
+
 __all__ = [
     "ActionHistoryRecord",
     "ColonyAttemptRecord",
@@ -288,6 +303,7 @@ __all__ = [
     "PlanetSnapshotRecord",
     "RankSnapshotRecord",
     "StateSnapshotRecord",
+    "ToplistSnapshotRecord",
     "TutorialProgressRecord",
     "UniverseResearchMaxRecord",
 ]

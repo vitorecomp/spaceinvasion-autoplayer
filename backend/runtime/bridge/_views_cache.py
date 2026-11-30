@@ -29,6 +29,10 @@ from backend.runtime.bridge._views_health import ViewHooks
 from backend.runtime.bridge._views_telemetry import compute_current_hourly_production
 from backend.runtime.bridge.merchant_status import get_merchant_public_status, get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
+from backend.runtime.bridge.rank_watch import (
+    get_rank_watch_cache_sig,
+    load_rank_watch_inputs_for_ctx,
+)
 
 
 def _build_plan_cache_key(
@@ -205,10 +209,12 @@ def resolve_cached_static_for_dashboard(
     custom_names_sig: object,
 ) -> dict[str, object]:
     """Compute or load memoized static telemetry (state, ranking, buildings_eta, combat, economies)."""
+    rw_sig = get_rank_watch_cache_sig(ctx)
     static_key = (
         dash_sig,
         cfg_sig,
         custom_names_sig,
+        rw_sig,
         build_ranking_evolution,
         build_buildings_eta,
         build_combat_overview,
@@ -217,7 +223,18 @@ def resolve_cached_static_for_dashboard(
     )
     if (static_json := ctx.dash_static_cache_json) is None or not safe_sig_eq(ctx.dash_static_cache_key, static_key):
         rank_samples_snap = list(ctx.rank_samples)
-        ranking = build_ranking_evolution(display_state, rank_samples_snap) if display_state is not None else None
+        top_rows, merged_own, watch_status = load_rank_watch_inputs_for_ctx(ctx)
+        ranking = (
+            build_ranking_evolution(
+                display_state,
+                rank_samples_snap,
+                toplist_rows=top_rows,
+                rank_watch_samples=(merged_own if merged_own is not None else rank_samples_snap),
+                rank_watch_sync_status=watch_status,
+            )
+            if display_state is not None
+            else None
+        )
         buildings_eta = build_buildings_eta(display_state) if display_state is not None else None
         planet_economies = (
             {str(p.planet_id): estimate_planet_hourly_economy(display_state, p) for p in display_state.planets}

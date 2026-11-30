@@ -52,6 +52,7 @@ from backend.db.dto.telemetry import (
     PlanetSnapshotRecord,
     RankSnapshotRecord,
     StateSnapshotRecord,
+    ToplistSnapshotRecord,
     TutorialProgressRecord,
     UniverseResearchMaxRecord,
 )
@@ -123,6 +124,7 @@ __all__ = [
     "StrategyConfigRecord",
     "TableTiersSummary",
     "TargetRaidStats",
+    "ToplistSnapshotRecord",
     "TutorialProgressRecord",
     "UniverseResearchMaxRecord",
 ]

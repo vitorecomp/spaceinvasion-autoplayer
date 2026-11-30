@@ -42,12 +42,13 @@
     "rank_snapshots": 2,
     "recycle_reports": 0,
     "runtime_events": 4,
-    "schema_migration_events": 5,
+    "schema_migration_events": 6,
     "schema_migrations": 0,
     "spy_reports": 1,
     "spy_targets": 9,
     "state_snapshots": 1,
     "strategy_config_store": 1,
+    "toplist_snapshots": 0,
     "tutorial_progress": 1,
     "ui_notifications": 0,
     "universe_research_max": 16,
@@ -437,6 +438,7 @@
    "table_tiers": {
     "history": [
      "rank_snapshots",
+     "toplist_snapshots",
      "planet_snapshots",
      "state_snapshots",
      "action_history",
@@ -480,12 +482,13 @@
      "rank_snapshots": 2,
      "recycle_reports": 0,
      "runtime_events": 4,
-     "schema_migration_events": 5,
+     "schema_migration_events": 6,
      "spy_reports": 1,
      "state_snapshots": 1,
+     "toplist_snapshots": 0,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 110,
+    "history_total_rows": 111,
     "hot": [
      "meta",
      "latest_state_hot",
