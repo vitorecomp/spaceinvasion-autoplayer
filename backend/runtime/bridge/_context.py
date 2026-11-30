@@ -35,9 +35,10 @@ from backend.runtime.bridge._context_locks import (
 )
 from backend.runtime.bridge._context_locks import (
     TrackedBrowserLock,
-    build_default_browser_factories,
+    build_default_browser_factories_with_pool,
     configure_page_limiter_from_config,
 )
+from backend.runtime.bridge._driver_pool import ReusableAttachedClientPool
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     safe_debug_port,
@@ -116,7 +117,8 @@ class BridgeContext:
         )
         self._init_runtime_caches()
         self._init_control_and_planner_state()
-        self.client_factory, self.ensure_session_fn = build_default_browser_factories(
+        self.client_pool: ReusableAttachedClientPool | None
+        self.client_factory, self.ensure_session_fn, self.client_pool = build_default_browser_factories_with_pool(
             debug_host=self.debug_host,
             debug_port=self.debug_port,
             env_file=self.env_file,
@@ -296,6 +298,7 @@ class BridgeContext:
             executor.allow_synth_nodes = cfg.allow_synth_nodes
             executor.starbases_fly_missions = cfg.starbases_fly_missions
             executor.spy_via_galaxy_bar = cfg.spy_via_galaxy_bar
+            executor.fleet_direct_planet_open = cfg.fleet_direct_planet_open
             executor.colony_escape_reserve_max_per_planet = cfg.colony_escape_reserve_max_per_planet
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
@@ -358,10 +361,8 @@ class BridgeContext:
         if not keep_static_state:
             self.dash_static_state_key = self.dash_static_state_val = self.dash_static_state_ver = None
         self.dash_static_cache_key = self.dash_static_cache_json = None
-        self.dash_plan_cache_key = self.dash_plan_cache_val = None
-        self.dash_ag_cache_key = self.dash_ag_cache_json = None
-        self.co_goals_cache_key = self.co_goals_cache = None
-        self.active_ai_cache_key = self.active_ai_cache = None
+        self.dash_plan_cache_key = self.dash_plan_cache_val = self.dash_ag_cache_key = self.dash_ag_cache_json = None
+        self.co_goals_cache_key = self.co_goals_cache = self.active_ai_cache_key = self.active_ai_cache = None
         self.dash_full_cache_key = self.dash_full_cache_json = None
         self.snapshot_dirty = True
         mark_snapshot_dirty_for(self)
@@ -389,11 +390,10 @@ class BridgeContext:
     @staticmethod
     def resolve_planet(state: GameState, planet_id: int | None) -> PlanetState:
         """Resolve a target `PlanetState` by ID or active planet, raising `ApiRequestError` if absent."""
-        planet = (
-            state.active_planet()
-            if planet_id is None
-            else next((p for p in state.planets if p.planet_id == planet_id), None)
-        )
+        if planet_id is None:
+            planet = state.active_planet()
+        else:
+            planet = next((p for p in state.planets if p.planet_id == planet_id), None)
         if planet is not None:
             return planet
         label = "None" if planet_id is None else game_data.fmt_compact_int(planet_id)

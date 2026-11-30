@@ -203,7 +203,8 @@ def test_e2e_p0_escape_batched_counts_and_zero_extra_navi_overhead() -> None:
         assert len(h.ensure_session_calls) == ensure_before
         fleet_steps = [u for fid, u in visited if fid == "F_Hauptframe" and "internalFleet" in u]
         send_steps = [u for fid, u in visited if fid == "F_Hauptframe" and "internalSendFleet" in u]
-        assert len(fleet_steps) == 2  # internalFleet + newPlanet=102 switch (0 extra reloads)
+        assert len(fleet_steps) == 1  # direct internalFleet&newPlanet=102 open (0 extra reloads)
+        assert "newPlanet=102" in fleet_steps[0]
         assert len(send_steps) == 2  # GET/POST Step 2 form + POST step=launch
 
 
@@ -293,7 +294,13 @@ def test_e2e_p0_escape_interactive_readystate_and_one_shot_fallbacks(caplog: pyt
     clock_c = FakeClock(initial=datetime(2026, 11, 26, 16, 0, 0, tzinfo=timezone.utc).timestamp())
     srv_c, _ = _build_14_planet_server(clock_c)
     srv_c.enemy_fadata_rows = [_enemy_row("02:379:06", "#TG", rem_s=900)]
-    with E2ETestHarness(server=srv_c, clock=clock_c, config=cfg) as h_c:
+    cfg_c = StrategyConfig(
+        allow_fleetsave=True,
+        allow_multi_planet=True,
+        planner_mode="priority",
+        fleet_direct_planet_open=False,
+    )
+    with E2ETestHarness(server=srv_c, clock=clock_c, config=cfg_c) as h_c:
         st_c = h_c.api.get_state(include_buildings=True)
         assert st_c.fleet_alerts, f"Expected fleet_alerts populated, got {st_c.fleet_alerts}"
         assert h_c.bridge is not None and h_c.bridge.ctx.last_snapshot_at > 0.0

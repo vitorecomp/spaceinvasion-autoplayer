@@ -1,4 +1,4 @@
-"""Catch-up order tests: Blast furnace ON -> standing save -> value/browser-s + calm reserve P2 + morning replay."""
+"""Catch-up order tests: standing save -> Blast furnace ON -> value/browser-s + calm reserve P2 + morning replay."""
 
 from __future__ import annotations
 
@@ -161,7 +161,7 @@ def test_colony_escape_reserve_station_p1_only_on_alert_or_over_escape_cap() -> 
     assert action_value_tier(by_tgt[5]) == 1
 
 
-def test_blast_furnace_on_before_standing_save_then_value_per_browser_second() -> None:
+def test_standing_save_then_blast_furnace_on_then_value_per_browser_second() -> None:
     st = _state(_planet(1, "02:380:12", "Hub", b8=12, b9=13))
     bf_on_p2 = PlannedAction(
         priority="P2",
@@ -270,7 +270,7 @@ def test_blast_furnace_on_before_standing_save_then_value_per_browser_second() -
         picked.append(nxt)
         attempted.add(action_dedup_key(nxt))
 
-    assert picked == [bf_on_p2, standing_save, rec_high, convoy_mid, raid_fast, rec_mid, bf_off_p2, calm_station_p2]
+    assert picked == [standing_save, bf_on_p2, rec_high, convoy_mid, raid_fast, rec_mid, bf_off_p2, calm_station_p2]
     st_with_floor = _state(
         _planet(1, "02:380:12", "Hub", b8=12, b9=13),
         rs={"slot_yardstick_history": {"empire": {"r_hi": 200_000.0, "h_hi": 1.0}}},
@@ -452,8 +452,8 @@ def test_morning_ready_backlog_replay_before_vs_after_20min() -> None:
         after_order.append(nxt)
         attempted.add(action_dedup_key(nxt))
 
-    assert [a.kind for a in after_order[:8]] == ["THROTTLE_BUILDING"] * 7 + ["ESCAPE_FLIGHT"]
-    assert all(is_blast_furnace_on_throttle(a) for a in after_order[:7])
+    assert [a.kind for a in after_order[:8]] == ["ESCAPE_FLIGHT"] + ["THROTTLE_BUILDING"] * 7
+    assert all(is_blast_furnace_on_throttle(a) for a in after_order[1:8])
 
     before_20m, before_rph, before_harvests = _simulate_20min(before_order)
     after_20m, after_rph, after_harvests = _simulate_20min(after_order)
@@ -463,7 +463,7 @@ def test_morning_ready_backlog_replay_before_vs_after_20min() -> None:
     assert sum(1 for a in before_20m if a.kind == "STATION") == 10
     assert not any(is_blast_furnace_on_throttle(a) for a in before_20m)
 
-    # After: all 7 furnace-ON resumes + standing save + 1 urgent station + top harvests fit inside first 20 min!
+    # After: standing save + all 7 furnace-ON resumes + 1 urgent station + top harvests fit inside first 20 min!
     assert sum(1 for a in after_20m if is_blast_furnace_on_throttle(a)) == 7
     assert any(a.kind == "ESCAPE_FLIGHT" for a in after_20m)
     assert after_harvests >= 3

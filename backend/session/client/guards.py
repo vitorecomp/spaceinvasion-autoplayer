@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import logging
+from typing import TypeVar
 
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, NoSuchFrameException
 
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, emit_bounded_wait_timeout
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, detect_antibot_challenge
@@ -29,6 +30,8 @@ from backend.session.client._state import ClientSessionState
 from backend.session.limiter import PageViewLimiter, RateLimitError, is_server_rate_limit_html
 
 _LOGGER = logging.getLogger(__name__)
+_T = TypeVar("_T")
+_SHELL_FRAME_IDS: tuple[str, ...] = ("F_planets", "F_Hauptframe", "F_Navi")
 
 
 class PageGuardChecker:
@@ -271,73 +274,113 @@ class PageGuardChecker:
         self,
         *,
         priority: str = "normal",
+        force: bool = False,
         refresh_planets_fn: Callable[..., object],
     ) -> None:
         """Verify the attached browser has an active `indexGame.es` tab with game frames."""
+        now_m = client_monotonic()
+        if (
+            not force
+            and self._state.is_shell_recently_verified(now_m)
+            and float(self._state.page_limiter.rate_limit_remaining()) <= 0.0
+        ):
+            self._state.last_ensure_in_game_cached = True
+            return
+        self._state.last_ensure_in_game_cached = False
+
         wait_budget = safe_positive_timeout(
             self._state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
         )
         start_m = client_monotonic()
         deadline = start_m + wait_budget
         renderer_recoveries = 0
+        verified = False
+        try:
+            for _attempt in range(64):
+                coordinated = self._supports_coordinated_recovery()
+                gen_before = self._wait_pre_flight_recovery(deadline, coordinated)
+                (
+                    in_planets_frame,
+                    frame_html,
+                    top_shell_html,
+                    missing_exc,
+                    dom_epoch_seen,
+                    renderer_timed_out,
+                    renderer_recoveries,
+                ) = probe_game_shell(self._state, renderer_recoveries)
+                if renderer_timed_out:
+                    if client_monotonic() >= deadline:
+                        emit_bounded_wait_timeout("ensure_in_game", client_monotonic() - start_m, reason="deadline")
+                        raise SpaceInvasionAuthError("Renderer timed out waiting for game shell.")
+                    continue
 
-        for _attempt in range(64):
-            coordinated = self._supports_coordinated_recovery()
-            gen_before = self._wait_pre_flight_recovery(deadline, coordinated)
-            (
-                in_planets_frame,
-                frame_html,
-                top_shell_html,
-                missing_exc,
-                dom_epoch_seen,
-                renderer_timed_out,
-                renderer_recoveries,
-            ) = probe_game_shell(self._state, renderer_recoveries)
-            if renderer_timed_out:
-                if client_monotonic() >= deadline:
-                    emit_bounded_wait_timeout("ensure_in_game", client_monotonic() - start_m, reason="deadline")
-                    raise SpaceInvasionAuthError("Renderer timed out waiting for game shell.")
-                continue
+                self._check_top_shell_antibot(top_shell_html, missing_exc)
+                if missing_exc is None:
+                    self._state.page_limiter.clear_throttle_recovery()
+                    verified = True
+                    return
+                if not in_planets_frame and try_switch_popup_tab(self._state):
+                    self._state.page_limiter.clear_throttle_recovery()
+                    verified = True
+                    return
 
-            self._check_top_shell_antibot(top_shell_html, missing_exc)
-            if missing_exc is None:
-                self._state.page_limiter.clear_throttle_recovery()
-                return
-            if not in_planets_frame and try_switch_popup_tab(self._state):
-                self._state.page_limiter.clear_throttle_recovery()
-                return
-
-            if frame_html:
-                issue = detect_antibot_challenge(200, frame_html)
-                if issue:
-                    raise AntiBotChallengeError(
-                        f"{issue}. Stopping automation; handle verification in Chrome."
-                    ) from missing_exc
-                if is_server_rate_limit_html(frame_html):
-                    outcome, updated_html = self._handle_rate_limited_frame(
-                        in_planets_frame=in_planets_frame,
-                        coordinated=coordinated,
-                        gen_before=gen_before,
-                        dom_epoch_seen=dom_epoch_seen,
-                        deadline=deadline,
-                        priority=priority,
-                        missing_exc=missing_exc,
-                        refresh_planets_fn=refresh_planets_fn,
-                    )
-                    if outcome == "return":
-                        return
-                    if outcome == "continue":
-                        continue
-                    if updated_html:
-                        frame_html = updated_html
                 if frame_html:
-                    self.check_page_guards(frame_html)
+                    issue = detect_antibot_challenge(200, frame_html)
+                    if issue:
+                        raise AntiBotChallengeError(
+                            f"{issue}. Stopping automation; handle verification in Chrome."
+                        ) from missing_exc
+                    if is_server_rate_limit_html(frame_html):
+                        outcome, updated_html = self._handle_rate_limited_frame(
+                            in_planets_frame=in_planets_frame,
+                            coordinated=coordinated,
+                            gen_before=gen_before,
+                            dom_epoch_seen=dom_epoch_seen,
+                            deadline=deadline,
+                            priority=priority,
+                            missing_exc=missing_exc,
+                            refresh_planets_fn=refresh_planets_fn,
+                        )
+                        if outcome == "return":
+                            verified = True
+                            return
+                        if outcome == "continue":
+                            continue
+                        if updated_html:
+                            frame_html = updated_html
+                    if frame_html:
+                        self.check_page_guards(frame_html)
 
-            self._recover_or_raise_missing_shell(missing_exc)
-            return
+                self._recover_or_raise_missing_shell(missing_exc)
+                verified = True
+                return
 
-        raise RateLimitError(
-            "Timed out waiting for concurrent F_planets throttle recovery; retry shortly.",
-            retry_after=1.0,
-            server_throttle=False,
-        )
+            raise RateLimitError(
+                "Timed out waiting for concurrent F_planets throttle recovery; retry shortly.",
+                retry_after=1.0,
+                server_throttle=False,
+            )
+        finally:
+            if verified:
+                self._state.mark_shell_healthy(client_monotonic(), cached=False)
+            else:
+                self._state.invalidate_shell_health()
+
+    def run_with_cached_shell_frame_recovery(
+        self,
+        frame_id: str,
+        fn: Callable[[], _T],
+        *,
+        refresh_planets_fn: Callable[..., object],
+    ) -> _T:
+        """Retry `fn()` once after live `ensure_in_game(force=True)` if cached skip missed a shell iframe."""
+        for attempt in range(2):
+            try:
+                return fn()
+            except (NoSuchElementException, NoSuchFrameException):
+                if attempt == 0 and frame_id in _SHELL_FRAME_IDS and self._state.last_ensure_in_game_cached:
+                    self._state.invalidate_shell_health()
+                    self.ensure_in_game(priority="interactive", force=True, refresh_planets_fn=refresh_planets_fn)
+                    continue
+                raise
+        return fn()

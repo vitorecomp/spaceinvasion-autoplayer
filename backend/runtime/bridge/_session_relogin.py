@@ -22,6 +22,7 @@ from backend.core.redaction import redact_text
 from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome, consume_last_browser_login_outcome
 from backend.runtime.bridge._browser_restart_status import ledger_total_pages
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._driver_pool import invalidate_bridge_client
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_BROWSER_RESTART, record_runtime_event
 from backend.runtime.bridge._session_loss_breadcrumb import (
@@ -277,6 +278,7 @@ def run_ensure_session_with_tracking(
         pending_bc if pending_bc is not None else build_session_loss_breadcrumb(ctx, command_kind="ensure_session")
     )
     try:
+        invalidate_bridge_client(ctx)
         with capture_browser_login_outcome() as login_meta:
             ctx.ensure_session_fn()
     except RateLimitError:

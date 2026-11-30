@@ -19,6 +19,7 @@ from backend.session.browser import (
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
 from backend.session.client._frames_inspect import MenuRefreshSnapshot, PageFramesSnapshot, refresh_menu_frame_impl
+from backend.session.client._frames_linked import open_internal_fleet_impl
 from backend.session.client._inventory_activate import InventoryActivateResult, activate_bonus_inventory_item_impl
 from backend.session.client._inventory_inspect import (
     INVENTORY_WAIT_TIMEOUT_SECONDS,
@@ -202,12 +203,15 @@ class GameBrowserClient(ClientCompatMixin):
         """Ask Chromium to flush its profile and shut down cleanly via DevTools `Browser.close`."""
         return close_driver_via_cdp(self._state.driver, self._state.driver_lock, _LOGGER)
 
-    def ensure_in_game(self, *, priority: str = "normal") -> None:
+    def ensure_in_game(self, *, priority: str = "normal", force: bool = False) -> None:
         note_requested_page("internalHome", overwrite=False)
-        self._guards.ensure_in_game(priority=priority, refresh_planets_fn=self.read_planets_overview)
+        self._guards.ensure_in_game(priority=priority, force=force, refresh_planets_fn=self.read_planets_overview)
 
     def navigate_menu(self, action: str, *, priority: str = "normal") -> str:
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)
+
+    def open_internal_fleet(self, planet_id: int | None = None, *, priority: str = "normal") -> str:
+        return open_internal_fleet_impl(self._state, self._frames, planet_id, priority=priority)
 
     def open_toplist_page(
         self,
@@ -219,9 +223,8 @@ class GameBrowserClient(ClientCompatMixin):
         force_get: bool = False,
     ) -> str:
         """Open `internalToplist` via menu click (`place=0, pointType=1`) or ordinary GET URL navigation."""
-        args = (self._state, self._frames)
         kw = {"place": place, "point_type": point_type, "player_type": player_type, "priority": priority}
-        return open_toplist_page_impl(*args, **kw, force_get=force_get)  # type: ignore[arg-type]
+        return open_toplist_page_impl(self._state, self._frames, **kw, force_get=force_get)  # type: ignore[arg-type]
 
     def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
         """Click `Missions` tab on `internalUniverse` once and wait for `#uni-quests`."""

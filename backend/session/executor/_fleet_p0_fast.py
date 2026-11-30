@@ -14,7 +14,7 @@ from backend.core.hostile_fast import is_p0_warm_session_active, p0_escape_fast_
 from backend.core.model import PlannedAction
 from backend.parsing.models import GameState
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, invalidate_client_shell_cache
 from backend.session.executor._escape_fuel_ops import refresh_step1_live_ships
 from backend.session.executor._fleet_p0_js import (
     STEP1_BATCH_FILL_JS as _STEP1_BATCH_FILL_JS,
@@ -106,6 +106,7 @@ def navigate_fleet_p0_warm(
             f"P0 warm fleet navigation failed ({type(nav_exc).__name__}); falling back to standard check once."
         )
     with p0_escape_fast_scope(False):
+        invalidate_client_shell_cache(client)
         call_with_interactive_priority(client.ensure_in_game)
         return str(
             navigate_fleet_fn(

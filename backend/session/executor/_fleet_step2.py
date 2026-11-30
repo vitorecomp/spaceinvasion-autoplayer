@@ -8,165 +8,38 @@ from bs4 import BeautifulSoup
 from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 
-from backend.core import catalog
 from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
+from backend.core.page_purpose import note_requested_page
 from backend.parsing.models import Resources
-from backend.session.client._protocols import WebElementLike
-from backend.session.executor._dom import click_visible_element, safe_click, set_text_input_value
+from backend.session.client._protocols import (
+    WebElementLike,
+    note_client_hauptframe_action,
+    supports_direct_dom_selectors,
+)
+from backend.session.executor._dom import click_visible_element, safe_click
 from backend.session.executor._fleet_errors import log_fleet_diag
 from backend.session.executor._fleet_p0_step2 import build_launch_css as build_launch_css
 from backend.session.executor._fleet_p0_step2 import run_step2_fast_phase
-from backend.session.executor._fleet_radio import match_mission_radio
+from backend.session.executor._fleet_radio import match_mission_radio, resolve_mission_radio_selector
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
-from backend.session.executor._fleet_step2_checks import build_missing_radio_result, map_step2_submit_exception
-from backend.session.executor._fleet_step2_controls import (
-    collect_cargo_input_names as collect_cargo_input_names_for_candidates,
+from backend.session.executor._fleet_step2_cargo import (
+    TRANSPORT_INPUT_CANDIDATES as _TRANSPORT_INPUT_CANDIDATES,
 )
+from backend.session.executor._fleet_step2_cargo import (
+    collect_cargo_input_names as collect_cargo_input_names,
+)
+from backend.session.executor._fleet_step2_cargo import (
+    fill_cargo_inputs_with_readback as fill_cargo_inputs_with_readback,
+)
+from backend.session.executor._fleet_step2_cargo import (
+    fill_transport_cargo_inputs as fill_transport_cargo_inputs,
+)
+from backend.session.executor._fleet_step2_checks import build_missing_radio_result, map_step2_submit_exception
 from backend.session.executor._fleet_step2_escape import fill_escape_step2_cargo
 from backend.session.executor._fleet_step2_speed import select_step2_speed_pct
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult
-
-_TRANSPORT_INPUT_CANDIDATES: dict[str, tuple[str, ...]] = {
-    "pig_iron": (
-        "fleet_roh",
-        "fleet_roheisen",
-        "roheisen",
-        "roh",
-        "pig_iron",
-        "pigiron",
-        "res1",
-        "res_1",
-        "resource1",
-        "resource_1",
-        "r1",
-        "eisen",
-    ),
-    "metal": (
-        "fleet_met",
-        "fleet_metall",
-        "fleet_metal",
-        "metall",
-        "met",
-        "metal",
-        "res2",
-        "res_2",
-        "resource2",
-        "resource_2",
-        "r2",
-    ),
-    "kryptonite": (
-        "fleet_kry",
-        "fleet_krypt",
-        "fleet_kryp",
-        "fleet_kryptonit",
-        "fleet_kryptonite",
-        "kryptonit",
-        "krypt",
-        "kryp",
-        "kry",
-        "kryptonite",
-        "res3",
-        "res_3",
-        "resource3",
-        "resource_3",
-        "r3",
-    ),
-    "spice": (
-        "fleet_spi",
-        "fleet_spice",
-        "spice",
-        "spi",
-        "res4",
-        "res_4",
-        "resource4",
-        "resource_4",
-        "r4",
-    ),
-}
-
-
-def _input_is_visible(el: WebElementLike) -> bool:
-    try:
-        return bool(el.is_displayed())
-    except AttributeError:
-        return True
-    except WebDriverException:
-        return False
-
-
-def fill_cargo_inputs_with_readback(
-    client: BrowserClientLike,
-    form_css: str,
-    cargo_resources: Resources,
-    *,
-    require_visible: bool = False,
-) -> tuple[bool, list[str], dict[str, str]]:
-    """Populate Step 2 resource inputs and return `(ok, seen_input_names, filled_values_by_input_name)`."""
-    desired = {
-        "pig_iron": max(0, int(cargo_resources.pig_iron)),
-        "metal": max(0, int(cargo_resources.metal)),
-        "kryptonite": max(0, int(cargo_resources.kryptonite)),
-        "spice": max(0, int(cargo_resources.spice)),
-    }
-    if sum(desired.values()) <= 0:
-        return True, [], {}
-
-    form_inputs = client.driver.find_elements(
-        By.CSS_SELECTOR,
-        f'{form_css} input[type="text"], {form_css} input[type="number"], {form_css} input:not([type])',
-    )
-    by_key: dict[str, tuple[WebElementLike, str]] = {}
-    seen_names: list[str] = []
-    for inp in form_inputs:
-        raw_nm = str(inp.get_attribute("name") or "").strip()
-        raw_id = str(inp.get_attribute("id") or "").strip()
-        nm = raw_nm.lower()
-        iid = raw_id.lower()
-        if nm:
-            seen_names.append(nm)
-        if nm in ("gal", "sun", "pla", "sid", "todo") or any(k in nm for k in ("ship", "procent", "percent", "speed")):
-            continue
-        if require_visible and not _input_is_visible(inp):
-            continue
-        for rk, cands in _TRANSPORT_INPUT_CANDIDATES.items():
-            if rk in by_key:
-                continue
-            if nm in cands or iid in cands or any(c in (nm.replace("-", "_"), iid.replace("-", "_")) for c in cands):
-                by_key[rk] = (inp, raw_nm or raw_id or rk)
-                break
-
-    if any(val > 0 and rk not in by_key for rk, val in desired.items()):
-        return False, seen_names, {}
-
-    filled_values: dict[str, str] = {}
-    for rk, val in desired.items():
-        pair = by_key.get(rk)
-        if pair is None:
-            continue
-        el, ctrl_key = pair
-        if val <= 0 and str(el.get_attribute("value") or "").strip() in ("", "0"):
-            continue
-        target_str = str(max(0, catalog.cap_json_int(val)))
-        set_text_input_value(client, el, target_str)
-        readback = str(el.get_attribute("value") or "").strip()
-        filled_values[ctrl_key] = readback or target_str
-    return True, seen_names, filled_values
-
-
-def fill_transport_cargo_inputs(
-    client: BrowserClientLike,
-    form_css: str,
-    cargo_resources: Resources,
-    *,
-    require_visible: bool = False,
-) -> tuple[bool, list[str]]:
-    """Populate the 4 resource inputs on `internalSendFleet` after selecting the mission radio."""
-    cargo_ok, seen_names, _filled = fill_cargo_inputs_with_readback(
-        client, form_css, cargo_resources, require_visible=require_visible
-    )
-    return cargo_ok, seen_names
 
 
 def _fill_step2_cargo_or_abort(
@@ -179,10 +52,11 @@ def _fill_step2_cargo_or_abort(
     tname_s: str,
     cargo_resources: Resources,
     require_visible: bool = False,
+    send_soup: BeautifulSoup | None = None,
 ) -> ExecutionResult | None:
     ctx.sleeper(0.15)
     cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
-        client, form_css, cargo_resources, require_visible=require_visible
+        client, form_css, cargo_resources, require_visible=require_visible, send_soup=send_soup
     )
     if cargo_ok:
         return None
@@ -244,6 +118,7 @@ def _apply_step2_speed_and_cargo(
             tname_s=tname_s,
             cargo_resources=cargo_resources,
             require_visible=(mission_kind in ("COLONIZE", "COLONIZE-RK")),
+            send_soup=send_soup,
         )
     if mission_kind == "ESCAPE":
         fill_escape_step2_cargo(
@@ -254,6 +129,7 @@ def _apply_step2_speed_and_cargo(
             cargo_resources=cargo_resources,
             available_inputs=collect_cargo_input_names(send_soup, form_css),
             fill_fn=fill_transport_cargo_inputs,
+            send_soup=send_soup,
         )
     return None
 
@@ -271,8 +147,15 @@ def _select_native_step2_controls(
     cargo_resources: Resources | None,
     speed_pct: int | None,
 ) -> tuple[WebElementLike | None, ExecutionResult | None]:
-    radios = client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]')
-    mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
+    mission_radio: WebElementLike | None = None
+    radios: list[WebElementLike] = []
+    if supports_direct_dom_selectors(client.driver):
+        if radio_css := resolve_mission_radio_selector(send_soup, form_css, mission_kind):
+            matched = list(client.driver.find_elements(By.CSS_SELECTOR, radio_css))
+            mission_radio = matched[0] if len(matched) == 1 else None
+    if mission_radio is None:
+        radios = list(client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]'))
+        mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
     if mission_radio is None:
         return None, build_missing_radio_result(
             send_html,
@@ -358,9 +241,11 @@ def submit_step2_launch(
                         return None, step2_err
                 launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
                 if not paced2:
+                    note_requested_page("internalSendFleetFinish")
                     nav_token2 = pace_and_mark_nav(ctx, client)
                     paced2 = True
                 safe_click(client, launch_btn)
+                note_client_hauptframe_action(client, "internalSendFleetFinish")
                 return nav_token2, None
         except WebDriverException as exc:
             send_html, send_soup, form_css, launch_css, err_res2 = map_step2_submit_exception(
@@ -382,6 +267,11 @@ def submit_step2_launch(
     return nav_token2, None
 
 
-def collect_cargo_input_names(eff_soup: BeautifulSoup, eff_form_css: str) -> dict[str, str]:
-    """Return `{resource_key: input_name}` for matching cargo inputs present in `eff_form_css`."""
-    return collect_cargo_input_names_for_candidates(eff_soup, eff_form_css, _TRANSPORT_INPUT_CANDIDATES)
+__all__ = [
+    "_TRANSPORT_INPUT_CANDIDATES",
+    "build_launch_css",
+    "collect_cargo_input_names",
+    "fill_cargo_inputs_with_readback",
+    "fill_transport_cargo_inputs",
+    "submit_step2_launch",
+]

@@ -137,6 +137,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "galaxy_scan_all_galaxies",
     "spy_reserved_slots_only",
     "spy_via_galaxy_bar",
+    "fleet_direct_planet_open",
     "ai_adaptive_execution",
     "ai_use_measured_travel_law",
     "ai_pig_build_value_enabled",

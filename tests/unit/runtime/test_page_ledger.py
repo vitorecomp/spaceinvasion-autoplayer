@@ -23,10 +23,13 @@ from backend.core.page_purpose import (
     PageLedger,
     current_page_purpose,
     export_spy_fleet_opens,
+    fleet_views_snapshot,
     note_galaxy_views,
     note_page_views,
+    note_requested_page,
     note_spy_fleet_open,
     page_purpose,
+    total_fleet_views,
     total_galaxy_views,
 )
 from backend.runtime.api.registry import CommandRegistry
@@ -197,8 +200,14 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
     try:
         assert bridge.ctx.db is not None
         before_gv = total_galaxy_views()
+        before_fv = total_fleet_views()
         with page_purpose("spy", rank=RANK_ACTION):
-            note_page_views(5)
+            note_requested_page("internalFleet")
+            note_page_views(2)
+            note_requested_page("internalSendFleet")
+            note_page_views(2)
+            note_requested_page("internalSendFleetFinish")
+            note_page_views(1)
         state = GameState(
             universe_id=31,
             user_id=1,
@@ -211,13 +220,17 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
         empire = bridge.ctx.db.get_plan_eval_samples()[0]["empire"]
         assert isinstance(empire, dict)
         pages = empire["pages"]
-        assert set(pages) == {"total", "by_purpose", "galaxy_stepper_counted", "galaxy_views"}
+        assert set(pages) == {"total", "by_purpose", "galaxy_stepper_counted", "galaxy_views", "fleet_views"}
         assert pages["galaxy_stepper_counted"] is True
         assert pages["by_purpose"]["spy"] >= 5
         assert pages["total"] == sum(pages["by_purpose"].values()) >= 5
         assert isinstance(pages["galaxy_views"], dict)
         assert pages["galaxy_views"]["total"] == before_gv
         assert pages["galaxy_views"]["total"] == sum(pages["galaxy_views"]["by_purpose"].values())
+        assert isinstance(pages["fleet_views"], dict)
+        assert pages["fleet_views"]["total"] == before_fv + 2
+        assert pages["fleet_views"]["by_purpose"]["spy"] >= 2
+        assert fleet_views_snapshot()["total"] == pages["fleet_views"]["total"]
         assert "boot_id" in empire["runtime"]  # says which process the running totals belong to
     finally:
         bridge.close()

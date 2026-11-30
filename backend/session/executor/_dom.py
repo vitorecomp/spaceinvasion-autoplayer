@@ -21,7 +21,12 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 
 from backend.core import catalog
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, is_real_selenium_driver
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    WebElementLike,
+    clear_client_hauptframe_cache,
+    is_real_selenium_driver,
+)
 from backend.session.executor._protocols import BrowserClientLike
 
 
@@ -30,6 +35,7 @@ class _SupportsExecute(Protocol):
 
 
 def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe") -> str | None:
+    clear_client_hauptframe_cache(client)
     try:
         tok = client._mark_frame_navigation(frame_id)
     except AttributeError:
@@ -75,20 +81,31 @@ def set_text_input_native(el: WebElementLike, value: str) -> None:
             el.send_keys(value)
 
 
-def set_text_input_value(client: BrowserClientLike, el: WebElementLike, value: str) -> None:
+def escape_css_attr(val: str) -> str:
+    """Escape backslashes and double quotes for double-quoted CSS attribute selectors."""
+    return val.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def set_text_input_value(client: BrowserClientLike, el: WebElementLike, value: str) -> str:
     el.clear()
     el.send_keys(value)
     with contextlib.suppress(WebDriverException, OSError, RuntimeError, ValueError, TypeError):
         cur_val = el.get_attribute("value")
-        if isinstance(cur_val, (str, int, float)) and not isinstance(cur_val, bool) and str(cur_val) != value:
-            client.driver.execute_script(
+        if isinstance(cur_val, (str, int, float)) and not isinstance(cur_val, bool):
+            if str(cur_val) == value:
+                return value
+            js_ret = client.driver.execute_script(
                 "arguments[0].value = arguments[1]; "
                 "arguments[0].dispatchEvent(new Event('input', {bubbles: true})); "
                 "arguments[0].dispatchEvent(new Event('keyup', {bubbles: true})); "
-                "arguments[0].dispatchEvent(new Event('change', {bubbles: true}));",
+                "arguments[0].dispatchEvent(new Event('change', {bubbles: true})); "
+                "return String(arguments[0].value || '');",
                 el,
                 value,
             )
+            if isinstance(js_ret, (str, int, float)) and not isinstance(js_ret, bool):
+                return str(js_ret)
+    return value
 
 
 def _is_inside_fleet_target_form(select_tag: Tag) -> bool:
@@ -203,6 +220,58 @@ class OptionScanResult:
     dom_selected_pid: int | None
     dom_has_newplanet: bool
     already_selected: bool
+    matched_in_html: bool = False
+
+
+def scan_planet_options_from_html(
+    html: str,
+    target_re: re.Pattern[str],
+    initial_val: str | None,
+) -> OptionScanResult | None:
+    """Inspect header `<select>` options from parsed `html` without WebDriver option IPC loops."""
+    if not html:
+        return None
+    soup = BeautifulSoup(html, "html.parser")
+    select_tag = find_header_planet_select_tag(soup)
+    if select_tag is None:
+        return None
+    chosen_val = initial_val
+    matched_in_html = False
+    dom_selected_pid: int | None = None
+    dom_has_newplanet = False
+    for opt in select_tag.find_all("option"):
+        if not isinstance(opt, Tag):
+            continue
+        val = str(opt.get("value") or "")
+        if "newplanet=" in val.lower():
+            dom_has_newplanet = True
+        is_sel = opt.has_attr("selected")
+        if is_sel:
+            m_dom = _ANY_NEWPLANET_RE.search(val)
+            if m_dom:
+                pid_s = m_dom.group(1)
+                if pid_s.isascii() and pid_s.isdigit() and len(pid_s) <= 18:
+                    dom_selected_pid = int(pid_s)
+        if target_re.search(val):
+            if is_sel:
+                return OptionScanResult(
+                    chosen_val=val,
+                    chosen_opt=None,
+                    dom_selected_pid=dom_selected_pid,
+                    dom_has_newplanet=dom_has_newplanet,
+                    already_selected=True,
+                    matched_in_html=True,
+                )
+            chosen_val = val
+            matched_in_html = True
+    return OptionScanResult(
+        chosen_val=chosen_val if (matched_in_html or not dom_has_newplanet) else None,
+        chosen_opt=None,
+        dom_selected_pid=dom_selected_pid,
+        dom_has_newplanet=dom_has_newplanet,
+        already_selected=False,
+        matched_in_html=matched_in_html,
+    )
 
 
 def scan_planet_options(
@@ -255,9 +324,20 @@ def scan_planet_options(
 def resolve_chooser_target_cell(
     client: BrowserClientLike,
     target_re: re.Pattern[str],
+    *,
+    target_pid: int | None = None,
 ) -> tuple[WebElementLike | None, bool]:
     """Hover header planet chooser and return matching visible cell, or `(None, stale)`."""
-    cells = client.driver.find_elements(By.CSS_SELECTOR, "#planet-chooser td[onclick]")
+    cells: list[WebElementLike] = []
+    if target_pid is not None and target_pid > 0:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            cells = list(
+                client.driver.find_elements(
+                    By.CSS_SELECTOR, f"#planet-chooser td[onclick*='newPlanet={int(target_pid)}']"
+                )
+            )
+    if not cells:
+        cells = list(client.driver.find_elements(By.CSS_SELECTOR, "#planet-chooser td[onclick]"))
     matching: list[WebElementLike] = []
     for cell in cells:
         try:
@@ -276,7 +356,7 @@ def resolve_chooser_target_cell(
     try:
         if triggers:
             hover_element(client, triggers[0])
-        preferred = [c for c in matching if str(c.text or "").strip()] or matching
+        preferred = matching if len(matching) == 1 else ([c for c in matching if str(c.text or "").strip()] or matching)
         target_cell = preferred[0]
         return (target_cell, False) if target_cell.is_displayed() else (None, False)
     except StaleElementReferenceException:
