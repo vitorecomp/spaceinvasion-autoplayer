@@ -151,7 +151,7 @@ class PathStrategy:
                     share = 0.01 if starved else 1.0
                 else:
                     share = max(0.01, supply_hours[pos] / longest)
-                if sim.valuation_mode == "starbase":
+                if sim.valuation_mode in ("starbase", "points"):
                     vals_list.append(self.merchant_values[pos] * self.bias[pos] * (share**self.focus))
                 else:
                     vals_list.append(self.bias[pos] * (share**self.focus) / max(sim.supply[pos], 1e-9))
@@ -279,7 +279,7 @@ class PathStrategy:
             self._scan_cheapest_planet(sim, planet, entries)
             return
         nothing: Vec4 = (0.0, 0.0, 0.0, 0.0)
-        urgent = 1.0 if (self.critical[planet] or self.forced) else 0.0
+        urgent = 1.0 if (self.forced or (sim.valuation_mode != "points" and self.critical[planet])) else 0.0
         needs_speed = self.needs_speed[planet]
         research_needs_speed = planet == sim.lab_planet and self.needs_speed[sim.research_queue]
         accelerators = planet_accelerators(sim, planet, self.values)
@@ -315,7 +315,7 @@ class PathStrategy:
         entries: list[Proposal] = []
         requests: dict[int, PriorityKey] = {}
         self.entries[owner], self.requests[owner] = entries, requests
-        urgent = 1.0 if (self.critical[owner] or self.forced) else 0.0
+        urgent = 1.0 if (self.forced or (sim.valuation_mode != "points" and self.critical[owner])) else 0.0
         for key, chain in sim.research_chains.items():
             position = sim.next_step[chain]
             if position >= len(sim.chain_steps[chain]):

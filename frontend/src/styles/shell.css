@@ -927,6 +927,12 @@ select {
   color: var(--mint);
 }
 
+.economy-focus-btn.is-active.is-rank {
+  background: var(--amber-surface);
+  border-color: var(--amber);
+  color: var(--amber-bright);
+}
+
 .economy-focus-backdrop {
   position: fixed;
   inset: 0;

@@ -36,6 +36,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
+from scripts import mission_scoreboard_rank as _msr  # noqa: E402
 import scripts._mission_scoreboard_lock_hold as _lh_mod  # noqa: E402
 from scripts._mission_scoreboard_metrics import (  # noqa: E402
     CHURN_RETURN_WINDOW_SECONDS,
@@ -87,24 +88,9 @@ class _ConnLike(Protocol):
 
 _f = _msf.safe_float
 _num = _msf.fmt_num
-
-
 _json_obj = _lh_mod.json_obj
-
-
-def _json_list(value: object) -> list[object]:
-    if isinstance(value, list):
-        return value
-    if isinstance(value, tuple):
-        return list(value)
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return []
-        if isinstance(parsed, list):
-            return parsed
-    return []
+_json_list = _msf.json_list
+_json_safe = _msf.json_safe
 
 
 def _json_float_map(value: object) -> dict[str, float]:
@@ -113,16 +99,6 @@ def _json_float_map(value: object) -> dict[str, float]:
 
 def _emit(line: str = "") -> None:
     sys.stdout.write(f"{line}\n")
-
-
-def _json_safe(value: object) -> object:
-    if isinstance(value, float):
-        return value if math.isfinite(value) else None
-    if isinstance(value, Mapping):
-        return {str(k): _json_safe(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_json_safe(v) for v in value]
-    return value
 
 
 def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, list[tuple[object, ...]]]:
@@ -209,6 +185,7 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
         ),
         "lock_hold_stats": ("SELECT value FROM meta WHERE key = %s", ("lock_hold_stats",)),
         "economy_focus_samples": _mse.sample_query(span),
+        "rank_snapshots": _msr.rank_snapshots_query((lo - 86_400.0, hi)),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
 
@@ -415,6 +392,8 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     gscan_ts = [_f(r[0], 0.0) for r in raw["galaxy_scans"]]
     furn_samples, b2_actions = _msf.unpack_furnace_samples_and_actions(raw["empire_samples"], raw["actions"])
     ef_samples = _mse.unpack_economy_focus_samples(raw.get("economy_focus_samples", ()))
+    rank_snaps = _msr.unpack_rank_snapshots(raw.get("rank_snapshots", ()))
+    spend_actions = _msr.unpack_spend_actions(raw["actions"])
     cfg_rows: list[ConfigHistoryRow] = [
         (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
     ]
@@ -460,6 +439,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "builders": builder_waits_for_day(colonies, bindings, day),
                 "furnace": _msf.furnace_duty_for_day(furn_samples, b2_actions, day),
                 "economy_focus": _mse.economy_focus_for_day(cfg_rows, ef_samples, day),
+                "rank_metrics": _msr.rank_metrics_for_day(rank_snaps, furn_samples, series, spend_actions, day),
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
@@ -626,6 +606,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"    top waiting colonies       {', '.join(col_bits) or 'none'}",
         _msf.format_furnace_duty_line(_json_obj(rec.get("furnace"))),
         _mse.format_economy_focus_day_line(_json_obj(rec.get("economy_focus"))),
+        _msr.format_rank_metrics_day_line(_json_obj(rec.get("rank_metrics"))),
         f"  pages by purpose             {pg_line}",
         f"  galaxy hits by kind          {gv_line}",
         f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "

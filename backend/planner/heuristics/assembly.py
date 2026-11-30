@@ -346,7 +346,13 @@ def plan_actions(
 
     plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
     append_starbase_sink_with_research_reserve(
-        plan, state, state_for_plan, cfg, planned_research_rows=planned_research_rows, now_ts=now_ts
+        plan,
+        state,
+        state_for_plan,
+        cfg,
+        planned_research_rows=planned_research_rows,
+        merchant_status=merchant_status,
+        now_ts=now_ts,
     )
 
     if cfg.auto_throttle_blast_furnace and not cfg.merchant_mode:

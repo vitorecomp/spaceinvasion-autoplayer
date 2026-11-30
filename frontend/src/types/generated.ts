@@ -4283,9 +4283,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
         {
           "key": "economy_focus",
           "id": "cfg-economy_focus",
-          "title": "Economy Focus (Starbases vs Growth)",
-          "boundsLabel": "default: starbases · starbases / growth",
-          "description": "Selects the empire's resource priority without mutating your saved payback_window_days or starbase_sink_enabled settings. 'starbases' (default) preserves today's Starbase-first Hub sink and payback_window_days identically. 'growth' derives the effective AI-Planner payback window from economy_focus_growth_payback_days (default 30d), lets Hub lender fund colony growth steps before P2 Starbase sink orders, spends hourly Hub leftovers on Imperial starbases, and activates a single FIFO-1 Hub sink reserve when a funded colony step stays Hub-loan-short past economy_focus_loan_starvation_hours (default 168h). Blast furnace duty rules are unaffected.",
+          "title": "Economy Focus (Starbases / Growth / Rank)",
+          "boundsLabel": "default: starbases · starbases / growth / rank",
+          "description": "Selects the empire's resource priority without mutating your saved payback_window_days, planner_valuation, or starbase_sink_enabled settings. 'starbases' (default) preserves today's Starbase-first Hub sink and payback_window_days identically. 'growth' derives the effective AI-Planner payback window from economy_focus_growth_payback_days (default 30d), lets Hub lender fund colony growth steps before P2 Starbase sink orders, spends hourly Hub leftovers on Imperial starbases, and activates a single FIFO-1 Hub sink reserve past economy_focus_loan_starvation_hours (default 168h). 'rank' orders steps for account points (1:1:1:0 PMK valuation without a payback cutoff, still capped at Config Optimizer goals), makes Blast furnaces demand-driven (ON only for funded non-starbase Metal needs or >=99%/95% Pig overflow, never for the Starbase sink), protects lender-horizon colony M/K/S before leftover Starbases (paused during active Merchant windows), and routes Merchant surplus Spice/Metal/excess-Kryptonite into Pig iron and Kryptonite in the plan's ratio.",
           "control": "select",
           "defaultValue": "starbases",
           "options": [
@@ -4296,6 +4296,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
             {
               "value": "growth",
               "label": "Growth (30d payback, lender first, leftovers -> Starbases)"
+            },
+            {
+              "value": "rank",
+              "label": "Rank (points ordering, demand-driven furnaces, leftover sink)"
             }
           ]
         },

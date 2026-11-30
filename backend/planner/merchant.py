@@ -8,6 +8,7 @@ import time
 
 from backend.combat._points_helpers import estimate_hourly_economy
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import is_rank_economy_focus
 from backend.core.merchant_status import (
     MERCHANT_FINAL_SWEEP_MIN_TRADE,
     is_merchant_final_sweep,
@@ -24,6 +25,7 @@ from backend.planner._merchant_inflow import (
     resources_for_key,
 )
 from backend.planner._merchant_pig_reserve import PlanetPigKeep, compute_planet_pig_keep
+from backend.planner._merchant_rank import emit_rank_rebalance_trades
 from backend.planner._merchant_recipe import emit_recipe_balance_trades, recipe_balance_planet_ids
 from backend.planner._merchant_unblock import build_over_cap_probe_action, emit_unblock_trades
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, merchant_pig_hold_rates
@@ -257,64 +259,44 @@ def _collect_eligible_planets_and_stocks(
     return planets, virtual_stocks
 
 
-def plan_merchant_actions(
+def _emit_post_unblock_trades(
     state: GameState,
+    planets: Sequence[PlanetState],
     cfg: StrategyConfig,
     *,
-    existing_plan: Sequence[PlannedAction] = (),
-    merchant_status: Mapping[str, object] | None = None,
-    ai_plan_result: Mapping[str, object] | None = None,
-    now_ts: float | None = None,
+    rank_mode: bool,
+    rank_budget: int,
+    use_recipe: bool,
+    recipe_pids: set[int],
+    hub_pid: int | None,
+    p01_needs: Mapping[int, Mapping[str, int]],
+    p01_actions_by_pid: Mapping[int, Sequence[PlannedAction]],
+    existing_plan: Sequence[PlannedAction],
+    ai_plan_result: Mapping[str, object] | None,
+    now_ts: float,
+    rates: Mapping[str, float],
+    virtual_stocks: dict[int, dict[str, int]],
+    final_sweep: bool,
+    ignore_storage_cap: bool,
+    cap_ratio: float,
+    pig_weights: PriceVec4 | None,
 ) -> list[PlannedAction]:
-    """Emit P1 unblock/probe (up to 6) and hub recipe-balance / colony bulk (up to 6) `MERCHANT_TRADE` actions."""
-    if (
-        not bool(cfg.merchant_auto)
-        or not isinstance(merchant_status, Mapping)
-        or not bool(merchant_status.get("active"))
-    ):
-        return []
-    eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
-    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now) or is_merchant_window_closed(
-        merchant_status, now_ts=eff_now
-    ):
-        return []
-    planets, virtual_stocks = _collect_eligible_planets_and_stocks(state, cfg)
-    if not planets:
-        return []
-    rates = _resolve_rates(merchant_status)
-    p01_needs, p01_actions_by_pid = _collect_p01_needs(existing_plan)
-    use_recipe = bool(cfg.merchant_recipe_balance)
-    hub_pid, recipe_pids = recipe_balance_planet_ids(state, cfg) if use_recipe else (None, set())
-    final_sweep = is_merchant_final_sweep(merchant_status, now_ts=eff_now)
-    over_cap_honored = merchant_status.get("over_cap_trades_honored")
-    ignore_storage_cap = over_cap_honored is True
-    cap_ratio = math.inf if ignore_storage_cap else MERCHANT_STORAGE_CAP_RATIO
-
-    unblock_actions = emit_unblock_trades(
-        state,
-        planets,
-        cfg,
-        hub_pid=hub_pid,
-        p01_needs=p01_needs,
-        p01_actions_by_pid=p01_actions_by_pid,
-        rates=rates,
-        virtual_stocks=virtual_stocks,
-        now_ts=eff_now,
-        multi_source=use_recipe,
-        max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
-        unblock_min_give=MERCHANT_UNBLOCK_MIN_GIVE,
-        storage_cap_ratio=cap_ratio,
-    )
-    pig_weights = extract_ai_pig_metal_weights(ai_plan_result, cfg)
-    hold_all, _ = merchant_pig_hold_rates(pig_weights, rates)
-    probe_actions: list[PlannedAction] = []
-    if over_cap_honored is None and len(unblock_actions) < MERCHANT_MAX_TRADES_PER_CYCLE:
-        probe = build_over_cap_probe_action(
-            planets, cfg, p01_needs=p01_needs, rates=rates, virtual_stocks=virtual_stocks, hold_all=hold_all
+    if rank_mode:
+        return emit_rank_rebalance_trades(
+            state,
+            planets,
+            cfg,
+            hub_pid=hub_pid,
+            existing_plan=existing_plan,
+            p01_needs=p01_needs,
+            rates=rates,
+            virtual_stocks=virtual_stocks,
+            ai_plan_result=ai_plan_result,
+            now_ts=now_ts,
+            final_sweep=final_sweep,
+            max_trades=rank_budget,
+            storage_cap_ratio=cap_ratio,
         )
-        if probe is not None:
-            probe_actions.append(probe)
-
     recipe_actions = (
         emit_recipe_balance_trades(
             state,
@@ -325,7 +307,7 @@ def plan_merchant_actions(
             p01_needs=p01_needs,
             rates=rates,
             virtual_stocks=virtual_stocks,
-            now_ts=eff_now,
+            now_ts=now_ts,
             final_sweep=final_sweep,
             max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
             storage_cap_ratio=MERCHANT_STORAGE_CAP_RATIO,
@@ -344,7 +326,7 @@ def plan_merchant_actions(
         p01_actions_by_pid=p01_actions_by_pid,
         existing_plan=existing_plan,
         ai_plan_result=ai_plan_result,
-        now_ts=eff_now,
+        now_ts=now_ts,
         rates=rates,
         virtual_stocks=virtual_stocks,
         final_sweep=final_sweep,
@@ -352,7 +334,97 @@ def plan_merchant_actions(
         pig_weights=pig_weights,
         storage_cap_ratio=cap_ratio,
     )
-    return [*unblock_actions, *probe_actions, *recipe_actions, *bulk_actions]
+    return [*recipe_actions, *bulk_actions]
+
+
+def plan_merchant_actions(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    existing_plan: Sequence[PlannedAction] = (),
+    merchant_status: Mapping[str, object] | None = None,
+    ai_plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    """Emit P1 unblock/probe and Starbase recipe / colony bulk (or `rank` Pig:Kry rebalance) trades."""
+    if (
+        not bool(cfg.merchant_auto)
+        or not isinstance(merchant_status, Mapping)
+        or not bool(merchant_status.get("active"))
+    ):
+        return []
+    eff_now = float(now_ts) if isinstance(now_ts, (int, float)) and math.isfinite(float(now_ts)) else time.time()
+    if is_merchant_in_cooldown(merchant_status, now_ts=eff_now) or is_merchant_window_closed(
+        merchant_status, now_ts=eff_now
+    ):
+        return []
+    planets, virtual_stocks = _collect_eligible_planets_and_stocks(state, cfg)
+    if not planets:
+        return []
+    rates = _resolve_rates(merchant_status)
+    p01_needs, p01_actions_by_pid = _collect_p01_needs(existing_plan)
+    rank_mode = is_rank_economy_focus(cfg)
+    use_recipe = bool(cfg.merchant_recipe_balance) and not rank_mode
+    hub_pid, recipe_pids = recipe_balance_planet_ids(state, cfg) if (use_recipe or rank_mode) else (None, set())
+    final_sweep = is_merchant_final_sweep(merchant_status, now_ts=eff_now)
+    over_cap_honored = merchant_status.get("over_cap_trades_honored")
+    ignore_storage_cap = over_cap_honored is True
+    cap_ratio = math.inf if ignore_storage_cap else MERCHANT_STORAGE_CAP_RATIO
+
+    unblock_actions = emit_unblock_trades(
+        state,
+        planets,
+        cfg,
+        hub_pid=hub_pid,
+        p01_needs=p01_needs,
+        p01_actions_by_pid=p01_actions_by_pid,
+        rates=rates,
+        virtual_stocks=virtual_stocks,
+        now_ts=eff_now,
+        multi_source=use_recipe or rank_mode,
+        max_trades=MERCHANT_MAX_TRADES_PER_CYCLE,
+        unblock_min_give=MERCHANT_UNBLOCK_MIN_GIVE,
+        storage_cap_ratio=cap_ratio,
+        forbid_pig_to_metal=rank_mode,
+        rank_mode=rank_mode,
+    )
+    pig_weights = extract_ai_pig_metal_weights(ai_plan_result, cfg)
+    hold_all, _ = merchant_pig_hold_rates(pig_weights, rates)
+    probe_actions: list[PlannedAction] = []
+    if over_cap_honored is None and len(unblock_actions) < MERCHANT_MAX_TRADES_PER_CYCLE:
+        probe = build_over_cap_probe_action(
+            planets,
+            cfg,
+            p01_needs=p01_needs,
+            rates=rates,
+            virtual_stocks=virtual_stocks,
+            hold_all=True if rank_mode else hold_all,
+        )
+        if probe is not None:
+            probe_actions.append(probe)
+
+    extra_actions = _emit_post_unblock_trades(
+        state,
+        planets,
+        cfg,
+        rank_mode=rank_mode,
+        rank_budget=max(0, MERCHANT_MAX_TRADES_PER_CYCLE - len(unblock_actions) - len(probe_actions)),
+        use_recipe=use_recipe,
+        recipe_pids=recipe_pids,
+        hub_pid=hub_pid,
+        p01_needs=p01_needs,
+        p01_actions_by_pid=p01_actions_by_pid,
+        existing_plan=existing_plan,
+        ai_plan_result=ai_plan_result,
+        now_ts=eff_now,
+        rates=rates,
+        virtual_stocks=virtual_stocks,
+        final_sweep=final_sweep,
+        ignore_storage_cap=ignore_storage_cap,
+        cap_ratio=cap_ratio,
+        pig_weights=pig_weights,
+    )
+    return [*unblock_actions, *probe_actions, *extra_actions]
 
 
 __all__ = [
