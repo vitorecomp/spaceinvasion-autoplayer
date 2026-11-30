@@ -29,6 +29,7 @@ from backend.runtime.bridge._plan_hybrid import (
     review_queue_metal_status,
 )
 from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
+from backend.runtime.bridge._runtime_stats_flush import track_plan_build_timing
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
@@ -184,58 +185,39 @@ class PlanAssemblyService:
         active_result = gate.get("active_result")
         persist_auto = bool(record_summary and config is None)
 
+        now_wall: float | None = None
         if eff_mode == "ai_planner" and isinstance(active_result, Mapping):
-            actions = self.plan_hybrid_ai_actions_locked(
-                enriched_state,
-                active_result,
-                cfg,
-                record_conflicts=persist_auto,
-            )
-            actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=False)
-            actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=False)
-            if include_manual_queue:
-                actions = apply_manual_queue_to_plan(
-                    self._ctx,
+            re_sort = False
+            with track_plan_build_timing(self._ctx, "hybrid"):
+                actions = self.plan_hybrid_ai_actions_locked(
                     enriched_state,
-                    actions,
-                    cfg=cfg,
-                    persist_auto_satisfied=persist_auto,
-                    reconcile_metal_production=False,
+                    active_result,
+                    cfg,
+                    record_conflicts=persist_auto,
                 )
-            actions = apply_ctx_probation_and_night_flush_holds(
-                self._ctx,
-                enriched_state,
-                actions,
-                cfg=cfg,
-                advance_flush_wait=advance_flush_wait,
-            )
-            if persist_auto:
-                self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
-                note_hub_truth_plan(self._ctx, enriched_state, actions)
-                observe_planned_raids_for_ctx(self._ctx, actions)
-                maybe_emit_boost_prep_t30_notification(self._ctx, enriched_state, cfg)
-            return actions, None
-
-        now_wall = time.time()
-        actions = plan_actions(
-            enriched_state,
-            config=cfg,
-            scanned_systems=self._ledgers.get_scanned_systems(),
-            throttle_cooldowns=self._ledgers.get_throttle_cooldowns(),
-            throttle_events=self._ledgers.get_throttle_events(),
-            now_ts=now_wall,
-            transmitter_status=self._ledgers.get_transmitter_status_locked(),
-            building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
-            synth_status=self._ledgers.get_synth_status_locked(),
-            alien_status=get_alien_status(self._ctx),
-            merchant_status=get_merchant_status(self._ctx, now_ts=now_wall),
-            space_pass_status=get_space_pass_status(self._ctx, now_ts=now_wall),
-            specialization_status=get_specialization_planner_status(self._ctx, now_ts=now_wall),
-            planned_research_rows=get_active_co_planned_research_rows(self._ctx),
-            urplasma_lab_ledger=get_urplasma_lab_ledger_input(self._ctx, now_ts=now_wall),
-        )
-        actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=True)
-        actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=True)
+        else:
+            re_sort = True
+            now_wall = time.time()
+            with track_plan_build_timing(self._ctx, "heuristic"):
+                actions = plan_actions(
+                    enriched_state,
+                    config=cfg,
+                    scanned_systems=self._ledgers.get_scanned_systems(),
+                    throttle_cooldowns=self._ledgers.get_throttle_cooldowns(),
+                    throttle_events=self._ledgers.get_throttle_events(),
+                    now_ts=now_wall,
+                    transmitter_status=self._ledgers.get_transmitter_status_locked(),
+                    building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
+                    synth_status=self._ledgers.get_synth_status_locked(),
+                    alien_status=get_alien_status(self._ctx),
+                    merchant_status=get_merchant_status(self._ctx, now_ts=now_wall),
+                    space_pass_status=get_space_pass_status(self._ctx, now_ts=now_wall),
+                    specialization_status=get_specialization_planner_status(self._ctx, now_ts=now_wall),
+                    planned_research_rows=get_active_co_planned_research_rows(self._ctx),
+                    urplasma_lab_ledger=get_urplasma_lab_ledger_input(self._ctx, now_ts=now_wall),
+                )
+        actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=re_sort)
+        actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=re_sort)
         if include_manual_queue:
             actions = apply_manual_queue_to_plan(
                 self._ctx,
@@ -243,7 +225,7 @@ class PlanAssemblyService:
                 actions,
                 cfg=cfg,
                 persist_auto_satisfied=persist_auto,
-                reconcile_metal_production=True,
+                reconcile_metal_production=re_sort,
             )
         actions = apply_ctx_probation_and_night_flush_holds(
             self._ctx,

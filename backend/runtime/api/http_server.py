@@ -13,14 +13,13 @@ from urllib.parse import parse_qs, urlparse
 
 from backend.core.instances import build_runtime_instance_meta, resolve_api_port
 from backend.core.redaction import format_clean_error
+from backend.runtime._arrival_timing import command_request_timing_scope, state_request_timing_scope
 from backend.runtime._lock_timing import (
     bot_command_summary_scope,
-    browser_cmd_timing_scope,
     format_state_timing_note,
     http_raw_dashboard_scope,
     log_slow_browser_cmd,
     log_slow_http_get,
-    state_read_timing_scope,
     timed_cmd_phase,
     timed_state_phase,
     timing_perf_counter,
@@ -29,7 +28,9 @@ from backend.runtime.api._http_helpers import (
     HttpApiBridge,
     RequestTooLargeError,
     build_antibot_response,
+    build_galaxy_scan_busy_response,
     build_rate_limit_response,
+    build_restart_hold_response,
     build_shutting_down_response,
     encode_json_response_bytes,
     is_client_disconnect_error,
@@ -51,6 +52,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import automation_caller_scope, compute_ui_assets_state
+from backend.runtime.bridge._restart_hold import BrowserRestartHoldError
 from backend.runtime.bridge._runtime_persist_scope import synchronous_state_snapshot_scope
 from backend.runtime.bridge._shutdown_state import BridgeShuttingDownError, inflight_http_request_scope
 from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, SnapshotBackedDashboardDict
@@ -218,7 +220,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
             qs = parse_qs(query)
             inc = qs.get("include_buildings", ["1"])[0].lower() not in ("0", "false", "no")
             ref = qs.get("refresh", ["0"])[0].lower() in ("1", "true", "yes")
-            with inflight_http_request_scope(self.bridge), state_read_timing_scope() as st_timing:
+            with inflight_http_request_scope(self.bridge), state_request_timing_scope() as st_timing:
                 try:
                     with synchronous_state_snapshot_scope(ref):
                         state_body = self.bridge.get_state(include_buildings=inc)
@@ -240,15 +242,9 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         except (ValueError, ApiRequestError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": redact_api_payload(exc)})
         except GalaxyScanInProgressError as exc:
-            self._send_json(
-                HTTPStatus.CONFLICT,
-                {
-                    "ok": False,
-                    "sweep_in_progress": True,
-                    "sweep_blocked": True,
-                    "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
-                },
-            )
+            self._send_json(HTTPStatus.CONFLICT, build_galaxy_scan_busy_response(exc))
+        except BrowserRestartHoldError as exc:
+            self._send_json(HTTPStatus.CONFLICT, build_restart_hold_response(exc))
         except RateLimitError as exc:
             body, headers = build_rate_limit_response(self.bridge, exc)
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS, body, extra_headers=headers)
@@ -319,7 +315,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         bot_summary = (self.headers.get("X-SpaceInvasion-Summary") or "").strip().lower() == "bot"
         compact_state = (self.headers.get("X-SpaceInvasion-State") or "").strip().lower() == "delta"
         t0 = timing_perf_counter()
-        with inflight_http_request_scope(self.bridge), browser_cmd_timing_scope() as cmd_timing:
+        with inflight_http_request_scope(self.bridge), command_request_timing_scope() as cmd_timing:
             try:
                 payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
                 with (
@@ -333,12 +329,10 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
                 body = {"ok": False, "error": redact_api_payload(exc)}
             except GalaxyScanInProgressError as exc:
                 status_code = HTTPStatus.CONFLICT
-                body = {
-                    "ok": False,
-                    "sweep_in_progress": True,
-                    "sweep_blocked": True,
-                    "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
-                }
+                body = build_galaxy_scan_busy_response(exc)
+            except BrowserRestartHoldError as exc:
+                status_code = HTTPStatus.CONFLICT
+                body = build_restart_hold_response(exc)
             except (ValueError, ApiRequestError) as exc:
                 status_code = HTTPStatus.BAD_REQUEST
                 body = {"ok": False, "error": redact_api_payload(exc)}

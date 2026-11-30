@@ -10,6 +10,7 @@ from typing import Any, Generic, Protocol, TypeVar, Union, get_args, get_origin,
 
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict, sanitize_json_tree
 from backend.core.page_purpose import command_context
+from backend.runtime._arrival_timing import flush_runtime_stats_for_dispatch, set_arrival_command_kind
 from backend.runtime._lock_hold_context import browser_lock_context, resolve_command_lock_priority
 from backend.runtime._lock_timing import current_browser_cmd_timing, timed_cmd_phase
 from backend.runtime._p0_deferred_state import (
@@ -168,13 +169,16 @@ class CommandRegistry(Generic[B]):
         bridge_ctx: object | None = bridge.ctx if isinstance(bridge, _BridgeWithCtx) else None
         marker_scope: AbstractContextManager[None] = nullcontext()
         if needs_browser_now and bridge_ctx is not None:
+            from backend.runtime.bridge._restart_priority import raise_if_bridge_restart_priority_hold
             from backend.runtime.bridge._shutdown_marker import browser_command_marker_scope
             from backend.runtime.bridge._shutdown_state import raise_if_shutting_down
 
             raise_if_shutting_down(bridge_ctx, label=f"browser command '{cmd}'")
+            raise_if_bridge_restart_priority_hold(bridge_ctx, cmd_name=cmd, parsed_params=parsed_params)
             marker_scope = browser_command_marker_scope(
                 bridge_ctx, command=cmd, dry_run=bool(payload.get("dry_run", False))
             )
+        set_arrival_command_kind(cmd)
         if (cmd_rec := current_browser_cmd_timing()) is not None:
             cmd_rec.cmd = cmd
             cmd_rec.is_browser_cmd = bool(needs_browser_now)
@@ -200,17 +204,27 @@ class CommandRegistry(Generic[B]):
             if (needs_browser_now and browser_lock is not None and bridge_ctx is not None)
             else nullcontext()
         )
-        with (
-            defer_scope,
-            lock_scope,
-            lock_ctx,
-            marker_scope,
-            command_context(cmd, overwrite=False),
-            timed_cmd_phase("handler_s"),
-        ):
-            result = spec.handler(bridge, parsed_params)
-        if bridge_ctx is not None:
-            kick_p0_deferred_persist(bridge_ctx)
+        try:
+            with (
+                defer_scope,
+                lock_scope,
+                lock_ctx,
+                marker_scope,
+                command_context(cmd, overwrite=False),
+                timed_cmd_phase("handler_s"),
+            ):
+                if needs_browser_now and raw_ctx is not None:
+                    from backend.runtime.bridge._restart_priority import raise_if_bridge_restart_priority_hold
+
+                    raise_if_bridge_restart_priority_hold(
+                        raw_ctx, cmd_name=cmd, parsed_params=parsed_params, latch_if_blocked=False
+                    )
+                result = spec.handler(bridge, parsed_params)
+            if bridge_ctx is not None:
+                kick_p0_deferred_persist(bridge_ctx)
+        finally:
+            if raw_ctx is not None:
+                flush_runtime_stats_for_dispatch(raw_ctx)
 
         with timed_cmd_phase("post_serialize_s"):
             return _shape_dispatch_result(cmd, result)

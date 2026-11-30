@@ -260,6 +260,9 @@ class MeteredBrowserLock:
             )
         if flush_payload is not None:
             self.write_meta_payload(flush_payload, now_wall=now_wall)
+        from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats
+
+        flush_runtime_stats(self._ctx, now_wall=now_wall)
 
     def write_meta_payload(self, payload: Mapping[str, object], *, now_wall: float) -> bool:
         db = self._ctx.db

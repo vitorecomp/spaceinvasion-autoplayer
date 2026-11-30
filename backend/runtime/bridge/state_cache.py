@@ -26,6 +26,8 @@ from backend.runtime.bridge._lock_timing import (
     timed_state_phase,
 )
 from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager, flush_p0_deferred_persist
+from backend.runtime.bridge._restart_priority import raise_if_get_state_uncached_hold, raise_if_restart_priority_hold
+from backend.runtime.bridge._runtime_stats_flush import record_first_browser_call_for_ctx, track_get_state_timing
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
 from backend.runtime.bridge._state_fast_cache import build_fast_serialized_state, get_state_lock_scopes
@@ -305,64 +307,61 @@ class StateCacheService:
         """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
         ctx = self._ctx
         flush_p0_deferred_persist(ctx)
+        raise_if_get_state_uncached_hold(
+            ctx, include_buildings, self._on_is_galaxy_scan_blocking, self.is_home_fresh, resolve_get_state_cache_hit
+        )
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
-        try:
-            with get_state_lock_scopes(ctx), browser_lock_context("get_state"), ctx.tracked_browser_lock:
-                raise_if_automation_blocked(ctx)
-                if ctx.bot_control.get("login_blocked"):
-                    raise SpaceInvasionAuthError(
-                        str(
-                            ctx.bot_control.get("login_message")
-                            or "Log in / join universe in the browser, then Resume."
-                        )
+        with track_get_state_timing(ctx):
+            try:
+                with get_state_lock_scopes(ctx), browser_lock_context("get_state"), ctx.tracked_browser_lock:
+                    raise_if_automation_blocked(ctx)
+                    if ctx.bot_control.get("login_blocked"):
+                        fallback = "Log in / join universe in the browser, then Resume."
+                        raise SpaceInvasionAuthError(str(ctx.bot_control.get("login_message") or fallback))
+                    ctx.raise_if_rate_limited()
+                    if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
+                        if ctx.last_state is not None:
+                            return self._serialize_enriched_state(
+                                self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
+                            )
+                        msg_fn = self._on_galaxy_scan_busy_msg
+                        raise GalaxyScanInProgressError(msg_fn() if msg_fn is not None else "Galaxy scan in progress.")
+                    if ctx.last_state is None:
+                        ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
+                    now = time.monotonic()
+                    can_hit, safety_lab_pid = resolve_get_state_cache_hit(
+                        ctx, include_buildings=include_buildings, now=now, home_fresh=self.is_home_fresh(now)
                     )
-                ctx.raise_if_rate_limited()
-                if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
-                    if ctx.last_state is not None:
-                        return self._serialize_enriched_state(
-                            self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
-                        )
-                    busy_msg = (
-                        self._on_galaxy_scan_busy_msg()
-                        if self._on_galaxy_scan_busy_msg is not None
-                        else "Galaxy scan in progress."
+                    if can_hit and ctx.last_state is not None:
+                        return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
+                    raise_if_restart_priority_hold(ctx, cmd_name="get_state", latch_if_blocked=False)
+                    eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = (
+                        resolve_state_read_plan(ctx, include_buildings=include_buildings, now=now)
                     )
-                    raise GalaxyScanInProgressError(busy_msg)
-                if ctx.last_state is None:
-                    ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
-                now = time.monotonic()
-                can_hit, safety_lab_pid = resolve_get_state_cache_hit(
-                    ctx, include_buildings=include_buildings, now=now, home_fresh=self.is_home_fresh(now)
-                )
-                if can_hit and ctx.last_state is not None:
-                    return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
-                eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = resolve_state_read_plan(
-                    ctx, include_buildings=include_buildings, now=now
-                )
-                note_state_read_plan(
-                    cache_hit=False,
-                    include_buildings=eff_buildings,
-                    need_research=need_research,
-                    need_shipyard=need_shipyard,
-                    include_home=eff_home,
-                )
-                expired_lab_pid = should_fetch_expired_research(ctx, now_mono=now) if need_research else None
-                eff_research_pid = safety_lab_pid if safety_lab_pid is not None else expired_lab_pid
-                merged = self._fetch_live_state_locked(
-                    include_buildings=eff_buildings,
-                    include_home=eff_home,
-                    need_research=need_research,
-                    need_shipyard=need_shipyard,
-                    fast_resume=fast_resume,
-                    post_gate_permit=permit,
-                    research_planet_id=eff_research_pid if need_research else None,
-                )
-                state_resp = self._serialize_enriched_state(merged)
-            if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
-                self._on_maybe_trigger_ai_drift_replan()
-            return state_resp
-        finally:
-            note_state_read_end(ctx.page_limiter)
+                    note_state_read_plan(
+                        cache_hit=False,
+                        include_buildings=eff_buildings,
+                        need_research=need_research,
+                        need_shipyard=need_shipyard,
+                        include_home=eff_home,
+                    )
+                    expired_lab_pid = should_fetch_expired_research(ctx, now_mono=now) if need_research else None
+                    eff_research_pid = safety_lab_pid if safety_lab_pid is not None else expired_lab_pid
+                    merged = self._fetch_live_state_locked(
+                        include_buildings=eff_buildings,
+                        include_home=eff_home,
+                        need_research=need_research,
+                        need_shipyard=need_shipyard,
+                        fast_resume=fast_resume,
+                        post_gate_permit=permit,
+                        research_planet_id=eff_research_pid if need_research else None,
+                    )
+                    state_resp = self._serialize_enriched_state(merged)
+                if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
+                    self._on_maybe_trigger_ai_drift_replan()
+                return state_resp
+            finally:
+                note_state_read_end(ctx.page_limiter)
 
     def _fetch_live_state_locked(
         self,
@@ -375,6 +374,7 @@ class StateCacheService:
         post_gate_permit: PostGateSyncPermit | None = None,
         research_planet_id: int | None = None,
     ) -> GameState:
+        record_first_browser_call_for_ctx(self._ctx, command_fallback="get_state")
         return run_live_state_fetch_locked(
             self._ctx,
             include_buildings=include_buildings,
