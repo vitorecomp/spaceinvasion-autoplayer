@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._planner_jobs_state import get_planner_state, list_ai_planner_runs
 from backend.runtime.bridge._planner_jobs_telemetry import (
     compute_live_attack_telemetry,
@@ -374,7 +375,7 @@ def handle_ai_planner_run(
         raise ApiRequestError("'ai_planner_run' field 'auto_run_config_if_missing' must be a boolean.")
     trig = bounded_api_str(payload.get("trigger_source") or "manual", default="manual")[:64]
     if refresh_raw:
-        with ctx.lock:
+        with browser_lock_context("ai_planner_run"), ctx.lock:
             if on_is_galaxy_scan_blocking is not None and on_is_galaxy_scan_blocking():
                 busy_msg = (
                     on_galaxy_scan_busy_msg() if on_galaxy_scan_busy_msg is not None else "Galaxy scan in progress."
