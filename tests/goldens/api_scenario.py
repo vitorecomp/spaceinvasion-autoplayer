@@ -607,6 +607,7 @@ API_STEPS: tuple[ApiStep, ...] = (
         before=_enable_synth_upgrade,
     ),
     _cmd("149v_unlock_transmitter_multi", "unlock_transmitter_multi"),
+    _cmd("149w_toplist_read_dry", "toplist_read"),
 )
 
 

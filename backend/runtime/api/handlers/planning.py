@@ -54,6 +54,7 @@ from backend.runtime.bridge._resume_safe import (
     is_awaiting_fresh_post_resume_ai_plan,
     is_stale_resume_observe_only,
 )
+from backend.runtime.bridge._session_relogin import run_ensure_session_with_tracking
 from backend.runtime.bridge._tick_sync_budget import tick_sync_budget_scope
 from backend.session.auth import (
     AntiBotChallengeError,
@@ -135,9 +136,9 @@ def _cmd_ensure_session(bridge: BrowserBridgeFacade, _params: EnsureSessionParam
             bridge.ctx, bridge.state_cache, bridge.lifecycle, reason="self_restart"
         )
         if not recovered:
-            bridge.ctx.ensure_session_fn()
-            if fresh_mode:
-                clear_fresh_login_attempt_latch(bridge.ctx)
+            run_ensure_session_with_tracking(
+                bridge.ctx, bridge.lifecycle, fresh_mode=fresh_mode, clear_latch_fn=clear_fresh_login_attempt_latch
+            )
     except AntiBotChallengeError as exc:
         bridge.lifecycle.record_antibot_pause(exc)
         bridge.publish_snapshot()

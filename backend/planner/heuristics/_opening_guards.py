@@ -301,9 +301,20 @@ def build_attack_gate_note(
             f"({fmt(fleet_cargo_capacity(best_ac.ships), grouped=True)} of {fmt(floor, grouped=True)} cargo room)"
         )
     if (pc_thresh := float(getattr(best_ac, "hold_page_cost", 0.0) or 0.0)) > 0.0:
-        gates.append(
-            f"expected loot {fmt(best_ac.total_res, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} page cost"
-        )
+        fuel_c = float(getattr(best_ac, "hold_fuel_cost", 0.0) or 0.0)
+        if fuel_c > 0.0 and pc_thresh <= fuel_c + 1e-6:
+            gates.append(
+                f"expected loot {fmt(best_ac.total_res, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} fuel cost"
+            )
+        elif fuel_c > 0.0:
+            gates.append(
+                f"expected loot {fmt(best_ac.total_res, grouped=True)} below "
+                f"{fmt(round(max(0.0, pc_thresh - fuel_c)), grouped=True)} page cost (+{fmt(round(fuel_c), grouped=True)} fuel)"
+            )
+        else:
+            gates.append(
+                f"expected loot {fmt(best_ac.total_res, grouped=True)} below {fmt(round(pc_thresh), grouped=True)} page cost"
+            )
     if (rec_floor := float(getattr(best_ac, "hold_recycle_floor", 0.0) or 0.0)) > 0.0:
         gates.append(
             f"yield {fmt(round(best_ac.rph), grouped=True)} below {fmt(round(rec_floor), grouped=True)} res/h recycle median (48h)"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
@@ -11,6 +12,7 @@ from backend.combat.flight import (
     estimate_resource_per_hour,
     normalize_coords,
 )
+from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.combat.raid_fleet import capped_target_cargo_floor
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.specs import plunder_percent_for_specs
@@ -52,22 +54,33 @@ from backend.planner.heuristics._fleet_spy_respy import (
 )
 from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS, PlannedAction
 
+if TYPE_CHECKING:
+    from backend.planner.heuristics._fleet_slots import _SlotReservations
+
 _SpySortKey = tuple[int, int, float, str]
 # (hold_rank, gal, sys, s10_rt_s, exp_rph, norm_coords, action)
 _RawSpyEntry = tuple[int, int, int, float, float, str, PlannedAction]
 
 
-def _build_spy_context_meta(cfg: StrategyConfig, ctx: _FleetContext) -> _SpyContextMeta:
+def _build_spy_context_meta(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    *,
+    slots: _SlotReservations | None = None,
+    harvest_demand: ReadyHarvestDemand | None = None,
+) -> _SpyContextMeta:
     plunder_pct = plunder_percent_for_specs(getattr(ctx.state, "specs", None))
     spacia_prior, yellow_prior = compute_unspied_loot_priors(ctx.raid_targets, plunder_percent=plunder_pct)
     raid_origins, ref_raid_ships = raid_origins_and_reference_ships(ctx.state)
     allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
     hulls = dict.fromkeys(RAID_CARGO_HULL_KEYS, 0)
     attack_origins: list[tuple[str, dict[str, int]]] = []
+    origin_pids_by_coords: dict[str, int] = {}
     for p_atk, ships in ctx.pools.attack_planets:
         norm_p = normalize_coords(_safe_strategy_str(p_atk.coords))
         if norm_p and ships:
             attack_origins.append((norm_p, dict(ships)))
+            origin_pids_by_coords[norm_p] = p_atk.planet_id
         for k in RAID_CARGO_HULL_KEYS:
             hulls[k] += max(0, ships.get(k, 0))
     in_flight = _in_flight_ship_counts(ctx.state).get("empire_in_flight")
@@ -99,6 +112,9 @@ def _build_spy_context_meta(cfg: StrategyConfig, ctx: _FleetContext) -> _SpyCont
         recycle_floor_48h=extract_recycle_median_rph_48h(ctx.state),
         view_price_res=enforcement_view_price_res(ctx.state, cfg=cfg, now_ts=ctx.ref_now)[0],
         spy_via_galaxy_bar=bool(getattr(cfg, "spy_via_galaxy_bar", False)),
+        origin_pids_by_coords=origin_pids_by_coords,
+        slots=slots,
+        harvest_demand=harvest_demand,
     )
 
 

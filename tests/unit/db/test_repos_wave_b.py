@@ -389,15 +389,16 @@ def test_wave_b_galaxy_full_sync_is_strictly_constant_for_1_vs_15_slots(
 
 
 def test_all_42_tables_covered_and_wave_b_standards() -> None:
-    """All 42 ORM tables are covered across Wave A + Wave B + schema ledger + plan evaluation, and all modules obey Section 4."""
+    """All 43 ORM tables are covered across Wave A + Wave B + schema ledger + plan evaluation + toplist, and all modules obey Section 4."""
     covered = (
         set(WAVE_A_TABLES)
         | set(WAVE_B_TABLES)
         | {"schema_migrations", "schema_migration_events"}
         | {"plan_eval_samples", "runtime_events"}  # covered by tests/unit/db/test_plan_eval_repo.py
+        | {"toplist_snapshots"}  # covered by tests/unit/db/test_rank_watch_toplist.py
     )
     assert covered == set(Base.metadata.tables.keys())
-    assert len(covered) == 42
+    assert len(covered) == 43
 
     for subdir in ("dto", "repos", "queries"):
         for path in sorted((_REPO_ROOT / "backend" / "db" / subdir).rglob("*.py")):

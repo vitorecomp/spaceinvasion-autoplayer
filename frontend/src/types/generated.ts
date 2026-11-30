@@ -1624,6 +1624,8 @@ export interface BrowserRestartStatusData {
   reason?: string | null;
   last_restart_ts?: number | null;
   last_attempt_ts?: number | null;
+  last_login_ts?: number | null;
+  session_age_seconds?: number | null;
   last_result?: string | null;
   last_reason?: string | null;
   last_elapsed_seconds?: number | null;
@@ -2784,6 +2786,39 @@ export interface SynthUpgradePayload {
   action_recorded?: boolean;
   notification_id?: number | null;
   critical_alert?: boolean;
+  message?: string;
+  [key: string]: any;
+}
+
+export interface ToplistEntryPayload {
+  rank?: number;
+  name?: string;
+  alliance?: string;
+  points?: number;
+  [key: string]: any;
+}
+
+export interface ToplistReadPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  allowed?: boolean;
+  blocked_reason?: string;
+  point_type?: string;
+  point_type_label?: string;
+  place?: number;
+  actual_place?: number;
+  place_options?: number[];
+  day_utc?: string;
+  query?: string;
+  max_page_views?: number;
+  page_views_used?: number;
+  would_store_rows?: boolean;
+  stored_rows?: number;
+  row_count?: number;
+  entries?: ToplistEntryPayload[];
   message?: string;
   [key: string]: any;
 }

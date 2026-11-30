@@ -53,30 +53,30 @@ def test_database_store_ensure_ready_and_verify_fresh_and_existing_v14(
 
     with DatabaseStore.from_dsn(fresh_dsn, pool_size=2, max_overflow=0) as store:
         mig_res = store.ensure_ready(backup_fn=_record_backup, verify_schema=True)
-        assert mig_res.current_revision == "0005"
+        assert mig_res.current_revision == "0006"
         assert len(backup_calls) == 1
 
         verify = store.verify()
         assert verify.ok is True
         assert verify.backend == "postgres"
-        assert verify.alembic_revision == "0005"
-        assert verify.target_revision == "0005"
+        assert verify.alembic_revision == "0006"
+        assert verify.target_revision == "0006"
         assert verify.up_to_date is True
         assert verify.missing_tables == ()
         assert verify.schema_diffs == ()
         assert verify.ledger_ok is True
         assert verify.ledger_events_count >= 1
         assert len(verify.table_tiers.hot_tables) == len(HOT_TABLES) == 19
-        assert len(verify.table_tiers.history_tables) == len(HISTORY_TABLES) == 23
-        assert len(GAME_REQUIRED_TABLES) == 42
+        assert len(verify.table_tiers.history_tables) == len(HISTORY_TABLES) == 24
+        assert len(GAME_REQUIRED_TABLES) == 43
         _assert_no_orm_leak(verify)
 
         # Idempotent second call performs zero extra upgrades or backups.
         second_res = store.ensure_ready(backup_fn=_record_backup, verify_schema=True)
-        assert second_res.current_revision == "0005"
+        assert second_res.current_revision == "0006"
         assert len(backup_calls) == 1
 
-    # Existing V14 database: `ensure_ready` stamps `0001`, upgrades to `0005`, and preserves all rows.
+    # Existing V14 database: `ensure_ready` stamps `0001`, upgrades to `0006`, and preserves all rows.
     v14_dsn = pg_harness.create_database(prefix="store_v14", from_template=False)
     with DatabaseEngine.from_dsn(v14_dsn, pool_size=1, max_overflow=0) as raw_eng:
         upgrade_database(raw_eng, BASELINE_REVISION, backup_fn=NO_BACKUP)
@@ -99,7 +99,7 @@ def test_database_store_ensure_ready_and_verify_fresh_and_existing_v14(
     run_orm_workload_b(v14_dsn)
     with DatabaseStore.from_dsn(v14_dsn, pool_size=2, max_overflow=0) as v14_store:
         stamp_res = v14_store.ensure_ready(backup_fn=NO_BACKUP, allow_stamp_existing=True, verify_schema=True)
-        assert stamp_res.current_revision == "0005"
+        assert stamp_res.current_revision == "0006"
         v14_verify = v14_store.verify()
         assert v14_verify.ok is True
         assert v14_verify.schema_diffs == ()
@@ -149,10 +149,10 @@ def test_query_db_summary_matches_runtime_gateway_summary_with_bounded_sql(
 
     assert orm_sum.backend == "postgres"
     assert orm_sum.size_bytes > 0
-    assert orm_sum.alembic_revision == "0005"
+    assert orm_sum.alembic_revision == "0006"
     gw_counts = gw_sum["counts"]
     assert isinstance(gw_counts, dict)
-    assert "meta" not in gw_counts and len(gw_counts) == 41
+    assert "meta" not in gw_counts and len(gw_counts) == 42
     for tbl, gw_cnt in gw_counts.items():
         assert orm_sum.counts[tbl] == gw_cnt, f"Count mismatch on `{tbl}`"
     gw_tiers = gw_sum["table_tiers"]

@@ -1,4 +1,4 @@
-"""Typed SQLAlchemy 2.0 declarative ORM models covering all 42 PostgreSQL game tables."""
+"""Typed SQLAlchemy 2.0 declarative ORM models covering all 43 PostgreSQL game tables."""
 
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from backend.db.models.snapshots import (
     PlanetSnapshot,
     RankSnapshot,
     StateSnapshot,
+    ToplistSnapshot,
     TutorialProgress,
 )
 from backend.db.models.telemetry import ActionHistory, HourlyProductionHistory
@@ -89,6 +90,7 @@ __all__ = [
     "SpyTarget",
     "StateSnapshot",
     "StrategyConfigStore",
+    "ToplistSnapshot",
     "TutorialProgress",
     "UiNotification",
     "UniverseResearchMax",

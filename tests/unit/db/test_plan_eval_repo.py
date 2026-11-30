@@ -45,6 +45,7 @@ def test_revision_0005_adds_the_tables_and_column_and_matches_the_orm(pg_harness
         assert {"plan_eval_samples", "runtime_events"} <= set(insp.get_table_names(schema="public"))
         details_col = next(c for c in insp.get_columns("action_history") if c["name"] == "details_json")
         assert details_col["nullable"] is True
+        assert upgrade_database(db, "0006", backup_fn=NO_BACKUP).current_revision == "0006"
         assert verify_models_match_migrations(db) == []
 
 

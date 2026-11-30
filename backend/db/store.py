@@ -39,6 +39,8 @@ from backend.db.repos import (
     SettingsRepository,
     SnapshotsRepository,
     TelemetryRepository,
+    ToplistEntryInput,
+    ToplistRepository,
 )
 from backend.db.session import (
     DEFAULT_MAX_OVERFLOW,
@@ -56,7 +58,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class StoreRepositories:
-    """All 12 typed ORM repositories bound to a single active unit-of-work `Session`."""
+    """All typed ORM repositories bound to a single active unit-of-work `Session`."""
 
     session: Session
     notifications: NotificationsRepository
@@ -71,10 +73,11 @@ class StoreRepositories:
     intel: IntelRepository
     galaxy: GalaxyRepository
     plan_eval: PlanEvalRepository
+    toplist: ToplistRepository
 
     @classmethod
     def from_session(cls, session: Session) -> StoreRepositories:
-        """Bind all 12 ORM repositories to an open transactional `Session`."""
+        """Bind all typed ORM repositories to an open transactional `Session`."""
         return cls(
             session=session,
             notifications=NotificationsRepository(session),
@@ -89,6 +92,7 @@ class StoreRepositories:
             intel=IntelRepository(session),
             galaxy=GalaxyRepository(session),
             plan_eval=PlanEvalRepository(session),
+            toplist=ToplistRepository(session),
         )
 
 
@@ -263,6 +267,25 @@ class DatabaseStore:
         except (SQLAlchemyError, ValueError):
             _LOGGER.warning("Runtime event %r was not stored", kind, exc_info=True)
             return False
+
+    def try_record_toplist_entries(
+        self,
+        entries: Sequence[ToplistEntryInput],
+        *,
+        day_utc: str | None = None,
+        page_place: int = 0,
+        point_type: str = "1",
+        ts: float | None = None,
+    ) -> int:
+        """Append daily `internalToplist` rows; a database fault is logged and returns 0."""
+        try:
+            with db_uow(self._db_engine) as active_session:
+                return ToplistRepository(active_session).record_entries(
+                    entries, day_utc=day_utc, page_place=page_place, point_type=point_type, ts=ts
+                )
+        except (SQLAlchemyError, ValueError):
+            _LOGGER.warning("Toplist snapshot entries were not stored", exc_info=True)
+            return 0
 
     def ensure_ready(
         self,

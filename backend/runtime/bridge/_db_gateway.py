@@ -35,6 +35,7 @@ from backend.runtime.bridge._db_gateway_intel import _IntelGatewayMixin
 from backend.runtime.bridge._db_gateway_meta import _MetaGatewayMixin, _sanitize_custom_planet_name
 from backend.runtime.bridge._db_gateway_ops import _OpsGatewayMixin
 from backend.runtime.bridge._db_gateway_plan_eval import _PlanEvalGatewayMixin
+from backend.runtime.bridge._db_gateway_rank_watch import _RankWatchGatewayMixin
 from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maintenance
 from backend.runtime.bridge._db_gateway_state import _StateGatewayMixin
 from backend.runtime.bridge._db_gateway_synth import _SynthGatewayMixin
@@ -48,6 +49,7 @@ class RuntimeDatabaseGateway(
     _StateGatewayMixin,
     _TelemetryGatewayMixin,
     _PlanEvalGatewayMixin,
+    _RankWatchGatewayMixin,
     _CombatGatewayMixin,
     _IntelGatewayMixin,
 ):

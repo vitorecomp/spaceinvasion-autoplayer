@@ -73,6 +73,7 @@ HOT_TABLES: tuple[str, ...] = (
 
 HISTORY_TABLES: tuple[str, ...] = (
     "rank_snapshots",
+    "toplist_snapshots",
     "planet_snapshots",
     "state_snapshots",
     "action_history",

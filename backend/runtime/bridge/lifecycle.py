@@ -144,6 +144,9 @@ class BridgeLifecycleService:
         )
         seed_initial_browser_boot_id(ctx)
         hydrate_db_auxiliary_caches(ctx, db)
+        from backend.runtime.bridge.rank_watch import get_rank_watch_status
+
+        get_rank_watch_status(ctx)
 
     def persist_runtime_state(self) -> None:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""
