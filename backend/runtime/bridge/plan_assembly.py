@@ -11,6 +11,7 @@ from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._boost_prep import attach_boost_prep_to_state, maybe_emit_boost_prep_t30_notification
+from backend.runtime.bridge._boot_warmup import refresh_state_for_boot_warmup
 from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import apply_ctx_probation_and_night_flush_holds
@@ -172,6 +173,7 @@ class PlanAssemblyService:
     ) -> tuple[list[PlannedAction], dict[str, object] | None]:
         """Produce the prioritized action plan (hybrid AI-Planner or heuristic) and optional summary."""
         flush_p0_deferred_if_eager(self._ctx)
+        state = refresh_state_for_boot_warmup(self._ctx, state)
         cfg = config or self._ctx.strategy_config
         enriched_state = state if already_enriched else self._ledgers.attach_raid_stats(state)
         if config is not None:
@@ -283,6 +285,7 @@ class PlanAssemblyService:
         """Build the sanitized, secret-redacted Action Graph DAG dict for `state`."""
         _ = max_nodes
         flush_p0_deferred_if_eager(self._ctx)
+        state = refresh_state_for_boot_warmup(self._ctx, state)
         effective_cfg = config or self._ctx.strategy_config
         custom_names = self._names.get_custom_planet_names_locked()
         ag_raw_state = self._ledgers.attach_raid_stats(state) if state is not None else None

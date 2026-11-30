@@ -92,6 +92,7 @@ from backend.db.queries.raids import query_bash_window, query_raid_stats
 from backend.db.queries.rank_watch import query_rank_watch_own_window, query_toplist_watch_rows
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
 from backend.db.queries.startup_repair import (
+    SPY_TARGETS_REPAIR_META_KEY,
     GameMessageBackfillRow,
     GameMessageBackfillUpdate,
     SpyBackfillUpdate,
@@ -108,6 +109,7 @@ from backend.db.queries.telemetry_summary import (
 from backend.db.queries.universe_stamp import query_newest_snapshot_universe
 
 __all__ = [
+    "SPY_TARGETS_REPAIR_META_KEY",
     "ColonyAttemptCoordSummary",
     "ColonyAttemptsSummary",
     "EVENT_SWEEP_DEFERRED_TICK",

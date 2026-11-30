@@ -108,16 +108,16 @@ def build_colony_attempts_payload(ctx: BridgeContext) -> dict[str, object]:
     }
 
 
-def hydrate_colony_attempt_seen_for_ctx(ctx: BridgeContext) -> None:
-    """Populate `ctx.colony_attempt_seen` from persisted `kept`/`settled` colony attempts."""
+def hydrate_colony_attempt_seen_for_ctx(ctx: BridgeContext) -> bool:
+    """Populate `ctx.colony_attempt_seen` from persisted `kept`/`settled` colony attempts; return True on success."""
     db = ctx.db
     if db is None:
-        return
+        return True
     try:
         rows = db.get_colony_attempts(limit=500) or ()
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.warning("Failed to hydrate colony attempt seen cache", exc_info=True)
-        return
+        return False
     for row in rows:
         if not isinstance(row, Mapping):
             continue
@@ -127,6 +127,7 @@ def hydrate_colony_attempt_seen_for_ctx(ctx: BridgeContext) -> None:
         nc_h = normalize_coords(str(row.get("target_coords") or ""))
         if pid_h > 0 and nc_h:
             ctx.colony_attempt_seen.add((pid_h, nc_h))
+    return True
 
 
 def _lookup_colony_candidate(ctx: BridgeContext, norm_target: str, origin_coords: str) -> dict[str, object] | None:
@@ -242,6 +243,9 @@ def record_colony_dispatch_outcome_for_ctx(
 def record_new_colonies_for_ctx(ctx: BridgeContext, prev: GameState | None, new_state: GameState) -> None:
     """Append `kept`/`settled` rows when a newly colonized secondary normal planet appears."""
     if prev is not None and ctx.db is not None:
+        from backend.runtime.bridge._boot_warmup import ensure_boot_colony_seen_ready
+
+        ensure_boot_colony_seen_ready(ctx)
         try:
             prev_ids = {p.planet_id for p in prev.planets}
             hw_id = homeworld_planet_id(new_state)

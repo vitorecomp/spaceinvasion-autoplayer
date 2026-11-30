@@ -17,11 +17,16 @@ from backend.db.models import (
     SpyTarget,
 )
 from backend.db.queries._startup_backfill import (
+    SPY_TARGETS_REPAIR_META_KEY,
     GameMessageBackfillUpdate,
     SpyBackfillUpdate,
     apply_game_message_backfill,
     format_backfill_json,
+    probe_spy_repair_current,
+    read_spy_repair_watermark,
     rebuild_hot_tables_sql,
+    reconcile_spy_targets_from_galaxy_slots,
+    stamp_spy_repair_watermark,
 )
 from backend.db.repos._helpers import (
     clamp_int64,
@@ -43,7 +48,6 @@ _POISON_PATTERNS: tuple[str, ...] = (
     "%were unloaded%",
     "%the assignment was to:%",
 )
-_RECONCILE_STATUSES: tuple[str, ...] = ("free", "blue", "green", "white", "dark_red")
 
 
 @dataclass(frozen=True)
@@ -150,60 +154,7 @@ def _restore_poisoned_target(
     return True
 
 
-def _reconcile_spy_targets_from_galaxy_slots(session: Session) -> list[str]:
-    rows = session.execute(
-        select(
-            SpyTarget.coords,
-            GalaxySlot.owner,
-            GalaxySlot.planet_name,
-            GalaxySlot.status_color,
-            GalaxySlot.is_inactive,
-            GalaxySlot.is_spacia,
-            GalaxySlot.has_debris,
-        )
-        .join(GalaxySlot, GalaxySlot.coords == SpyTarget.coords)
-        .where(
-            SpyTarget.is_own_planet == 0,
-            GalaxySlot.last_scanned_ts >= SpyTarget.last_scanned_ts,
-            GalaxySlot.status_color.in_(_RECONCILE_STATUSES),
-            or_(
-                SpyTarget.status_color != GalaxySlot.status_color,
-                SpyTarget.owner != GalaxySlot.owner,
-                SpyTarget.planet_name != GalaxySlot.planet_name,
-                SpyTarget.is_inactive != GalaxySlot.is_inactive,
-                SpyTarget.is_spacia != GalaxySlot.is_spacia,
-                SpyTarget.has_debris != GalaxySlot.has_debris,
-            ),
-        )
-    ).all()
-    touched: list[str] = []
-    for r in rows:
-        coords = str(r[0] or "")
-        if not coords:
-            continue
-        session.execute(
-            update(SpyTarget)
-            .where(SpyTarget.coords == coords)
-            .values(
-                owner=str(r[1] or ""),
-                planet_name=str(r[2] or ""),
-                status_color=str(r[3] or "free"),
-                is_inactive=to_int(r[4], 0),
-                is_spacia=to_int(r[5], 0),
-                has_debris=to_int(r[6], 0),
-            )
-        )
-        touched.append(coords)
-    return touched
-
-
-def repair_spy_targets_sql(
-    session: Session,
-    *,
-    is_non_spy_fn: Callable[[str], bool],
-    ts: float | None = None,
-) -> int:
-    """Repair empty yellow slots, stale blocks, poisoned non-spy targets, and hot-table caches."""
+def _repair_empty_yellow_and_stale_blocks(session: Session) -> set[str]:
     touched: set[str] = set()
     r1 = (
         session.execute(
@@ -253,9 +204,35 @@ def repair_spy_targets_sql(
         .all()
     )
     touched.update(str(c) for c in r2 if c)
+    return touched
 
-    poisoned = (
-        session.execute(
+
+def repair_spy_targets_sql(
+    session: Session,
+    *,
+    is_non_spy_fn: Callable[[str], bool],
+    ts: float | None = None,
+    use_watermark: bool = True,
+) -> int:
+    """Repair empty yellow slots, stale blocks, poisoned non-spy targets, and hot-table caches incrementally."""
+    cur = probe_spy_repair_current(session)
+    if not cur.has_targets and cur.max_spy_report_id <= 0:
+        return 0
+    prev = read_spy_repair_watermark(session) if use_watermark else None
+    count_changed = prev is None or prev.target_count != cur.target_count
+    galaxy_advanced = prev is None or cur.max_galaxy_scan_ts > prev.max_galaxy_scan_ts
+    target_scan_advanced = prev is None or cur.max_target_scan_ts > prev.max_target_scan_ts
+    blocked_advanced = prev is None or cur.max_target_blocked_ts > prev.max_target_blocked_ts
+    need_targets = count_changed or galaxy_advanced or target_scan_advanced or blocked_advanced
+    need_poison = prev is None or cur.max_spy_report_id > prev.max_spy_report_id
+    if prev is not None and not need_targets and not need_poison:
+        return 0
+
+    touched: set[str] = set()
+    if need_targets:
+        touched.update(_repair_empty_yellow_and_stale_blocks(session))
+    if need_poison:
+        p_stmt = (
             select(SpyTarget.coords)
             .distinct()
             .join(SpyReportRecord, SpyReportRecord.target_coords == SpyTarget.coords)
@@ -264,17 +241,25 @@ def repair_spy_targets_sql(
                 or_(*(func.lower(SpyReportRecord.raw_text).like(pat) for pat in _POISON_PATTERNS)),
             )
         )
-        .scalars()
-        .all()
-    )
-    for raw_c in poisoned:
-        p_coords = str(raw_c or "").strip()
-        if p_coords and _restore_poisoned_target(session, p_coords, is_non_spy_fn=is_non_spy_fn):
-            touched.add(p_coords)
+        if prev is not None and prev.max_spy_report_id > 0:
+            p_stmt = p_stmt.where(SpyReportRecord.id > prev.max_spy_report_id)
+        for raw_c in session.execute(p_stmt).scalars().all():
+            p_coords = str(raw_c or "").strip()
+            if p_coords and _restore_poisoned_target(session, p_coords, is_non_spy_fn=is_non_spy_fn):
+                touched.add(p_coords)
+    if count_changed:
+        touched.update(reconcile_spy_targets_from_galaxy_slots(session))
+    elif prev is not None and (galaxy_advanced or target_scan_advanced):
+        touched.update(
+            reconcile_spy_targets_from_galaxy_slots(
+                session,
+                min_scanned_ts=prev.max_galaxy_scan_ts if galaxy_advanced else 0.0,
+                min_target_scanned_ts=prev.max_target_scan_ts if target_scan_advanced else 0.0,
+            )
+        )
 
-    touched.update(_reconcile_spy_targets_from_galaxy_slots(session))
+    now_ts = round_ts(ts)
     if touched:
-        now_ts = round_ts(ts)
         refresh_colony_candidates_hot(session, sorted(touched), ts=now_ts)
         sectors = sorted(
             {
@@ -285,6 +270,9 @@ def repair_spy_targets_sql(
         )
         if sectors:
             refresh_galaxy_sectors_hot(session, sectors, ts=now_ts)
+    if use_watermark:
+        final_wm = probe_spy_repair_current(session) if touched else cur
+        stamp_spy_repair_watermark(session, final_wm, ts=now_ts)
     return len(touched)
 
 
@@ -338,6 +326,7 @@ def load_game_messages_for_backfill(
 
 
 __all__ = [
+    "SPY_TARGETS_REPAIR_META_KEY",
     "GameMessageBackfillRow",
     "GameMessageBackfillUpdate",
     "SpyBackfillUpdate",

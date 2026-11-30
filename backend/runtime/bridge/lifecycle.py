@@ -15,6 +15,7 @@ from backend.runtime.bridge._boot_probation import hydrate_boot_and_limiter_payl
 from backend.runtime.bridge._browser_restart_state import hydrate_browser_restart_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
@@ -100,7 +101,7 @@ class BridgeLifecycleService:
         if stop_sweep_fn is not None:
             self._stop_sweep_fn = stop_sweep_fn
 
-    def hydrate_persisted_bridge_state(self) -> None:
+    def hydrate_persisted_bridge_state(self, *, defer_noncritical: bool = False) -> None:
         """Hydrate strategy config, runtime state, last game state, and auxiliary DB caches."""
         ctx, db = self._ctx, self._ctx.db
         if db is None:
@@ -126,9 +127,14 @@ class BridgeLifecycleService:
         persisted_gs, eff_rt_map = reconcile_post_crash_hydrate(ctx, db.load_latest_game_state(), rt_map)
         has_gs = isinstance(persisted_gs, GameState)
         if isinstance(persisted_gs, GameState):
-            ctx.last_state = (
-                self._merge_economy_fn(persisted_gs) if self._merge_economy_fn is not None else persisted_gs
-            )
+            if defer_noncritical:
+                ctx.last_state, _ = merge_economy_rates_with_heal(ctx, persisted_gs)
+                if persisted_gs.raid_targets:
+                    ctx.raid_targets = tuple(dict(r) for r in persisted_gs.raid_targets if isinstance(r, Mapping))
+            else:
+                ctx.last_state = (
+                    self._merge_economy_fn(persisted_gs) if self._merge_economy_fn is not None else persisted_gs
+                )
             ctx.last_recorded_state_obj = ctx.last_state
             ctx.active_planet_confirmed = False
             ap0 = ctx.last_state.active_planet() if ctx.last_state is not None else None
@@ -151,10 +157,12 @@ class BridgeLifecycleService:
         seed_initial_browser_boot_id(ctx)
         hydrate_db_auxiliary_caches(ctx, db)
         from backend.runtime.bridge._inbox_sweep_ops import load_inbox_sweep_state
-        from backend.runtime.bridge.rank_watch import get_rank_watch_status
 
-        get_rank_watch_status(ctx)
         load_inbox_sweep_state(ctx)
+        if not defer_noncritical:
+            from backend.runtime.bridge.rank_watch import get_rank_watch_status
+
+            get_rank_watch_status(ctx)
 
     def persist_runtime_state(self) -> None:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""

@@ -304,7 +304,10 @@ def test_dirty_dashboard_2_5mb_coalesces_and_honors_min_interval(live_scale_env:
             status_code = resp.status
         elapsed = time.perf_counter() - t0
         assert status_code == 200
-        assert len(body) == payload_bytes
+        # Dirty polls serve the full cached 2.5MB+ snapshot bytes plus the small `#1798` `plan_stale` suffix.
+        assert payload_bytes <= len(body) <= payload_bytes + 128
+        if len(body) > payload_bytes:
+            assert b'"plan_stale": true' in body[-128:]
         poll_latencies.append(elapsed)
     assert max(poll_latencies) < max_dirty_dash_s, f"Dirty GET /dashboard?refresh=0 blocked: {poll_latencies}"
 
