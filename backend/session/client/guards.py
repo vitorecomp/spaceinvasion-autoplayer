@@ -11,12 +11,16 @@ from selenium.common.exceptions import NoSuchElementException, NoSuchFrameExcept
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, emit_bounded_wait_timeout
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, detect_antibot_challenge
 from backend.session.client._guards_diag import (
+    PORTAL_HTML_MARKERS,
     build_rate_limit_error,
     capture_dom_diag,
     dom_recovered_before_record,
     is_antibot_visible_in_live_dom,
     probe_game_shell,
     try_switch_popup_tab,
+)
+from backend.session.client._guards_diag import (
+    is_portal_redirect_url as is_portal_redirect_url,
 )
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -53,7 +57,7 @@ class PageGuardChecker:
 
     def check_portal_redirect(self, html: str, *, context_msg: str) -> None:
         html_low = html.lower()
-        if "bitmeup-login" in html_low or "sip-tab-universe" in html_low:
+        if any(marker in html_low for marker in PORTAL_HTML_MARKERS):
             raise SpaceInvasionAuthError(context_msg)
 
     def check_page_guards(self, html: str) -> None:
@@ -384,3 +388,6 @@ class PageGuardChecker:
                     continue
                 raise
         return fn()
+
+
+__all__ = ["PageGuardChecker", "is_portal_redirect_url"]

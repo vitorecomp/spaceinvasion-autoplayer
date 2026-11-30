@@ -275,7 +275,7 @@ def test_merchant_inactive_loads_zero_trade_pages_and_active_throttles_6h_refres
         assert trade_views == []
 
     server_on = _make_server(clock, merchant=_default_merchant())
-    with E2ETestHarness(server=server_on, clock=clock, config=StrategyConfig()) as h:
+    with E2ETestHarness(server=server_on, clock=clock, config=StrategyConfig(planet_limit_from_universe=False)) as h:
         _get_json(h.base_url, "/state?refresh=1")
         first_views = len([v for v in server_on.page_view_log if v.get("action") == "internalTrade"])
         assert first_views == 1
@@ -349,7 +349,7 @@ def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_ex
     ]
     # Start with NO Merchant active and Space Pass ready with an Assistant pack reward.
     server = _make_space_pass_server(clock, tasks=[tasks[0]], merchant=None)
-    cfg = StrategyConfig(merchant_auto=True, space_pass_auto_claim=True)
+    cfg = StrategyConfig(merchant_auto=True, space_pass_auto_claim=True, planet_limit_from_universe=False)
     with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
         # 1. Initial state refresh observes internalSpacePass and confirms Merchant is inactive.
         _get_json(h.base_url, "/state?refresh=1")
@@ -418,9 +418,11 @@ def test_space_pass_auto_claim_unlocks_merchant_and_tracks_window_and_passive_ex
         notifs_closed = h.api.send_command({"command": "notifications_list"})
         assert [n for n in notifs_closed["items"] if n.get("category") in ("merchant", "action_aborted")] == []
 
-        # At ends_ts_estimate + 60 s -> runs exactly ONE F_Navi menu_refresh (link still there, no newer claim
-        # -> stays inactive, zero internalTrade loads, and no repeat F_Navi refresh on next tick).
+        # At ends_ts_estimate + 60 s -> Day 2 `internalSpacePass` takes Tick 1 panel slot, then next read runs
+        # the single F_Navi menu_refresh (link still there, no newer claim -> inactive, zero internalTrade loads).
         clock.advance((ends_1 + 60.0) - clock.time())
+        _get_json(h.base_url, "/state?refresh=1")
+        clock.advance(605.0)
         _get_json(h.base_url, "/state?refresh=1")
         assert len([v for v in server.page_view_log if v.get("frame") == "F_Navi"]) == navi_views_before_close + 1
         assert len([v for v in server.page_view_log if v.get("action") == "internalTrade"]) == trade_views_before_exp
@@ -630,7 +632,12 @@ def test_merchant_window_close_prevents_stale_link_gate_and_post_end_sweep_failu
         kryptonite=500_000,
         spice=900_000,
     )
-    cfg = StrategyConfig(merchant_auto=True, merchant_pig_floor=500_000, merchant_min_trade=3_000_000)
+    cfg = StrategyConfig(
+        merchant_auto=True,
+        merchant_pig_floor=500_000,
+        merchant_min_trade=3_000_000,
+        planet_limit_from_universe=False,
+    )
     with E2ETestHarness(server=server, clock=clock, config=cfg) as h:
         _get_json(h.base_url, "/state?refresh=1")
         bot_init = _get_json(h.base_url, "/bot_status")

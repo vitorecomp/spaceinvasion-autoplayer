@@ -29,9 +29,7 @@ from backend.runtime.bridge._intel_spio_folders import (
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._message_budget import (
-    MESSAGE_SYNC_MAX_SECONDS,
-    OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
-    create_message_sync_budget,
+    build_message_sync_budget_for_tick,
     is_overdue_fleet_catchup_active,
     update_and_check_recent_recycle_fleet,
 )
@@ -232,24 +230,6 @@ def _resolve_sync_folders_for_tick(
     return False, rubble_goal_open, due_folders, spio_urgent, battle_urgent
 
 
-def _resolve_tick_spio_max_seconds(
-    tick_clock: Callable[[], float], *, force: bool, catchup_fleet: bool
-) -> float | None:
-    if catchup_fleet:
-        return OVERDUE_FLEET_CATCHUP_MAX_SECONDS
-    if force:
-        return None
-    rem_tick = get_active_poll_deadline_remaining(clock_fn=tick_clock)
-    if rem_tick is None:
-        from backend.runtime.bridge._tick_sync_budget import current_tick_sync_budget
-
-        tb = current_tick_sync_budget()
-        rem_tick = tb.remaining_seconds() if tb is not None else None
-    if rem_tick is None:
-        return None
-    return min(MESSAGE_SYNC_MAX_SECONDS, max(0.0, float(rem_tick)))
-
-
 def _run_due_and_secondary_folder_sync(
     fs: FolderSyncContext,
     *,
@@ -342,16 +322,23 @@ def sync_spio_if_unread_for_ctx(
         return 0
     if ctx.rate_limit_remaining() > 0.0:
         return 0
+    from backend.runtime.bridge._tick_sync_budget import current_tick_sync_budget
+
+    tb = current_tick_sync_budget()
+    if tb is not None and not force and not catchup_fleet and not tb.can_open_message_folder(state):
+        return 0
 
     resolved_client = _resolve_sync_client(client, get_client=get_client, ignore_auth_error=ignore_auth_error)
     if resolved_client is None:
         return 0
 
-    budget = create_message_sync_budget(
+    budget = build_message_sync_budget_for_tick(
+        tick_budget=tb,
         force=force,
         spio_urgent=spio_urgent,
         battle_urgent=battle_urgent,
-        max_seconds=_resolve_tick_spio_max_seconds(tick_clock, force=force, catchup_fleet=catchup_fleet),
+        catchup_fleet=catchup_fleet,
+        rem_tick=get_active_poll_deadline_remaining(clock_fn=tick_clock),
         clock_fn=tick_clock,
     )
     fs = FolderSyncContext(

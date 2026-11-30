@@ -643,7 +643,7 @@ def test_mid_plan_hostile_detection_e2e_completes_escape_under_30s() -> None:
 
 
 def test_tick_sync_budget_throttles_slow_and_20s_locked_ticks() -> None:
-    """Peaceful slow ticks defer extra background panels past 8s and halt remaining panels/spio past 20s."""
+    """Peaceful cold-boot slow ticks keep at most 1 background panel on a single pass (`max_panels=1`)."""
     clock = FakeClock(initial=datetime(2026, 11, 26, 17, 0, 0, tzinfo=timezone.utc).timestamp())
     srv, visited = _build_two_planet_server(
         clock,
@@ -662,12 +662,65 @@ def test_tick_sync_budget_throttles_slow_and_20s_locked_ticks() -> None:
     with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
         visited.clear()
         h.api.get_state(include_buildings=True)
-        # Snapshot renders advance clock past 20s budget; once >=20s elapses, remaining panels & unread spio defer!
+        # Mutual exclusion enforces max 1 background panel OR 1 message folder in Phase-2 budget.
         aux_ran = [
             act
             for _f, act in visited
             if act in {"internalUniverse", "internalAlien", "internalSpacePass", "internalTrade", "internalMessages"}
         ]
-        assert len(aux_ran) <= 2
-        assert "internalMessages" not in [act for _f, act in visited]
-        assert srv.unread_messages["spio"] == 2
+        assert len(aux_ran) <= 1
+
+
+def test_slow_25s_snapshot_still_syncs_unread_spio_then_battle_in_fresh_phase2_budget() -> None:
+    """Slow >=25s `read_full_snapshot` still gets a fresh 35s Phase-2 budget (`spio > battle > panels`)."""
+    clock = FakeClock(initial=datetime(2026, 11, 26, 17, 0, 0, tzinfo=timezone.utc).timestamp())
+    srv, visited = _build_two_planet_server(
+        clock,
+        hub_ships={},
+        colony_ships={"s4": 18, "s11": 20},
+        advance_per_render_s=5.0,
+    )
+    srv.extra_menu_items = (("internalAlien", "Alien"),)
+    srv.unread_messages = {"total": 2, "spio": 1, "battle": 1}
+    cfg = StrategyConfig(
+        allow_fleetsave=True,
+        allow_multi_planet=True,
+        planet_limit_from_universe=True,
+        gate_probation_minutes=0.0,
+        operator_quiet_hours_utc="03:30-13:30",
+    )
+    with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+        clock.advance(650.0)
+        h.bridge.ctx.last_spio_sync_at = 0.0
+        h.bridge.ctx.last_snapshot_at = 0.0
+        h.bridge.ctx.last_home_at = 0.0
+        visited.clear()
+
+        h.api.get_state(include_buildings=True)
+        aux_tick1 = [
+            act
+            for _f, act in visited
+            if act in {"internalUniverse", "internalAlien", "internalSpacePass", "internalTrade", "internalMessages"}
+        ]
+        assert srv.unread_messages["spio"] == 0
+        assert srv.unread_messages["battle"] == 1
+        assert "internalMessages" in aux_tick1
+        assert not (set(aux_tick1) & {"internalUniverse", "internalAlien", "internalSpacePass", "internalTrade"})
+
+        clock.advance(30.0)
+        h.bridge.ctx.last_snapshot_at = 0.0
+        h.bridge.ctx.last_home_at = 0.0
+        visited.clear()
+
+        h.api.get_state(include_buildings=True)
+        aux_tick2 = [
+            act
+            for _f, act in visited
+            if act in {"internalUniverse", "internalAlien", "internalSpacePass", "internalTrade", "internalMessages"}
+        ]
+        assert srv.unread_messages["battle"] == 0, (
+            visited,
+            None if h.bridge.ctx.last_state is None else h.bridge.ctx.last_state.unread_messages,
+        )
+        assert "internalMessages" in aux_tick2
+        assert not (set(aux_tick2) & {"internalUniverse", "internalAlien", "internalSpacePass", "internalTrade"})

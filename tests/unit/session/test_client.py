@@ -2251,6 +2251,36 @@ class TestPageViewLimiterAndClient(unittest.TestCase):
                 with self.assertRaises(SpaceInvasionAuthError):
                     client_ov.read_planets_overview(refresh=True)
 
+    def test_check_portal_redirect_expanded_markers_and_portal_urls(self) -> None:
+        from backend.session.client.guards import PageGuardChecker, is_portal_redirect_url
+
+        lim = PageViewLimiter(max_views_per_minute=60)
+        haupt_el = MagicMock()
+        for marker_html in (
+            "<html><body><script>bitmeup.initPortalClient({});</script></body></html>",
+            "<html><body><script>SI_TPL.startPortal();</script></body></html>",
+            '<html><body><input id="bitmeup.login.email" type="text"></body></html>',
+        ):
+            drv = MagicMock()
+            drv.find_element.return_value = haupt_el
+            drv.execute_script.return_value = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalFleet"
+            drv.page_source = marker_html
+            client = GameBrowserClient(drv, page_limiter=lim, min_nav_delay=(0.0, 0.0), timeout=0.5)
+            with self.assertRaises(SpaceInvasionAuthError):
+                client._wait_frame_ready("F_Hauptframe", expected_action="internalFleet")
+
+        guards = PageGuardChecker(MagicMock())
+        with self.assertRaises(SpaceInvasionAuthError):
+            guards.check_portal_redirect("<script>bitmeup.initPortalClient({});</script>", context_msg="portal")
+        self.assertTrue(is_portal_redirect_url("https://spaceinvasion.bitmeup.com/?locale=en"))
+        self.assertTrue(is_portal_redirect_url("https://bitmeup.com/login"))
+        self.assertTrue(is_portal_redirect_url("https://spaceinvasion.bitmeup.com/index.es?action=externalLogin"))
+        self.assertFalse(
+            is_portal_redirect_url("https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalFleet")
+        )
+        self.assertFalse(is_portal_redirect_url("https://spaceinvasion.bitmeup.com/indexGame.es?sid=abc"))
+        self.assertFalse(is_portal_redirect_url("https://spaceinvasion.bitmeup.com/fleetErr.es?msg=x"))
+
     def test_extract_selected_planet_id_ignores_huge_5000_digit_values(self) -> None:
         huge = "9" * 5000
         html_huge = (

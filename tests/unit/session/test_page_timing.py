@@ -577,3 +577,112 @@ def test_real_selenium_command_executor_ipc_wrapper_and_normalize_page_kind(monk
         normalize_page_kind("https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalGalaxy&sid=xyz")
         == "internalGalaxy"
     )
+
+
+def test_read_battle_hover_keeps_01s_sleep_outside_dom_ipc_scope(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Deliberate `0.1s` hover-reset sleep stays in `(d)` `deliberate_delay_s`, not double-counted into `(c)`."""
+    from unittest import mock
+
+    from backend.session.client._messages_dom import read_battle_hover
+    from backend.session.client._messages_plan import MessageExpandTask
+    from backend.session.client._state import ClientSessionState
+    from backend.session.client.frames import FrameNavigator
+    from backend.session.client.guards import PageGuardChecker
+
+    reset_default_page_view_limiter()
+    clk = _FakeClock()
+    _bind_client_clock(monkeypatch, clk)
+
+    class _HoverFakeEl:
+        def __init__(self, html: str = "") -> None:
+            self._html = html
+
+        def get_attribute(self, name: str) -> str:
+            return self._html if name == "outerHTML" else ""
+
+    class _HoverDrv:
+        def __init__(self) -> None:
+            self.overlay_calls = 0
+
+    drv = _HoverDrv()
+    limiter = PageViewLimiter(clock=clk.monotonic, sleeper=clk.sleep)
+    state = ClientSessionState(
+        drv,  # type: ignore[arg-type]
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=None,
+        min_nav_delay=(0.0, 0.0),
+        timeout=1.0,
+        max_limiter_wait=1.0,
+    )
+    frames = mock.create_autospec(FrameNavigator, instance=True)
+    guards = mock.create_autospec(PageGuardChecker, instance=True)
+
+    def _fake_first_visible(_drv: object, *selectors: str) -> object | None:
+        if "#battle-overlay" in selectors:
+            drv.overlay_calls += 1
+            if drv.overlay_calls == 1:
+                return _HoverFakeEl('<div id="battle-overlay" class="bsum__head">old</div>')
+            if drv.overlay_calls == 2:
+                return None
+            return _HoverFakeEl('<div id="battle-overlay" class="bsum__head">new rounds: 2</div>')
+        return _HoverFakeEl("<span>cell</span>")
+
+    samples: list[PageLoadTimingSample] = []
+    with (
+        mock.patch("backend.session.client._messages_dom.first_visible_element", side_effect=_fake_first_visible),
+        mock.patch("backend.session.client._messages_dom.hover_element", return_value=None),
+        mock.patch("backend.session.client._messages_dom.scroll_into_view", return_value=None),
+        page_timing_session_scope(samples.append),
+    ):
+        html_out, warn = read_battle_hover(
+            state,
+            frames,
+            guards,
+            task=MessageExpandTask(
+                kind="battle_hover",
+                target_id="m1",
+                server_msg_id="m1",
+                selector="td[data-bsum='1']",
+            ),
+            priority="normal",
+        )
+        flush_active_page_load()
+
+    assert warn == "" and "new rounds: 2" in html_out
+    assert len(samples) == 1
+    s = samples[0]
+    assert s.page_kind == "messages_hover"
+    assert s.deliberate_delay_s == pytest.approx(0.1, abs=1e-6)
+    assert s.dom_ipc_s < 0.05
+
+
+def test_step_galaxy_system_pace_attributes_deliberate_delay_to_galaxy_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`step_galaxy_system(pace=True)` calls `begin_page_load('galaxy_step')` before pacing into `(d)`."""
+    reset_default_page_view_limiter()
+    clk = _FakeClock()
+    _bind_client_clock(monkeypatch, clk)
+
+    drv = _TimingFakeDriver(clk)
+    drv.frames["F_Hauptframe"].href = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalGalaxy"
+    drv.frames["F_Hauptframe"].html = (
+        "<script>var SI_TPL={galaxy:{maxGalaxy:4}};</script>"
+        "<table><a onclick='return SI_TPL.galaxy.setCoords(1, 20);'>x</a></table>"
+    )
+    drv.galaxy_status_seq = [
+        {"busy": False, "animating": False, "g": 1, "s": 20, "resG": 1, "resS": 20},
+    ]
+    limiter = PageViewLimiter(clock=clk.monotonic, sleeper=clk.sleep)
+    client = GameBrowserClient(drv, min_nav_delay=(0.25, 0.25), page_limiter=limiter)  # type: ignore[arg-type]
+
+    samples: list[PageLoadTimingSample] = []
+    with page_timing_session_scope(samples.append):
+        client.read_planets_overview(refresh=True)
+        html_g, g_out, s_out = client.step_galaxy_system(galaxy=1, system=20, pace=True)
+        flush_active_page_load()
+
+    assert (g_out, s_out) == (1, 20) and html_g
+    assert len(samples) == 2
+    assert samples[0].page_kind == "F_planets"
+    assert samples[1].page_kind == "galaxy_step"
+    assert samples[1].deliberate_delay_s >= 0.25
