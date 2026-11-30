@@ -1026,13 +1026,13 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#colony-tbody")).toBeNull();
     expect(container.querySelector("#active-queues-list")).toBeNull();
 
-    // Dedicated Incoming Attacks card shows active & historical hostile attacks directly
+    // Dedicated Incoming Attacks card shows ONLY active hostile attacks inline (recalled appears in modal)
     await waitFor(() => {
       const cardTbody = container.querySelector("#dash-attacks-card-tbody") as HTMLElement;
       expect(cardTbody).not.toBeNull();
       expect(cardTbody.textContent).toContain("Bald Eagle");
       expect(cardTbody.textContent).toContain("2.390 Spaceships");
-      expect(cardTbody.textContent).toContain("Bodasee");
+      expect(cardTbody.textContent).not.toContain("Bodasee");
       expect(cardTbody.textContent).not.toContain("HarmlessScout");
     });
 

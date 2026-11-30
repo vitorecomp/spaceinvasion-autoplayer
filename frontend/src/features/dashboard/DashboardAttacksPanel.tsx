@@ -62,7 +62,7 @@ export const DashboardAttacksPanel: React.FC<DashboardAttacksPanelProps> = ({
     []
   );
 
-  const tableSort = useTableSort(incomingAttacks, sortCols);
+  const tableSort = useTableSort(activeIncomingAttacks, sortCols);
 
   const metaText = !hasDashboard
     ? "Waiting for snapshot..."
@@ -158,7 +158,9 @@ export const DashboardAttacksPanel: React.FC<DashboardAttacksPanelProps> = ({
                 <tr>
                   <td colSpan={5} className="empty-cell">
                     {hasDashboard
-                      ? "No incoming hostile attacks recorded."
+                      ? incomingAttacks.length > 0
+                        ? `No active incoming attacks. Click Expand to view ${incomingAttacks.length} recorded.`
+                        : "No active incoming attacks."
                       : "Waiting for snapshot..."}
                   </td>
                 </tr>
