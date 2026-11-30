@@ -14,7 +14,7 @@ _ECO_OVERVIEW_RE = re.compile(r"SI_TPL\s*\.\s*ecoOverview\s*=\s*\{(?P<body>[^}]*
 
 @dataclass(frozen=True)
 class EcoOverviewTimers:
-    """Extracted active boost countdowns from ``SI_TPL.ecoOverview`` inside ``internalEconomy``."""
+    """Extracted ``SI_TPL.ecoOverview`` fields (``globalTime`` = overview refresh countdown s; ``prodLeft``/``eventLeft`` = boosts)."""
 
     found: bool
     global_time: int | None

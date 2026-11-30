@@ -132,8 +132,13 @@ def _safe_err_text(exc: BaseException) -> str:
     return safe_cli_str(exc, redact_fn=redact_sensitive)
 
 
+def _resolve_sessions_dir() -> Path:
+    """Resolve the configured session directory from the environment."""
+    return Path(get_env("SPACEINVASION_SESSIONS_DIR", "data/sessions"))
+
+
 def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseException | None]:
-    sessions_dir = Path(get_env("SPACEINVASION_SESSIONS_DIR", "data/sessions"))
+    sessions_dir = _resolve_sessions_dir()
     fresh_mode = fresh_login_flag_path(sessions_dir, args.account).exists()
     try:
         # Check live session health first (`expect_login_form=False`) so API reloads never
@@ -193,6 +198,7 @@ def main(argv: list[str] | None = None) -> int:
         debug_host=args.debug_host,
         env_file=args.env_file,
         account=args.account,
+        sessions_dir=_resolve_sessions_dir(),
         config_path=args.config,
         max_actions_per_hour=args.max_per_hour,
         log_dir=args.log_dir,
@@ -205,7 +211,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             bridge.record_login_pause(startup_auth_exc)
     else:
-        record_startup_browser_login(bridge.ctx, bridge.lifecycle)
+        if record_startup_browser_login(bridge.ctx, bridge.lifecycle):
+            bridge.publish_snapshot()
 
     server = None
     is_main = threading.current_thread() is threading.main_thread()

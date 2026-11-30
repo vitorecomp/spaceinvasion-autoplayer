@@ -86,7 +86,7 @@ def is_timer_active(raw: object) -> bool:
 
 
 def reading_active_bucket_and_factor(reading: Mapping[str, object]) -> tuple[str | None, int | None]:
-    """Extract active boost bucket (`normal` | `event`) and factor from a parsed `internalEconomy` reading."""
+    """Extract active boost bucket (`normal` | `event`) from `prod_left` / `event_left` (`global_time` is table refresh)."""
     eco = reading.get("eco_overview")
     eco_m = eco if isinstance(eco, Mapping) else {}
     prod_on = is_timer_active(eco_m.get("prod_left"))
@@ -99,8 +99,6 @@ def reading_active_bucket_and_factor(reading: Mapping[str, object]) -> tuple[str
         return "normal", row_fac
     if event_on:
         return "event", row_fac
-    if isinstance(multi_row, Mapping):
-        return "normal", row_fac
     return None, row_fac
 
 
@@ -161,7 +159,7 @@ def _validate_stacking_preconditions(
             **base_out,
             "outcome": "inconclusive",
             "decision": "INCONCLUSIVE",
-            "summary": "No active multi-production timer or breakdown row found on internalEconomy.",
+            "summary": "No active multi-production timer (prodLeft/eventLeft) found on internalEconomy.",
         }
     if b_pid is not None and a_pid is not None and b_pid != a_pid:
         return {

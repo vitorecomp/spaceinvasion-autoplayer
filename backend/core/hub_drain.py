@@ -204,6 +204,7 @@ def compute_hub_surplus_slot_reserves(
     allow_transport: bool,
     spy_res_by_pid: Mapping[int, int],
     usable_slots_for: Callable[[_PlanetT], int],
+    save_res_by_pid: Mapping[int, int] | None = None,
 ) -> dict[int, int]:
     """Return per-planet fleet slots reserved for `P1 [Hub surplus]` `STATION` deployments."""
     if not allow_transport:
@@ -218,8 +219,17 @@ def compute_hub_surplus_slot_reserves(
         if max(0, coerce_int(ships.get("s11", 0), 0)) > 0:
             p_id = coerce_int(getattr(p_o, "planet_id", 0), 0)
             cnt[p_id] = cnt.get(p_id, 0) + 1
+    save_map = save_res_by_pid or {}
     return {
-        pid_h: min(n_h, max(0, usable_slots_for(planets_by_id.get(pid_h, default_p)) - spy_res_by_pid.get(pid_h, 0)))
+        pid_h: min(
+            n_h,
+            max(
+                0,
+                usable_slots_for(planets_by_id.get(pid_h, default_p))
+                - save_map.get(pid_h, 0)
+                - spy_res_by_pid.get(pid_h, 0),
+            ),
+        )
         for pid_h, n_h in cnt.items()
     }
 

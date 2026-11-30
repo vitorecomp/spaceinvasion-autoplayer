@@ -10,7 +10,17 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from backend.core.model import GameState, PlanetState
+from backend.core.coercion import coerce_int
+from backend.core.coords import extract_coords_from_text
+from backend.core.model import (
+    FLEET_SLOTS_FILLED_KEY,
+    GameState,
+    PlanetState,
+    count_in_flight_fleets_for_planet,
+    count_in_flight_spy_fleets_for_planet,
+    is_in_flight_fleet_job,
+    is_in_flight_spy_job,
+)
 from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._types import FLEET_BASE
 
@@ -51,8 +61,85 @@ def fleet_slot_limit(state: GameState, planet: PlanetState) -> int:
     return fleet_slot_limits(state).get(planet.planet_id, default_fleet_slot_limit(planet))
 
 
+def count_used_slots_by_planet(state: GameState) -> tuple[dict[int, int], dict[int, int]]:
+    """Count total and spy in-flight slots per planet id with a single pass over ``state.active_queues``."""
+    fleet_by_coords: dict[str, int] = {}
+    spy_by_coords: dict[str, int] = {}
+    total_fleet = 0
+    unattributed_fleet = 0
+    total_spy = 0
+    unattributed_spy = 0
+    for q in state.active_queues:
+        if not is_in_flight_fleet_job(q):
+            continue
+        total_fleet += 1
+        q_orig = extract_coords_from_text(q.origin_coords)
+        is_spy = is_in_flight_spy_job(q)
+        if is_spy:
+            total_spy += 1
+        if q_orig:
+            fleet_by_coords[q_orig] = fleet_by_coords.get(q_orig, 0) + 1
+            if is_spy:
+                spy_by_coords[q_orig] = spy_by_coords.get(q_orig, 0) + 1
+        else:
+            unattributed_fleet += 1
+            if is_spy:
+                unattributed_spy += 1
+
+    raw_filled = state.raid_stats.get(FLEET_SLOTS_FILLED_KEY) if isinstance(state.raid_stats, Mapping) else None
+    filled_map = raw_filled if isinstance(raw_filled, Mapping) else None
+
+    used_by_pid: dict[int, int] = {}
+    spy_by_pid: dict[int, int] = {}
+    for planet in state.planets:
+        norm_p = extract_coords_from_text(planet.coords)
+        if norm_p:
+            parsed_fleet = fleet_by_coords.get(norm_p, 0) + unattributed_fleet
+            parsed_spy = spy_by_coords.get(norm_p, 0) + unattributed_spy
+        else:
+            parsed_fleet = total_fleet
+            parsed_spy = total_spy
+        if filled_map is not None:
+            obs_val = coerce_int(filled_map.get(str(int(planet.planet_id))), -1)
+            if obs_val >= 0:
+                parsed_fleet = max(parsed_fleet, obs_val)
+        used_by_pid[planet.planet_id] = parsed_fleet
+        spy_by_pid[planet.planet_id] = parsed_spy
+    return used_by_pid, spy_by_pid
+
+
+def cached_slot_count(
+    state: GameState,
+    p_obj: PlanetState,
+    used_map: dict[int, int],
+    spy_map: dict[int, int],
+    *,
+    spy: bool,
+) -> int:
+    """Return cached in-flight fleet or spy slot count for ``p_obj``, parsing queues lazily once per context."""
+    pid = p_obj.planet_id
+    target = spy_map if spy else used_map
+    val = target.get(pid)
+    if val is not None:
+        return val
+    if not used_map and not spy_map and state.planets:
+        all_used, all_spy = count_used_slots_by_planet(state)
+        used_map.update(all_used)
+        spy_map.update(all_spy)
+        val = target.get(pid)
+        if val is not None:
+            return val
+    val = (
+        count_in_flight_spy_fleets_for_planet(state, p_obj) if spy else count_in_flight_fleets_for_planet(state, p_obj)
+    )
+    target[pid] = val
+    return val
+
+
 __all__ = [
     "FLEET_SLOT_LIMITS_KEY",
+    "cached_slot_count",
+    "count_used_slots_by_planet",
     "default_fleet_slot_limit",
     "fleet_slot_limit",
     "fleet_slot_limits",
