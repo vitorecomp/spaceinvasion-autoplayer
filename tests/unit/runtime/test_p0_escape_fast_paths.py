@@ -258,8 +258,9 @@ def test_p0_batch_js_failure_falls_back_once_and_non_p0_keeps_standard_path() ->
         assert 0.25 not in sleeps
         assert 0.15 not in sleeps
 
-        # Non-P0 isolation: standing save (P1), ATTACK, and tutorial ESCAPE_FLIGHT never invoke fast JS and keep sleeps.
-        js_counts.clear()
+        # Non-P0 isolation (`fleet-dom-fast`): standing save (P1), tutorial ESCAPE_FLIGHT, and ATTACK
+        # use batched JS DOM fill + readback (with native fallback on error) while keeping action_delay_range sleeps
+        # and never invoking P0-only interactive/shell bypasses or P0 fallback notices.
         client = h._make_client(0)
         with p0_escape_fast_scope(False):
             exec_p1 = ActionExecutor(
@@ -310,10 +311,11 @@ def test_p0_batch_js_failure_falls_back_once_and_non_p0_keeps_standard_path() ->
                     (101, {"s4": 10}),
                 ),
             ):
+                js_counts.clear()
                 sleeps.clear()
                 srv.planets[reset_ships[0]]["ships"] = dict(reset_ships[1])
                 st_cur = h.bridge.state_cache.read_snapshot(client)
                 res_non_p0 = exec_p1.execute_action(client, st_cur, action_obj)
                 assert res_non_p0.executed is True
-                assert js_counts == {}
+                assert js_counts == {"__SI_P0_STEP1_FILL__": 1, "__SI_P0_STEP2_FILL__": 1}
                 assert 0.25 in sleeps
