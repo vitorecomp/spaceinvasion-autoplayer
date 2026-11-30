@@ -25,6 +25,14 @@ from backend.session.executor._fleet_errors import (
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values
 from backend.session.executor._types import ExecutionResult
 
+
+def _action_looks_yellow(action: PlannedAction) -> bool:
+    txt = f"{action.target_name or ''} {action.reason or ''}".lower()
+    if "spacia" in txt:
+        return False
+    return "yellow" in txt or "inactive" in txt
+
+
 _MISSION_LABEL_MAP: dict[str, str] = {
     "SPY": "Spy",
     "ESCAPE": "Escape",
@@ -110,7 +118,11 @@ def check_step1_response_blocks(
             action=action,
             message=f"Aborted: fleet step 1 rejected by server ({step1_err}).",
             target_cooldown_seconds=(
-                (reset_cd if reset_cd is not None else cant_be_attacked_block_seconds(step1_err))
+                (
+                    reset_cd
+                    if reset_cd is not None
+                    else cant_be_attacked_block_seconds(step1_err, is_yellow=_action_looks_yellow(action))
+                )
                 if is_step1_prot_err
                 else None
             ),
@@ -176,7 +188,11 @@ def build_missing_radio_result(
             dry_run=False,
             action=action,
             message=f"Aborted: {inline_forb}." if inline_forb else f"Aborted: {blk_msg}.",
-            target_cooldown_seconds=reset_cd if reset_cd is not None else cant_be_attacked_block_seconds(inline_forb),
+            target_cooldown_seconds=(
+                reset_cd
+                if reset_cd is not None
+                else cant_be_attacked_block_seconds(inline_forb, is_yellow=_action_looks_yellow(action))
+            ),
             target_block_reason=blk_msg,
             target_is_bash_block=("bash" in blk_msg.lower()),
             validated=False,

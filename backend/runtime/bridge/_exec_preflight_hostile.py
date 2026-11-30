@@ -11,6 +11,7 @@ from backend.core.page_cost import enforcement_view_price_res, should_hold_yello
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int
+from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 
 _PROTECTED_COLORS: frozenset[str] = frozenset({"blue", "green", "white", "purple", "dark_red"})
 
@@ -60,11 +61,17 @@ def validate_live_hostile_slot(
     expected_spacia: bool,
     expected_owner: str,
     was_known_occupied: bool,
+    is_automated: bool | None = None,
 ) -> str | None:
     """Validate one live `GalaxySlot` before `SPY`/`ATTACK` dispatch; return abort reason or None."""
     kind_low = planned.kind.lower()
+    eff_auto = (
+        is_commander_automation_request() or cmd not in ("attack", "spy")
+        if is_automated is None
+        else bool(is_automated)
+    )
     if live_slot is None:
-        if not expected_spacia and not has_live_slots:
+        if not expected_spacia and not has_live_slots and not eff_auto:
             return None
         label = "Spacia" if expected_spacia else "target"
         return f"Aborted: live galaxy view could not confirm {label} at [{norm_target}] before {kind_low} dispatch."
@@ -81,7 +88,7 @@ def validate_live_hostile_slot(
             f"(now {live_own or 'occupied'} [{live_col or 'unknown'}]); updated galaxy intel."
         )
     if live_col == "free" and not live_own and not live_slot.is_spacia:
-        if planned.kind == "ATTACK" or cmd != "spy" or was_known_occupied:
+        if planned.kind == "ATTACK" or eff_auto or was_known_occupied:
             return f"Aborted: live galaxy check confirmed [{norm_target}] is now uninhabited; updated system intel."
         return None
     if planned.kind == "ATTACK" and expected_owner and live_own and live_own.lower() != expected_owner.lower():
@@ -89,18 +96,12 @@ def validate_live_hostile_slot(
             f"Aborted: live galaxy check detected owner change at [{norm_target}] "
             f"({expected_owner} -> {live_own}); refreshed system intel."
         )
-    if live_col in _PROTECTED_COLORS and (planned.kind == "ATTACK" or cmd != "spy"):
+    if live_col in _PROTECTED_COLORS and (planned.kind == "ATTACK" or eff_auto):
         return f"Aborted: live galaxy check confirmed [{norm_target}] is protected ({live_col}); updated system intel."
-    if (
-        planned.kind == "ATTACK"
-        and cmd != "attack"
-        and not bool(ctx.strategy_config.allow_pvp_in_az)
-        and not live_slot.is_spacia
-        and live_col != "yellow"
-    ):
+    if planned.kind == "ATTACK" and eff_auto and not live_slot.is_spacia and live_col != "yellow":
         return (
-            f"Aborted: live galaxy check confirmed [{norm_target}] is now active ({live_col or 'occupied'}) "
-            "while allow_pvp_in_az is disabled."
+            f"Aborted: live galaxy check confirmed [{norm_target}] is not yellow "
+            f"({live_col or 'occupied'}); automated non-Spacia attacks require yellow inactive slots."
         )
     return None
 

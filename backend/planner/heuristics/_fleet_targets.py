@@ -7,6 +7,8 @@ from dataclasses import dataclass
 
 from backend.combat.cargo import extract_target_debris_resources, fleet_cargo_capacity
 from backend.combat.flight import normalize_coords
+from backend.combat.raid_risk import is_raid_risk_reason
+from backend.combat.scanner import resolve_home_galaxy
 from backend.combat.simulator import CombatReport
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.core import catalog
@@ -18,7 +20,6 @@ from backend.core.target_blocks import (
 )
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
-    _resources_from_dict,
     _safe_strategy_float,
     _safe_strategy_int,
     _safe_strategy_str,
@@ -36,6 +37,7 @@ from backend.planner.heuristics._fleet_helper_builds import (
     _ColonizeSortKey,
     _ColonySpySortKey,
 )
+from backend.planner.heuristics._fleet_raid_rules import is_stage0_enabled
 from backend.planner.heuristics._fleet_spy_policy import (
     _build_spy_context_meta,
     _handle_occupied_spy,
@@ -46,7 +48,10 @@ from backend.planner.heuristics._fleet_spy_policy import (
 from backend.planner.heuristics._fleet_spy_policy import (
     _SpySortKey as _SpySortKey,
 )
-from backend.planner.heuristics._fleet_target_stock import stock_after_own_raids
+from backend.planner.heuristics._fleet_target_stock import (
+    _parse_clean_units,
+    resolve_target_stock_and_risk,
+)
 from backend.planner.heuristics._types import PlannedAction
 
 
@@ -79,34 +84,21 @@ def _classify_occupied_target(
     alt_name = catalog.safe_key(raw.get("name") or "")
     if not is_spacia and not owner and not pname and not alt_name:
         return
-    res_map = raw.get("resources") if isinstance(raw.get("resources"), Mapping) else raw
-    spied_ts = _safe_strategy_float(raw.get("last_spied_ts"), 0.0)
-    spied_res = _resources_from_dict(res_map)
-    res = stock_after_own_raids(
-        spied_res, norm_coords, spied_ts, ctx.own_raids.get(norm_coords, ()), plunder_percent=meta.plunder_pct
+    if (
+        is_stage0_enabled(cfg)
+        and not ctx.tutorial_fight_pending
+        and not ctx.tutorial_spy_pending
+        and not is_spacia
+        and status_color == "yellow"
+        and _parse_gal_sys_pos(norm_coords)[0] != resolve_home_galaxy(ctx.state)
+    ):
+        return
+    clean_fleet = _parse_clean_units(raw.get("fleet"))
+    clean_defense = _parse_clean_units(raw.get("defense"))
+    tr = resolve_target_stock_and_risk(
+        raw, norm_coords, status_color, is_spacia, raw_blocked_until, clean_fleet, clean_defense, ctx, meta
     )
-    raw_fleet_obj = raw.get("fleet")
-    raw_fleet: Mapping[object, object] = raw_fleet_obj if isinstance(raw_fleet_obj, Mapping) else {}
-    raw_defense_obj = raw.get("defense")
-    raw_defense: Mapping[object, object] = raw_defense_obj if isinstance(raw_defense_obj, Mapping) else {}
-    clean_fleet = {
-        catalog.safe_key(k): cnt for k, v in raw_fleet.items() if (cnt := max(0, _safe_strategy_int(v, 0))) > 0
-    }
-    clean_defense = {
-        catalog.safe_key(k): cnt for k, v in raw_defense.items() if (cnt := max(0, _safe_strategy_int(v, 0))) > 0
-    }
-    has_intel = (
-        bool(raw.get("has_spy_intel"))
-        or spied_ts > 0.0
-        or (not res.is_zero())
-        or bool(clean_fleet)
-        or bool(clean_defense)
-    )
-    stale_intel = spied_ts > 0.0 and (ctx.ref_now - spied_ts) > (4 * 3600.0)
     eligible_target = is_spacia or status_color == "yellow" or (cfg.allow_pvp_in_az and status_color == "light_red")
-    can_attack_now = raw_blocked_until <= ctx.ref_now and ctx.bash_tracker.can_attack(
-        norm_coords, is_inactive=(status_color == "yellow"), is_spacia=is_spacia, timestamp=ctx.ref_now
-    )
     tag = "Spacia" if is_spacia else ("Inactive" if status_color == "yellow" else status_color.title())
     target_label = f"{coords} ({owner or pname or alt_name or tag})"
     slot = _TargetSlot(
@@ -115,10 +107,10 @@ def _classify_occupied_target(
 
     if (
         ctx.pools.can_plan_spy
-        and can_attack_now
+        and tr.can_spy_now
         and (ctx.tutorial_spy_pending or not ctx.tutorial_fight_pending)
         and eligible_target
-        and (ctx.tutorial_spy_pending or not has_intel or stale_intel)
+        and (ctx.tutorial_spy_pending or not tr.has_intel or tr.stale_intel or tr.need_clean_spy_after_loss)
     ):
         if _handle_occupied_spy(
             raw,
@@ -127,13 +119,13 @@ def _classify_occupied_target(
             slot,
             tag,
             target_label,
-            spied_ts,
-            spied_res,
-            res,
+            tr.spied_ts,
+            tr.spied_res,
+            tr.res,
             clean_fleet,
             clean_defense,
-            has_intel,
-            stale_intel,
+            tr.has_intel,
+            tr.stale_intel or tr.need_clean_spy_after_loss,
             is_spacia,
             status_color,
             cfg,
@@ -143,18 +135,30 @@ def _classify_occupied_target(
             respy_spies,
         ):
             return
-    if res.is_zero() and not spied_res.is_zero():
+    if tr.has_raid_risk or not tr.can_attack_now or (tr.aged_out_restored and tr.stale_intel):
+        return
+    if tr.unaged_res.is_zero() and not tr.spied_res.is_zero():
         return  # own raids took all that was known: an empty stock must not read as an unknown one
-
     report = CombatReport(
         target_coords=norm_coords,
         owner=owner,
-        resources=res,
+        resources=tr.unaged_res,
         fleet=clean_fleet,
         defense=clean_defense,
         is_spacia=is_spacia,
     )
-    attack_entries.append(_AttackEntry(norm_coords, slot, report, tag, target_label, res))
+    attack_entries.append(
+        _AttackEntry(
+            norm_coords,
+            slot,
+            report,
+            tag,
+            target_label,
+            tr.unaged_res,
+            defence_hidden=tr.defence_hidden,
+            has_known_mines=tr.has_known_mines,
+        )
+    )
 
 
 def _record_target_telemetry_and_debris(
@@ -197,7 +201,9 @@ def _record_target_telemetry_and_debris(
             if is_cant_be_attacked_reason(raw_block_reason)
             else raw_blocked_until
         )
-        ctx.bash_tracker.record_block(norm_coords, eff_blocked_until, reason=raw_block_reason)
+        # Keep local raid-risk blocks out of BashTracker so SPY cooldown stays independent from ATTACK blocking.
+        if not is_raid_risk_reason(raw_block_reason):
+            ctx.bash_tracker.record_block(norm_coords, eff_blocked_until, reason=raw_block_reason)
     if bool(raw.get("has_debris", False)) and ctx.pools.has_recyclers and norm_coords not in seen_recycle_coords:
         raw_known = extract_target_debris_resources(raw)
         inflight_s11 = ctx.in_flight_recycle_s11.get(norm_coords, 0)

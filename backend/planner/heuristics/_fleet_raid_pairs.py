@@ -110,6 +110,60 @@ def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, 
     }
 
 
+def _build_docked_origin_pools(
+    ctx: _FleetContext,
+    has_fleet: bool,
+    docked_s3_used_by_pid: Mapping[int, int] | None,
+) -> tuple[dict[int, PlanetState], dict[int, dict[str, int]]]:
+    origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
+    planet_of = {planet.planet_id: planet for planet, _ships in origins}
+    docked = {planet.planet_id: dict(ships) for planet, ships in origins}
+    if docked_s3_used_by_pid:
+        for pid, used_s3 in docked_s3_used_by_pid.items():
+            if pid in docked and used_s3 > 0:
+                left_s3 = max(0, docked[pid].get("s3", 0) - int(used_s3))
+                if left_s3 > 0:
+                    docked[pid]["s3"] = left_s3
+                else:
+                    docked[pid].pop("s3", None)
+    return planet_of, docked
+
+
+def _finalize_raid_payloads(
+    entry_of: Mapping[str, _AttackEntry],
+    chosen: Mapping[str, _AttackCandidate],
+    with_all_hulls: Mapping[int, Mapping[str, _AttackCandidate]],
+    *,
+    has_fleet: bool,
+    tut_fight_active: bool,
+    docked: Mapping[int, Mapping[str, int]],
+    ctx: _FleetContext,
+    slots: _SlotReservations | None,
+    raids_taken: Mapping[int, int],
+    low_taken: Mapping[int, int],
+) -> list[_AttackWorkPayload]:
+    payloads: list[_AttackWorkPayload] = []
+    for target, entry in entry_of.items():
+        picked = chosen.get(target)
+        if picked is None:
+            options = [scored[target] for scored in with_all_hulls.values() if target in scored]
+            if not options:
+                continue
+            picked = _pick_unlaunched_raid_pair(
+                options,
+                target,
+                has_fleet=has_fleet,
+                tut_fight_active=tut_fight_active,
+                docked=docked,
+                ctx=ctx,
+                slots=slots,
+                raids_taken=raids_taken,
+                low_taken=low_taken,
+            )
+        payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
+    return payloads
+
+
 def plan_raid_pairs(
     state: GameState,
     cfg: StrategyConfig,
@@ -119,16 +173,19 @@ def plan_raid_pairs(
     slots: _SlotReservations | None = None,
     resource_weights: Mapping[str, float] | None = None,
     harvest_demand: ReadyHarvestDemand | None = None,
+    extra_used_slots: Mapping[int, int] | None = None,
+    extra_low_taken: Mapping[int, int] | None = None,
+    docked_s3_used_by_pid: Mapping[int, int] | None = None,
 ) -> list[_AttackWorkPayload]:
     """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
+    if not attack_entries:
+        return []
     has_fleet = ctx.pools.has_attack_fleet
-    origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
-    planet_of = {planet.planet_id: planet for planet, _ships in origins}
-    docked = {planet.planet_id: dict(ships) for planet, ships in origins}
+    planet_of, docked = _build_docked_origin_pools(ctx, has_fleet, docked_s3_used_by_pid)
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
     rules = _raid_rules(cfg, state, ctx, resource_weights=resource_weights)
-    raids_taken: dict[int, int] = {}
-    low_taken: dict[int, int] = {}
+    raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
+    low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, _AttackCandidate]:
         scored: dict[str, _AttackCandidate] = {}
@@ -189,23 +246,15 @@ def plan_raid_pairs(
                     _launchable_candidates(score(other_id, list(scored))) if (docked[other_id] and has_slot) else {}
                 )
 
-    payloads: list[_AttackWorkPayload] = []
-    for target, entry in entry_of.items():
-        picked = chosen.get(target)
-        if picked is None:
-            options = [scored[target] for scored in with_all_hulls.values() if target in scored]
-            if not options:
-                continue
-            picked = _pick_unlaunched_raid_pair(
-                options,
-                target,
-                has_fleet=has_fleet,
-                tut_fight_active=tut_fight_active,
-                docked=docked,
-                ctx=ctx,
-                slots=slots,
-                raids_taken=raids_taken,
-                low_taken=low_taken,
-            )
-        payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
-    return payloads
+    return _finalize_raid_payloads(
+        entry_of,
+        chosen,
+        with_all_hulls,
+        has_fleet=has_fleet,
+        tut_fight_active=tut_fight_active,
+        docked=docked,
+        ctx=ctx,
+        slots=slots,
+        raids_taken=raids_taken,
+        low_taken=low_taken,
+    )

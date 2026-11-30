@@ -17,10 +17,12 @@ from backend.db.queries import (
     query_active_debris_targets_raw,
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
+    query_inactive_refresh_pages_24h,
     query_planner_raid_targets,
     query_recent_spy_launches,
     query_recycle_debris_candidates,
     query_spy_targets,
+    query_stage0_inactive_systems,
     rebuild_hot_tables_sql,
 )
 from backend.db.repos import GalaxySlotInput, SpyReportInput
@@ -355,6 +357,30 @@ class _IntelGatewayMixin(_GatewayCore):
         ref = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
         with self._store.session() as session:
             return query_recent_spy_launches(session, now=ref)
+
+    def get_stage0_inactive_systems(self, *, home_galaxy: int) -> list[dict[str, object]]:
+        """Return Stage-0 home-galaxy yellow inactive systems for targeted refresh."""
+        with self._store.session() as session:
+            return query_stage0_inactive_systems(session, home_galaxy=home_galaxy)
+
+    def get_inactive_refresh_pages_24h(
+        self,
+        *,
+        now_ts: float | None = None,
+        purpose: str = "inactive_galaxy_refresh",
+        live_boot_id: str = "",
+        live_by_purpose: Mapping[str, float] | None = None,
+    ) -> int:
+        """Return rolling 24h persisted + live page loads recorded under `purpose`."""
+        ref = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return query_inactive_refresh_pages_24h(
+                session,
+                now=ref,
+                purpose=purpose,
+                live_boot_id=live_boot_id,
+                live_by_purpose=live_by_purpose,
+            )
 
     def rebuild_hot_tables(self, *, ts: float | None = None) -> dict[str, int]:
         """Rebuild hot/projection tables from append-only history tables."""

@@ -118,7 +118,12 @@ def _total_pages_with_stepper(
 ) -> tuple[dict[str, float], float]:
     ledger = _pages_by_purpose_in_window(samples, start, end)
     uncounted_gscan = sum(1 for ts in gscan_ts if start <= ts < end and ts < PAGE_CUT_1_STEPPER_COUNTED_TS)
-    ledger_galaxy = ledger.get("galaxy", 0.0) + ledger.get("scan_galaxy", 0.0) + ledger.get("galaxy_sweep", 0.0)
+    ledger_galaxy = (
+        ledger.get("galaxy", 0.0)
+        + ledger.get("scan_galaxy", 0.0)
+        + ledger.get("galaxy_sweep", 0.0)
+        + ledger.get("inactive_galaxy_refresh", 0.0)
+    )
     stepper_added = max(0.0, float(uncounted_gscan) - ledger_galaxy)
     return ledger, sum(ledger.values()) + stepper_added
 
@@ -165,7 +170,12 @@ def _galaxy_views_in_span(
     end: float,
 ) -> float:
     ledger = _pages_by_purpose_in_window(samples, start, end)
-    ledger_galaxy = ledger.get("galaxy", 0.0) + ledger.get("scan_galaxy", 0.0) + ledger.get("galaxy_sweep", 0.0)
+    ledger_galaxy = (
+        ledger.get("galaxy", 0.0)
+        + ledger.get("scan_galaxy", 0.0)
+        + ledger.get("galaxy_sweep", 0.0)
+        + ledger.get("inactive_galaxy_refresh", 0.0)
+    )
     gscan_cnt = float(sum(1 for ts in gscan_ts if start <= ts <= end))
     return max(ledger_galaxy, gscan_cnt)
 

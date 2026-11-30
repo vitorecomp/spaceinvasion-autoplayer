@@ -18,8 +18,26 @@ from __future__ import annotations
 # A planet at risk stays blocked this long from the moment its row is read. The row is read again
 # every time the database changes, so the block lasts as long as the facts hold.
 RAID_RISK_BLOCK_SECONDS: float = 30 * 86400.0
+SPY_HIDDEN_COOLDOWN_SECONDS: float = 7 * 86400.0
 
-_LIFTED_BY = "no raid until a report names them or a battle here is won"
+_LIFTED_BY = "no raid until a newer clean spy report reads fleet and defence"
+_RAID_RISK_MARKERS: tuple[str, ...] = (
+    "hides the fleet and defence",
+    "battle lost here",
+)
+
+
+def is_raid_risk_reason(reason: object) -> bool:
+    """Return True when ``reason`` is a local `raid_risk` ATTACK block (distinct from server/bash blocks)."""
+    low = str(reason or "").strip().lower()
+    return any(tok in low for tok in _RAID_RISK_MARKERS)
+
+
+def spy_cooldown_until_from_raid_risk(*, defence_hidden: bool, last_spy_ts: float) -> float:
+    """Return SPY re-probe cooldown timestamp (7d from hidden report) independent of ATTACK blocking."""
+    if defence_hidden and float(last_spy_ts) > 0.0:
+        return round(float(last_spy_ts) + SPY_HIDDEN_COOLDOWN_SECONDS, 3)
+    return 0.0
 
 
 def raid_risk_reason(
@@ -34,35 +52,37 @@ def raid_risk_reason(
 ) -> str:
     """Return why the target is not raided, or an empty string when nothing speaks against a raid.
 
-    `last_battle_ts` is zero for a target that was never fought. A battle is lost when it was not won
-    or cost a ship, and it met a defence when the defender lost units. `shows_defence` says that the
-    target's row names a fleet or a defence, and `defence_hidden` that its last spy report read neither.
-
-    A lost battle blocks a target whose row names no fleet and no defence: the row is wrong, and the
-    next fleet would be picked on the same wrong row. A report made after the battle that read both
-    lifts the block. A lost battle does not block a target whose row names its defence; the combat
-    simulator decides there, as it did before this rule.
-
-    A report that hides the defence blocks a target until a battle there is won with nothing destroyed
-    on either side: only that shows there was nothing to shoot at the transports. A battle that
-    destroyed defender units was won by combat hulls, which the next raid would not bring.
+    Any latest spy report that hides fleet or defence (`defence_hidden=True`) blocks `ATTACK`
+    even if an earlier or subsequent battle won with zero losses (`last_battle_ts >= last_spy_ts`).
+    Any lost battle (`last_battle_lost=True`) blocks `ATTACK` until a newer non-hidden spy report
+    exists (`last_spy_ts > last_battle_ts and not defence_hidden`). `SPY` cooldowns are handled
+    separately via `SPY_HIDDEN_COOLDOWN_SECONDS`.
     """
+    _ = shows_defence
     day = f" on {last_battle_date}" if last_battle_date else ""
-    if last_battle_lost:
-        read_since = last_spy_ts > last_battle_ts and not defence_hidden
-        if shows_defence or read_since:
-            return ""
-        return f"Battle lost here{day} and the spy report shows no fleet and no defence: {_LIFTED_BY}"
-    if not defence_hidden:
-        return ""
-    if last_battle_ts <= 0.0:
+    if defence_hidden:
+        if last_battle_lost:
+            return (
+                f"Battle lost here{day} and the latest spy report hides the fleet and defence "
+                f"(probe shot down): {_LIFTED_BY}"
+            )
+        if last_battle_ts > 0.0 and last_battle_met_defence:
+            return (
+                f"The spy report hides the fleet and defence of this planet and the battle here{day} "
+                f"destroyed defender units: {_LIFTED_BY}"
+            )
         return f"The spy report hides the fleet and defence of this planet (probe shot down): {_LIFTED_BY}"
-    if last_battle_met_defence:
-        return (
-            f"The spy report hides the fleet and defence of this planet and the battle here{day} "
-            f"destroyed defender units: {_LIFTED_BY} with nothing destroyed"
-        )
+    if last_battle_lost:
+        if last_spy_ts > last_battle_ts:
+            return ""
+        return f"Battle lost here{day} with no newer clean spy report: {_LIFTED_BY}"
     return ""
 
 
-__all__ = ["RAID_RISK_BLOCK_SECONDS", "raid_risk_reason"]
+__all__ = [
+    "RAID_RISK_BLOCK_SECONDS",
+    "SPY_HIDDEN_COOLDOWN_SECONDS",
+    "is_raid_risk_reason",
+    "raid_risk_reason",
+    "spy_cooldown_until_from_raid_risk",
+]

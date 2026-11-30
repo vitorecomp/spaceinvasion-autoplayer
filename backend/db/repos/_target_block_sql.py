@@ -4,13 +4,19 @@ from __future__ import annotations
 
 from sqlalchemy import ColumnElement, ColumnExpressionArgument, func, not_, or_
 
-from backend.core.target_blocks import CANT_BE_ATTACKED_SUBSTRINGS, NON_ATTACKABLE_SLOT_COLORS
+from backend.core.target_blocks import ATTACK_ZONE_SUBSTRINGS, CANT_BE_ATTACKED_SUBSTRINGS, NON_ATTACKABLE_SLOT_COLORS
 
 
 def cant_attack_reason_sql(reason_col: ColumnExpressionArgument[str]) -> ColumnElement[bool]:
     """Return SQL predicate matching any canonical `"can't be attacked"` refusal substring."""
     low_col = func.lower(func.coalesce(reason_col, ""))
     return or_(*(low_col.like(f"%{tok}%") for tok in CANT_BE_ATTACKED_SUBSTRINGS))
+
+
+def attack_zone_reason_sql(reason_col: ColumnExpressionArgument[str]) -> ColumnElement[bool]:
+    """Return SQL predicate matching any Attack Zone refusal substring."""
+    low_col = func.lower(func.coalesce(reason_col, ""))
+    return or_(*(low_col.like(f"%{tok}%") for tok in ATTACK_ZONE_SUBSTRINGS))
 
 
 def attackable_slot_sql(
@@ -26,4 +32,4 @@ def attackable_slot_sql(
     )
 
 
-__all__ = ["attackable_slot_sql", "cant_attack_reason_sql"]
+__all__ = ["attack_zone_reason_sql", "attackable_slot_sql", "cant_attack_reason_sql"]

@@ -20,6 +20,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._raid_risk import resolve_effective_target_block
 
 
 @dataclass(frozen=True)
@@ -74,14 +75,10 @@ def check_target_protection_cooldown(
 ) -> dict[str, object] | None:
     """Return an abort response if `norm_target` is under protection or scan-gated `"can't be attacked"` block."""
     ctx = bridge.ctx
-    blocked_until = safe_api_float((target_row or {}).get("blocked_until_ts", 0.0))
-    block_reason = str((target_row or {}).get("block_reason") or "")
+    blocked_until, block_reason = resolve_effective_target_block(
+        ctx, kind=cmd, norm_target=norm_target, target_row=target_row
+    )
     last_blocked_ts = safe_api_float((target_row or {}).get("last_blocked_ts", 0.0))
-    if norm_target in ctx.target_blocks:
-        mem_until, mem_reason = ctx.target_blocks[norm_target]
-        if float(mem_until) >= blocked_until or is_cant_be_attacked_reason(mem_reason):
-            blocked_until = max(blocked_until, float(mem_until))
-            block_reason = str(mem_reason or block_reason)
     if skip_if_bash and "bash" in block_reason.lower():
         return None
     slot_meta = eff_slot if eff_slot is not None else target_row
