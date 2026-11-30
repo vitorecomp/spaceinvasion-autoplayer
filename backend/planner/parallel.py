@@ -12,6 +12,7 @@ import signal
 import sys
 import threading
 import time
+import types
 from typing import TypeVar
 
 from backend.core.coercion import coerce_int
@@ -45,6 +46,7 @@ _R = TypeVar("_R")
 _POOLS_LOCK = threading.Lock()
 _ACTIVE_POOLS: set[PlannerPool] = set()
 _ABORT_EVENT = threading.Event()
+_REAL_MONOTONIC = time.monotonic
 
 
 class PlannerPoolAbortedError(RuntimeError):
@@ -106,9 +108,22 @@ def _worker_process_init(
         user_init(*user_initargs)
 
 
-def _ensure_single_thread_blas_env() -> None:
+def ensure_single_thread_blas_env() -> None:
+    """Pin BLAS/OpenMP thread pools to 1 before NumPy or `forkserver` spawns under `RLIMIT_AS`."""
     for key, value in _SINGLE_THREAD_BLAS_ENV:
         setdefault_env(key, value)
+
+
+def is_monotonic_clock_patched() -> bool:
+    """Return True when `time.monotonic` is monkey-patched (CPython `connection.wait` spins on frozen clocks)."""
+    current = time.monotonic
+    if current is not _REAL_MONOTONIC:
+        return True
+    return not (
+        isinstance(current, types.BuiltinFunctionType)
+        and current.__module__ == "time"
+        and current.__name__ == "monotonic"
+    )
 
 
 def _is_pytest_process() -> bool:
@@ -116,8 +131,8 @@ def _is_pytest_process() -> bool:
 
 
 def resolve_planner_workers(requested: int | None = None) -> int:
-    """Resolve Tier-B worker count (`16` on 128-core host, `1` inside workers or hermetic pytest unless explicit)."""
-    if get_env(IN_PLANNER_WORKER_ENV) == "1":
+    """Resolve Tier-B worker count (`16` on 128-core host, `1` inside workers, frozen clocks, or hermetic pytest)."""
+    if get_env(IN_PLANNER_WORKER_ENV) == "1" or is_monotonic_clock_patched():
         return 1
     if requested is not None:
         return max(1, min(HARD_MAX_PLANNER_WORKERS, int(requested)))
@@ -206,6 +221,11 @@ class PlannerPool:
                 continue
 
 
+def signal_planner_pool_abort() -> None:
+    """Signal global pool abort lock-free (safe to call from POSIX signal handlers)."""
+    _ABORT_EVENT.set()
+
+
 def abort_active_planner_pools() -> int:
     """Signal global abort and terminate every active planner worker pool immediately."""
     _ABORT_EVENT.set()
@@ -229,15 +249,15 @@ def open_planner_pool(
     initargs: tuple[object, ...] = (),
     preload: tuple[str, ...] = _PRELOAD_MODULES,
 ) -> Iterator[PlannerPool | None]:
-    """Open a bounded `forkserver` worker pool (`None` when `worker_count <= 1`), guaranteeing cleanup."""
+    """Open a bounded `forkserver` worker pool (`None` when `worker_count <= 1` or clock patched), ensuring cleanup."""
     n_workers = max(1, min(HARD_MAX_PLANNER_WORKERS, int(worker_count)))
-    if n_workers <= 1:
+    if n_workers <= 1 or is_monotonic_clock_patched():
         yield None
         return
     if _ABORT_EVENT.is_set():
         raise PlannerPoolAbortedError("Planner worker pool aborted before start.")
 
-    _ensure_single_thread_blas_env()
+    ensure_single_thread_blas_env()
     mp_ctx = mp.get_context("forkserver")
     if preload:
         mp_ctx.set_forkserver_preload(list(preload))
@@ -270,8 +290,11 @@ __all__ = [
     "PlannerPool",
     "PlannerPoolAbortedError",
     "abort_active_planner_pools",
+    "ensure_single_thread_blas_env",
     "install_pdeathsig",
+    "is_monotonic_clock_patched",
     "open_planner_pool",
     "reset_planner_pool_abort",
     "resolve_planner_workers",
+    "signal_planner_pool_abort",
 ]

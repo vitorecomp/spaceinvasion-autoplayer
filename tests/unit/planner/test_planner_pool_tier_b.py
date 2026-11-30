@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -20,8 +21,11 @@ from backend.planner.parallel import (
     DEFAULT_MAX_PLANNER_WORKERS,
     IN_PLANNER_WORKER_ENV,
     PLANNER_WORKERS_ENV,
+    is_monotonic_clock_patched,
+    open_planner_pool,
     resolve_planner_workers,
 )
+from tests.goldens.scenarios import AI_PLANNER_PARAMS, STATES, ai_target_config
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -371,6 +375,125 @@ def test_planner_proc_worker_cancels_multi_worker_pool_promptly() -> None:
                 os.close(cancel_w)
             except OSError:
                 pass
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5.0)
+
+
+def test_frozen_monotonic_clock_falls_back_without_hanging(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patched/frozen `time.monotonic` falls back cleanly instead of spinning in `connection.wait`."""
+    real_monotonic = time.monotonic
+    monkeypatch.setenv(PLANNER_WORKERS_ENV, "4")
+    monkeypatch.setattr(time, "monotonic", lambda: 1_775_000_000.0)
+    assert is_monotonic_clock_patched() is True
+    assert resolve_planner_workers() == 1
+    assert resolve_planner_workers(requested=4) == 1
+    with open_planner_pool(4, preload=()) as pool:
+        assert pool is None
+
+    state = STATES["lategame_five_colonies"]()
+    t0 = real_monotonic()
+    plan = run_ai_planner(state, ai_target_config(state), params=AI_PLANNER_PARAMS)
+    assert real_monotonic() - t0 < 10.0
+    assert isinstance(plan.get("steps"), list) and len(plan["steps"]) > 0
+
+
+def test_real_multi_worker_pool_runs_child_processes_and_matches_ai_goldens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Explicit multi-worker pool runs real child worker processes (not behind the pytest switch) with exact parity."""
+    assert is_monotonic_clock_patched() is False
+    with open_planner_pool(2, preload=()) as pool:
+        assert pool is not None
+        assert pool.worker_count == 2
+        assert pool.map(math.isqrt, [4, 9, 16, 25, 36]) == [2, 3, 4, 5, 6]
+        descendants: set[int] = set()
+        stack = [os.getpid()]
+        while stack:
+            cur = stack.pop()
+            try:
+                for tid in os.listdir(f"/proc/{cur}/task"):
+                    raw = Path(f"/proc/{cur}/task/{tid}/children").read_text(encoding="utf-8").split()
+                    for tok in raw:
+                        cp = int(tok)
+                        if cp not in descendants:
+                            descendants.add(cp)
+                            stack.append(cp)
+            except OSError:
+                pass
+        assert len(descendants) >= 2, f"Expected live child pool processes, got {descendants}"
+
+    for state_name in ("midgame_three_colonies", "lategame_five_colonies"):
+        state = STATES[state_name]()
+        target = ai_target_config(state)
+        monkeypatch.setenv(PLANNER_WORKERS_ENV, "1")
+        plan_1 = run_ai_planner(state, target, params=AI_PLANNER_PARAMS)
+        monkeypatch.setenv(PLANNER_WORKERS_ENV, "2")
+        plan_2 = run_ai_planner(state, target, params=AI_PLANNER_PARAMS)
+        assert _strip_timing_fields(plan_1) == _strip_timing_fields(plan_2)
+
+
+def test_planner_proc_worker_default_multi_worker_completes_under_rlimit_as() -> None:
+    """Production `planner_proc_worker` (outside pytest, default workers, `RLIMIT_AS=1536MB`) runs fast and clean."""
+    state = STATES["lategame_five_colonies"]()
+    req = {
+        "kind": "ai_planner",
+        "state": game_state_to_dict(state),
+        "target_config": ai_target_config(state),
+        "config_run_id": 1,
+        "bootstrap_co_params": None,
+        "uni_max": {},
+        "reserved_floors": {},
+        "cfg": {},
+        "base_params": {**AI_PLANNER_PARAMS, "ga_population_size": 8, "ga_generations": 3},
+        "persisted_params": {},
+        "raid_rows": [],
+        "message_rows": [],
+        "realized_loot": None,
+        "trigger_source": "test_prod_default_pool",
+    }
+    res_r, res_w = os.pipe()
+    cancel_r, cancel_w = os.pipe()
+    clean_env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("PYTEST_CURRENT_TEST", PLANNER_WORKERS_ENV, IN_PLANNER_WORKER_ENV, "OPENBLAS_NUM_THREADS")
+    }
+    clean_env["PYTHONPATH"] = str(REPO_ROOT)
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "backend.runtime.planner_proc_worker",
+            "--result-fd",
+            str(res_w),
+            "--cancel-fd",
+            str(cancel_r),
+            "--max-mem-mb",
+            "1536",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        cwd=str(REPO_ROOT),
+        env=clean_env,
+        pass_fds=(res_w, cancel_r),
+    )
+    os.close(res_w)
+    os.close(cancel_r)
+    try:
+        assert proc.stdin is not None
+        t0 = time.monotonic()
+        proc.stdin.write(json.dumps(req, allow_nan=False).encode("utf-8"))
+        proc.stdin.close()
+        with os.fdopen(res_r, "r", encoding="utf-8") as res_f:
+            events = [json.loads(ln) for ln in res_f if ln.strip()]
+        rc = proc.wait(timeout=20.0)
+        wall_s = time.monotonic() - t0
+        stderr_txt = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+        assert rc == 0, f"planner_proc_worker exited {rc}: stderr={stderr_txt!r} events={events}"
+        assert any(ev.get("type") == "done" for ev in events), f"Missing done event: {events}"
+        assert wall_s < 12.0, f"Production default multi-worker job unexpectedly slow: {wall_s:.2f}s"
+    finally:
+        os.close(cancel_w)
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5.0)
