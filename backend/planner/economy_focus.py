@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
+import time
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
@@ -12,8 +13,10 @@ from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.economy_focus import (
     LOAN_SHORT_REPORT_THRESHOLD_HOURS,
     effective_loan_starvation_hours,
-    is_growth_economy_focus,
+    is_growth_or_rank_economy_focus,
+    is_rank_economy_focus,
 )
+from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.planner._economy_focus_progress import (
     compute_growth_buildout_progress as compute_growth_buildout_progress,
@@ -234,7 +237,7 @@ def evaluate_colony_loan_waits(
     short_gt24h = sum(1 for e in entries if e.age_hours > LOAN_SHORT_REPORT_THRESHOLD_HOURS)
     oldest_h = round(entries[0].age_hours, 2) if entries else 0.0
     threshold_h = effective_loan_starvation_hours(cfg)
-    if is_growth_economy_focus(cfg) and threshold_h > 0.0 and entries and entries[0].age_hours >= threshold_h:
+    if is_growth_or_rank_economy_focus(cfg) and threshold_h > 0.0 and entries and entries[0].age_hours >= threshold_h:
         oldest = entries[0]
         starved_pid, starved_key, starvation_reserve = oldest.planet_id, oldest.step_key, oldest.want
     else:
@@ -255,7 +258,7 @@ def extract_fifo1_starved_pid(
     prev_waits: Mapping[str, object] | None, cfg: StrategyConfig, now_ts: float
 ) -> int | None:
     """Return the single oldest persisted waiting `planet_id` meeting the FIFO-1 starvation threshold."""
-    if not is_growth_economy_focus(cfg) or not isinstance(prev_waits, Mapping):
+    if not is_growth_or_rank_economy_focus(cfg) or not isinstance(prev_waits, Mapping):
         return None
     threshold_h = effective_loan_starvation_hours(cfg)
     if threshold_h <= 0.0 or not math.isfinite(now_ts) or now_ts <= 0.0:
@@ -321,6 +324,28 @@ def compute_plan_step_progress(state: GameState, plan_result: Mapping[str, objec
     return completed, total
 
 
+def compute_rank_lender_horizon_reserve(wait_snap: ColonyLoanWaitSnapshot) -> Resources:
+    """Sum M/K/S shortfalls (+3% buffer) for ALL funded colony steps inside the lender horizon (`rank` mode)."""
+    if not wait_snap.entries:
+        return Resources()
+    return add_resources(*(entry.want for entry in wait_snap.entries))
+
+
+def is_rank_sink_paused_for_merchant(
+    cfg: object,
+    merchant_status: Mapping[str, object] | None,
+    *,
+    now_ts: float | None = None,
+) -> bool:
+    """Return True when `'rank'` mode should pause the leftover `s16` sink during an active Merchant window."""
+    if not is_rank_economy_focus(cfg):
+        return False
+    if not isinstance(merchant_status, Mapping) or not bool(merchant_status.get("active")):
+        return False
+    eff_now = float(now_ts) if (now_ts is not None and math.isfinite(float(now_ts))) else time.time()
+    return not is_merchant_window_closed(merchant_status, now_ts=eff_now)
+
+
 def compute_growth_sink_extra_reserve(
     state: GameState,
     existing_plan: Sequence[PlannedAction],
@@ -330,8 +355,8 @@ def compute_growth_sink_extra_reserve(
     prev_waits: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> tuple[Resources, ColonyLoanWaitSnapshot | None]:
-    """Combine `base_reserve` with planned Hub loans and FIFO-1 starvation reserve in `'growth'` mode."""
-    if not is_growth_economy_focus(cfg) or not isinstance(cfg, StrategyConfig):
+    """Combine `base_reserve` with planned Hub loans and colony sink reserve in `'growth'` / `'rank'` modes."""
+    if not is_growth_or_rank_economy_focus(cfg) or not isinstance(cfg, StrategyConfig):
         return add_resources(base_reserve), None
     hub, qualified = is_hub_lender_qualified(state, cfg)
     if hub is None or not qualified:
@@ -343,7 +368,10 @@ def compute_growth_sink_extra_reserve(
         waits_src = raw_w if isinstance(raw_w, Mapping) else None
     wait_snap = evaluate_colony_loan_waits(state, existing_plan, cfg, prev_waits=waits_src, now_ts=now_ts)
     loan_res = planned_hub_loan_reserved_cost(hub.planet_id, existing_plan)
-    return add_resources(base_reserve, loan_res, wait_snap.starvation_reserve), wait_snap
+    colony_res = (
+        compute_rank_lender_horizon_reserve(wait_snap) if is_rank_economy_focus(cfg) else wait_snap.starvation_reserve
+    )
+    return add_resources(base_reserve, loan_res, colony_res), wait_snap
 
 
 __all__ = [
@@ -353,9 +381,11 @@ __all__ = [
     "compute_growth_buildout_progress",
     "compute_growth_sink_extra_reserve",
     "compute_plan_step_progress",
+    "compute_rank_lender_horizon_reserve",
     "evaluate_colony_loan_waits",
     "extract_co_building_goals_map",
     "extract_fifo1_starved_pid",
+    "is_rank_sink_paused_for_merchant",
     "normalize_ai_focus_and_horizon",
     "planned_hub_loan_reserved_cost",
 ]

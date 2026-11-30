@@ -86,6 +86,7 @@ def resolve_runner_starbase_prices(
     params: Mapping[str, object] | None,
     payback_window_hours: float,
     has_end_date: bool,
+    apply_baseline_furnace_duty: bool = True,
 ) -> tuple[Vec4, dict[str, object]]:
     """Resolve Starbase payback prices: slow hub-ledger `value-plan` when active, else E1 baseline."""
     raw_vp = params.get(VALUE_PLAN_CONTEXT_PARAM_KEY) if isinstance(params, Mapping) else None
@@ -124,7 +125,7 @@ def resolve_runner_starbase_prices(
     final4, new_smooth = smooth_value_plan_prices(prev_smooth, raw_target4, now_ts=now_ts, half_life_hours=half_life_h)
 
     duty = max(0.0, min(1.0, coerce_finite_float(vp_ctx.get("realized_furnace_duty"), 0.0)))
-    if duty > 0.0:
+    if apply_baseline_furnace_duty and duty > 0.0:
         problem["baseline_furnace_duty"] = duty
 
     raw_units = vp_ctx.get("supply_units")
@@ -160,4 +161,107 @@ def resolve_runner_starbase_prices(
     return final4, meta
 
 
-__all__ = ["VALUE_PLAN_CONTEXT_PARAM_KEY", "resolve_runner_starbase_prices"]
+def resolve_runner_sim_bundle(
+    problem: dict[str, object],
+    *,
+    val_mode: str,
+    attack_telemetry: Mapping[str, object],
+    params: Mapping[str, object] | None,
+    price_pb_h: float,
+    rem_end_h: float | None,
+    fixed_inc: Mapping[str, float],
+    slot_inc: Mapping[str, float],
+    sat_enabled: bool,
+    eff_weeks: int,
+    h_cap: float | None,
+    now_ts: float | None,
+    merchant_weights: Vec4,
+) -> tuple[Mapping[str, float], Mapping[str, float], Vec4, dict[str, object]]:
+    """Resolve simulator attack streams, valuation weights, and Starbase price metadata for ``run_ai_planner``."""
+    from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE, resolve_runner_valuation_weights
+    from backend.planner.ai._runner_params import resolve_runner_sim_attack_pair
+
+    sb_weights, sb_meta = resolve_runner_starbase_prices(
+        problem,
+        attack_telemetry=attack_telemetry,
+        params=params,
+        payback_window_hours=price_pb_h,
+        has_end_date=(rem_end_h is not None),
+        apply_baseline_furnace_duty=(val_mode != POINTS_VALUATION_MODE),
+    )
+    sim_fixed, sim_slot = resolve_runner_sim_attack_pair(
+        problem, fixed_inc, slot_inc, sat_enabled=sat_enabled, eff_weeks=eff_weeks, horizon_cap_hours=h_cap
+    )
+    horizon_h = float(h_cap) if h_cap is not None else float(eff_weeks) * 168.0
+    val_weights = resolve_runner_valuation_weights(
+        val_mode, sb_weights, merchant_weights, params, now_ts=now_ts, horizon_hours=horizon_h
+    )
+    return sim_fixed, sim_slot, val_weights, sb_meta
+
+
+def build_runner_simulator(
+    problem: dict[str, object],
+    *,
+    cfg: Mapping[str, object],
+    val_mode: str,
+    pb_hours: float,
+    price_pb_h: float,
+    use_measured_travel: bool,
+    end_utc: str,
+    rem_end_h: float | None,
+    eff_weeks: int,
+    h_cap: float | None,
+    fixed_cc: int | None,
+    sat_enabled: bool,
+    attack_telemetry: Mapping[str, object],
+    fixed_inc: Mapping[str, float],
+    slot_inc: Mapping[str, float],
+    params: Mapping[str, object] | None,
+    now_ts: float | None,
+) -> tuple[object, dict[str, object]]:
+    """Construct ``EmpirePathSimulator`` with resolved valuation weights and Starbase metadata."""
+    from backend.planner.ai._runner_params import merchant_price_weights, resolve_runner_spare_map
+    from backend.planner.ai.simulator import EmpirePathSimulator
+
+    sim_fixed, sim_slot, val_w, sb_meta = resolve_runner_sim_bundle(
+        problem,
+        val_mode=val_mode,
+        attack_telemetry=attack_telemetry,
+        params=params,
+        price_pb_h=price_pb_h,
+        rem_end_h=rem_end_h,
+        fixed_inc=fixed_inc,
+        slot_inc=slot_inc,
+        sat_enabled=sat_enabled,
+        eff_weeks=eff_weeks,
+        h_cap=h_cap,
+        now_ts=now_ts,
+        merchant_weights=merchant_price_weights(),
+    )
+    sim = EmpirePathSimulator(
+        problem,
+        sim_fixed,
+        slot_attack_income=sim_slot,
+        fleet_command_center_level=fixed_cc,
+        spare_percent=resolve_runner_spare_map(cfg),
+        reward_weeks=eff_weeks,
+        weekly_discount=coerce_finite_float(cfg["weekly_discount"], 0.90),
+        transport_dispatch_delay_minutes=coerce_finite_float(cfg["transport_dispatch_delay_minutes"], 30.0),
+        model_transport_travel=True,
+        valuation_mode=val_mode,
+        payback_window_hours=pb_hours,
+        starbase_prices=val_w,
+        use_measured_travel_law=use_measured_travel,
+        horizon_cap_hours=h_cap,
+        has_end_date=(rem_end_h is not None),
+        account_end_utc=end_utc,
+    )
+    return sim, sb_meta
+
+
+__all__ = [
+    "VALUE_PLAN_CONTEXT_PARAM_KEY",
+    "build_runner_simulator",
+    "resolve_runner_sim_bundle",
+    "resolve_runner_starbase_prices",
+]

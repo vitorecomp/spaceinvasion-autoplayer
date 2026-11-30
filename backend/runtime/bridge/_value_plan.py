@@ -7,7 +7,7 @@ import logging
 from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float
-from backend.core.economy_focus import effective_payback_window_days
+from backend.core.economy_focus import effective_payback_window_days, is_rank_economy_focus
 from backend.core.event_income_horizon import (
     EventIncomeWindow,
     extract_event_income_windows,
@@ -28,6 +28,7 @@ from backend.planner.ai._value_plan_prices import VALUE_PLAN_CONTEXT_PARAM_KEY
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 from backend.runtime.bridge._hub_truth import hub_truth_enabled
+from backend.runtime.bridge.merchant_status import get_merchant_status
 
 _LOG = logging.getLogger(__name__)
 
@@ -183,7 +184,7 @@ def build_value_plan_context_for_ai(
 
 
 _TRANSIENT_AI_PARAM_KEYS: frozenset[str] = frozenset(
-    {"warm_start_genes", "prev_starbase_prices", VALUE_PLAN_CONTEXT_PARAM_KEY}
+    {"warm_start_genes", "prev_starbase_prices", VALUE_PLAN_CONTEXT_PARAM_KEY, "merchant_status"}
 )
 
 
@@ -199,8 +200,10 @@ def attach_value_plan_context(
     *,
     now_ts: float | None = None,
 ) -> dict[str, object]:
-    """Return a shallow copy of `params` enriched with `value_plan_context` when hub ledger history suffices."""
+    """Return a shallow copy of `params` enriched with `value_plan_context` (and active Merchant in `rank` mode)."""
     out = dict(params)
+    if is_rank_economy_focus(ctx.strategy_config) and "merchant_status" not in out:
+        out["merchant_status"] = get_merchant_status(ctx, now_ts=now_ts)
     raw_pb = params.get("payback_window_days")
     pb_override = coerce_finite_float(raw_pb, -1.0) if raw_pb is not None else -1.0
     if (

@@ -134,6 +134,9 @@ class _FakeElement:
     def is_displayed(self) -> bool:
         return self._displayed
 
+    def is_enabled(self) -> bool:
+        return True
+
     def get_attribute(self, name: str) -> str:
         if name == "onclick":
             return self._onclick

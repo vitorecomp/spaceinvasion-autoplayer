@@ -7,6 +7,7 @@ from collections.abc import Set as AbstractSet
 import time
 
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import uses_demand_driven_furnaces
 from backend.core.model import GameState, PlanetState
 from backend.planner._boost_prep_plan import plan_boost_prep_furnace_lock_for_planet
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, pig_smelting_unprofitable
@@ -35,6 +36,7 @@ from backend.planner.heuristics._furnace_heuristic import (
     _run_pre_throttle_plan,
 )
 from backend.planner.heuristics._furnace_jit_value import extract_value_plan_weights
+from backend.planner.heuristics._furnace_rank import rank_heuristic_furnace_candidate
 from backend.planner.heuristics._furnace_resume import (
     _compute_p1_resume_pct,
     _plan_non_p1_furnace_resume,
@@ -256,28 +258,39 @@ def _plan_blast_furnace_throttle(
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     snap = _build_furnace_snapshot(state, planet, b2_lvl, warn_ratio=warn_ratio)
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    locked, lock_act = plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
-    if locked:
-        return lock_act
+    rank_demand = uses_demand_driven_furnaces(cfg)
+    if not rank_demand and (lock_res := plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now))[0]:
+        return lock_res[1]
     cooldown_map = (
         {planet.planet_id: _safe_strategy_float(last_throttle_ts, -1.0)} if last_throttle_ts is not None else {}
     )
     sig = _extract_furnace_demand_signals(planet, existing_plan, snap)
-    p1_metal_need, p1_metal_act = p1_metal_shortfall(planet, sig.p_acts)
-    candidate, p1_resume_override = _heuristic_candidate_with_bounce(
-        state,
-        planet,
-        existing_plan,
-        cfg,
-        snap=snap,
-        sig=sig,
-        p1_metal_need=p1_metal_need,
-        p1_metal_act=p1_metal_act,
-        now_ts=now_ts,
-        warn_ratio=warn_ratio,
-        check_bounce=_check_bounce,
-        pre_throttle_plan_fn=pre_throttle_plan_fn,
-    )
+    if rank_demand:
+        candidate, p1_resume_override = rank_heuristic_furnace_candidate(
+            planet,
+            existing_plan,
+            cur_b2_pct=snap.cur_b2_pct,
+            e_net=snap.e_net,
+            b2_full_energy=snap.b2_full_energy,
+            metal_is_full=(snap.sto_met > 0 and snap.res_met >= snap.sto_met),
+            bf_pig_used_full=snap.bf_pig_used_full,
+        )
+    else:
+        p1_metal_need, p1_metal_act = p1_metal_shortfall(planet, sig.p_acts)
+        candidate, p1_resume_override = _heuristic_candidate_with_bounce(
+            state,
+            planet,
+            existing_plan,
+            cfg,
+            snap=snap,
+            sig=sig,
+            p1_metal_need=p1_metal_need,
+            p1_metal_act=p1_metal_act,
+            now_ts=now_ts,
+            warn_ratio=warn_ratio,
+            check_bounce=_check_bounce,
+            pre_throttle_plan_fn=pre_throttle_plan_fn,
+        )
     neg_e_emg = bool(
         snap.e_net < 0 and snap.cur_b2_pct > 0 and candidate is not None and (candidate.target_level or 0) == 0
     )
@@ -352,12 +365,13 @@ def plan_ai_blast_furnace_throttles(
     }
     if cleared_overflow_pids is not None:
         cleared_overflow_pids.update(overflow_paused_set - {p.planet_id for p in target_planets})
+    rank_demand_only = uses_demand_driven_furnaces(cfg)
     sb_val = compute_state_starbase_value(state, cfg, existing_plan=ai_actions, now_ts=ref_now)
-    sb_active = bool(sb_val.active)
+    sb_active = False if rank_demand_only else bool(sb_val.active)
     hub_truth_vec = sb_val.weights.as_tuple() if sb_val.meta.get("source") == "hub_truth" else None
     pig_unprofitable = pig_smelting_unprofitable(hub_truth_vec or extract_ai_pig_metal_weights(ai_plan_result, cfg))
     value_weights = extract_value_plan_weights(ai_plan_result, sb_val.weights.as_tuple() if sb_active else None)
-    idle_complete_set = _resolve_idle_complete_pids(cfg, idle_complete_pids)
+    idle_complete_set = frozenset() if rank_demand_only else _resolve_idle_complete_pids(cfg, idle_complete_pids)
     return _run_ai_colony_throttles(
         state,
         normal_planets,
@@ -373,7 +387,7 @@ def plan_ai_blast_furnace_throttles(
         in_progress_rem_by_planet=in_progress_rem_by_planet,
         in_progress_research_rem_seconds=in_progress_research_rem_seconds,
         enable_donor_smelting=enable_donor_smelting,
-        enable_surplus_smelting=enable_surplus_smelting,
+        enable_surplus_smelting=(False if rank_demand_only else enable_surplus_smelting),
         idle_complete_set=idle_complete_set,
         ai_plan_result=ai_plan_result,
         pig_unprofitable=pig_unprofitable,
@@ -382,4 +396,5 @@ def plan_ai_blast_furnace_throttles(
         value_weights=value_weights,
         toggles_24h_map=throttle_toggles_24h,
         fleet_actions=fleet_actions,
+        rank_demand_only=rank_demand_only,
     )

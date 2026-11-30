@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import json
 import math
 
 from scripts._plan_outcomes_metrics import Period
@@ -26,6 +27,33 @@ def fmt_num(value: object, *, scale: float = 1.0, digits: int = 0, suffix: str =
     """Format a finite numeric value with optional scaling and suffix, or `-` when NaN."""
     val = safe_float(value)
     return "-" if val != val else f"{val / scale:,.{digits}f}{suffix}"
+
+
+def json_list(value: object) -> list[object]:
+    """Decode a JSON array or pass through a list/tuple, returning `[]` on invalid input."""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, tuple):
+        return list(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return []
+        if isinstance(parsed, list):
+            return parsed
+    return []
+
+
+def json_safe(value: object) -> object:
+    """Recursively replace non-finite floats with `None` for strict JSON serialization."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, Mapping):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    return value
 
 
 _f = safe_float
@@ -158,6 +186,8 @@ __all__ = [
     "fmt_num",
     "format_furnace_duty_line",
     "furnace_duty_for_day",
+    "json_list",
+    "json_safe",
     "safe_float",
     "unpack_furnace_samples_and_actions",
 ]

@@ -282,12 +282,15 @@ def append_starbase_sink_with_research_reserve(
     config: object,
     *,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> None:
     """Append Starbase sink orders while reserving Hub working research costs."""
     from backend.planner import starbase_program
-    from backend.planner.economy_focus import compute_growth_sink_extra_reserve
+    from backend.planner.economy_focus import compute_growth_sink_extra_reserve, is_rank_sink_paused_for_merchant
 
+    if is_rank_sink_paused_for_merchant(config, merchant_status, now_ts=now_ts):
+        return
     sb_res_cost = compute_hub_research_reserved_total(
         state, config, planned_research_rows=planned_research_rows, existing_plan=plan, now_ts=now_ts
     )

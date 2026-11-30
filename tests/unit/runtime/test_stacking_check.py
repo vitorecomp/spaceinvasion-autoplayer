@@ -129,6 +129,9 @@ class _SubmitButton:
     def is_displayed(self) -> bool:
         return True
 
+    def is_enabled(self) -> bool:
+        return True
+
     def click(self) -> None:
         self._drv.on_tm_click()
 

@@ -2,7 +2,7 @@ import React from "react";
 import { feedbackKindForError, safeFiniteNumber } from "../../api/httpClient";
 import { useConsoleActions, useDashboard } from "../../store";
 
-export type EconomyFocusMode = "starbases" | "growth";
+export type EconomyFocusMode = "starbases" | "growth" | "rank";
 
 interface ForecastRow {
   label: string;
@@ -12,14 +12,44 @@ interface ForecastRow {
 interface ModeCopy {
   title: string;
   badge: string;
+  confirmLabel: string;
   summary: (opts: { savedPb: number; growthPb: number; starvH: number }) => string;
   forecasts: ForecastRow[];
+  note: string;
 }
 
 const MODE_CONFIRM_COPY: Record<EconomyFocusMode, ModeCopy> = {
+  starbases: {
+    title: "Switch Economy Focus to Starbases",
+    badge: "STARBASES · DEFAULT",
+    confirmLabel: "Switch to Starbases",
+    summary: ({ savedPb }) =>
+      `Restores your saved payback_window_days (${savedPb}d), planner_valuation, and today's ` +
+      `Starbase-first Hub sink & horizon reserve identically. Triggers an immediate AI replan. ` +
+      `Config Optimizer and Blast furnace rules stay untouched.`,
+    forecasts: [
+      {
+        label: "Pessimistic (0.5× F, 1.5× L30+, 0.85× H · +1%/24h renewal)",
+        detail:
+          "31 Dec: 3.65M pts, 660 owned SB (20×) · Day 60: 4.79M pts, 1,115 SB (20×) · " +
+          "1-year: 15.22M pts, 5,288 SB (10.0×) · +1%/24h stops: 2028-03-10 (Day 467)",
+      },
+      {
+        label: "Clean Endogenous (1.0× F/L30+/H · +1%/24h renewal)",
+        detail:
+          "31 Dec: 4.53M pts, 1,012 owned SB (20×) · Day 60: 6.39M pts, 1,757 SB (20×) · " +
+          "1-year: 21.15M pts, 7,661 SB (7.38×) · +1%/24h stops: 2027-10-13 (Day 318)",
+      },
+    ],
+    note:
+      "Baseline: 29 Nov dump (97 owned SB, 2.27M pts) with Page 22 endogenous +1%/24h Speed-Up " +
+      "renewal law. Switching modes never mutates your saved payback_window_days, planner_valuation, " +
+      "or starbase_sink_enabled.",
+  },
   growth: {
     title: "Switch Economy Focus to Growth",
     badge: "GROWTH · ROW 5B",
+    confirmLabel: "Switch to Growth",
     summary: ({ savedPb, growthPb, starvH }) =>
       `Derives a ${growthPb}d AI-Planner payback window without changing your saved ` +
       `payback_window_days (${savedPb}d) or starbase_sink_enabled, keeping field-using ` +
@@ -30,41 +60,67 @@ const MODE_CONFIRM_COPY: Record<EconomyFocusMode, ModeCopy> = {
       `rules stay untouched.`,
     forecasts: [
       {
-        label: "Pessimistic (high gate / loss floor)",
+        label: "Pessimistic (0.5× F, 1.5× L30+, 0.85× H · +1%/24h renewal)",
         detail:
-          "31 Dec: 1,111 owned SB (+451 vs Starbases) · break-even 12 Dec 2026 (Day 13) · " +
-          "Day 60: 2,679 SB · 1-year: 13,371 SB (2.15×, 54.6M pts)",
+          "31 Dec: 14.55M pts, 1,053 owned SB (+393 vs Starbases, 20×) · Day 60: 22.10M pts, 2,551 SB (10×) · " +
+          "1-year: 41.67M pts, 10,379 SB (2.11×) · +1%/24h stops: 2027-08-13 (Day 257)",
       },
       {
-        label: "Clean Endogenous (normal loot / flow)",
+        label: "Clean Endogenous (1.0× F/L30+/H · +1%/24h renewal)",
         detail:
-          "31 Dec: 1,885 owned SB (+873 vs Starbases) · break-even 11 Dec 2026 (Day 12) · " +
-          "Day 60: 4,252 SB · 1-year: 20,422 SB (2.32×, 72.2M pts)",
+          "31 Dec: 15.96M pts, 1,570 owned SB (+558 vs Starbases, 20×) · Day 60: 25.17M pts, 3,780 SB (10×) · " +
+          "1-year: 46.25M pts, 12,210 SB (1.84×) · +1%/24h stops: 2027-05-07 (Day 159)",
       },
     ],
+    note:
+      "Baseline: 29 Nov dump (97 owned SB, 2.27M pts) with Page 22 endogenous +1%/24h Speed-Up " +
+      "renewal law; Growth builds toward Config Optimizer goals under Row 5b-168h (bells at 90% and " +
+      "100%, no auto-switch). Switching back restores your exact Starbases settings.",
   },
-  starbases: {
-    title: "Switch Economy Focus to Starbases",
-    badge: "STARBASES · DEFAULT",
+  rank: {
+    title: "Switch Economy Focus to Rank",
+    badge: "RANK · POINTS 1:1:1",
+    confirmLabel: "Switch to Rank",
     summary: ({ savedPb }) =>
-      `Restores your saved payback_window_days (${savedPb}d) and today's Starbase-first ` +
-      `Hub sink & horizon reserve identically. Triggers an immediate AI replan. ` +
-      `Blast furnace rules stay untouched.`,
+      `Derives plan-time 1:1:1:0 points valuation (Pig/Metal/Kry = 1, Spice = 0 outside active ` +
+      `Merchant windows; payback cutoff off; field-using buildings capped at Config Optimizer goals) ` +
+      `without changing your saved payback_window_days (${savedPb}d), planner_valuation, or ` +
+      `starbase_sink_enabled. Blast furnaces run demand-driven (ON only for funded non-starbase ` +
+      `Metal needs or >=99%/95% Pig storage overflow — never for the Starbase sink). Leftover ` +
+      `loot Metal still builds Starbases after Hub lender and colony reserves (paused while a ` +
+      `Merchant window is active). Merchant converts surplus Spice, Metal, and excess Kryptonite ` +
+      `(1 K -> 2 P) into Pig:Kry and never sells Pig iron for Metal. Triggers an immediate AI replan.`,
     forecasts: [
       {
-        label: "Pessimistic (high gate / loss floor)",
-        detail: "31 Dec: 660 owned SB · Day 60: 1,115 SB · 1-year: 6,225 SB (17.3M pts)",
+        label: "Pessimistic (0.5× F, 1.5× L30+, 0.85× H · +1%/24h renewal)",
+        detail:
+          "31 Dec: 21.25M pts, 289 owned SB (20×) · Day 60: 39.91M pts, 301 SB (10×) · " +
+          "1-year: 122.18M pts (123.69M w/ Merchant), 1,936 SB (1.66×) · " +
+          "+1%/24h stops: 2027-03-27 (Day 118) · " +
+          "Starbase cost: -3,352 SB/yr vs Starbases / -8,442 SB/yr vs Growth",
       },
       {
-        label: "Clean Endogenous (normal loot / flow)",
-        detail: "31 Dec: 1,012 owned SB · Day 60: 1,757 SB · 1-year: 8,787 SB (23.7M pts)",
+        label: "Clean Endogenous (1.0× F/L30+/H · +1%/24h renewal)",
+        detail:
+          "31 Dec: 24.87M pts, 387 owned SB (20×) · Day 60: 44.89M pts, 616 SB (10×) · " +
+          "1-year: 127.53M pts (131.45M w/ Merchant), 2,255 SB (1.64×) · " +
+          "+1%/24h stops: 2027-03-15 (Day 106) · " +
+          "Starbase cost: -5,406 SB/yr vs Starbases / -9,955 SB/yr vs Growth",
       },
     ],
+    note:
+      "Trade-off: Rank climbs ~3× faster in points than Growth (~6–8× faster than Starbases) by " +
+      "stopping smelting loss (2 Pig -> 1 Metal), at a cost of 3,352–5,406 fewer Starbases/year vs " +
+      "Starbases (8,442–9,955 fewer vs Growth) and earlier +1%/24h Speed-Up renewal expiry. " +
+      "Config Optimizer stays tuned to Starbases; switching back restores your exact settings.",
   },
 };
 
 function normalizeMode(raw: unknown): EconomyFocusMode {
-  return String(raw || "").trim().toLowerCase() === "growth" ? "growth" : "starbases";
+  const norm = String(raw || "").trim().toLowerCase();
+  if (norm === "rank") return "rank";
+  if (norm === "growth") return "growth";
+  return "starbases";
 }
 
 export const EconomyFocusToggle: React.FC = () => {
@@ -121,9 +177,11 @@ export const EconomyFocusToggle: React.FC = () => {
       );
       setPendingMode(null);
       showFeedback(
-        target === "growth"
-          ? `Economy Focus switched to Growth (${growthPb}d payback, lender first, leftovers -> Starbases). AI replan queued.`
-          : `Economy Focus switched to Starbases (saved ${savedPb}d payback, Starbase-first Hub sink). AI replan queued.`,
+        target === "rank"
+          ? "Economy Focus switched to Rank (points 1:1:1, demand-driven furnaces, leftover loot -> Starbases). AI replan queued."
+          : target === "growth"
+            ? `Economy Focus switched to Growth (${growthPb}d payback, lender first, leftovers -> Starbases). AI replan queued.`
+            : `Economy Focus switched to Starbases (saved ${savedPb}d payback, Starbase-first Hub sink). AI replan queued.`,
         "ok"
       );
       await loadDashboard({ refresh: false, preserveConfig: false, force: true });
@@ -136,19 +194,23 @@ export const EconomyFocusToggle: React.FC = () => {
   };
 
   const confirmCopy = pendingMode ? MODE_CONFIRM_COPY[pendingMode] : null;
+  const groupModClass =
+    currentMode === "rank" ? " is-rank" : currentMode === "growth" ? " is-growth" : "";
+  const groupTitle =
+    currentMode === "rank"
+      ? "Economy Focus: Rank (points 1:1:1, demand-driven Blast furnaces, leftover loot -> Starbases)"
+      : currentMode === "growth"
+        ? `Economy Focus: Growth (${growthPb}d payback, lender first, leftovers -> Starbases, ${starvH}h FIFO-1 bound)`
+        : `Economy Focus: Starbases (saved ${savedPb}d payback, Starbase-first Hub sink)`;
 
   return (
     <>
       <div
-        className={`economy-focus-toggle tabular${currentMode === "growth" ? " is-growth" : ""}`}
+        className={`economy-focus-toggle tabular${groupModClass}`}
         id="hud-economy-focus-toggle"
         role="group"
         aria-label="Economy focus"
-        title={
-          currentMode === "growth"
-            ? `Economy Focus: Growth (${growthPb}d payback, lender first, leftovers -> Starbases, ${starvH}h FIFO-1 bound)`
-            : `Economy Focus: Starbases (saved ${savedPb}d payback, Starbase-first Hub sink)`
-        }
+        title={groupTitle}
       >
         <button
           type="button"
@@ -169,6 +231,16 @@ export const EconomyFocusToggle: React.FC = () => {
           onClick={() => onSelectOption("growth")}
         >
           Growth
+        </button>
+        <button
+          type="button"
+          id="btn-focus-rank"
+          className={`btn btn-secondary btn-sm economy-focus-btn${currentMode === "rank" ? " is-active is-rank" : ""}`}
+          aria-pressed={currentMode === "rank" ? "true" : "false"}
+          disabled={!hasDashboard || saving}
+          onClick={() => onSelectOption("rank")}
+        >
+          Rank
         </button>
       </div>
 
@@ -200,11 +272,7 @@ export const EconomyFocusToggle: React.FC = () => {
                   </div>
                 ))}
               </div>
-              <p className="economy-focus-dialog-note">
-                Baseline: 97 owned SB on 29 Nov dump (+6 live offset); Growth builds toward
-                Config Optimizer goals under Row 5b-168h (bells at 90% and 100%, no auto-switch).
-                Switching back restores your exact Starbases settings.
-              </p>
+              <p className="economy-focus-dialog-note">{confirmCopy.note}</p>
             </div>
             <div className="economy-focus-dialog-foot">
               <button
@@ -223,11 +291,7 @@ export const EconomyFocusToggle: React.FC = () => {
                 disabled={saving}
                 onClick={() => void onConfirmSwitch()}
               >
-                {saving
-                  ? "Switching..."
-                  : pendingMode === "growth"
-                    ? "Switch to Growth"
-                    : "Switch to Starbases"}
+                {saving ? "Switching..." : confirmCopy.confirmLabel}
               </button>
             </div>
           </div>

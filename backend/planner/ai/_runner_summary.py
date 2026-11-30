@@ -359,3 +359,22 @@ def build_summary_payload(
         "cost_spent": {r: int(round(cost_spent[pos])) for pos, r in enumerate(RESOURCE_KEYS)},
         **tail,
     }
+
+
+def extract_in_progress_sections(
+    problem: Mapping[str, object],
+) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
+    """Extract serializable in-progress buildings, research, and fleet arrival lists from ``problem``."""
+    raw_b, raw_r, raw_f = (
+        problem.get("in_progress_builds"),
+        problem.get("in_progress_research"),
+        problem.get("in_flight_arrivals"),
+    )
+    in_b = [dict(r) for r in raw_b if isinstance(r, Mapping)] if isinstance(raw_b, Sequence) else []
+    in_r = [dict(r) for r in raw_r if isinstance(r, Mapping)] if isinstance(raw_r, Sequence) else []
+    in_f = (
+        [{k: v for k, v in r.items() if k != "cargo_tuple"} for r in raw_f if isinstance(r, Mapping)]
+        if isinstance(raw_f, Sequence)
+        else []
+    )
+    return in_b, in_r, in_f

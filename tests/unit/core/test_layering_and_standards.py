@@ -6,12 +6,16 @@ import ast
 from pathlib import Path
 import sys
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FOUNDATION_MODULES = (
     "backend/core/redaction.py",
+    "backend/core/_redaction_cache.py",
     "backend/core/coercion.py",
     "backend/core/coords.py",
 )
+FOUNDATION_DOTTED = frozenset(rel[:-3].replace("/", ".") for rel in FOUNDATION_MODULES)
 FORBIDDEN_PARSING_PACKAGES = frozenset({"combat", "db", "planner", "session", "runtime", "bin"})
 
 
@@ -28,7 +32,33 @@ def _iter_imported_roots(tree: ast.AST) -> set[tuple[str, str]]:
     return roots
 
 
+def _check_foundation_imports(rel: str, tree: ast.AST, stdlib_names: set[str]) -> None:
+    """Enforce that a foundation module imports only stdlib or another foundation module."""
+    self_dotted = rel[:-3].replace("/", ".")
+    allowed_peers = FOUNDATION_DOTTED - {self_dotted}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                mod = alias.name
+                top = mod.split(".")[0]
+                assert top in stdlib_names or mod in allowed_peers, (
+                    f"{rel} imports non-stdlib/non-foundation module {mod!r}"
+                )
+        elif isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"{rel} uses forbidden relative import (level={node.level})"
+            mod = node.module or ""
+            top = mod.split(".")[0]
+            if top in stdlib_names or mod in allowed_peers:
+                continue
+            for alias in node.names:
+                target = f"{mod}.{alias.name}" if mod else alias.name
+                assert alias.name != "*" and target in allowed_peers, (
+                    f"{rel} imports non-stdlib/non-foundation module {target!r}"
+                )
+
+
 def _check_size_limits(path: Path, rel: str, tree: ast.AST, src: str) -> None:
+    _ = path
     loc = len(src.splitlines())
     assert loc <= 400, f"{rel} exceeds 400 LOC ({loc})"
     for node in ast.walk(tree):
@@ -63,7 +93,7 @@ def _check_prod_smells(rel: str, tree: ast.AST) -> None:
 
 
 def test_section4_engineering_standards_and_layering_rules() -> None:
-    """Enforce <=400 LOC modules/classes, <=100 LOC funcs, stdlib-only core, and parsing layering."""
+    """Enforce <=400 LOC modules/classes, <=100 LOC funcs, stdlib/foundation-only core, and parsing layering."""
     stdlib_names = set(sys.stdlib_module_names) | {"__future__"}
     parsing_files = sorted((REPO_ROOT / "backend" / "parsing").rglob("*.py"))
     assert parsing_files, "Expected backend/parsing modules to exist"
@@ -83,14 +113,39 @@ def test_section4_engineering_standards_and_layering_rules() -> None:
         if path not in prod_files:
             continue
         _check_prod_smells(rel, tree)
-        imports = _iter_imported_roots(tree)
         if rel in FOUNDATION_MODULES:
-            for top, _ in imports:
-                assert top in stdlib_names, f"{rel} imports non-stdlib module {top!r}"
+            _check_foundation_imports(rel, tree, stdlib_names)
         else:
-            for top, second in imports:
+            for top, second in _iter_imported_roots(tree):
                 if top == "backend":
                     assert second in ("core", "parsing"), f"{rel} violates parsing layering: spaceinvasion.{second}"
                     assert second not in FORBIDDEN_PARSING_PACKAGES
                 else:
                     assert top in stdlib_names or top == "bs4", f"{rel} imports forbidden third-party {top!r}"
+
+
+def test_foundation_import_guard_rejects_non_foundation_imports() -> None:
+    """Foundation import law allows stdlib + peer foundation modules and rejects all other backend/third-party imports."""
+    stdlib_names = set(sys.stdlib_module_names) | {"__future__"}
+    rel = "backend/core/redaction.py"
+
+    # Allowed: stdlib and peer foundation modules.
+    _check_foundation_imports(
+        rel, ast.parse("import re\nfrom backend.core._redaction_cache import ScrubberFn\n"), stdlib_names
+    )
+    _check_foundation_imports(rel, ast.parse("from backend.core import _redaction_cache\n"), stdlib_names)
+
+    # Rejected: any non-foundation backend module, wildcard, relative, self, or third-party import.
+    forbidden = (
+        "import backend.core.env",
+        "from backend.core import env",
+        "from backend.core.config import StrategyConfig",
+        "from backend.db.store import DatabaseStore",
+        "from backend.core import *",
+        "from . import _redaction_cache",
+        "import backend.core.redaction",
+        "import requests",
+    )
+    for snippet in forbidden:
+        with pytest.raises(AssertionError):
+            _check_foundation_imports(rel, ast.parse(snippet), stdlib_names)

@@ -35,6 +35,11 @@ from backend.planner.ai._payback import (
     payback_settings_effective_key,
     pig_build_value_effective_key,
 )
+from backend.planner.ai._points_valuation import (
+    POINTS_VALUATION_MODE,
+    RANK_DEFAULT_GA_GENERATIONS,
+    RANK_DEFAULT_GA_POPULATION_SIZE,
+)
 from backend.planner.ai._problem_queues import TravelLawConfigLike, travel_law_settings_effective_key
 from backend.planner.ai._sim_types import Vec4
 from backend.planner.ai._types import (
@@ -48,6 +53,19 @@ from backend.planner.ai.tuning import _parse_warm_start_genes
 from backend.planner.config_optimizer import RESOURCE_KEYS, normalize_planet_names_map
 
 
+def _apply_rank_ga_defaults(merged: dict[str, object], explicit_keys: set[str]) -> None:
+    if merged.get("economy_focus") != "rank":
+        return
+    if "ga_population_size" not in explicit_keys:
+        merged["ga_population_size"] = min(
+            coerce_int(merged["ga_population_size"], 10), RANK_DEFAULT_GA_POPULATION_SIZE
+        )
+    if "ga_generations" not in explicit_keys:
+        merged["ga_generations"] = min(coerce_int(merged["ga_generations"], 6), RANK_DEFAULT_GA_GENERATIONS)
+    pop_i = coerce_int(merged["ga_population_size"], RANK_DEFAULT_GA_POPULATION_SIZE)
+    merged["ga_elite_count"] = max(1, min(coerce_int(merged["ga_elite_count"], 2), pop_i - 1))
+
+
 def _normalize_ai_params(
     raw_params: Mapping[str, object] | None, *, starbase_config: object | None = None
 ) -> dict[str, object]:
@@ -59,8 +77,7 @@ def _normalize_ai_params(
         if isinstance(base_spare, Mapping)
         else {r: 10.0 for r in RESOURCE_KEYS}
     )
-    explicit_weeks = False
-    explicit_discount = False
+    explicit_keys: set[str] = set()
     if isinstance(raw_params, Mapping):
         for raw_key, raw_val in raw_params.items():
             key = UPPER_AI_PARAM_ALIASES.get(str(raw_key), str(raw_key))
@@ -71,10 +88,7 @@ def _normalize_ai_params(
                 merged[key] = None
             elif raw_val is not None:
                 merged[key] = raw_val
-                if key == "reward_weeks":
-                    explicit_weeks = True
-                elif key == "weekly_discount":
-                    explicit_discount = True
+                explicit_keys.add(key)
 
     merged["reward_weeks"] = coerce_int(merged["reward_weeks"], 26)
     merged["weekly_discount"] = coerce_finite_float(merged["weekly_discount"], 0.90)
@@ -109,10 +123,11 @@ def _normalize_ai_params(
         merged,
         raw_params if isinstance(raw_params, Mapping) else {},
         starbase_config=starbase_config,
-        explicit_weeks=explicit_weeks,
-        explicit_discount=explicit_discount,
+        explicit_weeks=("reward_weeks" in explicit_keys),
+        explicit_discount=("weekly_discount" in explicit_keys),
         default_payback_days=DEFAULT_PAYBACK_WINDOW_DAYS,
     )
+    _apply_rank_ga_defaults(merged, explicit_keys)
     if "warm_start_genes" in merged:
         parsed_warm = _parse_warm_start_genes(merged.get("warm_start_genes"))
         if parsed_warm is not None:
@@ -218,6 +233,8 @@ def resolve_plan_policy_settings(
         raw_tc_meta = target_config.get("meta_parameters") if isinstance(target_config, Mapping) else None
         if isinstance(raw_tc_meta, Mapping) and "solar_cells_mode" in raw_tc_meta:
             solar_settings = resolve_solar_params(raw_tc_meta)
+    if cfg.get("economy_focus") == "rank":
+        return solar_settings, POINTS_VALUATION_MODE, 0.0, safe_cfg_bool(cfg.get("ai_use_measured_travel_law"), True)
     val_mode = str(cfg["planner_valuation"])
     pb_days = coerce_finite_float(cfg["payback_window_days"], 14.0)
     pb_hours = pb_days * 24.0 if (val_mode == "starbase" and pb_days > 0.0) else 0.0

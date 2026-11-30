@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 import datetime
 import time
 
@@ -10,15 +10,13 @@ from backend.core.coercion import coerce_finite_float, coerce_int, sanitize_json
 from backend.core.config import safe_cfg_bool
 from backend.planner._starbase_capacity import summarize_starbase_shipyards
 from backend.planner.ai._end_date import estimate_end_date_starbase_meta, resolve_runner_horizon_args
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE
 from backend.planner.ai._runner_params import (
     _normalize_ai_params,
-    merchant_price_weights,
     resolve_attack_income_basis,
     resolve_plan_policy_settings,
     resolve_runner_planet_names,
-    resolve_runner_sim_attack_pair,
     resolve_runner_slot_saturation,
-    resolve_runner_spare_map,
 )
 from backend.planner.ai._runner_report import (
     _build_factor_levels,
@@ -30,9 +28,10 @@ from backend.planner.ai._runner_summary import (
     build_smelting_report,
     build_summary_payload,
     enrich_attack_telemetry,
+    extract_in_progress_sections,
 )
 from backend.planner.ai._types import PATH_GENE_RANGES, GameStateLike
-from backend.planner.ai._value_plan_prices import resolve_runner_starbase_prices
+from backend.planner.ai._value_plan_prices import build_runner_simulator
 from backend.planner.ai.path_strategy import PathStrategy
 from backend.planner.ai.problem import build_path_problem
 from backend.planner.ai.simulator import EmpirePathSimulator
@@ -122,7 +121,11 @@ def _run_strategies_and_ga(
     )
     speed_w, scarcity_f = coerce_finite_float(cfg["speed_weight"], 1.5), coerce_finite_float(cfg["scarcity_focus"], 1.0)
     reval = coerce_int(cfg["revalue_every_steps"], 25)
-    val_label = "Starbase" if simulator.valuation_mode == "starbase" else "Merchant"
+    val_label = (
+        "Points"
+        if simulator.valuation_mode == POINTS_VALUATION_MODE
+        else ("Starbase" if simulator.valuation_mode == "starbase" else "Merchant")
+    )
     strategies: list[PathStrategy] = []
     if simulator.payback_window_hours <= 0.0:
         strategies.append(PathStrategy("cheapest step first", rule="cheapest", patience=patience))
@@ -204,24 +207,6 @@ def _run_strategies_and_ga(
     return best_strategy, best_run, search_summary
 
 
-def _extract_in_progress_sections(
-    problem: Mapping[str, object],
-) -> tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, object]]]:
-    raw_b, raw_r, raw_f = (
-        problem.get("in_progress_builds"),
-        problem.get("in_progress_research"),
-        problem.get("in_flight_arrivals"),
-    )
-    in_b = [dict(r) for r in raw_b if isinstance(r, Mapping)] if isinstance(raw_b, Sequence) else []
-    in_r = [dict(r) for r in raw_r if isinstance(r, Mapping)] if isinstance(raw_r, Sequence) else []
-    in_f = (
-        [{k: v for k, v in r.items() if k != "cargo_tuple"} for r in raw_f if isinstance(r, Mapping)]
-        if isinstance(raw_f, Sequence)
-        else []
-    )
-    return in_b, in_r, in_f
-
-
 def _assemble_final_payload(
     simulator: EmpirePathSimulator,
     problem: Mapping[str, object],
@@ -256,7 +241,7 @@ def _assemble_final_payload(
     )
     tr_matrix, tr_demand = build_transport_report(simulator, problem, best_run, dispatch_delay_sec)
     smelting_out = build_smelting_report(simulator, best_run)
-    in_b, in_r, in_f = _extract_in_progress_sections(problem)
+    in_b, in_r, in_f = extract_in_progress_sections(problem)
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
     summary = build_summary_payload(
         simulator,
@@ -335,8 +320,8 @@ def run_ai_planner(
         colony_founding_hours=coerce_finite_float(cfg.get("colony_founding_hours"), 0.0),
         planet_names=resolve_runner_planet_names(params),
         solar_settings=solar_settings,
-        expand_economy_beyond_targets=(val_mode == "starbase"),
-        cap_buildings_to_co_targets=(cfg.get("economy_focus") == "growth"),
+        expand_economy_beyond_targets=(val_mode in ("starbase", POINTS_VALUATION_MODE)),
+        cap_buildings_to_co_targets=(cfg.get("economy_focus") in ("growth", "rank")),
         starbase_config=starbase_config,
         use_measured_travel_law=use_measured_travel,
         pig_build_value_enabled=safe_cfg_bool(cfg.get("ai_pig_build_value_enabled"), True),
@@ -346,42 +331,38 @@ def run_ai_planner(
         fixed_income=income_meta[0],
         slot_income=income_meta[1],
     )
-    sb_weights, sb_meta = resolve_runner_starbase_prices(
+    raw_sim, sb_meta = build_runner_simulator(
         problem,
+        cfg=cfg,
+        val_mode=val_mode,
+        pb_hours=pb_hours,
+        price_pb_h=price_pb_h,
+        use_measured_travel=use_measured_travel,
+        end_utc=end_utc,
+        rem_end_h=rem_end_h,
+        eff_weeks=eff_weeks,
+        h_cap=h_cap,
+        fixed_cc=fixed_cc,
+        sat_enabled=sat_enabled,
         attack_telemetry=telemetry,
+        fixed_inc=income_meta[0],
+        slot_inc=income_meta[1],
         params=params,
-        payback_window_hours=price_pb_h,
-        has_end_date=(rem_end_h is not None),
+        now_ts=state.timestamp,
     )
-    sim_fixed, sim_slot = resolve_runner_sim_attack_pair(
-        problem, income_meta[0], income_meta[1], sat_enabled=sat_enabled, eff_weeks=eff_weeks, horizon_cap_hours=h_cap
-    )
-    simulator = EmpirePathSimulator(
-        problem,
-        sim_fixed,
-        slot_attack_income=sim_slot,
-        fleet_command_center_level=fixed_cc,
-        spare_percent=resolve_runner_spare_map(cfg),
-        reward_weeks=eff_weeks,
-        weekly_discount=coerce_finite_float(cfg["weekly_discount"], 0.90),
-        transport_dispatch_delay_minutes=coerce_finite_float(cfg["transport_dispatch_delay_minutes"], 30.0),
-        model_transport_travel=True,
-        valuation_mode=val_mode,
-        payback_window_hours=pb_hours,
-        starbase_prices=sb_weights if val_mode == "starbase" else merchant_price_weights(),
-        use_measured_travel_law=use_measured_travel,
-        horizon_cap_hours=h_cap,
-        has_end_date=(rem_end_h is not None),
-        account_end_utc=end_utc,
-    )
+    assert isinstance(raw_sim, EmpirePathSimulator)
+    simulator = raw_sim
     if progress_cb is not None:
         progress_cb("simulating_baselines", 0.12)
     warm_genes = _parse_warm_start_genes(params.get("warm_start_genes") if isinstance(params, Mapping) else None)
     best_strategy, best_run, search_summary = _run_strategies_and_ga(simulator, cfg, warm_genes, progress_cb)
     if progress_cb is not None:
         progress_cb("finalizing", 0.94)
-    end_meta = estimate_end_date_starbase_meta(state, best_run=best_run, end_utc=end_utc, rem_end_h=rem_end_h)
-    sb_meta_full = {**sb_meta, "shipyards": summarize_starbase_shipyards(state, starbase_config), **end_meta}
+    sb_meta_full = {
+        **sb_meta,
+        "shipyards": summarize_starbase_shipyards(state, starbase_config),
+        **estimate_end_date_starbase_meta(state, best_run=best_run, end_utc=end_utc, rem_end_h=rem_end_h),
+    }
     result = _assemble_final_payload(
         simulator,
         problem,

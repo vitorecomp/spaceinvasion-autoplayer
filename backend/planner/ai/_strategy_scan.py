@@ -8,6 +8,7 @@ from backend.core.coercion import coerce_int
 from backend.planner.ai._accel_eval import offer_accelerator_step
 from backend.planner.ai._event_horizon import sim_effective_horizon_hours
 from backend.planner.ai._payback_sim import flow_building_gain_and_energy
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE
 from backend.planner.ai._sim_lab_jit import lab_build_blocked_by_jit_deadline, lab_jit_windows
 from backend.planner.ai._sim_types import PriorityKey, Proposal, SimulatorView, Vec4
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
@@ -145,7 +146,7 @@ def _offer_b8_lab_step(
             values=values,
             income_value=income_value,
         )
-    elif urgent > 0.0:
+    elif urgent > 0.0 or (sim.valuation_mode == POINTS_VALUATION_MODE and not sim.is_payback_extra[step]):
         offer_step(sim, step, nothing, urgent, entries, requests, values=values, income_value=income_value)
 
 
@@ -244,5 +245,5 @@ def scan_building_chain(
             entries=entries,
             requests=requests,
         )
-    elif urgent > 0.0:
+    elif urgent > 0.0 or (sim.valuation_mode == POINTS_VALUATION_MODE and not sim.is_payback_extra[step]):
         offer_step(sim, step, nothing, urgent, entries, requests, values=values, income_value=income_value)

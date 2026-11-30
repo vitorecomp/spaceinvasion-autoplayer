@@ -131,6 +131,7 @@ Collect daily login bonus and inspect or activate free Interdimensional Transmit
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 | `play_count` | `int` | No | `1` | min=1, max=10 |
+| `auto_batch` | `bool` | No | `False` | — |
 | `include_frames` | `bool` | No | `False` | — |
 
 ## `ai_planner_get`

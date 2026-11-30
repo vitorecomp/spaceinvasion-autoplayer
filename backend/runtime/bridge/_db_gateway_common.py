@@ -14,7 +14,10 @@ from backend.core.catalog.json_sanitize import safe_key
 from backend.core.redaction import redact_sensitive, redact_text
 from backend.core.transmitter_hold import server_day_key
 from backend.db.dto import NotificationRecord
-from backend.db.queries._transmitter_reads import query_executed_transmitter_actions_in_window
+from backend.db.queries._transmitter_reads import (
+    query_executed_transmitter_actions_in_window,
+    query_executed_transmitter_bursts_in_window,
+)
 from backend.db.store import DatabaseStore
 
 
@@ -160,6 +163,16 @@ class _GatewayCore:
         """List executed live `ACTIVATE_TRANSMITTER` rows `(ts, message, reconcile_key)` in window."""
         with self._store.session() as session:
             return query_executed_transmitter_actions_in_window(session, since_ts=since_ts, until_ts=until_ts)
+
+    def get_executed_transmitter_bursts_in_window(
+        self,
+        *,
+        since_ts: float,
+        until_ts: float,
+    ) -> list[tuple[float, str, str, int, tuple[str, ...]]]:
+        """List executed live `ACTIVATE_TRANSMITTER` bursts `(ts, message, rec_key, count, prizes)`."""
+        with self._store.session() as session:
+            return query_executed_transmitter_bursts_in_window(session, since_ts=since_ts, until_ts=until_ts)
 
 
 __all__ = [

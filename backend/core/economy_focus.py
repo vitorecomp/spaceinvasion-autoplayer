@@ -1,14 +1,22 @@
-"""Canonical `economy_focus` switch (`starbases` | `growth`) and derived policy helpers.
+"""Canonical `economy_focus` switch (`starbases` | `growth` | `rank`) and derived policy helpers.
 
-`economy_focus` derives the effective AI-Planner payback window, Hub lender withholding rule,
-and FIFO-1 colony loan starvation bound at plan/runtime time **without** mutating the user's
-saved `payback_window_days` or `starbase_sink_enabled` fields:
+`economy_focus` derives the effective AI-Planner payback window, valuation mode, Hub lender
+withholding rule, demand-driven Blast furnace rule, and sink reserves at plan/runtime time
+**without** mutating the user's saved `payback_window_days`, `planner_valuation`, or
+`starbase_sink_enabled` fields:
 - `"starbases"` (default): byte-identical to pre-switch behavior.
 - `"growth"` (Row 5b-168h): uses `economy_focus_growth_payback_days` (default `30.0`), lets
   `hub_lender` fund colony steps before `P2` Starbase sink orders (no Starbase horizon or
   listed-sink withholding), keeps the Starbase sink ON for hourly leftovers, and activates a
   single FIFO-1 Hub sink reserve only when a funded colony step has been Hub-loan-short for at
   least `economy_focus_loan_starvation_hours` (default `168.0 h`), releasing it on funding.
+- `"rank"`: orders AI-Planner steps by account-points production (`1:1:1:0` PMK valuation,
+  payback cutoff OFF, still capped at Config Optimizer goals), makes Blast furnaces strictly
+  demand-driven (ON only for funded non-starbase Metal needs or `>=99%`/`95%` Pig overflow,
+  never for the Starbase sink), keeps the leftover Starbase sink ON using existing Metal and
+  surplus Kryptonite above lender-horizon funded steps (paused while a Merchant window is
+  active), and routes Merchant surplus Spice, Metal, and excess Kryptonite into Pig iron and
+  Kryptonite in the plan's ratio.
 """
 
 from __future__ import annotations
@@ -21,6 +29,7 @@ from backend.core.settings.schema import VALID_ECONOMY_FOCUS_MODES
 
 ECONOMY_FOCUS_STARBASES: str = "starbases"
 ECONOMY_FOCUS_GROWTH: str = "growth"
+ECONOMY_FOCUS_RANK: str = "rank"
 DEFAULT_ECONOMY_FOCUS: str = ECONOMY_FOCUS_STARBASES
 DEFAULT_GROWTH_PAYBACK_DAYS: float = 30.0
 DEFAULT_LOAN_STARVATION_HOURS: float = 168.0
@@ -62,7 +71,7 @@ def normalize_economy_focus(
     default: str = DEFAULT_ECONOMY_FOCUS,
     strict: bool = False,
 ) -> str:
-    """Normalize `economy_focus` to `'starbases'` or `'growth'`."""
+    """Normalize `economy_focus` to `'starbases'`, `'growth'`, or `'rank'`."""
     if value is None:
         return default
     if isinstance(value, str):
@@ -91,6 +100,21 @@ def is_growth_economy_focus(source: object) -> bool:
     return resolve_economy_focus(source) == ECONOMY_FOCUS_GROWTH
 
 
+def is_rank_economy_focus(source: object) -> bool:
+    """Return True when `source` selects `'rank'` mode."""
+    return resolve_economy_focus(source) == ECONOMY_FOCUS_RANK
+
+
+def is_growth_or_rank_economy_focus(source: object) -> bool:
+    """Return True when `source` selects `'growth'` or `'rank'` (lender-first, CO-capped) mode."""
+    return resolve_economy_focus(source) in (ECONOMY_FOCUS_GROWTH, ECONOMY_FOCUS_RANK)
+
+
+def uses_demand_driven_furnaces(source: object) -> bool:
+    """Return True when Blast furnaces run strictly demand-driven (`'rank'` mode only)."""
+    return is_rank_economy_focus(source)
+
+
 def resolve_growth_payback_days(source: object, *, default: float = DEFAULT_GROWTH_PAYBACK_DAYS) -> float:
     """Return clamped `economy_focus_growth_payback_days` in `[0.0, 365.0]`."""
     raw: object = None
@@ -106,7 +130,10 @@ def resolve_growth_payback_days(source: object, *, default: float = DEFAULT_GROW
 
 def effective_payback_window_days(source: object, *, default: float = 14.0) -> float:
     """Derive effective payback window (days) without mutating `source.payback_window_days`."""
-    if is_growth_economy_focus(source):
+    mode = resolve_economy_focus(source)
+    if mode == ECONOMY_FOCUS_RANK:
+        return 0.0
+    if mode == ECONOMY_FOCUS_GROWTH:
         return resolve_growth_payback_days(source)
     raw: object = None
     if isinstance(source, _PaybackFieldLike):
@@ -120,7 +147,7 @@ def effective_payback_window_days(source: object, *, default: float = 14.0) -> f
 
 
 def effective_starbase_sink_enabled(source: object, *, default: bool = True) -> bool:
-    """Derive effective Starbase sink enablement (`growth` keeps leftovers sink ON when enabled)."""
+    """Derive effective Starbase sink enablement (`growth`/`rank` keep leftovers sink ON when enabled)."""
     if isinstance(source, _SinkFieldLike):
         return bool(source.starbase_sink_enabled)
     if isinstance(source, Mapping):
@@ -144,8 +171,8 @@ def effective_loan_starvation_hours(source: object, *, default: float = DEFAULT_
 
 
 def hub_lender_withholds_starbase_reserve(source: object) -> bool:
-    """Return True in `'starbases'` mode (today's behavior), False in `'growth'` (lender first)."""
-    return not is_growth_economy_focus(source)
+    """Return True in `'starbases'` mode (today's behavior), False in `'growth'` / `'rank'` (lender first)."""
+    return not is_growth_or_rank_economy_focus(source)
 
 
 def economy_focus_effective_key(source: object) -> tuple[str, float]:
@@ -155,13 +182,18 @@ def economy_focus_effective_key(source: object) -> tuple[str, float]:
     existing plans in default `'starbases'` mode never trigger spurious drift.
     """
     mode = resolve_economy_focus(source)
+    if mode == ECONOMY_FOCUS_RANK:
+        return mode, 0.0
     growth_pb = resolve_growth_payback_days(source) if mode == ECONOMY_FOCUS_GROWTH else DEFAULT_GROWTH_PAYBACK_DAYS
     return mode, growth_pb
 
 
 def format_economy_focus_label(mode: object) -> str:
-    """Return human-readable label (`'Growth'` or `'Starbases'`)."""
-    return "Growth" if normalize_economy_focus(mode) == ECONOMY_FOCUS_GROWTH else "Starbases"
+    """Return human-readable label (`'Rank'`, `'Growth'`, or `'Starbases'`)."""
+    norm = normalize_economy_focus(mode)
+    if norm == ECONOMY_FOCUS_RANK:
+        return "Rank"
+    return "Growth" if norm == ECONOMY_FOCUS_GROWTH else "Starbases"
 
 
 __all__ = [
@@ -175,6 +207,7 @@ __all__ = [
     "ECONOMY_FOCUS_GROWTH",
     "ECONOMY_FOCUS_GROWTH_PROGRESS_META_KEY",
     "ECONOMY_FOCUS_LOAN_WAITS_META_KEY",
+    "ECONOMY_FOCUS_RANK",
     "ECONOMY_FOCUS_SAMPLE_EVENT_KIND",
     "ECONOMY_FOCUS_STARBASES",
     "EconomyFocusConfigLike",
@@ -189,7 +222,10 @@ __all__ = [
     "format_economy_focus_label",
     "hub_lender_withholds_starbase_reserve",
     "is_growth_economy_focus",
+    "is_growth_or_rank_economy_focus",
+    "is_rank_economy_focus",
     "normalize_economy_focus",
     "resolve_economy_focus",
     "resolve_growth_payback_days",
+    "uses_demand_driven_furnaces",
 ]

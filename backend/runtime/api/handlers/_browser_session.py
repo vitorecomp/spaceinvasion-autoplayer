@@ -26,6 +26,7 @@ from backend.runtime.bridge._helpers_sig import (
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
+from backend.runtime.bridge._session_loss_breadcrumb import run_with_auth_url_capture
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import (
@@ -357,7 +358,7 @@ def run_browser_command(
                 bridge, cmd=cmd, dry_run=dry_run, force_refresh=force_refresh, now_mono=now_mono, stack=stack
             )
             session._abort_if_commander_paused()
-            return fn(session)
+            return run_with_auth_url_capture(ctx, lambda: fn(session), client_getter=lambda: session._client)
 
     try:
         return run_with_single_fresh_login_recovery(bridge, _run_once)
