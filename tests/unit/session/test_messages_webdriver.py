@@ -189,6 +189,10 @@ def _elem_matches_part(el: _FakeWebElement, part: str) -> bool:
     if 'a[href*="' in p:
         if el.tag_name != "a":
             return False
+        if p.startswith(".msg-top__pager ") and "top" not in str(el.get_attribute("class") or ""):
+            return False
+        if p.startswith(".msg-bot__pager ") and "bot" not in str(el.get_attribute("class") or ""):
+            return False
         href = el.get_attribute("href") or ""
         tokens = [seg.split('"')[0] for seg in p.split('[href*="')[1:]]
         return all(tok in href for tok in tokens)
@@ -1101,3 +1105,52 @@ def test_delete_wait_timeout_unchanged_rows_and_deadline_pace() -> None:
     assert pace_calls == []
     assert sub_d.click_count == 0
     assert cli_d.last_deleted_server_msg_ids == ()
+
+
+def test_open_messages_clicks_live_next_pager_anchor_before_url_fallback() -> None:
+    """When already on the matching `internalMessages` folder, `open_messages(..., start=N)` clicks the live pager anchor."""
+    from unittest.mock import patch
+
+    drv = _FakeMessageDriver("<html><body><table></table></body></html>")
+    drv.current_href = "https://uni.test/indexInternal.es?action=internalMessages&type=fleet&sid=S1"
+    decoy_1000 = _FakeWebElement(
+        "a",
+        text="11",
+        attrs={
+            "class": "top",
+            "href": "indexInternal.es?action=internalMessages&type=fleet&start=1000&limit_friends=&limit_ignore=&sid=S1",
+        },
+    )
+    next_100 = _FakeWebElement(
+        "a",
+        text="Next »",
+        attrs={
+            "class": "top",
+            "href": "indexInternal.es?action=internalMessages&type=fleet&start=100&limit_friends=&limit_ignore=&sid=S1&sid=S1",
+        },
+        on_click=lambda _el: (
+            setattr(
+                drv, "current_href", "https://uni.test/indexInternal.es?action=internalMessages&type=fleet&start=100"
+            ),
+            drv.set_main_html("<div id='page2'>Fleet page 2</div>"),
+        ),
+    )
+    drv.elements = [decoy_1000, next_100]
+    cli = _make_client(drv)
+
+    url_opens: list[str] = []
+    with (
+        patch.object(cli._frames, "resolve_sid_query", return_value="sid=S1"),
+        patch.object(cli._frames, "open_frame_url_with_retry", side_effect=lambda u, **_kw: url_opens.append(u) or ""),
+        patch.object(cli._frames, "wait_frame_ready", side_effect=lambda *_a, **_kw: drv.page_source),
+    ):
+        html = cli.open_messages("fleet", start=100)
+        assert "Fleet page 2" in html
+        assert next_100.click_count == 1
+        assert decoy_1000.click_count == 0
+        assert url_opens == []
+
+        # Cold open from another folder falls back cleanly to URL navigation
+        drv.current_href = "https://uni.test/indexInternal.es?action=internalHome&sid=S1"
+        cli.open_messages("fleet", start=200)
+        assert len(url_opens) == 1 and "type=fleet&start=200&sid=S1" in url_opens[0]
