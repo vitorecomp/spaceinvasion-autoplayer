@@ -26,6 +26,7 @@ from backend.runtime.bridge._helpers_sig import (
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
+from backend.runtime.bridge._runtime_stats_flush import record_first_browser_call_for_ctx
 from backend.runtime.bridge._session_loss_breadcrumb import run_with_auth_url_capture
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
@@ -90,6 +91,7 @@ class BrowserCommandSession:
             raise GalaxyScanInProgressError(self._bridge.galaxy_scan_busy_error_message())
         if self._client is None:
             recover_bridge_self_restart_locked(self._bridge)
+            record_first_browser_call_for_ctx(ctx, command_fallback=self.cmd)
             self._client = self._stack.enter_context(ctx.client_factory(ctx.debug_port))
         if self._client.driver is not None:
             cur_u = str(self._client.driver.current_url or "")

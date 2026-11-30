@@ -20,6 +20,7 @@ from backend.runtime.bridge._hostile_lifecycle import apply_home_observation_fie
 from backend.runtime.bridge._ledgers_plan_eval import record_boot_event
 from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
 from backend.runtime.bridge._lock_timing import (
+    arrival_timing_scope,
     browser_cmd_timing_scope,
     current_browser_cmd_timing,
     is_bot_command_summary,
@@ -263,7 +264,7 @@ class ModularGameApiBridge:
         """Dispatch a `POST /command` JSON payload via `CommandRegistry` with lock-aware locking."""
         had_outer_timing = current_browser_cmd_timing() is not None
         t0 = timing_perf_counter()
-        with browser_cmd_timing_scope() as cmd_rec:
+        with browser_cmd_timing_scope() as cmd_rec, arrival_timing_scope():
             note_browser_cmd_views(self.ctx.page_limiter, is_start=True)
             try:
                 raw_cmd = payload.get("command") if isinstance(payload, Mapping) else None

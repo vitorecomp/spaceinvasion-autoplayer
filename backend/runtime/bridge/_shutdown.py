@@ -130,6 +130,9 @@ def close_bridge_safely(
     if stop_sweep_fn is not None:
         stop_sweep_fn()
     flush_lock_hold_stats(ctx, force=True)
+    from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats
+
+    flush_runtime_stats(ctx, force=True)
 
     eff_drain = BROWSER_DRAIN_BUDGET_S if browser_drain_timeout_s is None else max(0.0, float(browser_drain_timeout_s))
     eff_persist = PERSIST_LOCK_BUDGET_S if persist_lock_timeout_s is None else max(0.0, float(persist_lock_timeout_s))

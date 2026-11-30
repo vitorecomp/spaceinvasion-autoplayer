@@ -7,6 +7,8 @@ import logging
 import re
 import time
 
+from selenium.webdriver.common.by import By
+
 from backend.core.coercion import coerce_int
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._messages_delete import delete_messages_webdriver
@@ -25,7 +27,7 @@ from backend.session.client._messages_plan import (
     merge_captured_bodies_into_list_html,
     plan_message_expansions,
 )
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
@@ -98,34 +100,83 @@ class MessageInboxOps:
             _LOGGER.debug("Message subtype click skipped: %s", exc)
             return html
 
-    def _click_pager_offset_if_needed(self, start: int | None, html: str) -> str:
-        if start is None or int(start) <= 0:
-            return html
-        target_s = int(start)
-        sels = (
+    def _find_pager_offset_anchor(self, clean_type: str, target_s: int) -> WebElementLike | None:
+        has_t = bool(clean_type and clean_type.lower() != "all")
+        t_flt = f'[href*="type={clean_type}"]' if has_t else ""
+        base_sels = (
             f'.msg-top__pager a[href*="start={target_s}"]',
+            f'.msg-bot__pager a[href*="start={target_s}"]',
             f'a[href*="action=internalMessages"][href*="start={target_s}"]',
-            f'[onclick*="start={target_s}"]',
         )
+        sels = ([f"{s}{t_flt}" for s in base_sels] if has_t else []) + [*base_sels, f'[onclick*="start={target_s}"]']
+        start_re = re.compile(rf"(?:[?&]|['\"])start={target_s}(?:&|$|['\"])")
+        type_re = re.compile(rf"(?:[?&]|['\"])type={re.escape(clean_type.lower())}(?:&|$|['\"])") if has_t else None
+        for css in sels:
+            try:
+                els = self._state.driver.find_elements(By.CSS_SELECTOR, css)
+            except SELENIUM_NAV_ERRORS:
+                continue
+            for el in els:
+                try:
+                    if not el.is_displayed():
+                        continue
+                    attr = f"{el.get_attribute('href') or ''} {el.get_attribute('onclick') or ''}"
+                    low = attr.lower()
+                    if start_re.search(attr) and (type_re is None or "type=" not in low or type_re.search(low)):
+                        return el
+                except SELENIUM_NAV_ERRORS:
+                    continue
+        return None
+
+    def _is_on_message_folder_frame(self, clean_type: str) -> bool:
+        self._frames.switch_frame("F_Hauptframe")
+        cur_loc = str(self._state.driver.execute_script("return String(location.href || '');") or "").lower()
+        if "action=internalmessages" not in cur_loc:
+            return False
+        if clean_type and clean_type.lower() != "all":
+            return bool(re.search(rf"(?:^|[?&])type={re.escape(clean_type.lower())}(?:&|$)", cur_loc))
+        return "type=" not in cur_loc
+
+    def _click_pager_offset_anchor(
+        self,
+        *,
+        clean_type: str,
+        target_s: int,
+        require_current_folder: bool,
+    ) -> str | None:
         try:
-            self._frames.switch_frame("F_Hauptframe")
-            if first_visible_element(self._state.driver, *sels) is None:
-                return html
+            with self._state.driver_lock:
+                if require_current_folder:
+                    if not self._is_on_message_folder_frame(clean_type):
+                        return None
+                else:
+                    self._frames.switch_frame("F_Hauptframe")
+                if self._find_pager_offset_anchor(clean_type, target_s) is None:
+                    return None
             tok = self._frames.mark_frame_navigation("F_Hauptframe")
             ok, warn = click_with_scroll_retry(
                 self._state.driver,
-                lambda: first_visible_element(self._state.driver, *sels),
+                lambda: self._find_pager_offset_anchor(clean_type, target_s),
                 label=f"messages:pager:{target_s}",
             )
             if not ok:
-                self._state.last_message_ui_warnings = (warn,)
-                return html
+                if not require_current_folder:
+                    self._state.last_message_ui_warnings = (warn,)
+                return None
             return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=tok)
-        except (RateLimitError, SpaceInvasionAuthError):
+        except (RateLimitError, SpaceInvasionAuthError, AntiBotChallengeError):
             raise
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("Message pager click skipped: %s", exc)
+            return None
+
+    def _click_pager_offset_if_needed(self, clean_type: str, start: int | None, html: str) -> str:
+        if start is None or int(start) <= 0:
             return html
+        clicked = self._click_pager_offset_anchor(
+            clean_type=clean_type, target_s=int(start), require_current_folder=False
+        )
+        return clicked if isinstance(clicked, str) and clicked.strip() else html
 
     def select_messages_page_size(self, page_size: int = 100, *, priority: str = "interactive") -> str | None:
         """Select `page_size` (e.g. 100) in the unnamed inbox page-size `<select>` if present and different."""
@@ -164,6 +215,15 @@ class MessageInboxOps:
             Select(target_sel).select_by_value(target_str)  # type: ignore[arg-type]
         return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=nav_tok)
 
+    def _finalize_opened_messages(self, html: str, *, page_size: int | None, priority: str) -> str:
+        out = html
+        if page_size is not None and int(page_size) >= 10:
+            resized = self.select_messages_page_size(int(page_size), priority=priority)
+            if isinstance(resized, str) and resized.strip():
+                out = resized
+        resolve_main_window_handle(self._state)
+        return out
+
     def open_messages(
         self,
         msg_type: str = "spio",
@@ -180,6 +240,12 @@ class MessageInboxOps:
         self._state.pace(priority=priority)
         with self._state.driver_lock:
             ensure_main_window_focused(self._state)
+        if clean_start is not None and clean_start > 0:
+            clicked_html = self._click_pager_offset_anchor(
+                clean_type=clean_type, target_s=clean_start, require_current_folder=True
+            )
+            if isinstance(clicked_html, str) and clicked_html.strip():
+                return self._finalize_opened_messages(clicked_html, page_size=page_size, priority=priority)
         sid_query = self._frames.resolve_sid_query()
         if sid_query:
             parts = ["action=internalMessages"]
@@ -192,19 +258,14 @@ class MessageInboxOps:
                 self._frames.build_internal_url("&".join(parts)),
                 expected_action="internalMessages",
             )
-            if page_size is not None and int(page_size) >= 10:
-                resized = self.select_messages_page_size(int(page_size), priority=priority)
-                if isinstance(resized, str) and resized.strip():
-                    html = resized
-            resolve_main_window_handle(self._state)
-            return html
+            return self._finalize_opened_messages(html, page_size=page_size, priority=priority)
         html = self._open_messages_via_menu_click(clean_type)
         out = self._select_message_subtype_if_needed(clean_type, html)
         if page_size is not None and int(page_size) >= 10:
             resized = self.select_messages_page_size(int(page_size), priority=priority)
             if isinstance(resized, str) and resized.strip():
                 out = resized
-        out = self._click_pager_offset_if_needed(clean_start, out)
+        out = self._click_pager_offset_if_needed(clean_type, clean_start, out)
         resolve_main_window_handle(self._state)
         return out
 

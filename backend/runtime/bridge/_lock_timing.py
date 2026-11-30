@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.runtime._arrival_timing import arrival_timing_scope
 from backend.runtime._lock_timing import (
     SLOW_BROWSER_CMD_THRESHOLD_SECONDS,
     SLOW_THRESHOLD_SECONDS,
@@ -38,6 +39,7 @@ __all__ = [
     "SLOW_THRESHOLD_SECONDS",
     "StateReadTimingRecorder",
     "acquire_timed_lock",
+    "arrival_timing_scope",
     "bot_command_summary_scope",
     "browser_cmd_timing_scope",
     "current_browser_cmd_timing",
