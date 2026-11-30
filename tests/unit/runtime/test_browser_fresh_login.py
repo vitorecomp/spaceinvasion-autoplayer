@@ -1187,15 +1187,26 @@ def test_first_boot_id_while_not_in_game_triggers_fresh_restart_and_resets_timer
         assert ev["details"]["fresh_login"] is True
         assert isinstance(ev["details"]["login_seconds"], float)
 
-        # Subcase C (#1439): mid-session Chromium crash (boot_id unchanged, profile wiped -> not in game) recovers once under lock.
+        # Subcase C (#1439 + #1463): mid-session crash (boot_id unchanged) emits session_relogin and preserves restart timers.
+        saved_restart_ts = bridge.ctx.browser_restart.last_restart_ts
+        saved_anchor_ts = bridge.ctx.browser_restart.timer_anchor_ts
+        saved_next_ts = bridge.get_bot_control()["browser_restart"]["next_restart_ts"]
         live_state["in_game"] = False
         snap_res = bridge.handle_command({"command": "plan", "refresh": True})
         assert snap_res["ok"] is True
         assert live_state["login_calls"] == 2
-        ev_crash = bridge.ctx.db.get_latest_runtime_event(kinds=("browser_restart",))
-        assert ev_crash is not None and ev_crash["id"] > ev["id"]
+        ev_restart_after = bridge.ctx.db.get_latest_runtime_event(kinds=("browser_restart",))
+        assert ev_restart_after is not None and ev_restart_after["id"] == ev["id"]
+        ev_crash = bridge.ctx.db.get_latest_runtime_event(kinds=("session_relogin",))
+        assert ev_crash is not None
         assert ev_crash["details"]["fresh_login"] is True
+        assert ev_crash["details"]["boot_id_unchanged"] is True
         assert isinstance(ev_crash["details"]["login_seconds"], float)
+        assert isinstance(ev_crash["details"]["pages_loaded"], int)
+        assert isinstance(ev_crash["details"]["seconds_since_prev_login"], float)
+        assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
+        assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor_ts
+        assert bridge.get_bot_control()["browser_restart"]["next_restart_ts"] == saved_next_ts
 
         # Single-attempt protection when mid-session crash login hits 2FA with boot_id unchanged:
         live_state["in_game"] = False
@@ -1208,5 +1219,10 @@ def test_first_boot_id_while_not_in_game_triggers_fresh_restart_and_resets_timer
         assert live_state["login_calls"] == 2
         assert bridge.ctx.bot_control.get("login_blocked") is True
         assert bridge.ctx.browser_restart.failed_fresh_login_boot_id == "boot-recreated-pod"
+        assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
+        assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor_ts
+        assert bridge.get_bot_control()["browser_restart"]["next_restart_ts"] == saved_next_ts
+        ev_fail = bridge.ctx.db.get_latest_runtime_event(kinds=("session_relogin",))
+        assert ev_fail is not None and ev_fail["details"]["result"] == "failed"
     finally:
         bridge.close()
