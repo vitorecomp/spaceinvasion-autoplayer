@@ -36,7 +36,13 @@ _RankKey = tuple[float, float, float, int, str]
 
 @dataclass(frozen=True)
 class _BasePairScore:
-    rec: RaidRecommendation
+    atk_power: float
+    def_power: float
+    ratio: float
+    stealth_strike: float
+    cap: int
+    loot_t: tuple[int, int, int, int]
+    loot_sp_eq: float
     ships: dict[str, int]
     total_res: int
     weighted_res: float
@@ -135,11 +141,33 @@ def select_cargo_fleet_fast(
 
 
 def estimate_fuel_fast(
-    ships: Mapping[str, int], origin: _OriginFastMeta, target: _TargetFastMeta, tbl: _RaidShipTable
+    ships: Mapping[str, int],
+    origin: _OriginFastMeta,
+    target: _TargetFastMeta,
+    tbl: _RaidShipTable,
+    *,
+    hulls_fuel_factors: tuple[tuple[float, float], ...] | None = None,
 ) -> int:
     """Estimate round-trip raid Spice fuel using precomputed ship speeds, base fuel, and parsed coords."""
     if not ships:
         return 0
+    fd = (
+        flight_distance_parts(origin.norm_coords_parts, target.norm_parts)
+        if (origin.norm_ok and target.dest_norm_ok)
+        else 1000.0
+    )
+    fd_div = fd / ESCAPE_FUEL_DISTANCE_DIVISOR
+    if hulls_fuel_factors is not None:
+        total = 0.0
+        for qb, ratio in hulls_fuel_factors:
+            total += qb * fd_div * ratio
+        return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
+    if len(ships) == 1:
+        sk, qty = next(iter(ships.items()))
+        if qty <= 0 or sk == "s9" or (bf := tbl.base_fuel.get(sk, 0)) <= 0:
+            return 0
+        total = float(qty) * float(bf) * fd_div
+        return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
     v_fleet = 0.0
     for sk, qty in ships.items():
         if qty <= 0 or sk == "s9":
@@ -150,12 +178,6 @@ def estimate_fuel_fast(
             v_fleet = eff_spd
     if v_fleet == 0.0:
         return 0
-    fd = (
-        flight_distance_parts(origin.norm_coords_parts, target.norm_parts)
-        if (origin.norm_ok and target.dest_norm_ok)
-        else 1000.0
-    )
-    fd_div = fd / ESCAPE_FUEL_DISTANCE_DIVISOR
     total = 0.0
     for sk, qty in ships.items():
         if qty <= 0 or sk == "s9":
@@ -336,7 +358,7 @@ def build_attack_candidate_fast(
     """Build `_AttackCandidate` from a precomputed `_BasePairScore` and slot/yield hold flags."""
     return _AttackCandidate(
         origin.planet,
-        base.rec,
+        None,
         base.total_res,
         base.flight_s,
         base.rph,
@@ -353,4 +375,5 @@ def build_attack_candidate_fast(
         priced_rph=base.eff_priced,
         hold_hub_slot_cost=hold_hub_slot_cost,
         hold_open_price=hold_open_price,
+        base_score=base,
     )
