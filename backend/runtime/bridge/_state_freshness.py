@@ -15,6 +15,7 @@ from backend.core.hostile_alerts import (
     is_enemy_spy_alert,
     is_hostile_attack_alert,
 )
+from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.research_queue_state import (
     has_active_research_jobs,
@@ -22,6 +23,11 @@ from backend.core.research_queue_state import (
 )
 from backend.core.research_queue_state import (
     has_matured_research_queue as has_matured_research_queue_state,
+)
+from backend.core.standing_save_priority import (
+    extract_standing_save_queue_eta,
+    has_matured_non_standing_fleet_queue,
+    standing_save_enabled_in_config,
 )
 from backend.planner import research_program
 from backend.planner._spy_safety_research import spy_safety_research_needed
@@ -161,7 +167,13 @@ def should_fetch_home_page(
         return True
     age = now_mono - ctx.last_home_at
     wall = resolve_bridge_now_wall(ctx, st, now_wall)
-    if has_due_hostile_battle_sync(ctx, now_wall=wall) or has_matured_fleet_queue(st, now_wall=wall):
+    use_hub_standing = standing_save_enabled_in_config(ctx.strategy_config) and not has_active_hostile_attack(st)
+    matured_fleet = (
+        has_matured_non_standing_fleet_queue(st, now_wall=wall)
+        if use_hub_standing
+        else has_matured_fleet_queue(st, now_wall=wall)
+    )
+    if has_due_hostile_battle_sync(ctx, now_wall=wall) or matured_fleet:
         return True
     if any(is_hostile_attack_alert(fa) for fa in (st.fleet_alerts or ())):
         if any(
@@ -175,6 +187,8 @@ def should_fetch_home_page(
     if is_enemy_spy_watch_active(ctx, st, now_ts=wall):
         return age >= HOME_SPY_WATCH_REFRESH_SECONDS
     for job in st.active_queues or ():
+        if use_hub_standing and extract_standing_save_queue_eta(job)[0]:
+            continue
         fin = job.finish_ts
         if isinstance(fin, (int, float)) and not isinstance(fin, bool) and fin > 0.0 and fin <= wall:
             return True

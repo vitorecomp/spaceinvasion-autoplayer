@@ -10,10 +10,7 @@ from backend.core import catalog as game_data
 from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.model import GameState
 from backend.core.research_queue_state import is_research_slot_busy
-from backend.runtime.bridge._boot_probation import (
-    is_snapshot_cache_fresh,
-    note_snapshot_wall_ts,
-)
+from backend.runtime.bridge._boot_probation import is_snapshot_cache_fresh, note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
@@ -28,9 +25,12 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hot_snapshot_worker import commit_gateway_state_snapshot
+from backend.runtime.bridge._standing_save_hub_read import (
+    has_cache_blocking_matured_fleet_or_save,
+    should_run_standing_save_hub_read,
+)
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
-    has_matured_fleet_queue,
     has_matured_research_queue,
     should_fetch_expired_research,
     should_fetch_home_page,
@@ -52,6 +52,8 @@ def resolve_state_read_plan(
     if (not include_buildings) and is_stale_resume_observe_only(ctx, now_mono=now):
         return False, True, False, False, True, PostGateSyncPermit()
     fast_resume = is_post_gate_fast_resume(ctx)
+    if (not fast_resume) and should_run_standing_save_hub_read(ctx, now_mono=now):
+        return False, False, False, False, False, PostGateSyncPermit()
     if fast_resume and can_use_fast_resume_planets_only(ctx):
         return False, False, False, False, True, PostGateSyncPermit()
     eff_home = should_fetch_home_page(ctx, now_mono=now)
@@ -354,17 +356,12 @@ def resolve_get_state_cache_hit(
         return False, safety_lab_pid
     wall_now = resolve_bridge_now_wall(ctx, cached_state)
     can_hit = (
-        is_snapshot_cache_fresh(
-            ctx,
-            now_mono=now,
-            now_wall=wall_now,
-            ttl_s=BridgeConstants.SNAPSHOT_CACHE_TTL_S,
-        )
+        is_snapshot_cache_fresh(ctx, now_mono=now, now_wall=wall_now, ttl_s=BridgeConstants.SNAPSHOT_CACHE_TTL_S)
         and (not include_buildings or ctx.last_buildings_fetched or has_docked_hostile_escape_target(cached_state))
         and safety_lab_pid is None
         and (home_fresh or cached_state is not ctx.last_recorded_state_obj)
         and not has_due_hostile_battle_sync(ctx)
-        and not has_matured_fleet_queue(cached_state, now_wall=wall_now)
+        and not has_cache_blocking_matured_fleet_or_save(ctx, cached_state, wall_now=wall_now, now_mono=now)
         and not has_matured_research_queue(cached_state, now_wall=wall_now)
     )
     return can_hit, safety_lab_pid

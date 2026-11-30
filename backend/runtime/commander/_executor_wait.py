@@ -12,9 +12,14 @@ from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.gate_probation import apply_tick_gate_probation
 from backend.core.model import GameState, PlannedAction, game_state_from_dict, is_asteroid_planet
-from backend.core.night_save_flush import reconcile_tick_night_flush_holds
+from backend.core.night_save_flush import NIGHT_FLUSH_MAX_WAIT_ROUNDS_AFTER_SEEN, reconcile_tick_night_flush_holds
 from backend.core.redaction import format_clean_error
 from backend.core.resume_safe_filter import filter_actions_for_stale_resume
+from backend.core.standing_save_priority import (
+    collect_due_standing_save_pids,
+    collect_immediate_flush_pids,
+    standing_save_pair_rank,
+)
 from backend.planner.heuristics import _count_planet_building_queues
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import safe_finite_float
@@ -124,6 +129,7 @@ def finalize_tick_actions(
     home_obs_stale: bool,
     night_flush_wait_rounds_by_pid: dict[int, int] | None,
     attempted_keys: Collection[tuple[object, ...]] | None,
+    night_flush_attempted_pids: set[int] | None = None,
 ) -> list[PlannedAction]:
     """Apply post-gate probation, stale-resume hold filter, and night standing-save flush holds."""
     prob_chosen = apply_tick_gate_probation(
@@ -137,7 +143,12 @@ def finalize_tick_actions(
     stale_chosen = filter_actions_for_stale_resume(
         prob_chosen, observe_only=eff_obs_only, awaiting_fresh_plan=eff_await_plan
     )
-    return reconcile_tick_night_flush_holds(
+    excl_pids = {
+        int(p)
+        for p, rnd in (night_flush_wait_rounds_by_pid or {}).items()
+        if int(p) > 0 and int(rnd) > NIGHT_FLUSH_MAX_WAIT_ROUNDS_AFTER_SEEN
+    }
+    reconciled = reconcile_tick_night_flush_holds(
         cast(GameState, cur_st),
         stale_chosen,
         cfg,
@@ -147,7 +158,31 @@ def finalize_tick_actions(
         home_observation_stale=bool(home_obs_stale or eff_obs_only),
         wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
         attempted_keys=attempted_keys,
+        attempted_pids=night_flush_attempted_pids,
     )
+    due_save_pids = collect_due_standing_save_pids(reconciled)
+    if not due_save_pids:
+        return reconciled
+    excl_pids |= {int(p) for p in (night_flush_attempted_pids or ()) if int(p) > 0}
+    for k in attempted_keys or ():
+        if (
+            len(k) >= 3
+            and str(k[0]) == "BUILD_SHIP"
+            and coerce_int(k[2], 0) == 16
+            and (kpid := coerce_int(k[1], 0)) > 0
+        ):
+            excl_pids.add(kpid)
+    flush_pids = collect_immediate_flush_pids(reconciled, due_save_pids=due_save_pids, excluded_pids=excl_pids)
+    return [
+        act
+        for _, act in sorted(
+            enumerate(reconciled),
+            key=lambda pair: (
+                standing_save_pair_rank(pair[1], due_save_pids=due_save_pids, flush_pids=flush_pids),
+                pair[0],
+            ),
+        )
+    ]
 
 
 _ = safe_finite_float
