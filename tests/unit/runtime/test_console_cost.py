@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import json
 import logging
 import threading
@@ -16,12 +17,14 @@ import pytest
 import requests
 
 from backend.core.model import BuildingOffer, EnergyBalance, GameState, PlanetState, QueueJob, Resources
+from backend.runtime._lock_timing import timing_clock_override
 import backend.runtime.api.http_server as http_server_mod
 from backend.runtime.bridge.bridge import ModularGameApiBridge
 from backend.runtime.commander_client import GameApiClient
 from tests.e2e.harness import E2ETestHarness
 from tests.goldens.api_scenario import FrozenClock, build_config, build_server
 from tests.goldens.scenarios import GOLDEN_EPOCH
+from tests.pg_harness import DisposablePostgresServer, get_pg_redirector, get_shared_pg_harness
 
 
 def _populate_live_scale_dashboard(bridge: ModularGameApiBridge) -> GameState:
@@ -147,12 +150,19 @@ def _populate_live_scale_dashboard(bridge: ModularGameApiBridge) -> GameState:
     return heavy_state
 
 
-@pytest.mark.usefixtures("pg_dsn")
-def test_console_poll_on_dirty_2_5mb_does_not_delay_concurrent_command_or_reads() -> None:
-    """Concurrent reads and commands never wait behind a dirty ~2.5 MB `/dashboard?refresh=0` poll."""
-    max_dirty_dash_s = 0.50
-    max_concurrent_cmd_s = 2.00
+@dataclass
+class _LiveScaleEnv:
+    harness: E2ETestHarness
+    bridge: ModularGameApiBridge
+    http: requests.Session
+    heavy_state: GameState
+    recorded_state: GameState
+    payload_bytes: int
 
+
+@pytest.fixture(scope="module")
+def _live_scale_env(pg_harness: DisposablePostgresServer) -> Iterator[_LiveScaleEnv]:
+    """Build the ~2.5 MB live-scale E2E harness and PostgreSQL snapshot once per module."""
     with ExitStack() as stack:
         clock = FrozenClock(GOLDEN_EPOCH)
         server = build_server(clock)
@@ -164,76 +174,9 @@ def test_console_poll_on_dirty_2_5mb_does_not_delay_concurrent_command_or_reads(
         bridge = h.bridge
         assert isinstance(bridge, ModularGameApiBridge)
 
-        _populate_live_scale_dashboard(bridge)
-        bridge.publish_snapshot()
-        warm_resp = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=30.0)
-        assert warm_resp.status_code == 200
-        payload_bytes = len(warm_resp.content)
-        assert payload_bytes >= 2_400_000, f"Expected live-scale >=2.4MB dashboard, got {payload_bytes} bytes"
-
-        bridge.ctx.invalidate_dashboard_cache()
-
-        def _timed_get(path: str) -> tuple[float, requests.Response]:
-            sess = requests.Session()
-            sess.trust_env = False
-            try:
-                t0 = time.perf_counter()
-                resp = sess.get(f"{h.base_url}{path}", timeout=30.0)
-                return time.perf_counter() - t0, resp
-            finally:
-                sess.close()
-
-        def _timed_cmd(payload: dict[str, Any]) -> tuple[float, dict[str, Any]]:
-            with GameApiClient(base_url=h.base_url, timeout=30.0) as cli:
-                t0 = time.perf_counter()
-                out = cli.send_command(payload)
-                return time.perf_counter() - t0, out
-
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            f_dash = pool.submit(_timed_get, "/dashboard?refresh=0")
-            f_ver = pool.submit(_timed_get, "/ui-version")
-            f_hlth = pool.submit(_timed_get, "/health")
-            f_bs = pool.submit(_timed_get, "/bot_status")
-            f_ctrl = pool.submit(_timed_cmd, {"command": "bot_control", "paused": True})
-            f_cfg = pool.submit(_timed_cmd, {"command": "config"})
-            t_dash, r_dash = f_dash.result()
-            t_ver, r_ver = f_ver.result()
-            t_hlth, r_hlth = f_hlth.result()
-            t_bs, r_bs = f_bs.result()
-            t_ctrl, ctrl_out = f_ctrl.result()
-            t_cfg, cfg_out = f_cfg.result()
-
-        assert r_dash.status_code == 200 and r_ver.status_code == 200
-        assert r_hlth.status_code == 200 and r_bs.status_code == 200
-        assert ctrl_out["ok"] is True and cfg_out["ok"] is True
-        assert t_dash < max_dirty_dash_s, f"Concurrent dirty /dashboard took {t_dash:.3f}s"
-        assert t_ver < max_dirty_dash_s, f"Concurrent /ui-version took {t_ver:.3f}s"
-        assert t_hlth < max_dirty_dash_s, f"Concurrent /health took {t_hlth:.3f}s"
-        assert t_bs < max_concurrent_cmd_s, f"Concurrent /bot_status took {t_bs:.3f}s"
-        assert t_ctrl < max_concurrent_cmd_s, (
-            f"Concurrent bot_control took {t_ctrl:.3f}s (bound {max_concurrent_cmd_s}s)"
-        )
-        assert t_cfg < max_concurrent_cmd_s, f"Concurrent config cmd took {t_cfg:.3f}s (bound {max_concurrent_cmd_s}s)"
-        bridge.wait_for_snapshot_rebuild(timeout_s=30.0)
-
-
-@pytest.mark.usefixtures("pg_dsn")
-def test_dirty_dashboard_2_5mb_coalesces_and_honors_min_interval() -> None:
-    """At ~2.5 MB, N dirty `/dashboard?refresh=0` polls coalesce into <=1 rebuild and honor min interval."""
-    max_dirty_dash_s = 0.50
-
-    with ExitStack() as stack:
-        clock = FrozenClock(GOLDEN_EPOCH)
-        server = build_server(clock)
-        http = requests.Session()
-        http.trust_env = False
-        stack.callback(http.close)
-        h = stack.enter_context(E2ETestHarness(server=server, clock=clock, config=build_config()))
-        h.api.get_state(include_buildings=True)
-        bridge = h.bridge
-        assert isinstance(bridge, ModularGameApiBridge)
-
-        _populate_live_scale_dashboard(bridge)
+        heavy_state = _populate_live_scale_dashboard(bridge)
+        recorded_state = bridge.ctx.last_state
+        assert recorded_state is not None
         snap = bridge.publish_snapshot()
         warm_resp = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=30.0)
         assert warm_resp.status_code == 200
@@ -241,86 +184,188 @@ def test_dirty_dashboard_2_5mb_coalesces_and_honors_min_interval() -> None:
         assert payload_bytes >= 2_400_000, f"Expected live-scale >=2.4MB dashboard, got {payload_bytes} bytes"
         assert snap.generation >= 2
 
-        # 1) N=10 polls on a dirty snapshot serve fast from last published snapshot & coalesce into <=1 rebuild.
-        bridge.configure_snapshot_rebuild_interval(0.30)
-        stats_before = bridge.get_snapshot_rebuild_stats()
-        bridge.ctx.invalidate_dashboard_cache()
-
-        poll_latencies: list[float] = []
-        for _ in range(10):
-            t0 = time.perf_counter()
-            with urllib.request.urlopen(f"{h.base_url}/dashboard?refresh=0", timeout=30.0) as resp:
-                body = resp.read()
-                status_code = resp.status
-            elapsed = time.perf_counter() - t0
-            assert status_code == 200
-            assert len(body) == payload_bytes
-            poll_latencies.append(elapsed)
-        assert max(poll_latencies) < max_dirty_dash_s, f"Dirty GET /dashboard?refresh=0 blocked: {poll_latencies}"
-
-        assert bridge.wait_for_snapshot_rebuild(timeout_s=30.0) is True
-        stats_after = bridge.get_snapshot_rebuild_stats()
-        rebuilds_added = int(stats_after["rebuild_count"]) - int(stats_before["rebuild_count"])  # type: ignore[arg-type]
-        assert rebuilds_added == 1, f"Expected 1 coalesced rebuild for 10 dirty polls, got {stats_after}"
-
-        # 2) Minimum rebuild interval holds back immediate second rebuild when dirtied inside interval.
-        bridge.configure_snapshot_rebuild_interval(0.60)
-        bridge.ctx.invalidate_dashboard_cache()
-        r_cooldown = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=30.0)
-        assert r_cooldown.status_code == 200
-        time.sleep(0.10)
-        stats_mid = bridge.get_snapshot_rebuild_stats()
-        assert int(stats_mid["rebuild_count"]) == int(stats_after["rebuild_count"])
-        assert bridge.wait_for_snapshot_rebuild(timeout_s=30.0) is True
-        stats_done = bridge.get_snapshot_rebuild_stats()
-        assert int(stats_done["rebuild_count"]) == int(stats_after["rebuild_count"]) + 1
+        assert h.db_path is not None
+        mapped_dsn = get_pg_redirector().detach_path_scope(h.db_path, bridge.ctx.db)
+        db_name = pg_harness.detach_pooled_database(mapped_dsn) if mapped_dsn else None
+        try:
+            yield _LiveScaleEnv(
+                harness=h,
+                bridge=bridge,
+                http=http,
+                heavy_state=heavy_state,
+                recorded_state=recorded_state,
+                payload_bytes=payload_bytes,
+            )
+        finally:
+            stack.close()
+            if db_name:
+                pg_harness.drop_database(db_name)
 
 
-@pytest.mark.usefixtures("pg_dsn")
-def test_post_action_bot_summary_skips_plan_and_snapshot_publish_while_preserving_state() -> None:
-    """Commander `bot_summary=True` skips `_plan_after` and snapshot publish while keeping action & state fields."""
-    with ExitStack() as stack:
-        clock = FrozenClock(GOLDEN_EPOCH)
-        server = build_server(clock)
-        h = stack.enter_context(E2ETestHarness(server=server, clock=clock, config=build_config()))
-        h.api.get_state(include_buildings=True)
-        bridge = h.bridge
-        assert isinstance(bridge, ModularGameApiBridge)
-        heavy_state = _populate_live_scale_dashboard(bridge)
-        pid = heavy_state.planets[0].planet_id
-        pid2 = heavy_state.planets[1].planet_id
+@pytest.fixture()
+def live_scale_env(_live_scale_env: _LiveScaleEnv) -> Iterator[_LiveScaleEnv]:
+    """Reset mutable control/snapshot state around each test sharing `_live_scale_env`."""
+    bridge = _live_scale_env.bridge
+    h = _live_scale_env.harness
+    if bridge.ctx.last_state is not _live_scale_env.recorded_state:
+        bridge.state_cache.record_state(_live_scale_env.heavy_state, fetched_buildings=True, fetched_home=True)
+        assert bridge.ctx.last_state is not None
+        _live_scale_env.recorded_state = bridge.ctx.last_state
         bridge.publish_snapshot()
+    try:
+        yield _live_scale_env
+    finally:
+        bridge.wait_for_snapshot_rebuild(timeout_s=30.0)
+        bridge.configure_snapshot_rebuild_interval(5.0)
+        if bridge.ctx.bot_control.get("paused"):
+            with GameApiClient(base_url=h.base_url, timeout=30.0) as cli:
+                cli.send_command({"command": "bot_control", "paused": False})
 
-        # Verify Commander client omits post-action planning (`next_action is None`) and snapshot rebuild.
-        stats0 = bridge.get_snapshot_rebuild_stats()
-        with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=True) as bot_api:
-            t_bot = time.perf_counter()
-            bot_resp = bot_api.send_command({"command": "build", "planet_id": pid, "building_id": 1, "dry_run": False})
-            elapsed_bot_s = time.perf_counter() - t_bot
 
-        stats1 = bridge.get_snapshot_rebuild_stats()
-        assert bot_resp["ok"] is True
-        assert bot_resp["executed"] is True, bot_resp
-        assert bot_resp["validated"] is True
-        assert isinstance(bot_resp["message"], str)
-        assert isinstance(bot_resp["state"], dict)
-        assert isinstance(bot_resp["manual_queue"], list)
-        assert bot_resp["next_action"] is None
-        assert stats1["rebuild_count"] == stats0["rebuild_count"]
-        assert elapsed_bot_s < 2.0, f"Commander bot_summary action took {elapsed_bot_s:.3f}s"
+def test_console_poll_on_dirty_2_5mb_does_not_delay_concurrent_command_or_reads(
+    live_scale_env: _LiveScaleEnv,
+) -> None:
+    """Concurrent reads and commands never wait behind a dirty ~2.5 MB `/dashboard?refresh=0` poll."""
+    max_dirty_dash_s = 0.50
+    max_concurrent_cmd_s = 2.00
 
-        # Default (console) caller still receives `next_action` and does not block on snapshot publish.
-        with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=False) as ui_api:
-            t_ui = time.perf_counter()
-            ui_resp = ui_api.send_command({"command": "build", "planet_id": pid2, "building_id": 1, "dry_run": False})
-            elapsed_ui_s = time.perf_counter() - t_ui
-        assert elapsed_ui_s >= 0.0
-        stats2 = bridge.get_snapshot_rebuild_stats()
-        assert ui_resp["ok"] is True
-        assert ui_resp["executed"] is True, ui_resp
-        assert stats2["rebuild_count"] == stats1["rebuild_count"]
-        assert "next_action" in ui_resp
-        json.dumps(ui_resp, allow_nan=False)
+    h = live_scale_env.harness
+    bridge = live_scale_env.bridge
+    assert live_scale_env.payload_bytes >= 2_400_000
+
+    bridge.ctx.invalidate_dashboard_cache()
+
+    def _timed_get(path: str) -> tuple[float, requests.Response]:
+        sess = requests.Session()
+        sess.trust_env = False
+        try:
+            t0 = time.perf_counter()
+            resp = sess.get(f"{h.base_url}{path}", timeout=30.0)
+            return time.perf_counter() - t0, resp
+        finally:
+            sess.close()
+
+    def _timed_cmd(payload: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+        with GameApiClient(base_url=h.base_url, timeout=30.0) as cli:
+            t0 = time.perf_counter()
+            out = cli.send_command(payload)
+            return time.perf_counter() - t0, out
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        f_dash = pool.submit(_timed_get, "/dashboard?refresh=0")
+        f_ver = pool.submit(_timed_get, "/ui-version")
+        f_hlth = pool.submit(_timed_get, "/health")
+        f_bs = pool.submit(_timed_get, "/bot_status")
+        f_ctrl = pool.submit(_timed_cmd, {"command": "bot_control", "paused": True})
+        f_cfg = pool.submit(_timed_cmd, {"command": "config"})
+        t_dash, r_dash = f_dash.result()
+        t_ver, r_ver = f_ver.result()
+        t_hlth, r_hlth = f_hlth.result()
+        t_bs, r_bs = f_bs.result()
+        t_ctrl, ctrl_out = f_ctrl.result()
+        t_cfg, cfg_out = f_cfg.result()
+
+    assert r_dash.status_code == 200 and r_ver.status_code == 200
+    assert r_hlth.status_code == 200 and r_bs.status_code == 200
+    assert ctrl_out["ok"] is True and cfg_out["ok"] is True
+    assert t_dash < max_dirty_dash_s, f"Concurrent dirty /dashboard took {t_dash:.3f}s"
+    assert t_ver < max_dirty_dash_s, f"Concurrent /ui-version took {t_ver:.3f}s"
+    assert t_hlth < max_dirty_dash_s, f"Concurrent /health took {t_hlth:.3f}s"
+    assert t_bs < max_concurrent_cmd_s, f"Concurrent /bot_status took {t_bs:.3f}s"
+    assert t_ctrl < max_concurrent_cmd_s, f"Concurrent bot_control took {t_ctrl:.3f}s (bound {max_concurrent_cmd_s}s)"
+    assert t_cfg < max_concurrent_cmd_s, f"Concurrent config cmd took {t_cfg:.3f}s (bound {max_concurrent_cmd_s}s)"
+    bridge.wait_for_snapshot_rebuild(timeout_s=30.0)
+
+
+def test_dirty_dashboard_2_5mb_coalesces_and_honors_min_interval(live_scale_env: _LiveScaleEnv) -> None:
+    """At ~2.5 MB, N dirty `/dashboard?refresh=0` polls coalesce into <=1 rebuild and honor min interval."""
+    max_dirty_dash_s = 0.50
+
+    h = live_scale_env.harness
+    bridge = live_scale_env.bridge
+    http = live_scale_env.http
+    warm_resp = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=30.0)
+    assert warm_resp.status_code == 200
+    payload_bytes = len(warm_resp.content)
+    assert payload_bytes >= 2_400_000, f"Expected live-scale >=2.4MB dashboard, got {payload_bytes} bytes"
+    snap = bridge.ctx.snapshot_publisher.current()
+    assert snap is not None and snap.generation >= 2
+
+    # 1) N=10 polls on a dirty snapshot serve fast from last published snapshot & coalesce into <=1 rebuild.
+    bridge.configure_snapshot_rebuild_interval(0.30)
+    stats_before = bridge.get_snapshot_rebuild_stats()
+    bridge.ctx.invalidate_dashboard_cache()
+
+    poll_latencies: list[float] = []
+    for _ in range(10):
+        t0 = time.perf_counter()
+        with urllib.request.urlopen(f"{h.base_url}/dashboard?refresh=0", timeout=30.0) as resp:
+            body = resp.read()
+            status_code = resp.status
+        elapsed = time.perf_counter() - t0
+        assert status_code == 200
+        assert len(body) == payload_bytes
+        poll_latencies.append(elapsed)
+    assert max(poll_latencies) < max_dirty_dash_s, f"Dirty GET /dashboard?refresh=0 blocked: {poll_latencies}"
+
+    assert bridge.wait_for_snapshot_rebuild(timeout_s=30.0) is True
+    stats_after = bridge.get_snapshot_rebuild_stats()
+    rebuilds_added = int(stats_after["rebuild_count"]) - int(stats_before["rebuild_count"])  # type: ignore[arg-type]
+    assert rebuilds_added == 1, f"Expected 1 coalesced rebuild for 10 dirty polls, got {stats_after}"
+
+    # 2) Minimum rebuild interval holds back immediate second rebuild when dirtied inside interval.
+    bridge.configure_snapshot_rebuild_interval(0.60)
+    bridge.ctx.invalidate_dashboard_cache()
+    r_cooldown = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=30.0)
+    assert r_cooldown.status_code == 200
+    time.sleep(0.10)
+    stats_mid = bridge.get_snapshot_rebuild_stats()
+    assert int(stats_mid["rebuild_count"]) == int(stats_after["rebuild_count"])
+    assert bridge.wait_for_snapshot_rebuild(timeout_s=30.0) is True
+    stats_done = bridge.get_snapshot_rebuild_stats()
+    assert int(stats_done["rebuild_count"]) == int(stats_after["rebuild_count"]) + 1
+
+
+def test_post_action_bot_summary_skips_plan_and_snapshot_publish_while_preserving_state(
+    live_scale_env: _LiveScaleEnv,
+) -> None:
+    """Commander `bot_summary=True` skips `_plan_after` and snapshot publish while keeping action & state fields."""
+    h = live_scale_env.harness
+    bridge = live_scale_env.bridge
+    heavy_state = live_scale_env.heavy_state
+    pid = heavy_state.planets[0].planet_id
+    pid2 = heavy_state.planets[1].planet_id
+
+    # Verify Commander client omits post-action planning (`next_action is None`) and snapshot rebuild.
+    stats0 = bridge.get_snapshot_rebuild_stats()
+    with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=True) as bot_api:
+        t_bot = time.perf_counter()
+        bot_resp = bot_api.send_command({"command": "build", "planet_id": pid, "building_id": 1, "dry_run": False})
+        elapsed_bot_s = time.perf_counter() - t_bot
+
+    stats1 = bridge.get_snapshot_rebuild_stats()
+    assert bot_resp["ok"] is True
+    assert bot_resp["executed"] is True, bot_resp
+    assert bot_resp["validated"] is True
+    assert isinstance(bot_resp["message"], str)
+    assert isinstance(bot_resp["state"], dict)
+    assert isinstance(bot_resp["manual_queue"], list)
+    assert bot_resp["next_action"] is None
+    assert stats1["rebuild_count"] == stats0["rebuild_count"]
+    assert elapsed_bot_s < 2.0, f"Commander bot_summary action took {elapsed_bot_s:.3f}s"
+
+    # Default (console) caller still receives `next_action` and does not block on snapshot publish.
+    with GameApiClient(base_url=h.base_url, timeout=30.0, bot_summary=False) as ui_api:
+        t_ui = time.perf_counter()
+        ui_resp = ui_api.send_command({"command": "build", "planet_id": pid2, "building_id": 1, "dry_run": False})
+        elapsed_ui_s = time.perf_counter() - t_ui
+    assert elapsed_ui_s >= 0.0
+    stats2 = bridge.get_snapshot_rebuild_stats()
+    assert ui_resp["ok"] is True
+    assert ui_resp["executed"] is True, ui_resp
+    assert stats2["rebuild_count"] == stats1["rebuild_count"]
+    assert "next_action" in ui_resp
+    json.dumps(ui_resp, allow_nan=False)
 
 
 def test_slow_http_get_and_lock_wait_emit_structured_warnings(
@@ -335,9 +380,10 @@ def test_slow_http_get_and_lock_wait_emit_structured_warnings(
     with ExitStack() as stack:
         h = stack.enter_context(E2ETestHarness(server=server, clock=clock, config=build_config()))
         orig_health = h.bridge.health
+        perf_now = [100.0]
 
         def _slow_health(*args: object, **kwargs: object) -> dict[str, object]:
-            time.sleep(1.05)
+            perf_now[0] += 1.05
             return orig_health(*args, **kwargs)
 
         monkeypatch.setattr(h.bridge, "health", _slow_health)
@@ -352,7 +398,7 @@ def test_slow_http_get_and_lock_wait_emit_structured_warnings(
                     get_logged.set()
 
         monkeypatch.setattr(http_server_mod, "log_slow_http_get", _spy_slow_get)
-        with caplog.at_level(logging.WARNING):
+        with timing_clock_override(lambda: perf_now[0]), caplog.at_level(logging.WARNING):
             resp = requests.get(f"{h.base_url}/health", timeout=10.0)
             assert resp.status_code == 200
             assert get_logged.wait(timeout=5.0)
@@ -361,19 +407,30 @@ def test_slow_http_get_and_lock_wait_emit_structured_warnings(
 
         caplog.clear()
         held = threading.Event()
+        entered_timed_lock = threading.Event()
+        main_tid = threading.get_ident()
+        lock_now = [200.0]
+
+        def _lock_clock() -> float:
+            cur = lock_now[0]
+            if threading.get_ident() == main_tid and not entered_timed_lock.is_set():
+                lock_now[0] += 1.05
+                entered_timed_lock.set()
+            return cur
 
         def _hold_state_lock() -> None:
             with h.bridge.ctx.state_lock:
                 held.set()
-                time.sleep(1.05)
+                assert entered_timed_lock.wait(timeout=5.0)
 
         t = threading.Thread(target=_hold_state_lock, daemon=True)
         t.start()
         try:
             assert held.wait(timeout=5.0)
-            with caplog.at_level(logging.WARNING):
+            with timing_clock_override(_lock_clock), caplog.at_level(logging.WARNING):
                 h.bridge.views.publish_bot_control_snapshot()
         finally:
+            entered_timed_lock.set()
             t.join(timeout=5.0)
 
         lock_wait_logs = [rec.getMessage() for rec in caplog.records if "[LOCK WAIT]" in rec.getMessage()]

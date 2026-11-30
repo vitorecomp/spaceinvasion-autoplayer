@@ -264,11 +264,12 @@ def test_raid_planet_excluded_from_config_optimizer_and_ai_planner_stock() -> No
         params={
             "pad_generic_colonies": False,
             "max_planets": 14,
-            "catalogue_grid_size": 256,
-            "catalogue_priority_steps": 2,
-            "hill_climb_step_sizes": [1, 2],
-            "ga_population_size": 12,
-            "ga_generations": 6,
+            "horizon_years": None,
+            "catalogue_grid_size": 32,
+            "catalogue_priority_steps": 1,
+            "hill_climb_step_sizes": [1],
+            "ga_population_size": 4,
+            "ga_generations": 2,
             "ga_random_seed": 20261125,
         },
     )

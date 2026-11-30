@@ -13,9 +13,7 @@ from backend.runtime.bridge._helpers import GalaxyScanInProgressError, sanitize_
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._hostile_lifecycle import (
     resolve_bridge_now_wall,
-)
-from backend.runtime.bridge._hostile_lifecycle import (
-    resolve_seconds_since_last_valid_home_observation as _home_obs_age_s,
+    resolve_seconds_since_last_valid_home_observation,
 )
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
@@ -78,6 +76,7 @@ class StateCacheService:
         self._on_galaxy_scan_busy_msg: Callable[[], str] | None = None
         self._on_maybe_trigger_ai_drift_replan: Callable[[], str | None] | None = None
         self._on_publish_snapshot: Callable[[], None] | None = None
+        self._on_refresh_bot_status: Callable[[], None] | None = None
 
     def bind_hooks(
         self,
@@ -95,6 +94,7 @@ class StateCacheService:
         on_galaxy_scan_busy_msg: Callable[[], str] | None = None,
         on_maybe_trigger_ai_drift_replan: Callable[[], str | None] | None = None,
         on_publish_snapshot: Callable[[], None] | None = None,
+        on_refresh_bot_status: Callable[[], None] | None = None,
     ) -> None:
         """Wire post-record and read-time collaborator hooks explicitly."""
         self._on_note_daily_bonus = on_note_daily_bonus or self._on_note_daily_bonus
@@ -111,6 +111,7 @@ class StateCacheService:
             on_maybe_trigger_ai_drift_replan or self._on_maybe_trigger_ai_drift_replan
         )
         self._on_publish_snapshot = on_publish_snapshot or self._on_publish_snapshot
+        self._on_refresh_bot_status = on_refresh_bot_status or self._on_refresh_bot_status
 
     def read_snapshot(
         self,
@@ -305,7 +306,8 @@ class StateCacheService:
             serialized = self._names.serialize_state_with_custom_names(enriched, custom_names=custom_names)
             serialized["custom_planet_names"] = custom_names
             serialized["buildings_fetched"] = bool(self._ctx.last_buildings_fetched)
-            serialized["seconds_since_last_valid_home_observation"] = _home_obs_age_s(self._ctx)
+            obs_age = resolve_seconds_since_last_valid_home_observation(self._ctx)
+            serialized["seconds_since_last_valid_home_observation"] = obs_age
             if sweep_in_progress:
                 serialized["sweep_in_progress"] = True
             return PreSanitizedJsonDict(sanitize_json_dict(serialized))
@@ -318,16 +320,13 @@ class StateCacheService:
             with browser_lock_context("get_state"), ctx.tracked_browser_lock:
                 raise_if_automation_blocked(ctx)
                 if ctx.bot_control.get("login_blocked"):
-                    msg = str(
-                        ctx.bot_control.get("login_message") or "Log in / join universe in the browser, then Resume."
-                    )
-                    raise SpaceInvasionAuthError(msg)
+                    default_msg = "Log in / join universe in the browser, then Resume."
+                    raise SpaceInvasionAuthError(str(ctx.bot_control.get("login_message") or default_msg))
                 ctx.raise_if_rate_limited()
                 if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                     if ctx.last_state is not None:
-                        return self._serialize_enriched_state(
-                            self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
-                        )
+                        st_ec = self.refresh_cached_economy(ctx.last_state)
+                        return self._serialize_enriched_state(st_ec, sweep_in_progress=True)
                     busy_fn = self._on_galaxy_scan_busy_msg
                     raise GalaxyScanInProgressError(busy_fn() if busy_fn is not None else "Galaxy scan in progress.")
                 if ctx.last_state is None:
@@ -360,6 +359,8 @@ class StateCacheService:
                     research_planet_id=eff_research_pid if need_research else None,
                 )
                 state_resp = self._serialize_enriched_state(merged)
+            if self._on_refresh_bot_status is not None:
+                self._on_refresh_bot_status()
             if self._on_maybe_trigger_ai_drift_replan is not None:
                 self._on_maybe_trigger_ai_drift_replan()
             return state_resp

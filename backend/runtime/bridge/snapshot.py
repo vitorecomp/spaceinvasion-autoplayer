@@ -15,7 +15,7 @@ from typing import Any
 from backend.core.catalog.coercion import safe_int
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict as PreSanitizedJsonDict
 from backend.core.catalog.json_sanitize import sanitize_json_tree
-from backend.runtime.bridge._helpers import SERVER_BOOT_ID
+from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state
 
 
@@ -44,6 +44,17 @@ class SnapshotBackedDashboardDict(PreSanitizedJsonDict):
         return self._snapshot.encode_full_dashboard_bytes(ui_assets, instance_meta)
 
 
+def _sanitize_once(val: object) -> object:
+    return val if isinstance(val, PreSanitizedJsonDict) else sanitize_finite_json(val)
+
+
+def _sanitize_mapping_once(raw: Mapping[str, object]) -> dict[str, object]:
+    if isinstance(raw, PreSanitizedJsonDict):
+        return dict(raw)
+    clean = sanitize_finite_json(dict(raw))
+    return dict(clean) if isinstance(clean, Mapping) else {}
+
+
 def _freeze_mapping(raw: Mapping[str, object], *, pre_sanitized: bool = False) -> Mapping[str, object]:
     return MappingProxyType(dict(raw) if pre_sanitized else sanitize_json_tree(dict(raw)))
 
@@ -57,13 +68,7 @@ def _freeze_series(
 def compute_section_version(value: object, *, pre_sanitized: bool = False) -> str:
     """Compute a deterministic 16-hex-char content token for a dashboard section payload."""
     sanitized = value if pre_sanitized else sanitize_json_tree(value)
-    encoded = json.dumps(
-        sanitized,
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=True,
-        allow_nan=False,
-    ).encode("utf-8")
+    encoded = json.dumps(sanitized, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False).encode()
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
@@ -73,10 +78,7 @@ def _extract_cursor(row: Mapping[str, object], key: str) -> int:
 
 @dataclass(frozen=True)
 class PublishedBridgeSnapshot:
-    """Immutable snapshot published by the bridge after each state change.
-
-    Readers consume this object directly with zero lock acquisition.
-    """
+    """Immutable snapshot published by the bridge after each state change (zero-lock reads)."""
 
     generation: int
     published_at: float
@@ -88,29 +90,28 @@ class PublishedBridgeSnapshot:
     hourly_production_history: tuple[Mapping[str, object], ...] = ()
     loot_recycle_hourly: tuple[Mapping[str, object], ...] = ()
     full_payload: Mapping[str, object] = field(default_factory=lambda: MappingProxyType({}))
+    bot_control_published_at: float = 0.0
+    bot_control_seq: int = 0
     _encode_lock: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
     _full_json_cache: dict[tuple[object, ...], bytes] = field(default_factory=dict, compare=False, repr=False)
 
     @property
+    def effective_bot_control_published_at(self) -> float:
+        """Timestamp of the last `bot_control` refresh (preserved across unrelated section updates)."""
+        return self.bot_control_published_at if self.bot_control_published_at > 0.0 else self.published_at
+
+    @property
     def latest_minute_bucket(self) -> int | None:
-        return (
-            max(_extract_cursor(row, "minute_bucket") for row in self.hourly_production_history)
-            if self.hourly_production_history
-            else None
-        )
+        rows = self.hourly_production_history
+        return max(_extract_cursor(row, "minute_bucket") for row in rows) if rows else None
 
     @property
     def latest_loot_hour(self) -> int | None:
-        return (
-            max(_extract_cursor(row, "hour_bucket") for row in self.loot_recycle_hourly)
-            if self.loot_recycle_hourly
-            else None
-        )
+        rows = self.loot_recycle_hourly
+        return max(_extract_cursor(row, "hour_bucket") for row in rows) if rows else None
 
     def encode_full_dashboard_bytes(
-        self,
-        ui_assets: Mapping[str, str],
-        instance_meta: Mapping[str, object] | None,
+        self, ui_assets: Mapping[str, str], instance_meta: Mapping[str, object] | None
     ) -> bytes:
         """Return cached or freshly JSON-encoded bytes for full `/dashboard?refresh=0` responses."""
         meta_key: tuple[object, ...] = (
@@ -128,8 +129,7 @@ class PublishedBridgeSnapshot:
             cached = self._full_json_cache.get(cache_key)
         if cached is not None:
             return cached
-        payload_out: dict[str, object] = dict(self.full_payload)
-        payload_out.update(ui_assets)
+        payload_out: dict[str, object] = {**self.full_payload, **ui_assets}
         if instance_meta is not None:
             payload_out["instance_meta"] = dict(instance_meta)
         encoded = json.dumps(payload_out, allow_nan=False).encode("utf-8")
@@ -145,12 +145,7 @@ class PublishedBridgeSnapshot:
 
 
 class SnapshotPublisher:
-    """Thread-safe lock-free publisher for `PublishedBridgeSnapshot`.
-
-    Writes are serialized via an internal writer lock so generation counters stay
-    monotonic; reads perform a single atomic attribute fetch and NEVER block on
-    writers or on `browser_lock`.
-    """
+    """Thread-safe lock-free publisher for `PublishedBridgeSnapshot` (atomic reads, serialized writes)."""
 
     def __init__(self, initial: PublishedBridgeSnapshot | None = None) -> None:
         self._write_lock = threading.Lock()
@@ -165,22 +160,19 @@ class SnapshotPublisher:
         snap = self._current
         if snap is None:
             return {"ok": False, "ready": False, "snapshot_generation": 0}
-        out: dict[str, object] = dict(snap.health)
-        out.setdefault("ok", True)
-        out["snapshot_generation"] = snap.generation
-        out["published_at"] = snap.published_at
-        return out
+        return {"ok": True, **snap.health, "snapshot_generation": snap.generation, "published_at": snap.published_at}
 
     def bot_status_payload(self) -> dict[str, object]:
         """Return a lock-free `/bot_status` response payload from the latest snapshot."""
         snap = self._current
         if snap is None:
             return {"ok": True, "paused": False, "captcha_blocked": False, "snapshot_generation": 0}
-        out: dict[str, object] = dict(snap.bot_control)
-        out.setdefault("ok", True)
-        out["snapshot_generation"] = snap.generation
-        out["published_at"] = snap.published_at
-        return out
+        return {
+            "ok": True,
+            **snap.bot_control,
+            "snapshot_generation": snap.generation,
+            "published_at": snap.published_at,
+        }
 
     def publish(
         self,
@@ -195,29 +187,26 @@ class SnapshotPublisher:
         full_payload: Mapping[str, object] | None = None,
         pre_warm_http: tuple[Mapping[str, str], Mapping[str, object] | None] | None = None,
         published_at: float | None = None,
+        bot_control_seq: int | None = None,
     ) -> PublishedBridgeSnapshot:
         """Build a new immutable snapshot and atomically swap it into `_current`."""
         ts = time.time() if published_at is None else float(published_at)
+        clean_health, clean_bot = _sanitize_mapping_once(health), _sanitize_mapping_once(bot_control)
         raw_sections: dict[str, object] = dict(sections or {})
         raw_sections.setdefault("state", dict(state))
-        raw_sections.setdefault("bot_control", dict(bot_control))
-        sanitized_sections: dict[str, object] = {k: sanitize_json_tree(v) for k, v in raw_sections.items()}
-
-        computed_versions: dict[str, str] = {}
+        sanitized_sections: dict[str, object] = {
+            k: (dict(v) if isinstance(v, PreSanitizedJsonDict) else _sanitize_once(v)) for k, v in raw_sections.items()
+        }
+        sanitized_sections.setdefault("bot_control", clean_bot)
         provided_versions = section_versions or {}
-        for sec_name, sec_val in sanitized_sections.items():
-            explicit = provided_versions.get(sec_name)
-            computed_versions[sec_name] = (
-                str(explicit) if explicit is not None else compute_section_version(sec_val, pre_sanitized=True)
-            )
-
-        clean_health = sanitize_json_tree(dict(health))
-        clean_bot = sanitize_json_tree(dict(bot_control))
-        clean_state = sanitized_sections.get("state")
-        section_keys = set(sections or ())
+        computed_versions = {
+            k: str(provided_versions[k]) if k in provided_versions else compute_section_version(v, pre_sanitized=True)
+            for k, v in sanitized_sections.items()
+        }
+        clean_state, section_keys = sanitized_sections.get("state"), set(sections or ())
         if isinstance(full_payload, Mapping):
             clean_full: dict[str, object] = {
-                str(k): sanitized_sections[str(k)] if str(k) in section_keys else sanitize_json_tree(v)
+                str(k): sanitized_sections[str(k)] if str(k) in section_keys else _sanitize_once(v)
                 for k, v in full_payload.items()
             }
         else:
@@ -228,21 +217,38 @@ class SnapshotPublisher:
                 "bot_control": clean_bot,
                 "state": clean_state,
             }
-        frozen_sections = MappingProxyType(sanitized_sections)
 
         with self._write_lock:
-            next_gen = (self._current.generation + 1) if self._current is not None else 1
+            prev = self._current
+            next_gen = (prev.generation + 1) if prev is not None else 1
+            if prev is not None and bot_control_seq is not None and prev.bot_control_seq > bot_control_seq:
+                eff_bot, eff_bot_ts, eff_bot_seq = (
+                    prev.bot_control,
+                    prev.effective_bot_control_published_at,
+                    prev.bot_control_seq,
+                )
+                if "bot_control" in prev.sections:
+                    sanitized_sections["bot_control"] = prev.sections["bot_control"]
+                if "bot_control" in prev.section_versions:
+                    computed_versions["bot_control"] = prev.section_versions["bot_control"]
+                if "bot_control" in prev.full_payload:
+                    clean_full["bot_control"] = prev.full_payload["bot_control"]
+            else:
+                eff_bot, eff_bot_ts = MappingProxyType(clean_bot), ts
+                eff_bot_seq = max(prev.bot_control_seq if prev is not None else 0, bot_control_seq or 0)
             snap = PublishedBridgeSnapshot(
                 generation=next_gen,
                 published_at=ts,
-                health=MappingProxyType(clean_health if isinstance(clean_health, Mapping) else {}),
-                bot_control=MappingProxyType(clean_bot if isinstance(clean_bot, Mapping) else {}),
+                health=MappingProxyType(clean_health),
+                bot_control=eff_bot,
                 state=MappingProxyType(clean_state if isinstance(clean_state, Mapping) else {}),
-                sections=frozen_sections,
+                sections=MappingProxyType(sanitized_sections),
                 section_versions=MappingProxyType(computed_versions),
                 hourly_production_history=_freeze_series(hourly_production_history),
                 loot_recycle_hourly=_freeze_series(loot_recycle_hourly),
                 full_payload=MappingProxyType(clean_full),
+                bot_control_published_at=eff_bot_ts,
+                bot_control_seq=eff_bot_seq,
             )
             if pre_warm_http is not None:
                 snap.encode_full_dashboard_bytes(pre_warm_http[0], pre_warm_http[1])
@@ -271,13 +277,12 @@ class SnapshotPublisher:
         full_overrides: Mapping[str, object] | None = None,
         pre_warm_http: tuple[Mapping[str, str], Mapping[str, object] | None] | None = None,
         published_at: float | None = None,
+        bot_control_seq: int | None = None,
     ) -> PublishedBridgeSnapshot:
         """Atomically update named sections while keeping `full_payload` synchronized."""
         ts = time.time() if published_at is None else float(published_at)
-        sanitized_map: dict[str, Any] = {
-            str(k): v if isinstance(v, PreSanitizedJsonDict) else sanitize_json_tree(v) for k, v in updates.items()
-        }
-        clean_full_ov = {str(k): sanitize_json_tree(v) for k, v in (full_overrides or {}).items()}
+        sanitized_map: dict[str, Any] = {str(k): _sanitize_once(v) for k, v in updates.items()}
+        clean_full_ov = {str(k): _sanitize_once(v) for k, v in (full_overrides or {}).items()}
         provided_versions = versions or {}
         token_map = {
             k: str(provided_versions[k]) if k in provided_versions else compute_section_version(v, pre_sanitized=True)
@@ -293,12 +298,15 @@ class SnapshotPublisher:
                 dict(prev.full_payload),
             )
             next_state, next_bot_control = prev.state, prev.bot_control
+            next_bot_ts, next_bot_seq = prev.effective_bot_control_published_at, prev.bot_control_seq
             next_health = (
-                _freeze_mapping(sanitize_json_tree(dict(health_status)), pre_sanitized=True)
+                _freeze_mapping(_sanitize_mapping_once(health_status), pre_sanitized=True)
                 if health_status is not None
                 else prev.health
             )
             for sname, sval in sanitized_map.items():
+                if sname == "bot_control" and bot_control_seq is not None and prev.bot_control_seq > bot_control_seq:
+                    continue
                 next_sections[sname] = sval
                 next_versions[sname] = token_map[sname]
                 next_full[sname] = clean_full_ov.get(sname, sval)
@@ -306,6 +314,7 @@ class SnapshotPublisher:
                     next_state = _freeze_mapping(sval, pre_sanitized=True)
                 elif sname == "bot_control" and isinstance(sval, Mapping):
                     next_bot_control = _freeze_mapping(sval, pre_sanitized=True)
+                    next_bot_ts, next_bot_seq = ts, max(prev.bot_control_seq, bot_control_seq or 0)
                 elif sname == "health" and health_status is None and isinstance(sval, Mapping):
                     next_health = _freeze_mapping(sval, pre_sanitized=True)
             snap = PublishedBridgeSnapshot(
@@ -319,6 +328,8 @@ class SnapshotPublisher:
                 hourly_production_history=prev.hourly_production_history,
                 loot_recycle_hourly=prev.loot_recycle_hourly,
                 full_payload=MappingProxyType(next_full),
+                bot_control_published_at=next_bot_ts,
+                bot_control_seq=next_bot_seq,
             )
             if pre_warm_http is not None:
                 snap.encode_full_dashboard_bytes(pre_warm_http[0], pre_warm_http[1])
@@ -371,28 +382,19 @@ def build_dashboard_delta_response(
         else:
             payload["bot_control"] = dict(snapshot.bot_control)
 
-    if since_minute_bucket is None:
-        prod_rows = [dict(row) for row in snapshot.hourly_production_history]
-        payload["hourly_production_mode"] = "full"
-    else:
-        prod_rows = [
-            dict(row)
-            for row in snapshot.hourly_production_history
-            if _extract_cursor(row, "minute_bucket") > since_minute_bucket
-        ]
-        payload["hourly_production_mode"] = "delta"
-    payload["hourly_production_history"] = prod_rows
+    payload["hourly_production_mode"] = "full" if since_minute_bucket is None else "delta"
+    payload["hourly_production_history"] = [
+        dict(row)
+        for row in snapshot.hourly_production_history
+        if since_minute_bucket is None or _extract_cursor(row, "minute_bucket") > since_minute_bucket
+    ]
     payload["latest_minute_bucket"] = snapshot.latest_minute_bucket
 
-    if since_loot_hour is None:
-        loot_rows = [dict(row) for row in snapshot.loot_recycle_hourly]
-        payload["loot_recycle_mode"] = "full"
-    else:
-        loot_rows = [
-            dict(row) for row in snapshot.loot_recycle_hourly if _extract_cursor(row, "hour_bucket") > since_loot_hour
-        ]
-        payload["loot_recycle_mode"] = "delta"
-    payload["loot_recycle_hourly"] = loot_rows
+    payload["loot_recycle_mode"] = "full" if since_loot_hour is None else "delta"
+    payload["loot_recycle_hourly"] = [
+        dict(row)
+        for row in snapshot.loot_recycle_hourly
+        if since_loot_hour is None or _extract_cursor(row, "hour_bucket") > since_loot_hour
+    ]
     payload["latest_loot_hour"] = snapshot.latest_loot_hour
-
     return payload

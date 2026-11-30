@@ -31,6 +31,7 @@ def _wire_state_and_planning(
     intel_sync: IntelSyncService,
     galaxy_sweep: GalaxySweepService,
     publish_void: Callable[[], None],
+    refresh_bot_status_void: Callable[[], None],
 ) -> None:
     def _recompute_transport_void(now_ts: float) -> None:
         ledgers.recompute_transport_utilization_locked(now_ts)
@@ -76,6 +77,7 @@ def _wire_state_and_planning(
         on_galaxy_scan_busy_msg=galaxy_sweep.galaxy_scan_busy_error_message,
         on_maybe_trigger_ai_drift_replan=planner_jobs.maybe_trigger_ai_drift_replan,
         on_publish_snapshot=publish_void,
+        on_refresh_bot_status=refresh_bot_status_void,
     )
     plan_assembly.bind_planner_callbacks(
         planner_jobs=planner_jobs,
@@ -111,6 +113,7 @@ def _wire_execution_and_views(
     execution: ActionExecutionService,
     views: DashboardViewService,
     publish_void: Callable[[], None],
+    refresh_bot_status_void: Callable[[], None],
 ) -> None:
     def _on_record_infra_spend(action: PlannedAction, qty: int) -> None:
         ledgers.record_infra_transport_spend_locked(action, quantity=qty)
@@ -154,6 +157,7 @@ def _wire_execution_and_views(
         on_apply_fleet_slot_cooldowns=ledgers.apply_fleet_slot_cooldowns,
         on_record_manual_queue_completion=_on_record_manual_queue_completion,
         on_publish_snapshot=publish_void,
+        on_refresh_bot_status=refresh_bot_status_void,
         on_attach_raid_stats=ledgers.attach_raid_stats,
     )
 
@@ -217,6 +221,9 @@ def wire_bridge_collaborators(
     def _publish_void() -> None:
         views.publish_snapshot()
 
+    def _refresh_bot_status_void() -> None:
+        views.refresh_bot_control_status_snapshot()
+
     _wire_state_and_planning(
         ctx=ctx,
         lifecycle=lifecycle,
@@ -227,6 +234,7 @@ def wire_bridge_collaborators(
         intel_sync=intel_sync,
         galaxy_sweep=galaxy_sweep,
         publish_void=_publish_void,
+        refresh_bot_status_void=_refresh_bot_status_void,
     )
     _wire_execution_and_views(
         ctx=ctx,
@@ -237,4 +245,5 @@ def wire_bridge_collaborators(
         execution=execution,
         views=views,
         publish_void=_publish_void,
+        refresh_bot_status_void=_refresh_bot_status_void,
     )

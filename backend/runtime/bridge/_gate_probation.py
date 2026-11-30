@@ -27,10 +27,10 @@ from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts, set_last_gate_cleared_ts
 
 
-def resolve_ctx_last_gate_cleared_ts(ctx: BridgeContext) -> float:
+def resolve_ctx_last_gate_cleared_ts(ctx: BridgeContext, *, mem_only: bool = False) -> float:
     """Return last gate-clear UNIX timestamp from runtime state or persisted `gate_cleared` ledger."""
     cleared = get_last_gate_cleared_ts(ctx)
-    if cleared > 0.0:
+    if cleared > 0.0 or mem_only:
         return cleared
     if ctx.db is not None:
         try:
@@ -87,15 +87,17 @@ def get_ctx_gate_probation_status(
     cfg: StrategyConfig | None = None,
     now_ts: float | None = None,
     actions: Sequence[PlannedAction] = (),
+    mem_only: bool = False,
+    cleared_ts: float | None = None,
 ) -> GateProbationStatus:
     """Evaluate active post-gate probation window and hostile-alert overrides for `ctx`."""
     eff_cfg = cfg or ctx.strategy_config
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
-    cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    eff_cleared = resolve_ctx_last_gate_cleared_ts(ctx, mem_only=mem_only) if cleared_ts is None else float(cleared_ts)
     boot_ts = get_api_boot_ts(ctx)
     eff_state = merge_ctx_hostile_state(ctx, state, now_ts=now_ts)
     return compute_gate_probation_status(
-        cleared_ts,
+        eff_cleared,
         eff_cfg.gate_probation_minutes,
         now_ts=eff_now,
         state=eff_state,
@@ -122,12 +124,13 @@ def build_bot_control_probation_fields(
     ctx: BridgeContext,
     *,
     now_ts: float | None = None,
+    mem_only: bool = False,
 ) -> dict[str, object]:
     """Build `/bot_status` and `bot_control` probation fields including post-gate & post-boot timing."""
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
-    cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
+    cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx, mem_only=mem_only)
     boot_ts = get_api_boot_ts(ctx)
-    status = get_ctx_gate_probation_status(ctx, now_ts=now_ts)
+    status = get_ctx_gate_probation_status(ctx, now_ts=eff_now, mem_only=mem_only, cleared_ts=cleared_ts)
     from backend.runtime.bridge._resume_safe import build_bot_control_resume_safe_fields
 
     return {
@@ -136,7 +139,7 @@ def build_bot_control_probation_fields(
         "api_boot_ts": round(boot_ts, 3) if boot_ts > 0.0 else None,
         "seconds_since_api_boot": resolve_seconds_since_api_boot(boot_ts, now_ts=eff_now),
         "gate_probation": status.to_payload(),
-        **build_bot_control_resume_safe_fields(ctx),
+        **build_bot_control_resume_safe_fields(ctx, mem_only=mem_only),
     }
 
 

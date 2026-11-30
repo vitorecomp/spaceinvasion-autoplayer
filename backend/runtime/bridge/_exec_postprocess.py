@@ -77,6 +77,7 @@ class ExecutionHooks:
     on_apply_fleet_slot_cooldowns: Callable[..., list[PlannedAction]] | None = None
     on_record_manual_queue_completion: Callable[..., None] | None = None
     on_publish_snapshot: Callable[[], None] | None = None
+    on_refresh_bot_status: Callable[[], None] | None = None
     on_attach_raid_stats: Callable[[GameState], GameState] | None = None
 
 

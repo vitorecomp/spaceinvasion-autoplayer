@@ -136,6 +136,7 @@ def compute_galaxy_views_since_gate(
     *,
     prev_cleared_ts: float,
     allow_unbounded: bool = False,
+    mem_only: bool = False,
 ) -> int | None:
     """Return total galaxy views since `prev_cleared_ts`, reconciled with `galaxy_scan_history`."""
     if prev_cleared_ts <= 0.0 and not allow_unbounded:
@@ -147,6 +148,8 @@ def compute_galaxy_views_since_gate(
         same_gate = prev_cleared_ts <= 0.0 or gate_ts <= 0.0 or abs(gate_ts - prev_cleared_ts) <= 2.0
         cur_delta = max(0, cur_total - rt.baseline)
         persisted_total = max(0, int(rt.base + cur_delta)) if same_gate else cur_delta
+    if mem_only:
+        return persisted_total
     db_floor = query_galaxy_views_since_db(ctx, prev_cleared_ts=max(0.0, float(prev_cleared_ts)))
     return max(persisted_total, db_floor)
 
@@ -211,17 +214,20 @@ def resolve_galaxy_views_since_gate(
     ctx: BridgeContext,
     *,
     last_cleared_ts: float = 0.0,
+    mem_only: bool = False,
 ) -> int:
     """Return total galaxy views since the last cleared anti-bot gate (falling back to DB `gate_cleared`)."""
     eff_cleared = max(0.0, safe_api_float(last_cleared_ts, 0.0))
-    if eff_cleared <= 0.0 and ctx.db is not None:
+    if eff_cleared <= 0.0 and not mem_only and ctx.db is not None:
         try:
             prev_ev = ctx.db.get_latest_runtime_event(kinds=(_EVENT_GATE_CLEARED,))
             if isinstance(prev_ev, Mapping):
                 eff_cleared = max(0.0, safe_api_float(prev_ev.get("ts"), 0.0))
         except BRIDGE_RUNTIME_ERRORS:
             eff_cleared = 0.0
-    return int(compute_galaxy_views_since_gate(ctx, prev_cleared_ts=eff_cleared, allow_unbounded=True) or 0)
+    return int(
+        compute_galaxy_views_since_gate(ctx, prev_cleared_ts=eff_cleared, allow_unbounded=True, mem_only=mem_only) or 0
+    )
 
 
 def parse_optional_gate_count(raw: object) -> int | None:

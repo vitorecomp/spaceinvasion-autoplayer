@@ -62,6 +62,9 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     def publish_bot_control_snapshot(self) -> PublishedBridgeSnapshot:
         return self._views.publish_bot_control_snapshot()
 
+    def refresh_bot_control_status_snapshot(self) -> PublishedBridgeSnapshot | None:
+        return self._views.refresh_bot_control_status_snapshot()
+
     def publish_section_snapshot(self, updates: Mapping[str, object]) -> PublishedBridgeSnapshot:
         return self._views.publish_section_snapshot(updates)
 
@@ -294,12 +297,7 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
         refresh: bool = False,
         trigger_source: str = "manual",
     ) -> dict[str, object]:
-        return self._jobs.start_ai_planner_job(
-            params=params,
-            sync=sync,
-            refresh=refresh,
-            trigger_source=trigger_source,
-        )
+        return self._jobs.start_ai_planner_job(params=params, sync=sync, refresh=refresh, trigger_source=trigger_source)
 
     def get_planner_state_locked(self) -> GameState | None:
         return self._jobs.get_planner_state_locked()

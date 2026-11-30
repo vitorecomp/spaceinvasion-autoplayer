@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 import math
 import time
 
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import command_context
@@ -22,15 +23,19 @@ from backend.runtime.bridge._hostile_lifecycle import (
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
-from backend.runtime.bridge._space_pass import get_space_pass_mem_status, get_space_pass_status
+from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
+from backend.runtime.bridge._views_status_fast import (
+    build_bot_control_busy_fallback as build_bot_control_busy_fallback,
+)
+from backend.runtime.bridge._views_status_fast import record_bot_status_mem_build
 from backend.runtime.bridge.browser_restart import build_browser_restart_status
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
-from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_public_status
+from backend.runtime.bridge.merchant_status import get_merchant_public_status
 from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
-from backend.runtime.bridge.specialization import get_specialization_mem_status, get_specialization_planner_status
-from backend.runtime.bridge.teleporter_status import get_teleporter_mem_status, get_teleporter_status
+from backend.runtime.bridge.specialization import get_specialization_planner_status
+from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
 
@@ -103,6 +108,7 @@ def _base_health_fields(
     current_url: object,
     sweep_active: bool,
     bot_control: dict[str, object],
+    db_backend: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     return {
         "ok": port_open,
@@ -121,7 +127,9 @@ def _base_health_fields(
         "remaining_hourly_actions": _remaining_hourly_actions(ctx),
         "galaxy_sweep_in_progress": sweep_active,
         "bot_control": bot_control,
-        "db_backend": ctx.build_db_backend_status(include_ping=False),
+        "db_backend": dict(db_backend)
+        if isinstance(db_backend, Mapping)
+        else ctx.build_db_backend_status(include_ping=False),
     }
 
 
@@ -129,7 +137,7 @@ def build_health_payload_lock_free(
     ctx: BridgeContext,
     *,
     include_busy_if_locked: bool = True,
-) -> dict[str, object]:
+) -> PreSanitizedJsonDict:
     """Build `/health` lock-free matching `140_get_health.json` keys without acquiring `ctx.lock`."""
     sync_gate_resuming_state(ctx)
     snap = ctx.snapshot_publisher.current()
@@ -144,6 +152,7 @@ def build_health_payload_lock_free(
         port_open and not cap_blocked and (ctx.last_state is not None or rate_rem > 0.0 or sweep_active or snap_in_game)
     )
     current_url: object = ctx.last_url or (snap.health.get("url") if snap is not None else None)
+    snap_db_backend = snap.health.get("db_backend") if snap is not None else None
     payload = _base_health_fields(
         ctx,
         port_open=port_open,
@@ -152,17 +161,18 @@ def build_health_payload_lock_free(
         current_url=current_url,
         sweep_active=sweep_active,
         bot_control=bot_ctrl_snap,
+        db_backend=snap_db_backend if isinstance(snap_db_backend, Mapping) else None,
     )
     payload["browser_restart_in_progress"] = bool(ctx.browser_restart.in_progress)
     if include_busy_if_locked and (busy or ctx.browser_restart.in_progress):
         payload["busy"] = True
-    return sanitize_json_dict(payload)
+    return PreSanitizedJsonDict(sanitize_json_dict(payload))
 
 
 def probe_health_with_client_locked(
     ctx: BridgeContext,
     lifecycle: BridgeLifecycleService,
-) -> tuple[dict[str, object], bool]:
+) -> tuple[PreSanitizedJsonDict, bool]:
     """Probe Chrome `ensure_in_game()` under `ctx.lock` when idle and build `/health` payload."""
     sync_gate_resuming_state(ctx)
     port_open = ctx.is_browser_port_open()
@@ -205,7 +215,7 @@ def probe_health_with_client_locked(
         sweep_active=sweep_active,
         bot_control=dict(ctx.bot_control),
     )
-    return sanitize_json_dict(payload), antibot_hit
+    return PreSanitizedJsonDict(sanitize_json_dict(payload)), antibot_hit
 
 
 def build_dashboard_embedded_health(
@@ -252,7 +262,7 @@ def _hook_dict(hook: Callable[[], dict[str, object]] | None, fallback: Mapping[s
     return hook() if hook is not None else dict(fallback)
 
 
-def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> dict[str, object]:
+def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> PreSanitizedJsonDict:
     """Build the complete `/bot_status` payload under `ctx.state_lock` (never `ctx.lock`)."""
     sync_gate_resuming_state(ctx)
     metal_prod = {
@@ -281,116 +291,46 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> di
     ai_rec = hooks.on_get_active_ai_planner() if hooks.on_get_active_ai_planner is not None else ctx.active_ai_cache
     raw_ai_sum = ai_rec.get("summary") if isinstance(ai_rec, Mapping) else None
     ai_sum = raw_ai_sum if isinstance(raw_ai_sum, Mapping) else None
-    payload = sanitize_json_dict(
-        {
-            "ok": True,
-            **dict(ctx.bot_control),
-            "galaxy_sweep_in_progress": bool(ctx.sweep_in_progress),
-            "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
-            "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
-            "browser_restart": build_browser_restart_status(ctx),
-            "p0_escape_flight_ready": bool(p0_ready),
-            "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
-            "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
-            **build_bot_control_probation_fields(ctx),
-            "scanned_systems": scanned_sys,
-            "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
-            "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
-            "fleet_slot_cooldowns": fleet_cds,
-            "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
-            "metal_production_by_planet": metal_prod,
-            "manual_queue": manual_queue,
-            "transmitter_status": tm_status,
-            "building_upgrades": bu_status,
-            "synth_status": synth_status,
-            "space_pass_status": get_space_pass_status(ctx),
-            "specialization": get_specialization_planner_status(ctx),
-            "galaxy_sweep": sw_state,
-            "sweep_value": sweep_value_decision_for_ctx(ctx),
-            "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config, ai_planner_summary=ai_sum),
-            "alien_status": get_alien_status(ctx),
-            "merchant_status": get_merchant_public_status(ctx),
-            "teleporter": get_teleporter_status(ctx),
-            "operator_alerts": get_operator_alerts_status(ctx),
-            "novnc_url": ctx.novnc_url,
-            "strategy_config": asdict(ctx.strategy_config),
-        }
+    payload = PreSanitizedJsonDict(
+        sanitize_json_dict(
+            {
+                "ok": True,
+                **dict(ctx.bot_control),
+                "galaxy_sweep_in_progress": bool(ctx.sweep_in_progress),
+                "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
+                "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
+                "browser_restart": build_browser_restart_status(ctx),
+                "p0_escape_flight_ready": bool(p0_ready),
+                "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
+                "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
+                **build_bot_control_probation_fields(ctx),
+                "scanned_systems": scanned_sys,
+                "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
+                "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
+                "fleet_slot_cooldowns": fleet_cds,
+                "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
+                "metal_production_by_planet": metal_prod,
+                "manual_queue": manual_queue,
+                "transmitter_status": tm_status,
+                "building_upgrades": bu_status,
+                "synth_status": synth_status,
+                "space_pass_status": get_space_pass_status(ctx),
+                "specialization": get_specialization_planner_status(ctx),
+                "galaxy_sweep": sw_state,
+                "sweep_value": sweep_value_decision_for_ctx(ctx, sanitize=False),
+                "starbases": summarize_starbases(ctx.last_state, ctx.strategy_config, ai_planner_summary=ai_sum),
+                "alien_status": get_alien_status(ctx),
+                "merchant_status": get_merchant_public_status(ctx),
+                "teleporter": get_teleporter_status(ctx),
+                "operator_alerts": get_operator_alerts_status(ctx),
+                "novnc_url": ctx.novnc_url,
+                "strategy_config": asdict(ctx.strategy_config),
+                "status_snapshot_age_seconds": 0.0,
+            }
+        )
     )
-    ctx.last_bot_control_payload = payload
+    record_bot_status_mem_build(ctx, payload)
     return payload
-
-
-def build_bot_control_busy_fallback(ctx: BridgeContext) -> dict[str, object]:
-    """Serve `/bot_status` lock-free from snapshot/cache when `ctx.lock` is busy."""
-    sync_gate_resuming_state(ctx)
-    snap = ctx.snapshot_publisher.current()
-    cached: Mapping[str, object] | None = (
-        snap.bot_control if (snap is not None and snap.bot_control) else ctx.last_bot_control_payload
-    )
-    bot_ctrl_snap = dict(ctx.bot_control)
-    sw_active = bool(ctx.sweep_in_progress)
-    sw_blocking = bool(sw_active and ctx.strategy_config.galaxy_scan_block_other_actions)
-    live_overlay: dict[str, object] = {
-        **bot_ctrl_snap,
-        "ok": True,
-        "busy": True,
-        "galaxy_sweep_in_progress": sw_active,
-        "galaxy_scan_blocking": sw_blocking,
-        "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
-        "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
-        **build_bot_control_probation_fields(ctx),
-        "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
-        "browser_restart": build_browser_restart_status(ctx, mem_only=True),
-    }
-    if isinstance(cached, Mapping):
-        fallback: dict[str, object] = {**dict(cached), **live_overlay}
-        if "strategy_config" not in fallback:
-            fallback["strategy_config"] = asdict(ctx.strategy_config)
-        raw_fb_sw = fallback.get("galaxy_sweep")
-        fb_sw = dict(raw_fb_sw) if isinstance(raw_fb_sw, Mapping) else {}
-        fb_sw["in_progress"] = sw_active
-        fb_sw["blocking_other_actions"] = sw_blocking
-        fallback["galaxy_sweep"] = fb_sw
-        if "starbases" not in fallback:
-            raw_fb_st = snap.state if (snap is not None and isinstance(snap.state, GameState)) else ctx.last_state
-            cached_ai = ctx.active_ai_cache
-            raw_cache_sum = cached_ai.get("summary") if isinstance(cached_ai, Mapping) else None
-            fb_ai_sum = raw_cache_sum if isinstance(raw_cache_sum, Mapping) else None
-            fallback["starbases"] = summarize_starbases(raw_fb_st, ctx.strategy_config, ai_planner_summary=fb_ai_sum)
-        for k, fn in (
-            ("alien_status", get_alien_status),
-            ("merchant_status", get_merchant_mem_status),
-            ("teleporter", get_teleporter_mem_status),
-            ("operator_alerts", get_operator_alerts_status),
-            ("specialization", get_specialization_mem_status),
-        ):
-            if k not in fallback:
-                fallback[k] = fn(ctx)
-        return sanitize_json_dict(fallback)
-    return sanitize_json_dict(
-        {
-            **live_overlay,
-            "p0_escape_flight_ready": False,
-            "scanned_systems": dict(ctx.scanned_systems),
-            "throttle_cooldowns": {},
-            "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
-            "fleet_slot_cooldowns": {},
-            "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
-            "metal_production_by_planet": {},
-            "manual_queue": [],
-            "transmitter_status": {},
-            "building_upgrades": {},
-            "synth_status": {},
-            "space_pass_status": get_space_pass_mem_status(ctx),
-            "specialization": get_specialization_mem_status(ctx),
-            "alien_status": get_alien_status(ctx),
-            "merchant_status": get_merchant_mem_status(ctx),
-            "teleporter": get_teleporter_mem_status(ctx),
-            "operator_alerts": get_operator_alerts_status(ctx),
-            "galaxy_sweep": {"in_progress": sw_active, "blocking_other_actions": sw_blocking},
-            "strategy_config": asdict(ctx.strategy_config),
-        }
-    )
 
 
 def default_evaluate_ai_gate(ctx: BridgeContext, state: GameState | None, cfg: StrategyConfig) -> dict[str, object]:

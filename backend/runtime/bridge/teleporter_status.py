@@ -32,7 +32,9 @@ def _load_raw_meta(ctx: BridgeContext) -> dict[str, object]:
     if ctx.db is not None:
         raw = ctx.db.load_meta_json(TELEPORTER_META_KEY)
         if isinstance(raw, Mapping):
-            return dict(raw)
+            out = dict(raw)
+            _TELEPORTER_MEM[ctx] = dict(out)
+            return out
     return dict(_TELEPORTER_MEM.get(ctx, {}))
 
 
