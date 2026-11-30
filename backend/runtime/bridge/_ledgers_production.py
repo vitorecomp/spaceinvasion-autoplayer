@@ -314,9 +314,11 @@ def get_realized_loot_hourly(ctx: BridgeContext) -> dict[str, object] | None:
     }
 
 
-def overlay_realized_loot(ctx: BridgeContext, atk_tel: Mapping[str, object] | None) -> dict[str, object]:
-    """Overlay realized 24h loot onto an attack telemetry dict, preserving modelled hourly loot."""
-    realized = get_realized_loot_hourly(ctx)
+def apply_realized_loot_overlay(
+    atk_tel: Mapping[str, object] | None,
+    realized: Mapping[str, object] | None,
+) -> dict[str, object]:
+    """Overlay pre-snapshotted realized 24h loot onto attack telemetry without touching `ctx`."""
     if realized is None:
         return atk_tel if isinstance(atk_tel, dict) else (dict(atk_tel) if isinstance(atk_tel, Mapping) else {})
     out: dict[str, object] = dict(atk_tel) if isinstance(atk_tel, Mapping) else {}
@@ -335,6 +337,11 @@ def overlay_realized_loot(ctx: BridgeContext, atk_tel: Mapping[str, object] | No
     if isinstance(raw_ch := realized.get("recycle_hourly_loot"), Mapping):
         out["recycle_hourly_loot"] = {str(k): safe_api_float(v, 0.0) for k, v in raw_ch.items()}
     return out
+
+
+def overlay_realized_loot(ctx: BridgeContext, atk_tel: Mapping[str, object] | None) -> dict[str, object]:
+    """Overlay realized 24h loot onto an attack telemetry dict, preserving modelled hourly loot."""
+    return apply_realized_loot_overlay(atk_tel, get_realized_loot_hourly(ctx))
 
 
 def telemetry_income_basis(tel: object) -> str:
