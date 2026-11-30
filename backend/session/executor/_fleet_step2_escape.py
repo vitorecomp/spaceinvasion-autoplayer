@@ -199,7 +199,8 @@ def fill_escape_step2_cargo(
     tname_s: str,
     cargo_resources: Resources,
     available_inputs: Mapping[str, str],
-    fill_fn: Callable[[BrowserClientLike, str, Resources], tuple[bool, list[str]]],
+    fill_fn: Callable[..., tuple[bool, list[str]]],
+    send_soup: BeautifulSoup | None = None,
 ) -> None:
     """Fill present Escape Step 2 cargo inputs on a best-effort basis so ships always launch."""
     if cargo_resources.is_zero() or not available_inputs:
@@ -215,7 +216,11 @@ def fill_escape_step2_cargo(
     if not is_p0_escape_fast_active():
         ctx.sleeper(0.15)
     try:
-        cargo_ok, seen_inputs = fill_fn(client, form_css, filtered)
+        cargo_ok, seen_inputs = (
+            fill_fn(client, form_css, filtered, send_soup=send_soup)
+            if send_soup is not None
+            else fill_fn(client, form_css, filtered)
+        )
     except WebDriverException as exc:
         log_fleet_diag(
             "escape_cargo_fill_error",

@@ -110,6 +110,7 @@ class StrategyConfigData:
     spy_reserved_slots_only: bool = field(default=False, metadata=OPT)
     spy_via_galaxy_bar: bool = field(default=False, metadata=OPT)
     spy_dispatch_planet_id: int = field(default=0, metadata=OPT)
+    fleet_direct_planet_open: bool = field(default=True, metadata=OPT)
     ai_resource_spare_pct: float = field(default=10.0, metadata=OPT)
     ga_population_size: int = field(default=24, metadata=OPT)
     ga_generations: int = field(default=12, metadata=OPT)
