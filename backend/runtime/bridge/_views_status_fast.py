@@ -352,7 +352,9 @@ def serve_bot_status_fast(
             ctx.state_lock.release()
         else:
             state_lock_busy = True
-    is_busy = bool(ctx.lock.locked() or ctx.browser_restart.in_progress or state_lock_busy)
+    is_busy = bool(
+        ctx.lock.locked() or ctx.browser_restart.in_progress or ctx.inflight_browser_waiters > 0 or state_lock_busy
+    )
 
     base, published_at, pre_sanitized = _resolve_published_base(ctx)
     if base is None and not is_busy:

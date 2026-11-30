@@ -19,8 +19,9 @@ from backend.planner.heuristics import merge_manual_queue_actions
 from backend.runtime.bridge._boot_probation import get_api_boot_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import resolve_ctx_last_gate_cleared_ts
-from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
+from backend.runtime.bridge._restart_hold import sync_restart_priority_hold
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, get_merchant_status
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
@@ -183,6 +184,24 @@ def _count_executable_or_running_manual_queue(
     return running_cnt + exec_cnt
 
 
+def _resolve_pending_mq_count(
+    ctx: BridgeContext, state: GameState | None, *, mem_only: bool, use_cached_inputs: bool
+) -> int:
+    if use_cached_inputs:
+        with _BR_CACHE_LOCK:
+            cached_entry = _BR_INPUT_CACHE.get(ctx)
+            return cached_entry.pending_manual_queue_count if cached_entry is not None else 0
+    pending_mq = _count_executable_or_running_manual_queue(ctx, state, mem_only=mem_only)
+    if not mem_only:
+        with _BR_CACHE_LOCK:
+            cur_entry = _BR_INPUT_CACHE.get(ctx)
+            if cur_entry is None:
+                cur_entry = _BrowserRestartInputCache()
+                _BR_INPUT_CACHE[ctx] = cur_entry
+            cur_entry.pending_manual_queue_count = pending_mq
+    return pending_mq
+
+
 def build_browser_restart_status(
     ctx: BridgeContext,
     *,
@@ -191,6 +210,8 @@ def build_browser_restart_status(
     mem_only: bool = False,
     use_cached_inputs: bool = False,
     now_ts: float | None = None,
+    for_command: bool = False,
+    latch_if_blocked: bool = True,
 ) -> dict[str, object]:
     """Build lock-free status, 4 condition booleans, standing-save window, and timestamps."""
     now = time.time() if now_ts is None else float(now_ts)
@@ -199,19 +220,7 @@ def build_browser_restart_status(
     cfg = ctx.strategy_config
     state = ctx.last_state
 
-    if use_cached_inputs:
-        with _BR_CACHE_LOCK:
-            cached_entry = _BR_INPUT_CACHE.get(ctx)
-            pending_mq = cached_entry.pending_manual_queue_count if cached_entry is not None else 0
-    else:
-        pending_mq = _count_executable_or_running_manual_queue(ctx, state, mem_only=mem_only)
-        if not mem_only:
-            with _BR_CACHE_LOCK:
-                cur_entry = _BR_INPUT_CACHE.get(ctx)
-                if cur_entry is None:
-                    cur_entry = _BrowserRestartInputCache()
-                    _BR_INPUT_CACHE[ctx] = cur_entry
-                cur_entry.pending_manual_queue_count = pending_mq
+    pending_mq = _resolve_pending_mq_count(ctx, state, mem_only=mem_only, use_cached_inputs=use_cached_inputs)
     merch = get_merchant_mem_status(ctx, now_ts=now) if mem_only else get_merchant_status(ctx, now_ts=now)
     direct_lock_other = 1 if (ctx.lock.locked() and ctx.inflight_browser_waiters == 0 and not br.in_progress) else 0
     other_waiters = max(0, int(ctx.inflight_browser_waiters)) + direct_lock_other
@@ -269,9 +278,14 @@ def build_browser_restart_status(
         restart_in_quiet_hours=bool(cfg.browser_restart_in_quiet_hours),
         fresh_login_on_restart=bool(cfg.browser_fresh_login_on_restart),
         last_login_ts=br.last_login_ts,
+        reason=(str(reason or "") if for_command else ""),
+        for_command=for_command,
     )
+    hold_active, hold_reason = sync_restart_priority_hold(ctx, ready, now_ts=now, latch_if_blocked=latch_if_blocked)
     return {
         **ready,
+        "priority_hold_active": bool(hold_active),
+        "priority_hold_reason": hold_reason,
         "reason": str(reason or "scheduled"),
         "last_restart_ts": round(br.last_restart_ts, 3) if br.last_restart_ts > 0.0 else None,
         "last_attempt_ts": round(br.last_attempt_ts, 3) if br.last_attempt_ts > 0.0 else None,
@@ -283,4 +297,50 @@ def build_browser_restart_status(
     }
 
 
-__all__ = ["blockers_summary", "build_browser_restart_status", "ledger_restart_pages", "ledger_total_pages"]
+def build_restart_blocked_response(
+    status: Mapping[str, object], *, dry_run: bool, eligible: bool = False, message: str
+) -> dict[str, object]:
+    """Build uniform dry-run/blocked response payload for `restart_browser`."""
+    return sanitize_json_dict(
+        {
+            "ok": True,
+            "command": "restart_browser",
+            "dry_run": dry_run,
+            "executed": False,
+            "started": False,
+            "eligible": bool(eligible) if dry_run else False,
+            "message": message,
+            "browser_restart": dict(status),
+            **dict(status),
+        }
+    )
+
+
+def build_busy_restart_blocked_response(
+    ctx: BridgeContext,
+    *,
+    reason: str,
+    ignore_boot_cooldown: bool,
+    now_ts: float | None,
+    message: str,
+) -> dict[str, object]:
+    """Snapshot live-memory restart readiness and wrap a blocked `restart_browser` response."""
+    snap_st = build_browser_restart_status(
+        ctx,
+        reason=reason,
+        ignore_boot_cooldown=ignore_boot_cooldown,
+        mem_only=True,
+        now_ts=now_ts,
+        for_command=True,
+    )
+    return build_restart_blocked_response(snap_st, dry_run=False, message=message)
+
+
+__all__ = [
+    "blockers_summary",
+    "build_browser_restart_status",
+    "build_busy_restart_blocked_response",
+    "build_restart_blocked_response",
+    "ledger_restart_pages",
+    "ledger_total_pages",
+]

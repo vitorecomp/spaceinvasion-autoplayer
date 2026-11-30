@@ -34,7 +34,12 @@ from backend.runtime.commander._executor_hostile import (
 from backend.runtime.commander._executor_plan import ActionDedupKey
 from backend.runtime.commander._standing_save_wakeup import state_timestamp_or_zero
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
-from backend.runtime.commander.errors import enter_automation_scope, is_galaxy_scan_busy_error, safe_cmd_str
+from backend.runtime.commander.errors import (
+    enter_automation_scope,
+    is_galaxy_scan_busy_error,
+    is_restart_hold_error,
+    safe_cmd_str,
+)
 from backend.runtime.commander.payloads import action_to_command_payload
 from backend.runtime.commander.summary import should_stop_batch_for_control, stop_batch_if_controlled
 from backend.runtime.commander_client import GameApiError
@@ -58,8 +63,17 @@ def _send_action_command(
     try:
         res = api.send_command(payload)
     except (requests.RequestException, GameApiError) as cmd_exc:
-        if is_galaxy_scan_busy_error(safe_cmd_str(cmd_exc)) and acted > 0:
-            msg = format_clean_error(safe_cmd_str(cmd_exc))
+        exc_txt = safe_cmd_str(cmd_exc)
+        if is_restart_hold_error(exc_txt):
+            return None, {
+                "ok": True,
+                "executed": False,
+                "dry_run": not live,
+                "restart_hold": True,
+                "message": format_clean_error(exc_txt),
+            }
+        if is_galaxy_scan_busy_error(exc_txt) and acted > 0:
+            msg = format_clean_error(exc_txt)
             return None, {"ok": True, "executed": False, "dry_run": not live, "sweep_blocked": True, "message": msg}
         raise
     if not isinstance(res, Mapping):
@@ -246,6 +260,10 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
     res_dict, sweep_blocked = _send_action_command(api, ready, live=bs.live, acted=bs.acted)
     if sweep_blocked is not None:
         bs.outcomes.append(sweep_blocked)
+        if bs.actual_result is None:
+            bs.actual_result = sweep_blocked
+        if bool(sweep_blocked.get("restart_hold")) and bs.on_control_stop is not None:
+            bs.on_control_stop("restart_hold")
         bs.stopped_early = True
         return False
     if res_dict is None:

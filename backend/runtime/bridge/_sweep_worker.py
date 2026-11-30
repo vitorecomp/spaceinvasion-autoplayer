@@ -12,6 +12,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
+from backend.runtime.bridge._restart_priority import should_defer_auto_sweep_worker
 from backend.runtime.bridge._shutdown import is_shutting_down, raise_if_shutting_down
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
@@ -149,7 +150,11 @@ def run_galaxy_sweep_worker_loop(
         chosen_mode: str | None = None
         is_manual_cycle = False
         mono_now = time.monotonic()
-        if mono_now >= next_idle_probe_mono and not ctx.browser_restart.in_progress:
+        if (
+            mono_now >= next_idle_probe_mono
+            and not ctx.browser_restart.in_progress
+            and not should_defer_auto_sweep_worker(ctx)
+        ):
             with browser_lock_context("galaxy_sweep_poll"), ctx.lock:
                 now_ts = time.time()
                 sw = get_state_fn(now_ts=now_ts, include_smart=False)
@@ -184,6 +189,7 @@ def run_galaxy_sweep_worker_loop(
                     and not bool(ctx.bot_control.get("paused"))
                     and not bool(ctx.bot_control.get("captcha_blocked"))
                     and not is_planet_switch_hold_active(ctx)
+                    and not should_defer_auto_sweep_worker(ctx)
                     and ctx.bot_control.get("mode_override") != "dry-run"
                     and not p0_urg
                     and not auto_blocked
