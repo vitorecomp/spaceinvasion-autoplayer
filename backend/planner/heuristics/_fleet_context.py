@@ -22,7 +22,7 @@ from backend.core.standing_save_slots import compute_standing_save_relaunch_rese
 from backend.planner.heuristics import _fleet_bash as _bash
 from backend.planner.heuristics import _tutorial_tasks as _tt
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_float, _safe_strategy_int
-from backend.planner.heuristics._fleet_slot_limits import default_fleet_slot_limit, fleet_slot_limits
+from backend.planner.heuristics._fleet_slot_limits import cached_slot_count, default_fleet_slot_limit, fleet_slot_limits
 from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
 from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS
 
@@ -156,12 +156,10 @@ class _FleetContext:
         )
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
-        return self.used_slots_by_pid.get(p_obj.planet_id, _m.count_in_flight_fleets_for_planet(self.state, p_obj))
+        return cached_slot_count(self.state, p_obj, self.used_slots_by_pid, self.used_spy_slots_by_pid, spy=False)
 
     def used_spy_slots_for(self, p_obj: PlanetState) -> int:
-        return self.used_spy_slots_by_pid.get(
-            p_obj.planet_id, _m.count_in_flight_spy_fleets_for_planet(self.state, p_obj)
-        )
+        return cached_slot_count(self.state, p_obj, self.used_slots_by_pid, self.used_spy_slots_by_pid, spy=True)
 
     def save_res_for(self, p_obj: PlanetState) -> int:
         return max(0, int(self.save_res_by_pid.get(p_obj.planet_id, 0)))
@@ -372,8 +370,8 @@ def _build_fleet_context(
         stats_sources=stats_sources,
         own_coords=own_coords,
         planet_by_id={p.planet_id: p for p in state.planets},
-        used_slots_by_pid={p.planet_id: _m.count_in_flight_fleets_for_planet(state, p) for p in state.planets},
-        used_spy_slots_by_pid={p.planet_id: _m.count_in_flight_spy_fleets_for_planet(state, p) for p in state.planets},
+        used_slots_by_pid={},
+        used_spy_slots_by_pid={},
         own_fleet_in_flight=any(_m.is_in_flight_fleet_job(q) for q in (state.active_queues or ())),
         slot_limit_by_pid=slot_limits,
         own_raids=own_raids_by_target(stats_sources),
