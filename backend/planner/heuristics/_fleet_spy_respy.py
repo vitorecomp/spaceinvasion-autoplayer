@@ -6,11 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from backend.combat.flight import (
-    MAX_RAID_OUTBOUND_SECONDS,
-    estimate_fleet_flight_seconds,
-    estimate_resource_per_hour,
-)
+from backend.combat.flight import MAX_RAID_OUTBOUND_SECONDS, estimate_fleet_flight_seconds, estimate_resource_per_hour
 from backend.combat.fuel import estimate_escape_fuel_spice
 from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import select_raid_fleet, too_small_for_capped_target
@@ -28,10 +24,7 @@ from backend.core.spy_hygiene import (
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._fleet_open_price_fast import _OpenPriceFastContext
-from backend.planner.heuristics._fleet_raid_rules import (
-    is_stage0_enabled,
-    is_stage0_yellow_target,
-)
+from backend.planner.heuristics._fleet_raid_rules import is_stage0_enabled, is_stage0_yellow_target
 from backend.planner.heuristics._fleet_respy_fast import _RespyFastTables, best_respy_rph_fast
 from backend.planner.heuristics._types import PlannedAction
 
@@ -184,6 +177,35 @@ def _eval_respy_origin_slow(
     return rph
 
 
+def _respy_eval_report(
+    slot: _TargetSlot,
+    report: CombatReport,
+    meta: _SpyContextMeta,
+    ctx: _FleetContext,
+    *,
+    spied_ts: float,
+    spied_res: Resources,
+) -> CombatReport:
+    """Estimate current regenerated Spacia stock when evaluating stale Spacia re-spy value."""
+    if not slot.is_spacia:
+        return report
+    latest_own_ts = max((r.launched_ts for r in ctx.own_raids.get(slot.coords, ())), default=0.0)
+    stale_h = max(4.0, (ctx.ref_now - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
+    r_cur, r_sp = report.resources, spied_res
+    cur_tot = max(0, r_cur.pig_iron) + max(0, r_cur.metal) + max(0, r_cur.kryptonite) + max(0, r_cur.spice)
+    sp_tot = float(max(0, r_sp.pig_iron) + max(0, r_sp.metal) + max(0, r_sp.kryptonite) + max(0, r_sp.spice))
+    plunder_ratio = max(0.01, float(meta.plunder_pct) / 100.0)
+    grown_tot = (
+        (float(meta.spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
+        if meta.spacia_prior > 0
+        else (sp_tot * min(1.0, stale_h / 24.0) if report.resources.is_zero() else 0.0)
+    )
+    if grown_tot <= float(cur_tot):
+        return report
+    each = max(1, int(round(grown_tot / 4.0)))
+    return replace(report, resources=Resources(pig_iron=each, metal=each, kryptonite=each, spice=each))
+
+
 def _best_respy_rph_for_report(
     slot: _TargetSlot,
     report: CombatReport,
@@ -254,7 +276,11 @@ def _should_respy_stale_target(
     """Return max expected RPH when raid rule would attack next cycle if fresh, else None."""
     if not cfg.allow_raids or not meta.attack_origins or ctx.tutorial_fight_pending or ctx.tutorial_escape_pending:
         return None
-    if res.is_zero() and not spied_res.is_zero():
+    if slot.is_spacia and any(
+        r.loot.is_zero() and (ctx.ref_now - r.launched_ts) < 4 * 3600.0 for r in ctx.own_raids.get(slot.coords, ())
+    ):
+        return None
+    if res.is_zero() and not spied_res.is_zero() and not slot.is_spacia:
         return None
     if is_stage0_enabled(cfg) and not slot.is_spacia and slot.status_color == "yellow":
         t_gal, _, _ = _parse_gal_sys_pos(slot.coords)
@@ -271,13 +297,20 @@ def _should_respy_stale_target(
     if defence_hidden and not clean_fleet and not clean_defense:
         if spied_ts <= 0.0 or (ctx.ref_now - spied_ts) < SPY_HIDDEN_COOLDOWN_SECONDS:
             return None
-    report = CombatReport(
-        target_coords=slot.coords,
-        owner=slot.owner,
-        resources=res,
-        fleet=clean_fleet,
-        defense=clean_defense,
-        is_spacia=slot.is_spacia,
+    report = _respy_eval_report(
+        slot,
+        CombatReport(
+            target_coords=slot.coords,
+            owner=slot.owner,
+            resources=res,
+            fleet=clean_fleet,
+            defense=clean_defense,
+            is_spacia=slot.is_spacia,
+        ),
+        meta,
+        ctx,
+        spied_ts=spied_ts,
+        spied_res=spied_res,
     )
     return _best_respy_rph_for_report(slot, report, cfg, ctx, meta)
 
