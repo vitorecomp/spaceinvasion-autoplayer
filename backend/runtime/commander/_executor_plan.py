@@ -51,8 +51,10 @@ _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
 def decode_matching_state(raw_state: Mapping[str, object], reference: object) -> GameStateCmdLike:
-    """Decode ``raw_state`` into ``core.model.GameState``."""
-    _ = reference
+    """Decode ``raw_state`` into ``core.model.GameState``, preserving `raid_stats` when omitted."""
+    prev_rs = reference.raid_stats if isinstance(reference, ModelGameState) else None
+    if not raw_state.get("raid_stats") and isinstance(prev_rs, Mapping) and prev_rs:
+        raw_state = {**raw_state, "raid_stats": prev_rs}
     return model_game_state_from_dict(raw_state)
 
 

@@ -10,6 +10,10 @@ from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context, flush_lock_hold_stats
+from backend.runtime.bridge._p0_deferred_persist import (
+    flush_p0_deferred_outside_worker,
+    should_persist_on_bridge_close,
+)
 from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
 from backend.runtime.bridge._shutdown_marker import (
     EVENT_UNCLEAN_SHUTDOWN,
@@ -140,11 +144,16 @@ def close_bridge_safely(
                 drain_timed_out,
                 eff_persist,
             )
+        flush_p0_deferred_outside_worker(ctx, timeout_s=5.0)
         if not ctx.db_closed:
-            if _should_persist_on_close(ctx):
+            if ctx.db is not None:
                 try:
-                    with ctx.state_lock:
-                        persist_fn()
+                    ctx.db.flush_pending_state_writes(timeout_s=2.0)
+                except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
+                    _LOGGER.debug("Failed to flush pending state writes on bridge close", exc_info=True)
+            if _should_persist_on_close(ctx) or should_persist_on_bridge_close(ctx):
+                try:
+                    persist_fn()
                 except BRIDGE_RUNTIME_ERRORS:
                     _LOGGER.debug("Failed to flush runtime state on bridge close", exc_info=True)
             ctx.db_closed = True

@@ -343,8 +343,13 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         if req_speed is not None and "[speed:" not in esc_reason.lower():
             esc_reason = f"{esc_reason} {format_escape_speed_note(req_speed)}".strip()
         is_standing = (not params.pack_cargo) or is_standing_save_reason(esc_reason)
+        has_explicit_reason = isinstance(params.reason, str) and bool(params.reason.strip())
         urgent_exec = (not params.dry_run) and (
-            is_urgent_hostile_escape_command(state, planet.planet_id, reason=esc_reason)
+            (
+                has_explicit_reason
+                and not is_standing
+                and is_urgent_hostile_escape_command(state, planet.planet_id, reason=esc_reason)
+            )
             or has_pending_manual_p0_escape(bridge.ctx, planet.planet_id)
         )
         planned = PlannedAction(

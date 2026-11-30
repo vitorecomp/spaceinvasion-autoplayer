@@ -36,6 +36,7 @@ from backend.runtime.bridge._ledgers_fleet import (
 from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
 from backend.runtime.bridge._ledgers_transmitter import record_transmitter_failure
 from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
+from backend.runtime.bridge._runtime_persist_scope import persist_or_defer_runtime_state
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
 from backend.runtime.bridge._shipyard_ledger import (
     merge_build_ship_extra_details,
@@ -196,7 +197,7 @@ def apply_transmitter_and_throttle_effects(
         act = res.action
         record_throttle_execution(
             ctx,
-            lifecycle.persist_runtime_state,
+            lambda: persist_or_defer_runtime_state(ctx, lifecycle.persist_runtime_state),
             state,
             planet_id=act.planet_id,
             target_id=act.target_id,
@@ -299,11 +300,11 @@ def apply_raid_transport_ship_colony_effects(
         elif AI_INFRA_CARGO_TAG in ship_reason or (adaptive_exec and ship_sid in (1, 2)):
             if hooks.on_record_infra_transport_spend is not None:
                 hooks.on_record_infra_transport_spend(res.action, ship_qty)
-            lifecycle.persist_runtime_state()
+            persist_or_defer_runtime_state(ctx, lifecycle.persist_runtime_state)
         elif adaptive_exec and ship_sid != 9:
             if hooks.on_record_spare_ship_spend is not None:
                 hooks.on_record_spare_ship_spend(res.action, ship_qty)
-            lifecycle.persist_runtime_state()
+            persist_or_defer_runtime_state(ctx, lifecycle.persist_runtime_state)
 
     if res.action.kind in ("COLONIZE", "ABANDON_COLONY"):
         intel_sync.record_colony_dispatch_outcome_locked(state, res, cmd)
@@ -379,7 +380,7 @@ def record_action_and_manual_queue(
     if not dry_run:
         if not (res.executed and res.validated):
             lifecycle.record_action_validation_notification_locked(cmd, res)
-        lifecycle.persist_runtime_state()
+        persist_or_defer_runtime_state(ctx, lifecycle.persist_runtime_state)
 
 
 def reconcile_post_action_notifications(

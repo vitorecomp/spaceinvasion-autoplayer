@@ -37,6 +37,7 @@ from backend.runtime.bridge._notif_autoclose import (
 from backend.runtime.bridge._notif_autoclose import (
     reconcile_action_aborted_notifications_locked as _reconcile_aborted_notifs,
 )
+from backend.runtime.bridge._p0_deferred_persist import defer_or_flush_runtime_persist, reconcile_post_crash_hydrate
 from backend.runtime.bridge._planet_switch_hold import should_suppress_planet_mismatch_validation_notif
 from backend.runtime.bridge._shutdown import close_bridge_safely
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
@@ -122,7 +123,7 @@ class BridgeLifecycleService:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
-        persisted_gs = db.load_latest_game_state()
+        persisted_gs, eff_rt_map = reconcile_post_crash_hydrate(ctx, db.load_latest_game_state(), rt_map)
         has_gs = isinstance(persisted_gs, GameState)
         if isinstance(persisted_gs, GameState):
             ctx.last_state = (
@@ -134,7 +135,7 @@ class BridgeLifecycleService:
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
         hydrate_boot_and_limiter_payload(
             ctx,
-            rt_map,
+            eff_rt_map,
             now_wall=now_wall,
             now_mono=now_mono,
             has_persisted_state=has_gs,
@@ -155,15 +156,18 @@ class BridgeLifecycleService:
 
     def persist_runtime_state(self) -> None:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""
-        ctx = self._ctx
-        db = ctx.db
-        if db is None or is_universe_mismatch_blocked(ctx):
+        ctx, db = self._ctx, self._ctx.db
+        if (
+            db is None
+            or is_universe_mismatch_blocked(ctx)
+            or defer_or_flush_runtime_persist(ctx, self.persist_runtime_state)
+        ):
             return
-        now_wall = time.time()
-        now_mono = time.monotonic()
-        if self._prune_ledgers_fn is not None:
-            self._prune_ledgers_fn(now_wall)
-        payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
+        now_wall, now_mono = time.time(), time.monotonic()
+        with ctx.state_lock:
+            if self._prune_ledgers_fn is not None:
+                self._prune_ledgers_fn(now_wall)
+            payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
         db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:

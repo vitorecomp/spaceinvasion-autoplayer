@@ -7,6 +7,7 @@ import contextlib
 from contextvars import ContextVar
 from dataclasses import asdict
 
+from backend.core.hostile_fast import is_p0_escape_action
 from backend.core.model import FLEET_SLOTS_FILLED_KEY, GameState, PlannedAction
 from backend.planner.heuristics._fleet_slot_limits import FLEET_SLOT_LIMITS_KEY
 from backend.runtime.bridge._context import BridgeContext
@@ -81,7 +82,10 @@ def attach_after_state_payload(
     if is_bot_compact_state():
         summary["state_delta"] = build_compact_after_state_delta(ctx, after_state, action)
         return
-    enriched = attach_raid_stats_fn(after_state) if attach_raid_stats_fn is not None else after_state
+    use_raid_stats = attach_raid_stats_fn is not None and not is_p0_escape_action(action)
+    enriched = (
+        attach_raid_stats_fn(after_state) if (use_raid_stats and attach_raid_stats_fn is not None) else after_state
+    )
     summary["state"] = sanitize_finite_json(asdict(enriched))
 
 
