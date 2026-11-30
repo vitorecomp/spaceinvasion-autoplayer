@@ -11,6 +11,7 @@ from backend.runtime.bridge._commander_flow import note_auto_sweep_completed_for
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._sweep_format import sweep_skip_payload
 from backend.runtime.bridge._sweep_modes import (
     apply_mode_sweep_completion_updates,
@@ -152,7 +153,7 @@ def finalize_live_sweep(
     """Persist cursor/counters after a live galaxy sweep and build the canonical summary response."""
     cur_gal, cur_sys = compute_next_sweep_cursor(ctx, batch, counters)
     now_done = round(time.time(), 3)
-    with ctx.lock:
+    with browser_lock_context("galaxy_sweep_state"), ctx.lock:
         ctx.sweep_in_progress = False
         cur_prev = get_state_fn(now_ts=now_done, include_smart=False)
         updates = _build_sweep_state_updates(
@@ -239,7 +240,7 @@ def _init_sweep_batch_locked(
     save_state_fn: Callable[[Mapping[str, object], float | None], dict[str, object]],
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
 ) -> SweepBatchPlan:
-    with ctx.lock:
+    with browser_lock_context("galaxy_sweep_state"), ctx.lock:
         ctx.sweep_preempt_event.clear()
         ctx.sweep_wake_event.clear()
         ctx.sweep_preempt_reason = None
@@ -328,7 +329,7 @@ def run_galaxy_sweep_workflow(
     if early is not None:
         return early
     if not ctx.sweep_run_lock.acquire(blocking=False):
-        with ctx.lock:
+        with browser_lock_context("galaxy_sweep_state"), ctx.lock:
             cur_st = get_state_fn()
         return sweep_skip_payload(dry_run, "Galaxy sweep is already in progress.", cur_st, in_progress=True)
     sweep_started_ts = round(time.time(), 3)
@@ -348,7 +349,7 @@ def run_galaxy_sweep_workflow(
             has_p0_p1_ready_fn=has_p0_p1_ready_fn,
         )
         if dry_run:
-            with ctx.lock:
+            with browser_lock_context("galaxy_sweep_state"), ctx.lock:
                 return build_dry_run_sweep_payload(batch, get_state_fn(now_ts=sweep_started_ts, include_smart=False))
         counters = SweepRunCounters(prev_browser_coords=ctx.last_galaxy_browser_coords)
         if batch.sweep_targets:
@@ -382,7 +383,7 @@ def run_galaxy_sweep_workflow(
             on_publish_snapshot=on_publish_snapshot,
         )
     finally:
-        with ctx.lock:
+        with browser_lock_context("galaxy_sweep_state"), ctx.lock:
             ctx.sweep_in_progress = False
             ctx.sweep_is_manual = False
             ctx.sweep_done_event.set()

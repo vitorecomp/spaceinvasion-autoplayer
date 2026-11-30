@@ -18,6 +18,7 @@ import {
   fmtImprovementPct,
   geneShortTag,
 } from "./scannerHudTelemetry";
+import { EconomyFocusToggle } from "./EconomyFocusToggle";
 import { ScannerHudMetrics } from "./ScannerHudMetrics";
 import { ScannerHudRadial } from "./ScannerHudRadial";
 
@@ -368,6 +369,7 @@ export const ScannerHud: React.FC = () => {
           <span className="module-meta tabular" id="gann-meta-line">
             {metaLineText}
           </span>
+          <EconomyFocusToggle />
           <button
             type="button"
             className="btn btn-secondary btn-sm"

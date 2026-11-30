@@ -70,6 +70,7 @@ class GameApiClient:
         *,
         command_timeout: float | None = None,
         bot_summary: bool = False,
+        compact_state: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = _safe_api_timeout(timeout, DEFAULT_API_TIMEOUT_S)
@@ -79,8 +80,12 @@ class GameApiClient:
             else self.timeout
         )
         self.bot_summary = bool(bot_summary)
+        self.compact_state = bool(compact_state)
         self._session = requests.Session()
         self._automation_depth: int = 0
+        self.last_get_state_buildings_fetched: bool | None = None
+        self.last_get_state_home_obs_age: float | None = None
+        self.last_get_state_home_obs_known: bool = False
         _configure_http_session_pools(self._session)
 
     def _endpoint_timeout(self, read_timeout: float) -> tuple[float, float]:
@@ -122,12 +127,27 @@ class GameApiClient:
             timeout=self._endpoint_timeout(self.timeout),
         )
         data = self._decode(resp)
+        raw_bf = data.get("buildings_fetched")
+        self.last_get_state_buildings_fetched = raw_bf if isinstance(raw_bf, bool) else None
+        if "seconds_since_last_valid_home_observation" in data:
+            self.last_get_state_home_obs_known = True
+            raw_age = data.get("seconds_since_last_valid_home_observation")
+            self.last_get_state_home_obs_age = (
+                float(raw_age)
+                if isinstance(raw_age, (int, float)) and not isinstance(raw_age, bool) and float(raw_age) >= 0.0
+                else None
+            )
+        else:
+            self.last_get_state_home_obs_known = False
+            self.last_get_state_home_obs_age = None
         return game_state_from_dict(data)
 
     def send_command(self, payload: dict[str, Any]) -> dict[str, Any]:
         headers: dict[str, str] = {}
         if self.bot_summary:
             headers["X-SpaceInvasion-Summary"] = "bot"
+        if self.compact_state:
+            headers["X-SpaceInvasion-State"] = "delta"
         if self._automation_depth > 0:
             headers["X-SpaceInvasion-Automation"] = "commander"
         resp = self._session.post(

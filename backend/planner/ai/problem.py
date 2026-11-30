@@ -117,18 +117,6 @@ def _make_base_hours_fn() -> Callable[[str, int], float]:
     return _base_hours
 
 
-def _validate_target_config(target_config: Mapping[str, object]) -> Sequence[object]:
-    if not isinstance(target_config, Mapping) or target_config.get("schema_version") != 1:
-        found = (
-            target_config.get("schema_version") if isinstance(target_config, Mapping) else type(target_config).__name__
-        )
-        raise ValueError(f"target_config must be a schema_version=1 dict, got {found!r}")
-    raw_planets = target_config.get("planets")
-    if not isinstance(raw_planets, Sequence) or isinstance(raw_planets, (str, bytes)) or not raw_planets:
-        raise ValueError("target_config['planets'] must be a non-empty sequence")
-    return raw_planets
-
-
 def _assemble_problem_payload(
     *,
     state: GameStateLike,
@@ -198,7 +186,14 @@ def _extract_problem_inputs(
     target_config: Mapping[str, object],
     planet_names: Mapping[str, str] | None,
 ) -> tuple[Sequence[object], dict[str, str], bool, float, list[PlanetLike], dict[str, int], dict[str, int]]:
-    raw_planets = _validate_target_config(target_config)
+    if not isinstance(target_config, Mapping) or target_config.get("schema_version") != 1:
+        found = (
+            target_config.get("schema_version") if isinstance(target_config, Mapping) else type(target_config).__name__
+        )
+        raise ValueError(f"target_config must be a schema_version=1 dict, got {found!r}")
+    raw_planets = target_config.get("planets")
+    if not isinstance(raw_planets, Sequence) or isinstance(raw_planets, (str, bytes)) or not raw_planets:
+        raise ValueError("target_config['planets'] must be a non-empty sequence")
     merged_names, allow_demo = _resolve_target_meta(target_config, planet_names)
     raw_inputs = target_config.get("inputs")
     speed_in = raw_inputs.get("universe_speedup_factor") if isinstance(raw_inputs, Mapping) else None
@@ -228,6 +223,7 @@ def _build_problem_steps(
     colony_founding_hours: float,
     solar_settings: game_data.SolarSettings | None,
     expand_economy_beyond_targets: bool,
+    cap_buildings_to_co_targets: bool,
     starbase_config: object | None,
     owned_normal: Sequence[PlanetLike],
     accelerator_payback_enabled: bool,
@@ -244,11 +240,12 @@ def _build_problem_steps(
             in_prog_b_max=in_prog_b_max,
             in_prog_r_max=in_prog_r_max,
             expand_accelerators=accelerator_payback_enabled,
+            cap_buildings_to_co_targets=cap_buildings_to_co_targets,
         )
         if expand_economy_beyond_targets
         else dict(research_target)
     )
-    if expand_economy_beyond_targets:
+    if expand_economy_beyond_targets and not cap_buildings_to_co_targets:
         expand_starbase_capacity_target(
             state,
             problem_planets,
@@ -263,6 +260,7 @@ def _build_problem_steps(
         research_target=research_target,
         in_prog_b_max=in_prog_b_max,
         solar_settings=solar_settings,
+        allow_wf_unlock=not cap_buildings_to_co_targets,
     )
     steps = generate_and_validate_steps(
         problem_planets,
@@ -301,6 +299,7 @@ def build_path_problem(
     planet_names: Mapping[str, str] | None = None,
     solar_settings: game_data.SolarSettings | None = None,
     expand_economy_beyond_targets: bool = False,
+    cap_buildings_to_co_targets: bool = False,
     starbase_config: object | None = None,
     use_measured_travel_law: bool = True,
     pig_build_value_enabled: bool = True,
@@ -331,7 +330,7 @@ def build_path_problem(
         fixed_income=fixed_income,
         slot_income=slot_income,
         slot_saturation_enabled=slot_saturation_enabled,
-        expand_targets=expand_economy_beyond_targets,
+        expand_targets=(expand_economy_beyond_targets and not cap_buildings_to_co_targets),
         event_ctx=event_ctx,
     )
     if event_ctx is not None:
@@ -361,6 +360,7 @@ def build_path_problem(
         colony_founding_hours=colony_founding_hours,
         solar_settings=solar_settings,
         expand_economy_beyond_targets=expand_economy_beyond_targets,
+        cap_buildings_to_co_targets=cap_buildings_to_co_targets,
         starbase_config=starbase_config,
         owned_normal=owned_normal,
         accelerator_payback_enabled=accelerator_payback_enabled,

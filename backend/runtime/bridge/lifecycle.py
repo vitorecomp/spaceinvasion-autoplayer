@@ -322,7 +322,10 @@ class BridgeLifecycleService:
         close_planner_workers(ctx, join_timeout_s=10.0)
         if self._stop_sweep_fn is not None:
             self._stop_sweep_fn()
-        with ctx.lock:
+        from backend.runtime.bridge._lock_hold_meter import browser_lock_context, flush_lock_hold_stats
+
+        flush_lock_hold_stats(ctx, force=True)
+        with browser_lock_context("lifecycle_close"), ctx.lock:
             if not ctx.db_closed:
                 if ctx.db is not None and (
                     ctx.page_limiter.total_views() > 0

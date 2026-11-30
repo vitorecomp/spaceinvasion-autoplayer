@@ -12,6 +12,7 @@ from backend.core.model import GameState
 from backend.planner._save_cargo import summarize_hub_pad_reserve
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._boost_prep import get_boost_prep_dashboard_summary
 from backend.runtime.bridge._commander_flow import get_commander_flow_summary
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
@@ -57,7 +58,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
         "hostile_attack_history "
         "universe_research_max current_hourly_production loot_recycle_summary optimizer_summary "
         "config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h commander_flow combat "
-        "ranking db_summary planner_status custom_planet_names browser_restart"
+        "ranking db_summary planner_status custom_planet_names browser_restart boost_prep"
     ).split()
 )
 
@@ -103,41 +104,43 @@ def _assemble_dashboard_envelope(
     attach_space_pass_claim_hold(ctx, dash_state, ai_rec=ai_rec, merchant_status=m_pub_status, sp_status=sp_status)
     sync_gate_resuming_state(ctx)
     health = build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=current_url)
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "server_boot_id": SERVER_BOOT_ID,
-            "health": health,
-            "bot_control": {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)},
-            "custom_planet_names": dict(custom_names),
-            "planner_mode": eff_mode,
-            "effective_planner_mode": planner_status["effective_planner_mode"],
-            "fallback_reason": planner_status["fallback_reason"],
-            "live_ai_unlocked": planner_status["live_ai_unlocked"],
-            "planner_status": planner_status,
-            "optimizer_summary": None,
-            "manual_queue": manual_queue_pending,
-            "notifications": lifecycle.get_notifications_summary_locked(),
-            "transmitter_status": tm_status,
-            "building_upgrades": bu_status,
-            "synth_status": synth_status,
-            "universe_status": get_universe_status(ctx),
-            "urplasma": get_urplasma_dashboard_status(ctx, dash_state, space_pass_status=sp_status),
-            "research_queue": build_research_queue_list(ctx, dash_state),
-            "alien_status": get_alien_status(ctx),
-            "merchant_status": m_pub_status,
-            "game_statistics": game_stats,
-            "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
-            "space_pass_status": sp_status,
-            "specialization": get_specialization_dashboard_status(ctx),
-            "teleporter": get_teleporter_status(ctx),
-            "operator_alerts": get_operator_alerts_status(ctx),
-            "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())),
-            "galaxy_sweep": sw_state,
-            "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
-            "novnc_url": ctx.novnc_url,
-        }
-    )
+    bp_summary = get_boost_prep_dashboard_summary(ctx, dash_state)
+    envelope: dict[str, object] = {
+        "ok": True,
+        "server_boot_id": SERVER_BOOT_ID,
+        "health": health,
+        "bot_control": {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)},
+        "custom_planet_names": dict(custom_names),
+        "planner_mode": eff_mode,
+        "effective_planner_mode": planner_status["effective_planner_mode"],
+        "fallback_reason": planner_status["fallback_reason"],
+        "live_ai_unlocked": planner_status["live_ai_unlocked"],
+        "planner_status": planner_status,
+        "optimizer_summary": None,
+        "manual_queue": manual_queue_pending,
+        "notifications": lifecycle.get_notifications_summary_locked(),
+        "transmitter_status": tm_status,
+        "building_upgrades": bu_status,
+        "synth_status": synth_status,
+        "universe_status": get_universe_status(ctx),
+        "urplasma": get_urplasma_dashboard_status(ctx, dash_state, space_pass_status=sp_status),
+        "research_queue": build_research_queue_list(ctx, dash_state),
+        "alien_status": get_alien_status(ctx),
+        "merchant_status": m_pub_status,
+        "game_statistics": game_stats,
+        "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
+        "space_pass_status": sp_status,
+        "specialization": get_specialization_dashboard_status(ctx),
+        "teleporter": get_teleporter_status(ctx),
+        "operator_alerts": get_operator_alerts_status(ctx),
+        "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())),
+        "galaxy_sweep": sw_state,
+        "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
+        "novnc_url": ctx.novnc_url,
+    }
+    if bp_summary is not None:
+        envelope["boost_prep"] = bp_summary
+    return sanitize_json_dict(envelope)
 
 
 def _assemble_dashboard_result(

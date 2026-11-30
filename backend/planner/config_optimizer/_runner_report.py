@@ -189,11 +189,22 @@ def _compute_planet_metrics(
 def _build_single_planet_record(
     index: int, plan: Mapping[str, object], inp: ReportInputs, out: _SingleOutcome, totals: _PlanetTotals
 ) -> dict[str, object]:
-    m = _compute_planet_metrics(index, plan, inp, out, totals)
-    bm = inp.selection.model
-    slot_idx = map_int(plan, "slot_index", 0)
-    temp_c = map_int(plan, "temperature_c", 0)
-    pname = map_str(plan, "name", "")
+    m, bm, slot_idx = (
+        _compute_planet_metrics(index, plan, inp, out, totals),
+        inp.selection.model,
+        map_int(plan, "slot_index", 0),
+    )
+    temp_c, pname = map_int(plan, "temperature_c", 0), map_str(plan, "name", "")
+    c_res = bm.central_reserve if index == bm.central_planet else np.zeros(len(RESOURCE_KEYS), dtype=np.float64)
+    wh_rows = _warehouse_requirement_rows(
+        plan,
+        m.planned_map,
+        out.net[index],
+        warehouse_hours=bm.warehouse_hours,
+        ship_built=(bm.target_ship_key if m.shipyard_ships > 0.0 else None),
+        central_reserve=c_res,
+    )
+    b10_det = plan.get("b10_goal_detail")
     return {
         "slot": slot_idx,
         "slot_index": slot_idx,
@@ -219,17 +230,9 @@ def _build_single_planet_record(
         "previous_specialization": inp.selection.prev_roles[index],
         "specialization_changed": m.spec_changed,
         "production": m.production,
-        "warehouses": _warehouse_requirement_rows(
-            plan,
-            m.planned_map,
-            out.net[index],
-            warehouse_hours=bm.warehouse_hours,
-            ship_built=bm.target_ship_key if m.shipyard_ships > 0.0 else None,
-            central_reserve=(
-                bm.central_reserve if index == bm.central_planet else np.zeros(len(RESOURCE_KEYS), dtype=np.float64)
-            ),
-        ),
+        "warehouses": wh_rows,
         "buildings": _planet_building_rows(plan, m.planned_map, inp.speedup_factor),
+        **({"b10_goal_detail": dict(b10_det)} if isinstance(b10_det, Mapping) else {}),
     }
 
 
@@ -291,12 +294,9 @@ def _build_result_summary(
     bm = sel.model
     s_info = ship_info(bm.target_ship_key)
     ship_cost_sp = spice_eq(full_cost(s_info.get("base_cost")))
-    own_res = inp.prepared.own_researches
+    own_res, planned_r = inp.prepared.own_researches, inp.prepared.planned_research_levels
     research_cost_sp = float(
-        sum(
-            research_upgrade_cost_spice_eq(k, own_res.get(k, 0), lv)
-            for k, lv in inp.prepared.planned_research_levels.items()
-        )
+        sum(research_upgrade_cost_spice_eq(k, own_res.get(k, 0), lv) for k, lv in planned_r.items())
     )
     investment = totals.buildings_cost + totals.fleet_cost + research_cost_sp
     monthly_output = ships * ship_cost_sp
@@ -346,8 +346,7 @@ def assemble_optimizer_result(inp: ReportInputs) -> dict[str, object]:
     sim = bm.simulate(inp.selection.levels[None])
     limits = np.asarray(sim["planet_limits"], dtype=np.float64)[0]
     limit_totals: FloatArray = np.asarray(limits.sum(axis=0), dtype=np.float64)
-    ships = float(limit_totals.min())
-    shipyard_col = bm.limit_names.index("shipyards")
+    ships, shipyard_col = float(limit_totals.min()), bm.limit_names.index("shipyards")
     out = _SingleOutcome(
         limits,
         np.asarray(sim["planet_net_per_hour"], dtype=np.float64)[0],

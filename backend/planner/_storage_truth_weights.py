@@ -10,6 +10,7 @@ from backend.core import catalog
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.model import (
     GameState,
     PlanetState,
@@ -269,9 +270,7 @@ def resolve_warn_ratio(cfg: object, override: float | None = None) -> float:
 
 def resolve_payback_days(cfg: object, *, starbase_active: bool, speedup: float) -> float:
     """Resolve effective payback threshold in days (`payback_window_days` in Starbase mode)."""
-    raw = coerce_finite_float(
-        getattr(cfg, "payback_window_days", STORAGE_DEFAULT_PAYBACK_DAYS), STORAGE_DEFAULT_PAYBACK_DAYS
-    )
+    raw = effective_payback_window_days(cfg, default=STORAGE_DEFAULT_PAYBACK_DAYS)
     base = raw if raw > 0.0 else 90.0
     return base if starbase_active else base * max(1.0, 20.0 / max(1.0, speedup))
 

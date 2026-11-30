@@ -10,6 +10,7 @@ from backend.core.config import normalize_planner_mode
 from backend.core.quiet_hours import normalize_quiet_hours_utc
 from backend.core.settings.schema import (
     VALID_AUTONOMY_PROFILES,
+    VALID_ECONOMY_FOCUS_MODES,
     VALID_HUB_LENDER_RESERVE_MODES,
     VALID_OPERATOR_ALERT_HOSTILE_MODES,
     VALID_PLANNER_VALUATIONS,
@@ -73,6 +74,8 @@ _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
     "solar_vs_fusion_cost_ratio": (0.05, 5.0),
     "ai_resource_spare_pct": (0.0, 100.0),
     "payback_window_days": (0.0, 365.0),
+    "economy_focus_growth_payback_days": (0.0, 365.0),
+    "economy_focus_loan_starvation_hours": (0.0, 720.0),
     "ga_mutation_rate": (0.0, 1.0),
     "storage_warn_ratio": (0.1, 0.99),
     "blast_pig_iron_max_share": (0.1, 1.0),
@@ -219,6 +222,7 @@ _CONFIG_STR_ENUM_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("autonomy_profile", VALID_AUTONOMY_PROFILES),
     ("solar_cells_mode", VALID_SOLAR_CELLS_MODES),
     ("planner_valuation", VALID_PLANNER_VALUATIONS),
+    ("economy_focus", VALID_ECONOMY_FOCUS_MODES),
     ("hub_lender_reserve_mode", VALID_HUB_LENDER_RESERVE_MODES),
     ("operator_alert_hostile_mode", VALID_OPERATOR_ALERT_HOSTILE_MODES),
 )
@@ -245,7 +249,7 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
             normalize_quiet_hours_utc(raw_cfg["operator_quiet_hours_utc"])
         except ValueError as exc:
             raise ApiRequestError(str(redact_api_payload(exc)), field="operator_quiet_hours_utc") from exc
-    for date_key in ("account_end_utc", "transmitter_hold_deadline_utc"):
+    for date_key in ("account_end_utc", "transmitter_hold_deadline_utc", "boost_day_start_utc"):
         if date_key in raw_cfg:
             raw_end = raw_cfg[date_key]
             if raw_end not in (None, ""):

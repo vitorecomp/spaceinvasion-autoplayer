@@ -18,7 +18,7 @@ from backend.parsing.pages import parse_building_upgrades, parse_economy_rates
 from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_state import (
     pace_client_action,
-    read_planets_overview_safe,
+    read_overview_from_action_page,
     sleep_action_delay,
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
@@ -196,7 +196,12 @@ def execute_throttle_building_impl(
     selector.last_economy_rates[action.planet_id] = dict(updated_rates)
 
     ctx.executed_timestamps.append(ctx.clock())
-    updated = read_planets_overview_safe(client)
+    updated = read_overview_from_action_page(
+        client,
+        state,
+        action.planet_id,
+        updated_html if isinstance(updated_html, str) else "",
+    )
     updated_state = selector.build_updated_state(
         client,
         state,

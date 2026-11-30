@@ -239,3 +239,34 @@ def detect_inbox_flags(
         )
     )
     return is_spy, is_counter_spy, is_battle, is_recycle, is_fleet_station, is_fleet_return
+
+
+def should_expand_read_row(row_text: str, folder_type: str) -> bool:
+    """Return True when a collapsed ``read=<id>`` row carries detail worth expanding."""
+    low = str(row_text or "").lower()
+    f_low = (folder_type or "").strip().lower()
+    _is_spy, _is_counter_spy, is_battle, is_recycle, is_fleet_station, is_fleet_return = detect_inbox_flags(
+        low=low,
+        subj_low=low,
+        body_for_parse=row_text,
+        subject=row_text,
+        f_low=f_low,
+        norm_coords="",
+        exclude_coords=frozenset(),
+        has_battle_attr=False,
+    )
+    if is_fleet_return or is_fleet_station:
+        return False
+    if any(tok in low for tok in ("transport", "delivered", "geliefert", "liefert")):
+        return False
+    if f_low == "fleet":
+        return is_recycle or is_battle or any(tok in low for tok in ("coloniz", "kolonisier"))
+    return True
+
+
+__all__ = [
+    "detect_inbox_flags",
+    "extract_message_folder_links",
+    "is_non_recycle_fleet_notice_text",
+    "should_expand_read_row",
+]

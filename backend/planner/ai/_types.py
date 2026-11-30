@@ -77,6 +77,8 @@ DEFAULT_AI_PLANNER_PARAMS: dict[str, object] = {
     "ai_accelerator_payback_enabled": True,
     "planner_valuation": "starbase",
     "payback_window_days": 14.0,
+    "economy_focus": "starbases",
+    "economy_focus_growth_payback_days": 30.0,
 }
 
 PATH_GENE_RANGES: dict[str, tuple[float, float]] = {

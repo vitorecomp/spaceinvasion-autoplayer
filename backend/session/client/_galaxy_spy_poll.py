@@ -8,6 +8,7 @@ import re
 
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -147,12 +148,8 @@ def poll_spy_dom_outcome(
     qty: int,
 ) -> dict[str, object]:
     """Poll visible 2D Galaxy DOM after clicking the spy icon until confirmed, errored, or timed out."""
-    deadline = client_monotonic() + min(4.5, max(0.5, timeout_s * 0.4))
-    first_check = True
-    while first_check or client_monotonic() < deadline:
-        if not first_check:
-            client_sleep(0.1)
-        first_check = False
+
+    def _step() -> tuple[bool, dict[str, object] | None]:
         if first_displayed(driver, "#pageview-error") is not None and read_visible_text(driver, "#pageview-amount"):
             guards.check_page_guards(driver.page_source or "")
             raise RateLimitError(
@@ -161,7 +158,7 @@ def poll_spy_dom_outcome(
             )
         err_text = _read_visible_error(driver)
         if err_text:
-            return {"supported": True, "submitted": True, "started": False, "error": err_text}
+            return True, {"supported": True, "submitted": True, "started": False, "error": err_text}
         after = capture_spy_dom_snapshot(driver)
         slots_inc = before.slots is not None and after.slots is not None and after.slots[0] > before.slots[0]
         ships_dec = before.ships is not None and after.ships is not None and after.ships < before.ships
@@ -192,7 +189,21 @@ def poll_spy_dom_outcome(
                 out["slots_max"] = after.slots[1]
             if after.ships is not None:
                 out["remaining_probes"] = after.ships
-            return out
+            return True, out
+        return False, None
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=min(4.5, max(0.5, timeout_s * 0.4)),
+        poll_s=0.1,
+        max_timeout_s=4.5,
+        wait_label="galaxy.poll_spy_dom",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
+    if not timed_out and res is not None:
+        return res
     return {
         "supported": True,
         "submitted": True,

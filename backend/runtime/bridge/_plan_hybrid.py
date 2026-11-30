@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 import time
 
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import is_growth_economy_focus
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner import ai as ai_mod
 from backend.planner._urplasma_co import merge_ai_plan_research_rows
@@ -37,6 +38,10 @@ from backend.runtime.bridge._plan_hybrid_inputs import (
 )
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._space_pass_hold import plan_bridge_space_pass_and_research
+from backend.runtime.bridge.economy_focus import (
+    apply_growth_sink_and_record_loan_waits,
+    attach_economy_focus_state,
+)
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.specialization import get_specialization_planner_status
@@ -65,6 +70,7 @@ def _plan_hybrid_pre_actions(
         planned_research_rows=get_active_co_planned_research_rows(ctx),
         urplasma_lab_ledger=get_urplasma_lab_ledger_input(ctx, now_ts=now_wall),
         now_ts=now_wall,
+        include_starbase_sink=not is_growth_economy_focus(cfg),
     )
     ai_actions = filter_demolish_actions(enriched_state, raw_ai_actions, active_plan_result)
     if record_conflicts and field_conflicts and on_upsert_field_conflict is not None:
@@ -88,8 +94,10 @@ def plan_hybrid_ai_actions(
 ) -> list[PlannedAction]:
     """Synthesize hybrid AI-Planner steps, fleet/attack actions, and Blast furnace throttles."""
     now_wall = time.time()
+    enriched_state, prev_loan_waits = attach_economy_focus_state(ctx, enriched_state, cfg, now_ts=now_wall)
     sp_status = get_space_pass_status(ctx, now_ts=now_wall)
     co_rows = get_active_co_planned_research_rows(ctx)
+    merged_research_rows = merge_ai_plan_research_rows(active_plan_result, co_rows)
     ai_actions, field_conflicts = _plan_hybrid_pre_actions(
         ctx,
         enriched_state,
@@ -100,7 +108,9 @@ def plan_hybrid_ai_actions(
         record_conflicts=record_conflicts,
         on_upsert_field_conflict=on_upsert_field_conflict,
     )
-    reserved_cost, prio_needs = extract_ai_resource_targets(ai_actions)
+    reserved_cost, prio_needs = extract_ai_resource_targets(
+        ai_actions, state=enriched_state, plan_result=active_plan_result, now_ts=now_wall
+    )
     reserved_cost, merged_priority_needs = collect_early_transport_needs(
         ctx, enriched_state, active_plan_result, ai_actions, cfg, reserved_cost, prio_needs
     )
@@ -125,9 +135,21 @@ def plan_hybrid_ai_actions(
         merged_priority_needs=merged_priority_needs,
         spare_pct=spare_pct,
         on_compute_live_attack_telemetry=on_compute_live_attack_telemetry,
-        planned_research_rows=merge_ai_plan_research_rows(active_plan_result, co_rows),
+        planned_research_rows=merged_research_rows,
         fleet_fn=plan_fleet_and_attack_actions,
         throttle_fn=plan_ai_blast_furnace_throttles,
+    )
+    ai_actions, _loan_wait_snap = apply_growth_sink_and_record_loan_waits(
+        ctx,
+        enriched_state,
+        active_plan_result,
+        cfg,
+        ai_actions=ai_actions,
+        fleet_actions=fleet_actions,
+        planned_research_rows=merged_research_rows,
+        prev_waits=prev_loan_waits,
+        now_ts=now_wall,
+        persist=record_conflicts,
     )
     _persist_hybrid_post_plan_state(
         ctx,

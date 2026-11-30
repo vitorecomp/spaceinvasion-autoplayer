@@ -12,7 +12,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, GameState, PlanetState, PlannedAction, Resources
 from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
 from backend.planner.eta import estimate_planet_hourly_economy
-from backend.planner.heuristics import plan_ai_blast_furnace_throttles
+from backend.planner.heuristics import plan_ai_blast_furnace_throttles, plan_interplanet_transports
 
 BASE_TS = 1_795_918_317.0
 YEAR_S = 365.0 * 86_400.0
@@ -211,17 +211,39 @@ def test_1p5x_boundary_holds_below_and_allows_above_with_explicit_reason() -> No
     assert len(acts_pass) == 1 and acts_pass[0].planet_id == 102 and acts_pass[0].target_level == 0
 
 
-def test_step_with_no_payback_counts_as_zero_even_on_deficit_mine() -> None:
-    """A non-exempt P1 step with no payback figure earns 0 and cannot switch off even a deficit-mine furnace."""
+def test_step_with_no_payback_counts_as_zero_when_externally_funded_or_fast() -> None:
+    """No-payback P1 steps earn 0 and stay ON when externally Pig-funded or fundable on net Pig within 24h."""
     hub = _planet(101, "02:380:12", b8=12, b2_pct=100, pig=10_000_000)
     # Deficit mine: b1=18 produces less Pig than b2=24 consumes (net_pig_on < 0).
     col_def = _planet(102, "02:378:08", b1=18, b2=24, b2_pct=100, pig=500_000)
     wait_no_pb = [_step(102, "02:378:08", tid=8, name="Research lab", lvl=14, cost_pig=4_000_000, miss_pig=3_500_000)]
+    pig_loan = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=102,
+        target_level=None,
+        target_name="Transport -> 02:378:08 (Col102)",
+        cost=Resources(pig_iron=3_605_000),
+        missing=Resources(),
+        reason="Hub loan: 3.6M Pig iron to [02:378:08] for Research lab 14",
+        executable_now=True,
+    )
     acts = plan_ai_blast_furnace_throttles(
-        _state(hub, col_def), wait_no_pb, [], _cfg(), enable_surplus_smelting=True, now_ts=BASE_TS
+        _state(hub, col_def), wait_no_pb, [pig_loan], _cfg(), enable_surplus_smelting=True, now_ts=BASE_TS
     )
     assert acts == []
     assert "earns 0.00M]" in wait_no_pb[0].reason
+
+    # Fast surplus mine (net Pig covers gap within 24h) -> stays ON even with no transport.
+    col_fast = _planet(103, "02:379:06", b1=30, b2=26, b2_pct=100, pig=500_000)
+    wait_fast = [_step(103, "02:379:06", tid=8, name="Research lab", lvl=14, cost_pig=4_000_000, miss_pig=3_500_000)]
+    acts_fast = plan_ai_blast_furnace_throttles(
+        _state(hub, col_fast), wait_fast, [], _cfg(), enable_surplus_smelting=True, now_ts=BASE_TS
+    )
+    assert acts_fast == []
+    assert "earns 0.00M]" in wait_fast[0].reason
 
     # With a real payback figure (and non-zero weighted cost) on that deficit mine, running ON never closes gap -> OFF!
     wait_with_pb = [
@@ -336,3 +358,167 @@ def test_furnace_duty_clock_invariance_365d(delta_s: float) -> None:
         (a.planet_id, a.target_level, a.reason) for a in base
     ]
     assert w1[0].reason == w0[0].reason
+
+
+def test_starvation_bound_one_planet_account() -> None:
+    """One-planet new account: no-payback P1 step pauses under 24h starvation bound, respects JIT & cap, resumes when filled."""
+    # Deficit single-planet colony (b1=15 < b2=17 burn at 20x -> net_pig_on < 0).
+    solo = _planet(201, "02:381:05", b1=15, b2=17, b8=8, b2_pct=100, pig=50_000)
+    solo = replace(solo, buildings={**solo.buildings, "b9": 6})
+    st = _state(solo)
+    cfg = _cfg(allow_multi_planet=False, allow_transport=False, max_planets=1)
+    ai_res = {
+        "summary": {
+            "valuation": "starbase",
+            "prices": {"pig_iron": 0.0, "metal": 1.0, "kryptonite": 1.0, "spice": 0.2},
+        },
+        "steps": [],
+    }
+    step = _step(201, "02:381:05", tid=8, name="Research lab", lvl=10, cost_pig=250_000, miss_pig=200_000)
+
+    # 1) Queue idle on deficit planet -> pauses OFF with explicit 24h starvation-bound reason.
+    acts_off = plan_ai_blast_furnace_throttles(
+        st, [step], [], cfg, enable_surplus_smelting=True, ai_plan_result=ai_res, now_ts=BASE_TS
+    )
+    assert len(acts_off) == 1 and acts_off[0].planet_id == 201 and acts_off[0].target_level == 0
+    assert "24h starvation bound" in acts_off[0].reason
+    assert "net Pig <= 0" in acts_off[0].reason
+    assert "no hub/transport funding" in acts_off[0].reason
+    assert "pause <=" in acts_off[0].reason
+
+    # 2) Build queue busy much longer than save needs (rem_h=12h vs ~2.7h save) -> stays ON until save window!
+    acts_jit = plan_ai_blast_furnace_throttles(
+        st,
+        [step],
+        [],
+        cfg,
+        in_progress_rem_by_planet={201: 12.0 * 3600.0},
+        enable_surplus_smelting=True,
+        ai_plan_result=ai_res,
+        now_ts=BASE_TS,
+    )
+    assert acts_jit == []
+
+    # 3) Elapsed pause cap exceeded while still OFF -> forces furnace back ON so it cannot stick OFF indefinitely.
+    solo_off = replace(solo, economy_rates={**solo.economy_rates, "resource2": 0})
+    gross_hr = float(estimate_planet_hourly_economy(st, solo)["pig_iron_gross_per_hr"])
+    long_off_s = ((250_000.0 / gross_hr) * 1.25 + 0.5) * 3600.0
+    acts_cap = plan_ai_blast_furnace_throttles(
+        _state(solo_off),
+        [step],
+        [],
+        cfg,
+        throttle_events={201: {"ts": BASE_TS - long_off_s, "target_pct": 0, "reason": acts_off[0].reason}},
+        enable_surplus_smelting=True,
+        ai_plan_result=ai_res,
+        now_ts=BASE_TS,
+    )
+    assert len(acts_cap) == 1 and acts_cap[0].planet_id == 201 and acts_cap[0].target_level == 100
+
+    # 4) Once Pig is collected (step ready / gap cleared), OFF furnace immediately resumes 100% ON.
+    solo_filled = replace(solo_off, resources=replace(solo_off.resources, pig_iron=400_000))
+    ready_step = replace(step, missing=Resources(), executable_now=True, kind="BUILD")
+    acts_res = plan_ai_blast_furnace_throttles(
+        _state(solo_filled), [ready_step], [], cfg, enable_surplus_smelting=True, ai_plan_result=ai_res, now_ts=BASE_TS
+    )
+    assert len(acts_res) == 1 and acts_res[0].planet_id == 201 and acts_res[0].target_level == 100
+
+    # 5) Slow-surplus one-planet case (net_pig_on > 0 but gap / net_pig_on > 24h) -> also triggers starvation bound!
+    slow_solo = replace(
+        _planet(202, "02:381:06", b1=24, b2=22, b8=8, b2_pct=100, pig=100_000),
+        buildings={**_planet(202, "02:381:06", b1=24, b2=22).buildings, "b9": 6},
+    )
+    slow_st = replace(_state(slow_solo), speedup_factor=1.0)
+    slow_step = _step(202, "02:381:06", tid=10, name="Pig iron warehouse", lvl=12, cost_pig=1_000_000, miss_pig=900_000)
+    acts_slow = plan_ai_blast_furnace_throttles(
+        slow_st, [slow_step], [], cfg, enable_surplus_smelting=True, ai_plan_result=ai_res, now_ts=BASE_TS
+    )
+    assert len(acts_slow) == 1 and acts_slow[0].target_level == 0 and "net Pig wait > 24h" in acts_slow[0].reason
+
+    # 6) Storage cap guard (need_pig > Pig warehouse storage) -> pausing cannot fund it, stays ON.
+    tiny_sto = replace(solo, storage=replace(solo.storage, pig_iron=100_000))
+    acts_sto = plan_ai_blast_furnace_throttles(
+        _state(tiny_sto), [step], [], cfg, enable_surplus_smelting=True, ai_plan_result=ai_res, now_ts=BASE_TS
+    )
+    assert acts_sto == []
+
+
+def test_starvation_bound_dry_hub_vs_funded_hub() -> None:
+    """Dry Hub allows 24h starvation pause; funded Hub loan or inbound Pig transport keeps colony furnace ON."""
+    col_def = _planet(102, "02:378:08", b1=18, b2=24, b2_pct=100, pig=100_000)
+    step = _step(
+        102,
+        "02:378:08",
+        tid=9,
+        name="Weapons factory",
+        lvl=12,
+        cost_pig=2_000_000,
+        miss_pig=1_900_000,
+        reason="AI-Planner #3: build Weapons factory L12",
+    )
+    cfg = _cfg(hub_lender_enabled=True, starbase_min_weapons_factory_level=13)
+
+    # 1) Dry Hub (b9=13, ships available, but 0 Pig stock -> plan_interplanet_transports emits no Pig loan) -> OFF!
+    dry_hub = replace(
+        _planet(101, "02:380:12", b8=12, b2_pct=100, pig=0, metal=0),
+        buildings={**_planet(101, "02:380:12", b8=12).buildings, "b9": 13},
+        ships={"s3": 400},
+    )
+    st_dry = _state(dry_hub, col_def)
+    dry_transports = plan_interplanet_transports(st_dry, cfg, [step], now_ts=BASE_TS)
+    assert [a for a in dry_transports if a.kind == "TRANSPORT" and a.cost.pig_iron > 0] == []
+    acts_dry = plan_ai_blast_furnace_throttles(
+        st_dry, [step], dry_transports, cfg, enable_surplus_smelting=True, now_ts=BASE_TS
+    )
+    assert len(acts_dry) == 1 and acts_dry[0].planet_id == 102 and acts_dry[0].target_level == 0
+    assert "24h starvation bound" in acts_dry[0].reason
+    assert "no hub/transport funding" in acts_dry[0].reason
+
+    # 2) Funded Hub (b9=13, 25M lendable Pig + ships -> real Hub loan TRANSPORT in fleet_actions) -> stays ON!
+    rich_hub = replace(dry_hub, resources=replace(dry_hub.resources, pig_iron=25_000_000, metal=10_000_000))
+    st_rich = _state(rich_hub, col_def)
+    rich_transports = plan_interplanet_transports(st_rich, cfg, [step], now_ts=BASE_TS)
+    assert any(a.kind == "TRANSPORT" and a.target_id == 102 and a.cost.pig_iron > 0 for a in rich_transports)
+    wait_funded = [step]
+    acts_funded = plan_ai_blast_furnace_throttles(
+        st_rich, wait_funded, rich_transports, cfg, enable_surplus_smelting=True, now_ts=BASE_TS
+    )
+    assert acts_funded == []
+    assert "[Furnace stays on:" in wait_funded[0].reason
+
+    # 3) Metal-only transport (cost.pig_iron == 0) does NOT fund Pig -> still pauses under starvation bound.
+    metal_only_tr = PlannedAction(
+        priority="P1",
+        kind="TRANSPORT",
+        planet_id=101,
+        planet_coords="02:380:12",
+        target_id=102,
+        target_level=None,
+        target_name="Transport -> 02:378:08 (Col102)",
+        cost=Resources(metal=1_500_000),
+        missing=Resources(),
+        reason="Hub loan: 1.5M Metal to [02:378:08] for Weapons factory 12",
+        executable_now=True,
+    )
+    acts_met_only = plan_ai_blast_furnace_throttles(
+        st_dry, [step], [metal_only_tr], cfg, enable_surplus_smelting=True, now_ts=BASE_TS
+    )
+    assert (
+        len(acts_met_only) == 1
+        and acts_met_only[0].target_level == 0
+        and "24h starvation bound" in acts_met_only[0].reason
+    )
+
+    # 4) In-flight inbound Pig transport counts as external funding -> colony furnace stays ON.
+    wait_inb = [step]
+    acts_inb = plan_ai_blast_furnace_throttles(
+        st_dry,
+        wait_inb,
+        [],
+        cfg,
+        inbound_cargo_by_planet={102: Resources(pig_iron=500_000)},
+        enable_surplus_smelting=True,
+        now_ts=BASE_TS,
+    )
+    assert acts_inb == []
+    assert "[Furnace stays on:" in wait_inb[0].reason

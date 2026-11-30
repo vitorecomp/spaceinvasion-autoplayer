@@ -283,7 +283,7 @@ def _assemble_final_payload(
             "config_generated_at": str(target_config.get("generated_at") or ""),
             "allow_demolition": bool(problem.get("allow_demolition", False)),
             "demolish_targets": dict(raw_demo) if isinstance(raw_demo, Mapping) else {},
-            "meta_parameters": cfg,
+            "meta_parameters": {**cfg, "speedup_factor": round(float(simulator.speedup), 4)},
             "attack_telemetry": enriched_tel,
             "summary": summary,
             "search": search_summary,
@@ -314,8 +314,7 @@ def run_ai_planner(
     if progress_cb is not None:
         progress_cb("preparing", 0.04)
 
-    cfg = _normalize_ai_params(params)
-    param_names = resolve_runner_planet_names(params)
+    cfg = _normalize_ai_params(params, starbase_config=starbase_config)
     solar_settings, val_mode, pb_hours, use_measured_travel = resolve_plan_policy_settings(cfg, target_config)
     end_utc, rem_end_h, eff_weeks, h_cap, price_pb_h = resolve_runner_horizon_args(
         state, cfg=cfg, target_config=target_config, starbase_config=starbase_config, base_pb_hours=pb_hours
@@ -334,9 +333,10 @@ def run_ai_planner(
         target_config,
         pad_generic_colonies=bool(cfg["pad_generic_colonies"]),
         colony_founding_hours=coerce_finite_float(cfg.get("colony_founding_hours"), 0.0),
-        planet_names=param_names,
+        planet_names=resolve_runner_planet_names(params),
         solar_settings=solar_settings,
         expand_economy_beyond_targets=(val_mode == "starbase"),
+        cap_buildings_to_co_targets=(cfg.get("economy_focus") == "growth"),
         starbase_config=starbase_config,
         use_measured_travel_law=use_measured_travel,
         pig_build_value_enabled=safe_cfg_bool(cfg.get("ai_pig_build_value_enabled"), True),

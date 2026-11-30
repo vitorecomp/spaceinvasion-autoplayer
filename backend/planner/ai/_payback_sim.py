@@ -18,6 +18,7 @@ from backend.planner.ai._payback import (
     step_passes_payback,
     step_payback_days_for_report,
 )
+from backend.planner.ai._payback_reachability import classify_field_reserved_builds
 from backend.planner.ai._sim_types import (
     AcceleratorOptionLike,
     Blocker,
@@ -54,19 +55,23 @@ def build_sim_payback_setup(
         )
     else:
         price_w = merchant_rates
-    pb_econ_bldg = [
-        k_i == "build" and s_k in PAYBACK_EXPAND_BLDG_KEYS for k_i, s_k in zip(kind, step_keys, strict=True)
-    ]
     cap_gain = [vec4_from_object(s.get("starbase_capacity_gain")) for s in steps]
     is_econ = build_payback_is_econ_flags(
         problem, steps, step_planet, step_keys, cap_gain, PAYBACK_GATED_KEYS, planet_count
     )
     is_extra = [bool(s.get("is_payback_extra", False)) for s in steps]
-    non_econ_res = [0] * planet_count
-    if pb_hours > 0.0:
-        for k_i, p_i, is_eb, is_ec in zip(kind, step_planet, pb_econ_bldg, is_econ, strict=True):
-            if k_i == "build" and 0 <= p_i < planet_count and not is_eb and not is_ec:
-                non_econ_res[p_i] += 1
+    pb_econ_bldg, non_econ_res = classify_field_reserved_builds(
+        problem,
+        steps,
+        kind,
+        step_planet,
+        step_keys,
+        is_econ,
+        is_extra,
+        PAYBACK_EXPAND_BLDG_KEYS,
+        planet_count,
+        payback_enabled=(pb_hours > 0.0),
+    )
     req_target_count = sum(1 for k_i, ex in zip(kind, is_extra, strict=True) if k_i != "demolish" and not ex)
     return val_mode, price_w, pb_hours, pb_econ_bldg, is_econ, is_extra, cap_gain, non_econ_res, req_target_count
 

@@ -2,15 +2,61 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Protocol, runtime_checkable
 
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.model import GameState, classify_queue_mission, is_in_flight_fleet_job, normalize_planet_type
-
-_HIGH_LIVE_MISSIONS: frozenset[str] = frozenset(
-    {"ATTACK", "ALIEN_ATTACK", "TRANSPORT", "STATION", "COLONIZE", "ESCAPE_FLIGHT"}
+from backend.core.hostile_alerts import DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS, effective_non_escape_slots
+from backend.core.model import (
+    EnergyBalance,
+    GameState,
+    PlanetState,
+    Resources,
+    classify_queue_mission,
+    is_in_flight_fleet_job,
+    normalize_planet_type,
 )
+from backend.planner._slot_sat_payback import B10PaybackVerdict, evaluate_b10_payback, format_b10_hold_reason
+from backend.planner._starbase_prices import PriceVec4
+
+MIN_SLOT_SAT_SAMPLES: int = 60
+
+
+@runtime_checkable
+class _EscapeReserveConfigLike(Protocol):
+    colony_escape_reserved_slots: int
+
+
+@dataclass(frozen=True)
+class SlotSaturationDetail:
+    """Resolved per-planet slot saturation metrics evaluated against usable non-escape slots."""
+
+    saturated: bool
+    share: float
+    eff_slots: int
+    usable_slots: int
+    samples: int
+    min_samples: int
+    sat_samples: int
+    mean_flights: float
+    peak_flights: int
+    telemetry_present: bool
+    window_hours: float = 48.0
+
+
+@dataclass(frozen=True)
+class B10ClampDecision:
+    """Config Optimizer ``b10`` target decision with optional hold explanation metadata."""
+
+    target_b10: int
+    wanted_b10: int
+    floor_b10: int
+    held_below_wanted: bool
+    sat_detail: SlotSaturationDetail
+    payback: B10PaybackVerdict | None
+    hold_reason: str = ""
 
 
 def is_slot_saturation_enabled(source: object = None, fallback: object = None) -> bool:
@@ -137,9 +183,14 @@ def planet_effective_slot_limit(
         if isinstance(by_p, Mapping):
             entry = by_p.get(str(pid)) or (by_p.get(coords) if coords else None)
             if isinstance(entry, Mapping):
-                last_lim = coerce_int(entry.get("last_limit"), -1)
+                last_lim = coerce_int(entry.get("current_limit", entry.get("last_limit")), -1)
+                last_lvl = coerce_int(entry.get("last_level"), -1)
                 if last_lim > 0:
-                    cur_slots = last_lim
+                    if last_lvl >= 1 and cur_b10 != last_lvl:
+                        off = max(0, min(1, last_lim - last_lvl))
+                        cur_slots = max(1, cur_b10 + off)
+                    else:
+                        cur_slots = last_lim
     if cur_slots is None:
         cur_slots = 1 + cur_b10
     ip_map = in_prog_b10 if in_prog_b10 is not None else in_progress_b10_by_planet(state)
@@ -147,20 +198,72 @@ def planet_effective_slot_limit(
     return cur_slots, cur_slots + max(0, after_b10 - cur_b10)
 
 
+def resolve_colony_escape_reserved(
+    colony_reserved: int | None = None,
+    *,
+    state: object = None,
+    telemetry: Mapping[str, object] | None = None,
+    sat_override: Mapping[str, object] | None = None,
+) -> int:
+    """Resolve `colony_escape_reserved_slots` from explicit arg, config/state, or telemetry."""
+    if colony_reserved is not None:
+        return max(0, int(colony_reserved))
+    cfg = getattr(state, "config", None) if state is not None else None
+    if isinstance(cfg, _EscapeReserveConfigLike):
+        return max(0, coerce_int(cfg.colony_escape_reserved_slots, DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS))
+    sat_root = extract_sat_root(state, telemetry, sat_override)
+    if "colony_escape_reserved_slots" in sat_root:
+        return max(0, coerce_int(sat_root.get("colony_escape_reserved_slots"), DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS))
+    return DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS
+
+
+def resolve_planet_marginal_vec4(
+    state: object,
+    planet: object,
+    *,
+    telemetry: Mapping[str, object] | None = None,
+    sat_override: Mapping[str, object] | None = None,
+    slot_income: Mapping[str, float] | None = None,
+) -> PriceVec4:
+    """Resolve uncramped per-planet measured marginal `res/h` vector across primary resources."""
+    pid, coords = _planet_id_and_coords(planet)
+    sat_root = extract_sat_root(state, telemetry, sat_override)
+    raw_mh = sat_root.get("marginal_hourly")
+    marg_h = raw_mh if isinstance(raw_mh, Mapping) else {}
+    base_vec: PriceVec4 = (
+        max(0.0, coerce_finite_float(marg_h.get("pig_iron"), 0.0)),
+        max(0.0, coerce_finite_float(marg_h.get("metal"), 0.0)),
+        max(0.0, coerce_finite_float(marg_h.get("kryptonite"), 0.0)),
+        max(0.0, coerce_finite_float(marg_h.get("spice"), 0.0)),
+    )
+    base_rph = sum(base_vec)
+    raw_bp = sat_root.get("by_planet")
+    by_p: Mapping[object, object] = raw_bp if isinstance(raw_bp, Mapping) else {}
+    entry = by_p.get(str(pid)) or (by_p.get(coords) if coords else None)
+    p_rph = coerce_finite_float(entry.get("marginal_rph"), 0.0) if isinstance(entry, Mapping) else 0.0
+    if base_rph > 0.0:
+        target_rph = min(p_rph, base_rph) if p_rph > 0.0 else base_rph
+        scale = max(0.0, target_rph) / base_rph
+        return (base_vec[0] * scale, base_vec[1] * scale, base_vec[2] * scale, base_vec[3] * scale)
+    if p_rph > 0.0:
+        return (0.25 * p_rph, 0.25 * p_rph, 0.25 * p_rph, 0.25 * p_rph)
+    if isinstance(slot_income, Mapping):
+        emp_vec: PriceVec4 = (
+            max(0.0, coerce_finite_float(slot_income.get("pig_iron"), 0.0)),
+            max(0.0, coerce_finite_float(slot_income.get("metal"), 0.0)),
+            max(0.0, coerce_finite_float(slot_income.get("kryptonite"), 0.0)),
+            max(0.0, coerce_finite_float(slot_income.get("spice"), 0.0)),
+        )
+        if sum(emp_vec) > 0.0:
+            return emp_vec
+    return (0.0, 0.0, 0.0, 0.0)
+
+
 def planet_live_high_p01_in_flight(state: object, planet: object) -> int:
-    """Count live in-flight high-value / P0 / P1 fleets originating from `planet`."""
+    """Count all live in-flight non-`SPY` fleets originating from `planet`."""
     pid, coords = _planet_id_and_coords(planet)
     if state is None or pid <= 0:
         return 0
-    recent: Sequence[object] = ()
-    if isinstance(state, GameState):
-        rs = getattr(state, "raid_stats", None)
-        sy = rs.get("slot_yardstick_history") if isinstance(rs, Mapping) else None
-        raw_rec = sy.get("recent_classes") if isinstance(sy, Mapping) else None
-        if isinstance(raw_rec, Sequence) and not isinstance(raw_rec, (str, bytes)):
-            recent = raw_rec
-    recent_maps = [r for r in recent if isinstance(r, Mapping)]
-    used_recent: set[int] = set()
     default_pid = coerce_int(getattr(state, "active_planet_id", 0), 0)
     count = 0
     for q in getattr(state, "active_queues", None) or ():
@@ -172,29 +275,134 @@ def planet_live_high_p01_in_flight(state: object, planet: object) -> int:
                 continue
         elif default_pid != pid:
             continue
-        mission = classify_queue_mission(q)
-        if mission not in _HIGH_LIVE_MISSIONS:
+        if classify_queue_mission(q) == "SPY":
             continue
-        if mission == "ATTACK" and recent_maps:
-            dest_c = extract_coords_from_text(str(getattr(q, "name", "") or ""))
-            is_low = False
-            for idx, rec in enumerate(recent_maps):
-                if idx in used_recent or coerce_int(rec.get("pid"), 0) != pid:
-                    continue
-                if str(rec.get("kind") or "").upper() != "ATTACK":
-                    continue
-                rec_c = normalize_coords(str(rec.get("target_coords") or ""))
-                if dest_c and rec_c and rec_c != dest_c:
-                    continue
-                cls_s = str(rec.get("slot_class") or "").strip().lower()
-                if cls_s in ("high", "low"):
-                    used_recent.add(idx)
-                    is_low = cls_s == "low"
-                    break
-            if is_low:
-                continue
         count += 1
     return count
+
+
+def _coerce_planet_for_escape_slots(planet: object) -> PlanetState | None:
+    if isinstance(planet, PlanetState):
+        return planet
+    pid, coords = _planet_id_and_coords(planet)
+    if pid <= 0 and not coords:
+        return None
+    return PlanetState(
+        planet_id=pid,
+        name="",
+        coords=coords,
+        planet_type="normal",
+        temperature=0,
+        fields_used=0,
+        fields_max=0,
+        resources=Resources(),
+        storage=Resources(),
+        energy=EnergyBalance(),
+    )
+
+
+def _detail_from_db_entry(
+    *,
+    entry: Mapping[object, object],
+    sat_root: Mapping[str, object],
+    cur_slots: int,
+    eff_slots: int,
+    usable_slots: int,
+    cur_b10: int,
+    win_h: float,
+) -> SlotSaturationDetail:
+    entry_lim = coerce_int(entry.get("current_limit", entry.get("last_limit")), -1)
+    entry_lvl = coerce_int(entry.get("last_level"), -1)
+    limit_matches = (
+        eff_slots == cur_slots
+        and (entry_lim <= 0 or entry_lim == eff_slots)
+        and (entry_lvl < 0 or cur_b10 == entry_lvl)
+    )
+    min_s = max(1, coerce_int(entry.get("min_samples", sat_root.get("min_samples")), MIN_SLOT_SAT_SAMPLES))
+    if not limit_matches:
+        return SlotSaturationDetail(False, 0.0, eff_slots, usable_slots, 0, min_s, 0, 0.0, 0, True, win_h)
+
+    samples = max(0, coerce_int(entry.get("samples"), 0))
+    raw_sat = entry.get("sat_samples", entry.get("hi_cap_samples"))
+    sat_samples = min(samples, max(0, coerce_int(raw_sat, 0))) if raw_sat is not None else 0
+    if samples >= min_s and samples > 0:
+        if raw_sat is not None:
+            share = sat_samples / float(samples)
+        else:
+            raw_share = coerce_finite_float(entry.get("sat_share"), 0.0)
+            share = min(1.0, max(0.0, raw_share))
+            sat_samples = round(share * samples)
+    else:
+        share = 0.0
+    mean_flights = max(0.0, coerce_finite_float(entry.get("mean_flights_48h"), 0.0))
+    peak_flights = max(0, coerce_int(entry.get("peak_flights_48h", entry.get("peak_hi_p01_48h")), 0))
+    saturated = eff_slots > 0 and usable_slots >= 0 and samples >= min_s and share > 0.0
+    return SlotSaturationDetail(
+        saturated=saturated,
+        share=share,
+        eff_slots=eff_slots,
+        usable_slots=usable_slots,
+        samples=samples,
+        min_samples=min_s,
+        sat_samples=sat_samples,
+        mean_flights=mean_flights,
+        peak_flights=peak_flights,
+        telemetry_present=True,
+        window_hours=win_h,
+    )
+
+
+def planet_slot_saturation_detail(
+    state: object,
+    planet: object,
+    *,
+    telemetry: Mapping[str, object] | None = None,
+    sat_override: Mapping[str, object] | None = None,
+    in_prog_b10: Mapping[int, int] | None = None,
+    colony_reserved: int | None = None,
+) -> SlotSaturationDetail:
+    """Compute share-based slot saturation on running current-limit samples against usable slots."""
+    pid, coords = _planet_id_and_coords(planet)
+    sat_root = extract_sat_root(state, telemetry, sat_override)
+    cur_slots, eff_slots = planet_effective_slot_limit(state, planet, sat_root, in_prog_b10=in_prog_b10)
+    eff_resv = resolve_colony_escape_reserved(
+        colony_reserved, state=state, telemetry=telemetry, sat_override=sat_override
+    )
+    gs = state if isinstance(state, GameState) else None
+    ps = _coerce_planet_for_escape_slots(planet)
+    usable_slots = effective_non_escape_slots(eff_slots, ps, state=gs, colony_reserved=eff_resv) if eff_slots > 0 else 0
+    win_h = max(1.0, coerce_finite_float(sat_root.get("window_hours"), 48.0))
+    raw_bp = sat_root.get("by_planet")
+    if not isinstance(raw_bp, Mapping):
+        live_non_spy = planet_live_high_p01_in_flight(state, planet)
+        return SlotSaturationDetail(
+            saturated=False,
+            share=0.0,
+            eff_slots=eff_slots,
+            usable_slots=usable_slots,
+            samples=0,
+            min_samples=MIN_SLOT_SAT_SAMPLES,
+            sat_samples=0,
+            mean_flights=0.0,
+            peak_flights=live_non_spy,
+            telemetry_present=False,
+            window_hours=win_h,
+        )
+
+    entry = raw_bp.get(str(pid)) or (raw_bp.get(coords) if coords else None)
+    if not isinstance(entry, Mapping):
+        return SlotSaturationDetail(
+            False, 0.0, eff_slots, usable_slots, 0, MIN_SLOT_SAT_SAMPLES, 0, 0.0, 0, True, win_h
+        )
+    return _detail_from_db_entry(
+        entry=entry,
+        sat_root=sat_root,
+        cur_slots=cur_slots,
+        eff_slots=eff_slots,
+        usable_slots=usable_slots,
+        cur_b10=_planet_b10_level(planet),
+        win_h=win_h,
+    )
 
 
 def is_planet_slot_saturated(
@@ -204,18 +412,93 @@ def is_planet_slot_saturated(
     telemetry: Mapping[str, object] | None = None,
     sat_override: Mapping[str, object] | None = None,
     in_prog_b10: Mapping[int, int] | None = None,
+    colony_reserved: int | None = None,
 ) -> tuple[bool, int, int]:
-    """Return `(saturated, effective_slots, peak_hi_p01)` from 48h history + live in-flight queues."""
-    pid, coords = _planet_id_and_coords(planet)
-    sat_root = extract_sat_root(state, telemetry, sat_override)
-    raw_bp = sat_root.get("by_planet")
-    by_p: Mapping[object, object] = raw_bp if isinstance(raw_bp, Mapping) else {}
-    entry = by_p.get(str(pid)) or (by_p.get(coords) if coords else None)
-    hist_peak = max(0, coerce_int(entry.get("peak_hi_p01_48h"), 0)) if isinstance(entry, Mapping) else 0
-    live_hi = planet_live_high_p01_in_flight(state, planet)
-    peak_hi_p01 = max(hist_peak, live_hi)
-    _cur_slots, eff_slots = planet_effective_slot_limit(state, planet, sat_root, in_prog_b10=in_prog_b10)
-    return (eff_slots > 0 and peak_hi_p01 >= eff_slots), eff_slots, peak_hi_p01
+    """Return `(saturated, effective_slots, peak_non_spy_flights)` from running usable-cap telemetry."""
+    detail = planet_slot_saturation_detail(
+        state,
+        planet,
+        telemetry=telemetry,
+        sat_override=sat_override,
+        in_prog_b10=in_prog_b10,
+        colony_reserved=colony_reserved,
+    )
+    return detail.saturated, detail.eff_slots, detail.peak_flights
+
+
+def clamp_config_opt_b10_decision(
+    state: object | None,
+    planet: object | None,
+    wanted_b10: int,
+    *,
+    built_b10: int,
+    reserved_b10: int,
+    required_b10: int = 0,
+    is_placeholder: bool = False,
+    slot_saturation_enabled: bool = True,
+    telemetry: Mapping[str, object] | None = None,
+    valuation_mode: str = "starbase",
+    payback_window_days: float = 14.0,
+    colony_reserved: int | None = None,
+    speedup_factor: float | None = None,
+    starbase_prices: object = None,
+    prev_starbase_prices: object = None,
+) -> B10ClampDecision:
+    """Compute Config Optimizer ``b10`` target following the same payback verdict as AI-Planner."""
+    floor_b10 = max(1, int(built_b10), int(reserved_b10), int(required_b10))
+    wanted = max(floor_b10, int(wanted_b10))
+    empty_detail = SlotSaturationDetail(False, 0.0, 0, 0, 0, MIN_SLOT_SAT_SAMPLES, 0, 0.0, 0, False)
+    if not slot_saturation_enabled:
+        return B10ClampDecision(wanted, wanted, floor_b10, False, empty_detail, None, "")
+    if is_placeholder or state is None or planet is None:
+        return B10ClampDecision(floor_b10, wanted, floor_b10, wanted > floor_b10, empty_detail, None, "")
+
+    detail = planet_slot_saturation_detail(state, planet, telemetry=telemetry, colony_reserved=colony_reserved)
+    pid, _ = _planet_id_and_coords(planet)
+    eff_b10 = max(int(built_b10), in_progress_b10_by_planet(state).get(pid, 0))
+    if floor_b10 > eff_b10:
+        reason = format_b10_hold_reason(
+            wanted_b10=wanted,
+            target_b10=floor_b10,
+            samples=detail.samples,
+            min_samples=detail.min_samples,
+            sat_samples=detail.sat_samples,
+            usable_slots=detail.usable_slots,
+            mean_flights=detail.mean_flights,
+            peak_flights=detail.peak_flights,
+            window_hours=detail.window_hours,
+        )
+        return B10ClampDecision(floor_b10, wanted, floor_b10, wanted > floor_b10, detail, None, reason)
+
+    marg4 = resolve_planet_marginal_vec4(state, planet, telemetry=telemetry)
+    payback = evaluate_b10_payback(
+        state=state,
+        planet=planet,
+        target_level=floor_b10 + 1,
+        share=detail.share if detail.saturated else 0.0,
+        marginal_vec4=marg4,
+        telemetry=telemetry,
+        valuation_mode=valuation_mode,
+        payback_window_days=payback_window_days,
+        speedup_factor=speedup_factor,
+        starbase_prices=starbase_prices,
+        prev_starbase_prices=prev_starbase_prices,
+        reason_if_empty=("insufficient_samples" if 0 < detail.samples < detail.min_samples else "no_samples_at_cap"),
+    )
+    target_b10 = (floor_b10 + 1) if (detail.saturated and detail.eff_slots > 0 and payback.passes) else floor_b10
+    reason = format_b10_hold_reason(
+        wanted_b10=wanted,
+        target_b10=target_b10,
+        samples=detail.samples,
+        min_samples=detail.min_samples,
+        sat_samples=detail.sat_samples,
+        usable_slots=detail.usable_slots,
+        mean_flights=detail.mean_flights,
+        peak_flights=detail.peak_flights,
+        window_hours=detail.window_hours,
+        payback=payback,
+    )
+    return B10ClampDecision(target_b10, wanted, floor_b10, wanted > target_b10, detail, payback, reason)
 
 
 def clamp_config_opt_b10_target(
@@ -228,18 +511,32 @@ def clamp_config_opt_b10_target(
     required_b10: int = 0,
     is_placeholder: bool = False,
     slot_saturation_enabled: bool = True,
+    telemetry: Mapping[str, object] | None = None,
+    valuation_mode: str = "starbase",
+    payback_window_days: float = 14.0,
+    colony_reserved: int | None = None,
+    speedup_factor: float | None = None,
+    starbase_prices: object = None,
+    prev_starbase_prices: object = None,
 ) -> int:
-    """Clamp Config Optimizer `b10` target to built/reserved floor (+1 if saturated, min 1)."""
-    floor_b10 = max(1, int(built_b10), int(reserved_b10), int(required_b10))
-    wanted = max(floor_b10, int(wanted_b10))
-    if not slot_saturation_enabled:
-        return wanted
-    if is_placeholder or state is None or planet is None:
-        return floor_b10
-    sat, eff_slots, _peak = is_planet_slot_saturated(state, planet)
-    if sat and eff_slots > 0:
-        return floor_b10 + 1
-    return floor_b10
+    """Clamp Config Optimizer `b10` target to built/reserved floor (+1 if saturated & passes payback)."""
+    return clamp_config_opt_b10_decision(
+        state,
+        planet,
+        wanted_b10,
+        built_b10=built_b10,
+        reserved_b10=reserved_b10,
+        required_b10=required_b10,
+        is_placeholder=is_placeholder,
+        slot_saturation_enabled=slot_saturation_enabled,
+        telemetry=telemetry,
+        valuation_mode=valuation_mode,
+        payback_window_days=payback_window_days,
+        colony_reserved=colony_reserved,
+        speedup_factor=speedup_factor,
+        starbase_prices=starbase_prices,
+        prev_starbase_prices=prev_starbase_prices,
+    ).target_b10
 
 
 def resolve_heuristic_fleet_base_target(
@@ -327,7 +624,13 @@ def evaluate_heuristic_fleet_base_upgrade(
 
 
 __all__ = [
+    "MIN_SLOT_SAT_SAMPLES",
+    "B10ClampDecision",
+    "B10PaybackVerdict",
+    "SlotSaturationDetail",
+    "clamp_config_opt_b10_decision",
     "clamp_config_opt_b10_target",
+    "evaluate_b10_payback",
     "evaluate_heuristic_fleet_base_upgrade",
     "extract_live_normal_by_pid",
     "extract_sat_root",
@@ -336,5 +639,8 @@ __all__ = [
     "is_slot_saturation_enabled",
     "planet_effective_slot_limit",
     "planet_live_high_p01_in_flight",
+    "planet_slot_saturation_detail",
+    "resolve_colony_escape_reserved",
     "resolve_heuristic_fleet_base_target",
+    "resolve_planet_marginal_vec4",
 ]

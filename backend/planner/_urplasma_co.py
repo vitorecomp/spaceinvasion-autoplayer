@@ -10,6 +10,7 @@ from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import resolve_starbase_hub_planet_id
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.planner import research_program
+from backend.planner._jit_reserve import compute_jit_action_reserve
 from backend.planner.research_queue import (
     DEFAULT_LAB_UPGRADE_DEFER_HOURS,
     DEFAULT_MAX_IDLE_MINUTES,
@@ -174,6 +175,7 @@ def compute_hub_research_reserve_costs(
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     now_ts: float | None = None,
+    plan_result: Mapping[str, object] | None = None,
 ) -> list[Resources]:
     """Reserve the next `waiting_resources` research entry's cost on the hub pad."""
     if not bool(getattr(config, "allow_research", True)):
@@ -201,7 +203,23 @@ def compute_hub_research_reserve_costs(
         if entry.state != "waiting_resources" or (entry.target_id, entry.target_level) in already_planned:
             continue
         if not entry.cost.is_zero():
-            reserves.append(entry.cost)
+            probe = PlannedAction(
+                priority="P1",
+                kind="RESEARCH",
+                planet_id=int(hub_id),
+                planet_coords=str(lab_planet.coords),
+                target_id=entry.target_id,
+                target_name=entry.research_name,
+                target_level=entry.target_level,
+                cost=entry.cost,
+                reason="",
+                executable_now=False,
+            )
+            eff = compute_jit_action_reserve(
+                probe, cost=entry.cost, state=state, plan_result=plan_result, now_ts=now_ts
+            )
+            if not eff.is_zero():
+                reserves.append(eff)
             break
     return reserves
 
@@ -213,6 +231,7 @@ def compute_hub_research_reserved_total(
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     existing_plan: Sequence[PlannedAction] = (),
     now_ts: float | None = None,
+    plan_result: Mapping[str, object] | None = None,
 ) -> Resources | None:
     """Return total `waiting_resources` research reserve on the hub pad, or `None`."""
     costs = compute_hub_research_reserve_costs(
@@ -221,6 +240,7 @@ def compute_hub_research_reserved_total(
         planned_research_rows=planned_research_rows,
         existing_plan=existing_plan,
         now_ts=now_ts,
+        plan_result=plan_result,
     )
     if not costs:
         return None
@@ -266,16 +286,18 @@ def append_starbase_sink_with_research_reserve(
 ) -> None:
     """Append Starbase sink orders while reserving Hub working research costs."""
     from backend.planner import starbase_program
+    from backend.planner.economy_focus import compute_growth_sink_extra_reserve
 
     sb_res_cost = compute_hub_research_reserved_total(
         state, config, planned_research_rows=planned_research_rows, existing_plan=plan, now_ts=now_ts
     )
+    eff_res, _ = compute_growth_sink_extra_reserve(state, plan, config, base_reserve=sb_res_cost, now_ts=now_ts)
     plan.extend(
         starbase_program.plan_starbase_program_actions(
             state_for_plan,
             config,
             existing_plan=plan,
-            reserved_cost=sb_res_cost,
+            reserved_cost=eff_res,
             include_factory=False,
             include_squadron=False,
             include_sink=True,

@@ -28,6 +28,8 @@ from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
 from backend.runtime.bridge._space_pass import sync_space_pass_if_due
 from backend.runtime.bridge._state_freshness import (
     should_fetch_expired_research,
@@ -128,7 +130,7 @@ def handle_action_graph(bridge: BrowserBridgeFacade, params: ActionGraphParams) 
             {"ok": True, "command": "action_graph", "action_graph": graph_obj, "custom_planet_names": custom_names}
         )
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("action_graph"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "action_graph", {"refresh": True}, _run_refresh)
 
 
@@ -215,7 +217,7 @@ def handle_buildings_eta(bridge: BrowserBridgeFacade, params: PlanetViewParams) 
             }
         )
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("buildings_eta"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "buildings_eta", {"refresh": params.refresh}, _run_live)
 
 
@@ -255,7 +257,7 @@ def handle_combat_overview(bridge: BrowserBridgeFacade, params: PlanetViewParams
             attach_combat_planner_summaries(combat, disp_st, bridge.ctx.strategy_config)
         return sanitize_json_dict({"ok": True, "command": "combat_overview", "combat": combat})
 
-    with bridge.ctx.tracked_browser_lock:
+    with browser_lock_context("combat_overview"), bridge.ctx.tracked_browser_lock:
         return run_browser_command(bridge, "combat_overview", {"refresh": params.refresh}, _run_live)
 
 
@@ -267,6 +269,8 @@ def resolve_plan_fetch_flags(
 ) -> tuple[bool, bool, bool, int | None]:
     """Return `(fast_resume, inc_buildings, inc_home, safety_research_pid)` for `plan`."""
     fast_resume = is_post_gate_fast_resume(ctx)
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono) and not force_refresh:
+        return fast_resume, False, should_fetch_home_page(ctx, now_mono=now_mono), None
     planets_only = fast_resume and not force_refresh and can_use_fast_resume_planets_only(ctx)
     hostile_docked = (
         not force_refresh and ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
@@ -296,6 +300,8 @@ def resolve_tick_once_fetch_flags(
     now_mono: float,
 ) -> tuple[bool, bool, bool, bool]:
     """Return `(inc_buildings, inc_home, inc_research, inc_shipyard)` for `tick_once`."""
+    if is_stale_resume_observe_only(ctx, now_mono=now_mono):
+        return False, should_fetch_home_page(ctx, now_mono=now_mono), False, False
     planets_only = fast_resume and can_use_fast_resume_planets_only(ctx)
     hostile_docked = ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
     inc_b = (

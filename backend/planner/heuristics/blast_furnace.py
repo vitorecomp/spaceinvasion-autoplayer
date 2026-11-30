@@ -8,6 +8,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.planner._boost_prep_plan import plan_boost_prep_furnace_lock_for_planet
 from backend.planner._starbase_pig_value import extract_ai_pig_metal_weights, pig_smelting_unprofitable
 from backend.planner._starbase_value_state import compute_state_starbase_value
 from backend.planner.heuristics._common import (
@@ -255,6 +256,9 @@ def _plan_blast_furnace_throttle(
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     snap = _build_furnace_snapshot(state, planet, b2_lvl, warn_ratio=warn_ratio)
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
+    locked, lock_act = plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
+    if locked:
+        return lock_act
     cooldown_map = (
         {planet.planet_id: _safe_strategy_float(last_throttle_ts, -1.0)} if last_throttle_ts is not None else {}
     )
@@ -332,7 +336,7 @@ def plan_ai_blast_furnace_throttles(
     throttle_toggles_24h: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
-    _ = (fleet_actions, storage_warn_ratio)
+    _ = storage_warn_ratio
     if not cfg.auto_throttle_blast_furnace or cfg.merchant_mode or (active := state.active_planet()) is None:
         return []
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) == "normal"]
@@ -377,4 +381,5 @@ def plan_ai_blast_furnace_throttles(
         starbase_pig_weight=sb_val.weights.pig_iron,
         value_weights=value_weights,
         toggles_24h_map=throttle_toggles_24h,
+        fleet_actions=fleet_actions,
     )

@@ -10,7 +10,7 @@ from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import settled_normal_planet_ids
 from backend.planner import ai as ai_mod
-from backend.planner.ai._runner_params import detect_ai_config_drift
+from backend.planner.ai._runner_params import detect_ai_config_drift, detect_ai_speedup_drift
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
@@ -231,7 +231,9 @@ def detect_drift_reason(
             return "config_optimizer_changed"
 
     eff_cfg = cfg or ctx.strategy_config
-    config_drift = detect_ai_config_drift(eff_cfg, active_result.get("meta_parameters"))
+    config_drift = detect_ai_config_drift(eff_cfg, active_result.get("meta_parameters")) or detect_ai_speedup_drift(
+        state, active_result
+    )
     if config_drift is not None:
         return config_drift
 
@@ -330,7 +332,6 @@ def evaluate_ai_drift_replan(
         or ctx.bot_control.get("paused")
         or ctx.bot_control.get("captcha_blocked")
         or any_running
-        or not last_auto_ok
     ):
         return _drift_eval_payload(
             eligible=False,
@@ -344,8 +345,10 @@ def evaluate_ai_drift_replan(
     active_rec = raw_rec if isinstance(raw_rec, Mapping) else None
     active_result = raw_res if isinstance(raw_res, Mapping) else None
     active_plan_ts = extract_record_timestamp(active_rec, active_result)
+    meta_p = active_result.get("meta_parameters") if active_result is not None else None
+    focus_drift = active_result is not None and detect_ai_config_drift(eff_cfg, meta_p) == "economy_focus_changed"
     plan_cd_ok = active_plan_ts <= 0.0 or (eff_now - active_plan_ts) >= BridgeConstants.AI_DRIFT_REPLAN_COOLDOWN_SECONDS
-    cooldown_ok = bool(last_auto_ok and plan_cd_ok)
+    cooldown_ok = bool(focus_drift or (last_auto_ok and plan_cd_ok))
     drift_ready = bool(cooldown_ok and not any_running)
     gates_ok = bool(
         adaptive_on
@@ -357,8 +360,7 @@ def evaluate_ai_drift_replan(
         and active_result is not None
         and not ctx.bot_control.get("paused")
         and not ctx.bot_control.get("captcha_blocked")
-        and not any_running
-        and cooldown_ok
+        and drift_ready
     )
     if not gates_ok or state is None or active_rec is None or active_result is None:
         return _drift_eval_payload(
