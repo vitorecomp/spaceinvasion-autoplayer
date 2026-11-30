@@ -383,17 +383,17 @@ def record_gate_pause(
 
 
 def ack_gate_notifications_locked(
-    db: RuntimeDatabaseGateway | None, *, dedupe_keys: tuple[str, ...], categories: tuple[str, ...]
-) -> None:
-    """Acknowledge unread notifications matching any of `dedupe_keys` or `categories`."""
-    if db is None:
-        return
-    try:
-        for item in db.get_notifications(status="unread", limit=50):
-            if not isinstance(item, Mapping):
-                continue
-            if item.get("dedupe_key") in dedupe_keys or item.get("category") in categories:
-                if (nid := safe_api_int(item.get("id"), 0)) > 0:
-                    db.acknowledge_notification(nid)
-    except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.warning("Failed to acknowledge gate notifications", exc_info=True)
+    db: RuntimeDatabaseGateway | None,
+    *,
+    dedupe_keys: tuple[str, ...],
+    categories: tuple[str, ...],
+    who: str = "bot:gate_resume",
+    why: str = "Gate cleared and bot resumed",
+    now_ts: float | None = None,
+) -> int:
+    """Soft-delete active gate notifications matching any of `dedupe_keys` or `categories`."""
+    from backend.runtime.bridge._notif_autoclose import ack_gate_notifications_with_resolution_locked
+
+    return ack_gate_notifications_with_resolution_locked(
+        db, dedupe_keys=dedupe_keys, categories=categories, who=who, why=why, now_ts=now_ts
+    )

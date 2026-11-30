@@ -158,7 +158,8 @@ export function createConsoleActions(
 
   const syncNotificationsPayload = (notifPayload: Record<string, any> | null | undefined) => {
     if (!notifPayload || typeof notifPayload !== "object") return;
-    const items = Array.isArray(notifPayload.items) ? notifPayload.items : [];
+    const rawItems = Array.isArray(notifPayload.items) ? notifPayload.items : [];
+    const items = rawItems.filter((n: any) => Boolean(n && typeof n === "object" && n.status !== "dismissed"));
     const unreadCnt = Math.max(0, Math.round(safeFiniteNumber(notifPayload.unread_count, 0) ?? 0));
     const next: NotificationsState = { unread_count: unreadCnt, items };
     store.setNotifications(next);
@@ -582,7 +583,11 @@ export function createConsoleActions(
   };
 
   const refreshNotificationCenter = async (filterOverride?: string) => {
-    const statusFilter = filterOverride ?? store.getSnapshot().uiPrefs.notifFilter ?? "active";
+    const rawFilter = filterOverride ?? store.getSnapshot().uiPrefs.notifFilter ?? "active";
+    const statusFilter =
+      rawFilter === "unread" || rawFilter === "dismissed" || rawFilter === "active"
+        ? rawFilter
+        : "active";
     try {
       const res = await rawApiCommand({
         command: "notifications_list",
@@ -591,23 +596,31 @@ export function createConsoleActions(
       });
       if (Array.isArray(res?.items)) {
         const nextUnread = Math.max(0, Math.round(safeFiniteNumber(res.unread_count, 0) ?? 0));
+        if (statusFilter === "dismissed") {
+          store.setRuntime({ notifHistoryItems: res.items });
+          store.setNotifications({
+            unread_count: nextUnread,
+            items: store.getSnapshot().notifications.items,
+          });
+          return;
+        }
+        const activeItems = res.items.filter((n: any) => Boolean(n && n.status !== "dismissed"));
         store.setNotifications({
           unread_count: nextUnread,
-          items: res.items,
+          items: activeItems,
         });
         const curActive = store.getRuntimeSnapshot().activeHelpNotif;
         if (curActive !== null) {
           const curId = safeFiniteNumber(curActive.id, 0) ?? 0;
           const stillActive =
             nextUnread > 0 &&
-            (statusFilter === "all" ||
-              res.items.some(
-                (n: any) =>
-                  n &&
-                  n.status === "unread" &&
-                  (safeFiniteNumber(n.id, 0) ?? 0) === curId &&
-                  needsOperatorAction(n)
-              ));
+            activeItems.some(
+              (n: any) =>
+                n &&
+                n.status === "unread" &&
+                (safeFiniteNumber(n.id, 0) ?? 0) === curId &&
+                needsOperatorAction(n)
+            );
           if (!stillActive) {
             store.setRuntime({ activeHelpNotif: null });
           }
@@ -661,13 +674,19 @@ export function createConsoleActions(
     store.setRuntime({ activeHelpNotif: null, resumingGateModalNotif: null });
   };
 
-  const ackActiveHelpPopup = async (targetStatus: "read" | "dismissed") => {
+  const ackActiveHelpPopup = async (targetStatus: "read" | "dismissed", note?: string) => {
     const activeHelp = store.getRuntimeSnapshot().activeHelpNotif;
     const nid = activeHelp ? safeFiniteNumber(activeHelp.id, null) : null;
     store.setRuntime({ activeHelpNotif: null });
     if (!nid || nid <= 0) return;
     try {
-      await rawApiCommand({ command: "notification_ack", notification_id: nid, status: targetStatus });
+      const trimmedNote = typeof note === "string" ? note.trim() : "";
+      await rawApiCommand({
+        command: "notification_ack",
+        notification_id: nid,
+        status: targetStatus,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
     } catch (err: any) {
       showFeedback(`Failed updating notification: ${err.message}`, feedbackKindForError(err));
     }
@@ -706,7 +725,7 @@ export function createConsoleActions(
         paused: false,
         ...(isCaptchaGate ? { captcha_solved: true } : {}),
       });
-      await ackActiveHelpPopup("read");
+      store.setRuntime({ activeHelpNotif: null });
       const respBc = cmdResp?.bot_control;
       if (respBc && respBc.resuming_from_gate) {
         const srvUntilSec = safeFiniteNumber(respBc.resuming_until_ts, 0) ?? 0;
@@ -719,6 +738,28 @@ export function createConsoleActions(
         scheduleGateResumeExpiry(optimisticUntilMs);
       }
       await loadDashboard({ refresh: false, preserveConfig: true, force: true });
+      const frozenNid = frozen ? safeFiniteNumber(frozen.id, 0) ?? 0 : 0;
+      if (
+        frozenNid > 0 &&
+        store
+          .getSnapshot()
+          .notifications.items.some(
+            (n: any) => n && safeFiniteNumber(n.id, 0) === frozenNid && n.status === "unread"
+          )
+      ) {
+        try {
+          const ackResp = await rawApiCommand({
+            command: "notification_ack",
+            notification_id: frozenNid,
+            status: "dismissed",
+          });
+          if (ackResp?.notifications) {
+            syncNotificationsPayload(ackResp.notifications);
+          }
+        } catch {
+          // Best-effort fallback if mock didn't dismiss in bot_control
+        }
+      }
       showFeedback(GATE_RESUMING_MSG, "ok");
     } catch (err: any) {
       clearGateResumeRuntime();
