@@ -40,6 +40,20 @@ def get_alien_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict
     return clone_alien_status(cached, now_ts=eff_now)
 
 
+def has_alien_mem_status(ctx: BridgeContext) -> bool:
+    """Return True when `ctx` has an already-hydrated in-memory Alien Wave status mirror."""
+    return _ALIEN_STATUS_BY_CTX.get(ctx) is not None
+
+
+def get_alien_mem_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
+    """Return lock-free Alien Wave status from in-memory mirror without touching DB."""
+    eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
+    cached = _ALIEN_STATUS_BY_CTX.get(ctx)
+    return clone_alien_status(
+        cached if cached is not None else normalize_alien_status(None, now_ts=eff_now), now_ts=eff_now
+    )
+
+
 def _save_alien_status(
     ctx: BridgeContext,
     raw_doc: Mapping[str, object],

@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 import random
 import re
+import threading
 import time
+from weakref import WeakKeyDictionary
 
 from backend.combat.sweep_value import (
     AUTO_SWEEP_GATE_VIEW_BRAKE,
@@ -22,6 +24,14 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_floa
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
+_BACKLOG_CACHE_LOCK = threading.Lock()
+_SWEEP_BACKLOG_CACHE: WeakKeyDictionary[
+    BridgeContext, tuple[tuple[object, ...], dict[str, dict[str, int]], dict[str, object]]
+] = WeakKeyDictionary()
+
+
+def _copy_debris_map(deb_map: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
+    return {str(k): dict(v) for k, v in deb_map.items() if isinstance(v, Mapping)}
 
 
 def count_scanned_in_galaxy(scanned_sys: Mapping[str, float], gal: int, *, max_g: int) -> tuple[int, int]:
@@ -174,36 +184,59 @@ def check_sweep_view_price_deferral(
     )
 
 
-def sweep_debris_backlog_status_for_ctx(ctx: BridgeContext) -> dict[str, object]:
+def sweep_debris_backlog_status_for_ctx(
+    ctx: BridgeContext,
+    *,
+    mem_only: bool = False,
+    use_cached_inputs: bool = False,
+) -> dict[str, object]:
     """Evaluate empire known unharvested debris coverage vs `2.5` days of Recycler capacity."""
     deb_map = ctx.galaxy_debris_amounts
-    if not deb_map and ctx.db is not None:
+    if not deb_map and not mem_only and ctx.db is not None:
         try:
             deb_map = ctx.db.get_galaxy_debris_amounts()
         except BRIDGE_RUNTIME_ERRORS:
             deb_map = {}
-    raids = (
-        ctx.last_state.raid_targets
-        if (ctx.last_state is not None and ctx.last_state.raid_targets)
-        else ctx.raid_targets
+    state = ctx.last_state
+    raids = state.raid_targets if (state is not None and state.raid_targets) else ctx.raid_targets
+    cache_key: tuple[object, ...] = (
+        id(state),
+        float(state.timestamp) if state is not None else 0.0,
+        id(raids),
+        len(raids),
     )
-    return evaluate_debris_backlog_coverage(
-        ctx.last_state,
+    if use_cached_inputs:
+        with _BACKLOG_CACHE_LOCK:
+            cached = _SWEEP_BACKLOG_CACHE.get(ctx)
+        if cached is not None and cached[0] == cache_key and cached[1] == deb_map:
+            return dict(cached[2])
+    res = evaluate_debris_backlog_coverage(
+        state,
         galaxy_debris_amounts=deb_map,
         raid_targets=raids,
     )
+    with _BACKLOG_CACHE_LOCK:
+        _SWEEP_BACKLOG_CACHE[ctx] = (cache_key, _copy_debris_map(deb_map), dict(res))
+    return res
 
 
-def sweep_value_decision_for_ctx(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
+def sweep_value_decision_for_ctx(
+    ctx: BridgeContext,
+    *,
+    now_ts: float | None = None,
+    mem_only: bool = False,
+    use_cached_inputs: bool = False,
+    sanitize: bool = True,
+) -> dict[str, object]:
     """Build operator-facing live `sweep-value` status and pause reason for `/bot_status` and logs."""
     eff_now = float(now_ts) if now_ts is not None else time.time()
     cfg = ctx.strategy_config
     cleared_ts = get_last_gate_cleared_ts(ctx)
     prob_rem = post_gate_sweep_cooldown_remaining(ctx, last_gate_cleared_ts=cleared_ts, now_ts=eff_now)
     quiet_active = is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
-    views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts)
+    views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts, mem_only=mem_only)
     gate_braked = views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
-    backlog = sweep_debris_backlog_status_for_ctx(ctx)
+    backlog = sweep_debris_backlog_status_for_ctx(ctx, mem_only=mem_only, use_cached_inputs=use_cached_inputs)
     backlog_paused = bool(backlog.get("paused"))
     backlog_days = float(safe_api_float(backlog.get("backlog_days"), 0.0))
     threshold_days = float(safe_api_float(backlog.get("threshold_days"), 2.5))
@@ -217,7 +250,13 @@ def sweep_value_decision_for_ctx(ctx: BridgeContext, *, now_ts: float | None = N
     rubble_on = bool(age_info.get("rubble_event_active"))
     floor_min = safe_api_int(age_info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES)
     eff_max_age_min = max(floor_min, safe_api_int(age_info.get("effective_max_age_minutes"), floor_min))
-    vp_deferred, vp_reason = check_sweep_view_price_deferral(ctx, now_ts=eff_now)
+    vp_deferred, vp_reason = should_defer_sweep_by_view_price(
+        src,
+        cfg,
+        block_systems=400,
+        base_max_age_minutes=max(60, floor_min),
+        now_ts=eff_now,
+    )
 
     if not bool(cfg.allow_galaxy_scan):
         decision = "disabled: allow_galaxy_scan=false"
@@ -245,29 +284,28 @@ def sweep_value_decision_for_ctx(ctx: BridgeContext, *, now_ts: float | None = N
         or backlog_paused
         or vp_deferred
     )
-    return sanitize_json_dict(
-        {
-            "decision": decision,
-            "paused": paused,
-            "allow_galaxy_scan": bool(cfg.allow_galaxy_scan),
-            "backlog_paused": backlog_paused,
-            "backlog_days": round(backlog_days, 2),
-            "threshold_days": round(threshold_days, 2),
-            "known_debris_res": known_res,
-            "field_count": fields,
-            "total_recyclers": total_s11,
-            "daily_capacity_res": daily_cap,
-            "galaxy_views_since_gate": views_since,
-            "gate_view_brake": AUTO_SWEEP_GATE_VIEW_BRAKE,
-            "gate_view_braked": gate_braked,
-            "rubble_event_active": rubble_on,
-            "floor_minutes": floor_min,
-            "effective_max_age_minutes": eff_max_age_min,
-            "quiet_hours_active": quiet_active,
-            "post_gate_probation_remaining_s": round(prob_rem, 1),
-            "view_price_deferred": vp_deferred,
-        }
-    )
+    raw_out: dict[str, object] = {
+        "decision": decision,
+        "paused": paused,
+        "allow_galaxy_scan": bool(cfg.allow_galaxy_scan),
+        "backlog_paused": backlog_paused,
+        "backlog_days": round(backlog_days, 2),
+        "threshold_days": round(threshold_days, 2),
+        "known_debris_res": known_res,
+        "field_count": fields,
+        "total_recyclers": total_s11,
+        "daily_capacity_res": daily_cap,
+        "galaxy_views_since_gate": views_since,
+        "gate_view_brake": AUTO_SWEEP_GATE_VIEW_BRAKE,
+        "gate_view_braked": gate_braked,
+        "rubble_event_active": rubble_on,
+        "floor_minutes": floor_min,
+        "effective_max_age_minutes": eff_max_age_min,
+        "quiet_hours_active": quiet_active,
+        "post_gate_probation_remaining_s": round(prob_rem, 1),
+        "view_price_deferred": vp_deferred,
+    }
+    return sanitize_json_dict(raw_out) if sanitize else raw_out
 
 
 __all__ = [

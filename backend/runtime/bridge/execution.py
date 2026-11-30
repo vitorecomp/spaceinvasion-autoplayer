@@ -88,37 +88,30 @@ class ActionExecutionService:
         on_apply_fleet_slot_cooldowns: Callable[..., list[PlannedAction]] | None = None,
         on_record_manual_queue_completion: Callable[..., None] | None = None,
         on_publish_snapshot: Callable[[], None] | None = None,
+        on_refresh_bot_status: Callable[[], None] | None = None,
         on_attach_raid_stats: Callable[[GameState], GameState] | None = None,
     ) -> None:
         """Bind explicit collaborator callbacks for planning, serialization, ledgers, and snapshots."""
-        if on_plan_with_context is not None:
-            self._hooks.on_plan_with_context = on_plan_with_context
-        if on_serialize_action is not None:
-            self._hooks.on_serialize_action = on_serialize_action
-        if on_note_transmitter_activation is not None:
-            self._hooks.on_note_transmitter_activation = on_note_transmitter_activation
-        if on_record_building_upgrades_observed is not None:
-            self._hooks.on_record_building_upgrades_observed = on_record_building_upgrades_observed
-        if on_record_building_upgrade_attempt is not None:
-            self._hooks.on_record_building_upgrade_attempt = on_record_building_upgrade_attempt
-        if on_record_synth_state is not None:
-            self._hooks.on_record_synth_state = on_record_synth_state
-        if on_record_transport_dispatch is not None:
-            self._hooks.on_record_transport_dispatch = on_record_transport_dispatch
-        if on_record_infra_transport_spend is not None:
-            self._hooks.on_record_infra_transport_spend = on_record_infra_transport_spend
-        if on_record_spare_ship_spend is not None:
-            self._hooks.on_record_spare_ship_spend = on_record_spare_ship_spend
-        if on_record_observed_fleet_slots is not None:
-            self._hooks.on_record_observed_fleet_slots = on_record_observed_fleet_slots
-        if on_apply_fleet_slot_cooldowns is not None:
-            self._hooks.on_apply_fleet_slot_cooldowns = on_apply_fleet_slot_cooldowns
-        if on_record_manual_queue_completion is not None:
-            self._hooks.on_record_manual_queue_completion = on_record_manual_queue_completion
-        if on_publish_snapshot is not None:
-            self._hooks.on_publish_snapshot = on_publish_snapshot
-        if on_attach_raid_stats is not None:
-            self._hooks.on_attach_raid_stats = on_attach_raid_stats
+        h = self._hooks
+        h.on_plan_with_context = on_plan_with_context or h.on_plan_with_context
+        h.on_serialize_action = on_serialize_action or h.on_serialize_action
+        h.on_note_transmitter_activation = on_note_transmitter_activation or h.on_note_transmitter_activation
+        h.on_record_building_upgrades_observed = (
+            on_record_building_upgrades_observed or h.on_record_building_upgrades_observed
+        )
+        h.on_record_building_upgrade_attempt = (
+            on_record_building_upgrade_attempt or h.on_record_building_upgrade_attempt
+        )
+        h.on_record_synth_state = on_record_synth_state or h.on_record_synth_state
+        h.on_record_transport_dispatch = on_record_transport_dispatch or h.on_record_transport_dispatch
+        h.on_record_infra_transport_spend = on_record_infra_transport_spend or h.on_record_infra_transport_spend
+        h.on_record_spare_ship_spend = on_record_spare_ship_spend or h.on_record_spare_ship_spend
+        h.on_record_observed_fleet_slots = on_record_observed_fleet_slots or h.on_record_observed_fleet_slots
+        h.on_apply_fleet_slot_cooldowns = on_apply_fleet_slot_cooldowns or h.on_apply_fleet_slot_cooldowns
+        h.on_record_manual_queue_completion = on_record_manual_queue_completion or h.on_record_manual_queue_completion
+        h.on_publish_snapshot = on_publish_snapshot or h.on_publish_snapshot
+        h.on_refresh_bot_status = on_refresh_bot_status or h.on_refresh_bot_status
+        h.on_attach_raid_stats = on_attach_raid_stats or h.on_attach_raid_stats
 
     def _serialize_action(self, action: PlannedAction, state: GameState | None = None) -> dict[str, object]:
         if self._hooks.on_serialize_action is not None:
@@ -385,6 +378,8 @@ class ActionExecutionService:
         self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
         mark_snapshot_dirty_for(ctx)
         ctx.snapshot_dirty = True
+        if (not dry_run or res.action.kind == "ALIEN_PROBE") and self._hooks.on_refresh_bot_status is not None:
+            self._hooks.on_refresh_bot_status()
         with timed_cmd_phase("in_handler_serialize_s"):
             return build_execution_summary(
                 ctx,

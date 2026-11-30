@@ -731,6 +731,7 @@ def test_menu_refresh_validation_reloads_navi_only_and_guards_antibot_unit() -> 
         is_galaxy_scan_blocking_locked=lambda: False,
         lifecycle=SimpleNamespace(record_antibot_pause=lambda exc: ab_recorded.append(str(exc))),
         publish_snapshot=lambda: None,
+        refresh_bot_control_status_snapshot=lambda: None,
     )
 
     ledger_before = int(PAGE_LEDGER.snapshot()["by_purpose"].get("menu", 0))
