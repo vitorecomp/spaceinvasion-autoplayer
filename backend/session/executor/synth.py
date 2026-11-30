@@ -13,12 +13,13 @@ import contextlib
 from selenium.webdriver.common.by import By
 
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load
 from backend.core.synth import ChosenSynthNode, SynthProductionPerDay, SynthState
 from backend.core.synth_chooser import choose_synth_nodes_for_state, empire_production_per_day
 from backend.parsing.models import GameState
 from backend.parsing.synth import parse_synth_page
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_state import ActionInput, as_planned_action, pace_client_action
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority
@@ -185,11 +186,12 @@ def _mark_and_verify_pending(client: BrowserClientLike, chosen_ids: list[int]) -
 
 def _click_save_and_reload(ctx: ExecutorContext, client: BrowserClientLike) -> tuple[bool, str, str]:
     """Click `#save-path-center` and wait for `internalSynth` to reload."""
+    begin_page_load("internalSynth")
     pace_client_action(ctx, client, priority="interactive")
     nav_token = mark_frame_nav(client, "F_Hauptframe")
     try:
         save_btn = client.driver.find_element(By.ID, "save-path-center")
-        safe_click(client, save_btn)
+        timed_nav_safe_click(client, save_btn, page_kind="internalSynth", clock_fn=ctx.clock)
     except SELENIUM_NAV_ERRORS as exc:
         return False, "", f"Failed clicking #save-path-center: {exc}"
     try:

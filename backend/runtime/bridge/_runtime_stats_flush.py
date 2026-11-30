@@ -10,6 +10,7 @@ import time
 from typing import Protocol, runtime_checkable
 from weakref import WeakKeyDictionary
 
+from backend.core.page_timing import PageLoadTimingSample, page_timing_session_scope
 from backend.runtime._arrival_timing import arrival_timing_scope, note_first_browser_call, register_post_dispatch_flush
 from backend.runtime._lock_timing import timing_perf_counter
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
@@ -163,6 +164,28 @@ def record_plan_build_for_ctx(
         tracker.record_plan_build(kind, duration_s, now_wall=now_wall)
 
 
+def record_page_load_for_ctx(
+    ctx: object,
+    sample: PageLoadTimingSample,
+    *,
+    now_wall: float | None = None,
+) -> None:
+    """Record one per-page-load multi-phase timing sample onto `ctx`'s tracker."""
+    tracker = get_runtime_stats_tracker(ctx, create=True)
+    if tracker is not None:
+        tracker.record_page_load(sample, now_wall=now_wall)
+
+
+@contextmanager
+def page_timing_scope(ctx: object | None) -> Iterator[None]:
+    """Bind per-page-load timing collection to `ctx`'s `RuntimeStatsTracker` cleanly."""
+    if ctx is None:
+        yield
+        return
+    with page_timing_session_scope(lambda sample: record_page_load_for_ctx(ctx, sample)):
+        yield
+
+
 @contextmanager
 def track_plan_build_timing(ctx: object, kind: str = "heuristic") -> Iterator[None]:
     """Measure one plan-build duration via `timing_perf_counter()` without changing return values."""
@@ -177,9 +200,9 @@ def track_plan_build_timing(ctx: object, kind: str = "heuristic") -> Iterator[No
 
 @contextmanager
 def track_get_state_timing(ctx: object) -> Iterator[None]:
-    """Scope `get_state` arrival timing cleanly and flush `runtime_stats` outside `ctx.lock`."""
+    """Scope `get_state` arrival and page-load timing cleanly and flush `runtime_stats` outside `ctx.lock`."""
     try:
-        with arrival_timing_scope("get_state"):
+        with arrival_timing_scope("get_state"), page_timing_scope(ctx):
             yield
     finally:
         flush_runtime_stats(ctx)
@@ -191,14 +214,16 @@ def _format_runtime_stats_event_message(details: dict[str, object]) -> str:
     reattach = int(pool.get("reattach", 0)) if isinstance(pool, dict) else 0
     fbc = details.get("first_browser_call")
     fbc_cmds = len(fbc) if isinstance(fbc, dict) else 0
+    pl = details.get("page_load")
+    pl_total = sum(int(v.get("count", 0)) for v in pl.values() if isinstance(v, dict)) if isinstance(pl, dict) else 0
     plan_b = details.get("plan_build")
     heur = plan_b.get("heuristic") if isinstance(plan_b, dict) else None
     if isinstance(heur, dict):
         return (
             f"runtime_stats attach={attach} reattach={reattach} "
-            f"fbc_cmds={fbc_cmds} heuristic_plan={heur.get('count', 0)}"
+            f"fbc_cmds={fbc_cmds} heuristic_plan={heur.get('count', 0)} page_loads={pl_total}"
         )
-    return f"runtime_stats attach={attach} reattach={reattach} fbc_cmds={fbc_cmds}"
+    return f"runtime_stats attach={attach} reattach={reattach} fbc_cmds={fbc_cmds} page_loads={pl_total}"
 
 
 def _write_runtime_stats_event(ctx: object, details: dict[str, object], *, now_wall: float) -> bool:
@@ -285,7 +310,9 @@ __all__ = [
     "flush_runtime_stats",
     "get_runtime_stats_tracker",
     "hydrate_runtime_stats",
+    "page_timing_scope",
     "record_first_browser_call_for_ctx",
+    "record_page_load_for_ctx",
     "record_plan_build_for_ctx",
     "snapshot_runtime_stats",
     "sync_driver_pool_stats",

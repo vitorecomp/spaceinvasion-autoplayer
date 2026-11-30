@@ -7,6 +7,7 @@ import contextlib
 
 from selenium.webdriver.common.by import By
 
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._dom import mark_frame_nav, safe_click
@@ -101,12 +102,14 @@ def collect_daily_login_bonus_impl(
         with contextlib.suppress(AttributeError):
             client._switch_frame("F_Hauptframe")
         _select_tpid_js(client, target_tpid)
+        begin_page_load("internalHome")
         pace_client_action(ctx, client, priority="interactive")
         nav_tok = mark_frame_nav(client, "F_Hauptframe")
 
-        triggered = _click_daily_bonus_dom_trigger(client) if attempt == 0 else False
-        if not triggered:
-            triggered = _trigger_send_daily_login_js(client, target_tpid)
+        with page_nav_trigger_scope("internalHome", clock_fn=ctx.clock):
+            triggered = _click_daily_bonus_dom_trigger(client) if attempt == 0 else False
+            if not triggered:
+                triggered = _trigger_send_daily_login_js(client, target_tpid)
         if not triggered:
             break
 

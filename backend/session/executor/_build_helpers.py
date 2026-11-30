@@ -13,8 +13,9 @@ from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load, timed_deliberate_sleep
 from backend.parsing.models import GameState
-from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value
+from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value, timed_nav_safe_click
 from backend.session.executor._planet_state import pace_client_action, sleep_action_delay
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, safe_str
@@ -61,17 +62,18 @@ def submit_tutorial_complete_dom(
                 if not tut_div.is_displayed():
                     try:
                         safe_click(client, client.driver.find_element(By.ID, "tutorial.show"))
-                        ctx.sleeper(0.3)
+                        timed_deliberate_sleep(ctx.sleeper, 0.3, clock_fn=ctx.clock)
                     except (NoSuchElementException, ElementNotInteractableException, WebDriverException):
                         client.driver.execute_script("arguments[0].style.display='block';", tut_div)
 
             submit_btn = client.driver.find_element(By.CSS_SELECTOR, submit_css)
             if not paced:
+                begin_page_load("internalHome")
                 pace_client_action(ctx, client, priority="interactive")
                 nav_token = mark_frame_nav(client)
                 sleep_action_delay(ctx)
                 paced = True
-            safe_click(client, submit_btn)
+            timed_nav_safe_click(client, submit_btn, page_kind="internalHome", clock_fn=ctx.clock)
             return nav_token, None
         except StaleElementReferenceException:
             if attempt == 0:
@@ -192,12 +194,13 @@ def submit_shipyard_order_dom(
             set_text_input_value(client, qty_input, str(qty))
             form = client.driver.find_element(By.CSS_SELECTOR, 'form[action*="buildShip=1"]')
             if not paced:
+                begin_page_load("internalWeaponFactory")
                 pace_client_action(ctx, client, priority="interactive")
                 nav_token = mark_frame_nav(client)
                 sleep_action_delay(ctx)
                 paced = True
             submit_btn = form.find_element(By.CSS_SELECTOR, 'input[type="submit"], button[type="submit"]')
-            safe_click(client, submit_btn)
+            timed_nav_safe_click(client, submit_btn, page_kind="internalWeaponFactory", clock_fn=ctx.clock)
             return nav_token, None
         except StaleElementReferenceException:
             if attempt == 0:

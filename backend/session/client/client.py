@@ -7,6 +7,7 @@ import logging
 
 from backend.core.coercion import fmt_compact_int, safe_key
 from backend.core.page_purpose import RANK_PAGE_KIND, note_requested_page, page_purpose
+from backend.core.page_timing import flush_active_page_load
 from backend.parsing.models import GameState
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.browser import (
@@ -30,6 +31,7 @@ from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
+    attach_driver_ipc_timing,
     clamp_optional_limiter_wait,
     close_driver_via_cdp,
     format_chrome_attach_error,
@@ -98,6 +100,7 @@ class GameBrowserClient(ClientCompatMixin):
     @driver.setter
     def driver(self, value: WebDriverLike) -> None:
         self._state.driver = value
+        attach_driver_ipc_timing(value)
 
     @property
     def detach_on_close(self) -> bool:
@@ -181,6 +184,7 @@ class GameBrowserClient(ClientCompatMixin):
         self.close()
 
     def close(self) -> None:
+        flush_active_page_load()
         if self._state.reset_frame_on_close:
             try:
                 self._state.driver.switch_to.default_content()

@@ -7,6 +7,7 @@ import datetime as dt
 import math
 
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.page_timing import PAGE_LOAD_PHASES, PageLoadTimingSample, normalize_page_kind
 from backend.runtime._lock_hold_context import normalize_lock_command
 
 RUNTIME_STATS_META_KEY: str = "runtime_stats"
@@ -15,6 +16,7 @@ RUNTIME_STATS_FLUSH_INTERVAL_SECONDS: float = 60.0
 RUNTIME_STATS_EVENT_INTERVAL_SECONDS: float = 600.0
 RUNTIME_STATS_RETENTION_DAYS: int = 14
 RUNTIME_STATS_MAX_SAMPLES_PER_BUCKET: int = 512
+MAX_PAGE_KIND_BUCKETS_PER_DAY: int = 48
 
 DRIVER_POOL_COUNTERS: tuple[str, ...] = (
     "attach",
@@ -53,6 +55,11 @@ def normalize_kind_key(kind: str | None) -> str:
     """Normalize a plan-build kind label for `plan_build` keys."""
     clean = normalize_lock_command(kind)
     return clean if clean != "unknown" else "heuristic"
+
+
+def normalize_page_kind_key(page_kind: object) -> str:
+    """Normalize a canonical page-kind key for bounded per-day `page_load` stats."""
+    return normalize_page_kind(page_kind)
 
 
 def _percentile(sorted_vals: Sequence[float], pct: float) -> float:
@@ -160,6 +167,25 @@ def merge_latency_entry(dst: dict[str, object], raw_src: object) -> None:
         dst["p95_s"] = round(src_p95, 6)
 
 
+def _serialize_latency_entry(
+    entry: Mapping[str, object],
+    *,
+    include_samples: bool,
+    compact: bool = False,
+) -> dict[str, object]:
+    item: dict[str, object] = {
+        "count": max(0, coerce_int(entry.get("count"), 0)),
+        "median_s": round(max(0.0, coerce_finite_float(entry.get("median_s"), 0.0)), 6),
+        "p95_s": round(max(0.0, coerce_finite_float(entry.get("p95_s"), 0.0)), 6),
+        "max_s": round(max(0.0, coerce_finite_float(entry.get("max_s"), 0.0)), 6),
+    }
+    if not compact:
+        item["sum_s"] = round(max(0.0, coerce_finite_float(entry.get("sum_s"), 0.0)), 6)
+        if include_samples:
+            item["samples_s"] = _safe_nonneg_samples(entry.get("samples_s"))
+    return item
+
+
 def serialize_latency_section(
     raw_sec: object,
     *,
@@ -173,22 +199,86 @@ def serialize_latency_section(
     for k, entry in sorted(raw_sec.items()):
         if not isinstance(entry, Mapping):
             continue
+        out[str(k)] = _serialize_latency_entry(entry, include_samples=include_samples, compact=compact)
+    return out
+
+
+def new_page_load_entry() -> dict[str, object]:
+    """Return a zero-initialized multi-phase page-load accumulator entry."""
+    entry: dict[str, object] = {"count": 0, "nav_timing_count": 0}
+    for phase in PAGE_LOAD_PHASES:
+        entry[phase] = new_latency_entry()
+    return entry
+
+
+def accumulate_page_load(entry: dict[str, object], sample: PageLoadTimingSample) -> None:
+    """Record one `PageLoadTimingSample` across `(a)-(d)` and `total` phases."""
+    entry["count"] = max(0, coerce_int(entry.get("count"), 0)) + 1
+    if sample.used_nav_timing:
+        entry["nav_timing_count"] = max(0, coerce_int(entry.get("nav_timing_count"), 0)) + 1
+    phase_vals = (
+        ("nav_to_response", sample.nav_to_response_s),
+        ("response_to_ready", sample.response_to_ready_s),
+        ("dom_ipc", sample.dom_ipc_s),
+        ("deliberate_delay", sample.deliberate_delay_s),
+        ("total", sample.total_s),
+    )
+    for phase, dur in phase_vals:
+        sub = entry.get(phase)
+        if not isinstance(sub, dict):
+            sub = new_latency_entry()
+            entry[phase] = sub
+        accumulate_latency(sub, dur)
+
+
+def merge_page_load_entry(dst: dict[str, object], raw_src: object) -> None:
+    """Merge persisted multi-phase `page_load` entry into `dst` safely across restarts."""
+    if not isinstance(raw_src, Mapping):
+        return
+    src_cnt = max(0, coerce_int(raw_src.get("count"), 0))
+    if src_cnt <= 0:
+        return
+    dst["count"] = max(0, coerce_int(dst.get("count"), 0)) + src_cnt
+    dst["nav_timing_count"] = max(0, coerce_int(dst.get("nav_timing_count"), 0)) + max(
+        0, coerce_int(raw_src.get("nav_timing_count"), 0)
+    )
+    for phase in PAGE_LOAD_PHASES:
+        sub = dst.get(phase)
+        if not isinstance(sub, dict):
+            sub = new_latency_entry()
+            dst[phase] = sub
+        merge_latency_entry(sub, raw_src.get(phase))
+
+
+def serialize_page_load_section(
+    raw_sec: object,
+    *,
+    include_samples: bool,
+    compact: bool = False,
+) -> dict[str, dict[str, object]]:
+    """Serialize one `{page_kind: multi_phase_entry}` mapping with optional `samples_s`."""
+    if not isinstance(raw_sec, Mapping):
+        return {}
+    out: dict[str, dict[str, object]] = {}
+    for k, entry in sorted(raw_sec.items()):
+        if not isinstance(entry, Mapping):
+            continue
         item: dict[str, object] = {
             "count": max(0, coerce_int(entry.get("count"), 0)),
-            "median_s": round(max(0.0, coerce_finite_float(entry.get("median_s"), 0.0)), 6),
-            "p95_s": round(max(0.0, coerce_finite_float(entry.get("p95_s"), 0.0)), 6),
-            "max_s": round(max(0.0, coerce_finite_float(entry.get("max_s"), 0.0)), 6),
+            "nav_timing_count": max(0, coerce_int(entry.get("nav_timing_count"), 0)),
         }
-        if not compact:
-            item["sum_s"] = round(max(0.0, coerce_finite_float(entry.get("sum_s"), 0.0)), 6)
-            if include_samples:
-                item["samples_s"] = _safe_nonneg_samples(entry.get("samples_s"))
+        for phase in PAGE_LOAD_PHASES:
+            raw_sub = entry.get(phase)
+            sub_map = raw_sub if isinstance(raw_sub, Mapping) else new_latency_entry()
+            item[phase] = _serialize_latency_entry(sub_map, include_samples=include_samples, compact=compact)
         out[str(k)] = item
     return out
 
 
 __all__ = [
     "DRIVER_POOL_COUNTERS",
+    "MAX_PAGE_KIND_BUCKETS_PER_DAY",
+    "PAGE_LOAD_PHASES",
     "POOL_ATTR_MAP",
     "RUNTIME_STATS_EVENT_INTERVAL_SECONDS",
     "RUNTIME_STATS_EVENT_KIND",
@@ -197,12 +287,17 @@ __all__ = [
     "RUNTIME_STATS_META_KEY",
     "RUNTIME_STATS_RETENTION_DAYS",
     "accumulate_latency",
+    "accumulate_page_load",
     "compute_latency_percentiles",
     "merge_latency_entry",
+    "merge_page_load_entry",
     "new_latency_entry",
+    "new_page_load_entry",
     "new_pool_counts",
     "normalize_kind_key",
+    "normalize_page_kind_key",
     "parse_iso_day",
     "serialize_latency_section",
+    "serialize_page_load_section",
     "utc_day_key",
 ]

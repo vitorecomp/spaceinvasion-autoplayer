@@ -7,6 +7,7 @@ import time
 
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
+from backend.core.page_timing import flush_active_page_load
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
 from backend.runtime.bridge._helpers import GalaxyScanInProgressError
@@ -161,6 +162,7 @@ class StateCacheService:
             sync_urplasma_client_balance(self._ctx, client)
         with timed_state_phase("post_syncs_s"):
             run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
+        flush_active_page_load()
         return raw_snap
 
     @staticmethod

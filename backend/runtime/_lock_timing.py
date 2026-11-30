@@ -10,6 +10,8 @@ import logging
 import time
 from typing import Literal, Protocol
 
+from backend.core.page_timing import register_timing_clock
+
 _LOGGER = logging.getLogger("backend.runtime.bridge._lock_timing")
 SLOW_THRESHOLD_SECONDS: float = 1.0
 SLOW_BROWSER_CMD_THRESHOLD_SECONDS: float = 10.0
@@ -28,10 +30,12 @@ def timing_clock_override(clock_fn: Callable[[], float]) -> Iterator[None]:
     global _CUSTOM_TIMING_CLOCK
     prev = _CUSTOM_TIMING_CLOCK
     _CUSTOM_TIMING_CLOCK = clock_fn
+    register_timing_clock(clock_fn)
     try:
         yield
     finally:
         _CUSTOM_TIMING_CLOCK = prev
+        register_timing_clock(prev)
 
 
 @dataclass

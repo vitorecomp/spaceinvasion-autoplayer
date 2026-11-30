@@ -10,9 +10,14 @@ from typing import cast
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
-from backend.core.bounded_poll import run_bounded_poll
 from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.page_purpose import note_requested_page
+from backend.core.page_timing import (
+    begin_page_load,
+    dom_ipc_scope,
+    flush_active_page_load,
+    page_nav_trigger_scope,
+)
 from backend.parsing._header import parse_header_unread_counts, parse_header_urplasma_balance
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
@@ -27,12 +32,11 @@ from backend.parsing.overview import (
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
+from backend.session.client._page_timing_hooks import run_timed_planets_reload
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     call_with_optional_priority,
     client_monotonic,
-    client_sleep,
-    safe_positive_timeout,
 )
 from backend.session.client._reader_enrich import enrich_economy, enrich_snapshot_panels, extract_selected_planet_id
 from backend.session.client._state import ClientSessionState
@@ -74,49 +78,14 @@ class StateSnapshotReader:
         self._guards = guards
 
     def _reload_planets_frame(self, *, frame_src: str, wrong_frame_page: bool, priority: str) -> None:
-        self._state.pace(priority=priority)
-        with self._state.driver_lock:
-            self._frames.switch_frame("F_planets")
-            if wrong_frame_page:
-                self._state.driver.execute_script(
-                    "window.__siReloadPending = 1; location.replace(arguments[0]);",
-                    frame_src,
-                )
-            else:
-                self._state.driver.execute_script("window.__siReloadPending = 1; location.reload();")
-        wait_budget = safe_positive_timeout(self._state.timeout, 12.0, min_val=0.05, max_val=12.0)
-
-        def _step() -> tuple[bool, bool]:
-            html_to_check: str | None = None
-            ready_with_json = False
-            with self._state.driver_lock:
-                self._frames.switch_frame("F_planets")
-                pending = self._state.driver.execute_script("return Boolean(window.__siReloadPending);")
-                ready = self._state.driver.execute_script("return document.readyState;")
-                if not pending and ready == "complete":
-                    html_to_check = self._state.driver.page_source or ""
-                    ready_with_json = bool(
-                        self._state.driver.execute_script("return Boolean(document.getElementById('json-container'));")
-                    )
-            if html_to_check is not None:
-                self._guards.check_page_guards(html_to_check)
-                self._guards.check_portal_redirect(
-                    html_to_check,
-                    context_msg="Browser redirected to BitMeUp portal/login while reading planets overview.",
-                )
-                if ready_with_json:
-                    return True, True
-            return False, False
-
-        run_bounded_poll(
-            _step,
-            timeout_s=wait_budget,
-            poll_s=0.2,
-            max_timeout_s=12.0,
-            wait_label="reload_planets_frame",
-            clock_fn=client_monotonic,
-            sleep_fn=client_sleep,
-            emit_timeout_event=True,
+        run_timed_planets_reload(
+            self._state,
+            switch_frame_fn=self._frames.switch_frame,
+            check_guards_fn=self._guards.check_page_guards,
+            check_portal_redirect_fn=self._guards.check_portal_redirect,
+            frame_src=frame_src,
+            wrong_frame_page=wrong_frame_page,
+            priority=priority,
         )
 
     def _read_json_container_locked(self) -> tuple[str, NoSuchElementException | None, str]:
@@ -138,7 +107,7 @@ class StateSnapshotReader:
         note_requested_page("F_planets")
 
         def _read_frame_once() -> tuple[str, NoSuchElementException | None, str, str, bool, bool]:
-            with self._state.driver_lock:
+            with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
                 planets_frame = self._state.driver.find_element(By.ID, "F_planets")
                 try:
@@ -164,7 +133,7 @@ class StateSnapshotReader:
 
         if need_reload:
             self._reload_planets_frame(frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority)
-            with self._state.driver_lock:
+            with self._state.driver_lock, dom_ipc_scope():
                 self._frames.switch_frame("F_planets")
                 json_text, missing_exc, missing_html = self._read_json_container_locked()
 
@@ -192,7 +161,7 @@ class StateSnapshotReader:
 
     def read_menu_status_impl(self) -> tuple[dict[str, int], int | None, int | None]:
         """Read unread message counters, server points, and rank from `F_Navi`."""
-        with self._state.driver_lock:
+        with self._state.driver_lock, dom_ipc_scope():
             self._frames.switch_frame("F_Navi")
             html = self._state.driver.page_source or ""
         self._note_urplasma_from_html(html, source="menu")
@@ -223,13 +192,15 @@ class StateSnapshotReader:
                 try:
                     return self._frames.navigate_menu("internalHome", priority=priority), has_portal_redirect
                 except NoSuchElementException:
+                    begin_page_load("internalHome")
                     sid_query = self._frames.resolve_sid_query()
                     nav_token = self._frames.mark_frame_navigation("F_Hauptframe")
-                    if sid_query:
-                        target_url = self._frames.build_internal_url(f"action=internalHome&{sid_query}")
-                        self._state.driver.execute_script("location.href = arguments[0];", target_url)
-                    else:
-                        self._state.driver.execute_script("window.__siReloadPending = 1; location.reload();")
+                    with page_nav_trigger_scope("internalHome", clock_fn=client_monotonic):
+                        if sid_query:
+                            target_url = self._frames.build_internal_url(f"action=internalHome&{sid_query}")
+                            self._state.driver.execute_script("location.href = arguments[0];", target_url)
+                        else:
+                            self._state.driver.execute_script("window.__siReloadPending = 1; location.reload();")
                     return (
                         self._frames.wait_frame_ready(
                             "F_Hauptframe", expected_action="internalHome", nav_token=nav_token
@@ -258,7 +229,7 @@ class StateSnapshotReader:
         include_home: bool,
         priority: str,
     ) -> tuple[str, str, str, bool]:
-        with self._state.driver_lock:
+        with self._state.driver_lock, dom_ipc_scope():
             self._frames.switch_frame("F_Hauptframe")
             main_url = str(self._state.driver.execute_script("return location.href;") or "")
             raw_main_html = str(self._state.driver.page_source or "")
@@ -380,20 +351,23 @@ class StateSnapshotReader:
         self._state.last_snapshot_observed_home = _is_valid_observed_home_html(
             home_html, has_portal_redirect=has_portal_redirect
         )
-        with self._state.driver_lock:
-            self._state.driver.switch_to.default_content()
-        return replace(
-            state,
-            planets=tuple(planets),
-            active_planet_id=(active_pid or target_pid) or state.active_planet_id,
-            unread_messages=unread,
-            tutorial=tutorial,
-            active_queues=tuple(merged_queues),
-            fleet_alerts=alerts,
-            research_offers=research_offers,
-            speedup_factor=speedup,
-            speed_bonus=speed_bonus,
-            newbie_protection=newbie,
-            account_points=account_points,
-            account_rank=account_rank,
-        )
+        try:
+            with self._state.driver_lock, dom_ipc_scope():
+                self._state.driver.switch_to.default_content()
+            return replace(
+                state,
+                planets=tuple(planets),
+                active_planet_id=(active_pid or target_pid) or state.active_planet_id,
+                unread_messages=unread,
+                tutorial=tutorial,
+                active_queues=tuple(merged_queues),
+                fleet_alerts=alerts,
+                research_offers=research_offers,
+                speedup_factor=speedup,
+                speed_bonus=speed_bonus,
+                newbie_protection=newbie,
+                account_points=account_points,
+                account_rank=account_rank,
+            )
+        finally:
+            flush_active_page_load()

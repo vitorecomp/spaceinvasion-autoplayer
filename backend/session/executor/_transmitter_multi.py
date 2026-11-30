@@ -10,6 +10,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.core.redaction import redact_sensitive
 from backend.core.transmitter_hold import (
     MAX_TRANSMITTER_SPINS_PER_HOUR,
@@ -247,6 +248,7 @@ def click_transmitter_submit_and_wait(
     """Click `#tm.submit` / `.1` / `.2` and wait for AJAX DOM update or frame reload."""
     cnt = normalize_tm_play_count(play_count)
     btn_id = TM_BUTTON_ID_BY_PLAY_COUNT[cnt]
+    begin_page_load("internalTransmitter")
     pace_client_action(ctx, client, priority="interactive")
     before_probe = read_tm_ajax_probe(client)
     nav_token = mark_frame_nav(client, "F_Hauptframe")
@@ -258,10 +260,14 @@ def click_transmitter_submit_and_wait(
         except AttributeError:
             vis = True
         if vis:
-            safe_click(client, btn_el)
+            with page_nav_trigger_scope("internalTransmitter", clock_fn=ctx.clock):
+                safe_click(client, btn_el)
             clicked = True
     if not clicked and cnt == 1 and submit_fallback_js:
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+        with (
+            contextlib.suppress(*SELENIUM_NAV_ERRORS),
+            page_nav_trigger_scope("internalTransmitter", clock_fn=ctx.clock),
+        ):
             clicked = bool(client.driver.execute_script(submit_fallback_js))
     if not clicked:
         return False, "", False, ""

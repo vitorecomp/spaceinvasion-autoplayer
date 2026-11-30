@@ -7,6 +7,7 @@ from collections.abc import Callable
 from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.page_purpose import note_galaxy_views
+from backend.core.page_timing import begin_page_load, dom_ipc_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_js import (
@@ -14,6 +15,7 @@ from backend.session.client._galaxy_js import (
     PROBE_STEP_STATE_JS,
     TRIGGER_SI_NAV_JS,
 )
+from backend.session.client._page_timing_hooks import timed_client_sleep
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic, client_sleep
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
@@ -104,13 +106,16 @@ class GalaxyStepper:
         step_dir = 1 if fwd_steps <= bwd_steps else -1
         step_cur_s = cur_s
         for step_i in range(circ_dist):
+            begin_page_load("galaxy_step")
             if step_i > 0:
                 if pace:
                     self._state.pace(priority=priority)
                 elif self._state.min_nav_delay[1] > 0.0:
-                    client_sleep(min(0.25, max(0.08, self._state.min_nav_delay[0] * 0.15)))
+                    timed_client_sleep(min(0.25, max(0.08, self._state.min_nav_delay[0] * 0.15)))
             exp_s = ((step_cur_s - 1 + step_dir) % max_sys) + 1
-            if self._dom.click_system_arrow(step_dir) == "none":
+            with page_nav_trigger_scope("galaxy_step", clock_fn=client_monotonic):
+                arrow_res = self._dom.click_system_arrow(step_dir)
+            if arrow_res == "none":
                 return False, None
             self._state.last_galaxy_step_clicks += 1
             note_galaxy_views(1)
@@ -127,10 +132,11 @@ class GalaxyStepper:
                 return False, None
             step_cur_s = exp_s
             if step_i < circ_dist - 1 and callable(on_intermediate_page):
-                self._frames.switch_frame("F_Hauptframe")
-                self._dom.sync_galaxy_json_textarea()
-                inter_html = self._state.driver.page_source or ""
-                self._guards.check_page_guards(inter_html)
+                with dom_ipc_scope():
+                    self._frames.switch_frame("F_Hauptframe")
+                    self._dom.sync_galaxy_json_textarea()
+                    inter_html = self._state.driver.page_source or ""
+                    self._guards.check_page_guards(inter_html)
                 on_intermediate_page(inter_html, eff_gal, exp_s)
         self._state.last_galaxy_nav_method = "arrow"
         return True, (eff_gal, sys_arg)
@@ -145,8 +151,11 @@ class GalaxyStepper:
         max_gal: int,
         pace: bool = False,
     ) -> tuple[bool, tuple[int, int] | None]:
+        begin_page_load("galaxy_step")
         gal_dir = 1 if eff_gal > cur_g else -1
-        if self._dom.click_galaxy_arrow(gal_dir) == "none":
+        with page_nav_trigger_scope("galaxy_step", clock_fn=client_monotonic):
+            gal_res = self._dom.click_galaxy_arrow(gal_dir)
+        if gal_res == "none":
             return False, None
         prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
@@ -175,8 +184,11 @@ class GalaxyStepper:
         max_gal: int,
         pace: bool = False,
     ) -> tuple[bool, tuple[int, int] | None]:
-        self._frames.switch_frame("F_Hauptframe")
-        self._state.driver.execute_script(TRIGGER_SI_NAV_JS, eff_gal, sys_arg)
+        begin_page_load("galaxy_step")
+        with dom_ipc_scope():
+            self._frames.switch_frame("F_Hauptframe")
+        with page_nav_trigger_scope("galaxy_step", clock_fn=client_monotonic):
+            self._state.driver.execute_script(TRIGGER_SI_NAV_JS, eff_gal, sys_arg)
         prior_clicks = self._state.last_galaxy_step_clicks
         self._state.last_galaxy_step_clicks += 1
         note_galaxy_views(1)
