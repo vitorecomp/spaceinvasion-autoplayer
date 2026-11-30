@@ -388,4 +388,8 @@ class DatabaseStore:
         self.close()
 
 
-__all__ = ["DatabaseStore", "StoreRepositories"]
+DbSession = Session
+
+DB_RUNTIME_ERRORS: tuple[type[Exception], ...] = (SQLAlchemyError, OSError, RuntimeError, ValueError, TypeError)
+
+__all__ = ["DB_RUNTIME_ERRORS", "DatabaseStore", "DbSession", "StoreRepositories"]

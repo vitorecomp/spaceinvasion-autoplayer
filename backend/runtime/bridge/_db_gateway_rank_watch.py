@@ -57,7 +57,7 @@ class _RankWatchGatewayMixin(_GatewayCore):
         now_ts: float | None = None,
     ) -> list[ToplistSample]:
         """Return chronological `ToplistSample` rows within `window_days` UTC."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_toplist_watch_rows(session, point_type=point_type, window_days=window_days, now_ts=now_ts)
         return [
             ToplistSample(
@@ -78,7 +78,7 @@ class _RankWatchGatewayMixin(_GatewayCore):
         now_ts: float | None = None,
     ) -> list[dict[str, object]]:
         """Return earliest & latest `rank_snapshots` samples with `server_points` in window."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_rank_watch_own_window(session, window_days=window_days, now_ts=now_ts)
         return [
             {

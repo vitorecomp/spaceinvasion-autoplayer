@@ -21,6 +21,7 @@ from backend.db.models import (
     RuntimeEvent,
     SpyReportRecord,
     SpyTarget,
+    StateSnapshot,
 )
 from backend.db.queries._blocked_targets import query_active_blocked_targets
 from backend.db.queries._spy_opens import (
@@ -370,6 +371,14 @@ def query_latest_runtime_event(
     }
 
 
+def query_state_snapshot_stamp(session: Session, row_id: int) -> tuple[int, float] | None:
+    """Return persisted `(id, ts)` for `state_snapshots` row `row_id`, if present."""
+    row = session.execute(
+        select(StateSnapshot.id, StateSnapshot.ts).where(StateSnapshot.id == to_int(row_id, 0))
+    ).first()
+    return (to_int(row[0], 0), to_float(row[1], 0.0)) if row is not None else None
+
+
 __all__ = [
     "query_active_blocked_targets",
     "query_active_debris_targets_raw",
@@ -386,4 +395,5 @@ __all__ = [
     "query_recycle_debris_candidates",
     "query_spy_fleet_opens_since",
     "query_spy_research_observations",
+    "query_state_snapshot_stamp",
 ]

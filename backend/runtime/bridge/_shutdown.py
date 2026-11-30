@@ -146,6 +146,11 @@ def close_bridge_safely(
             )
         flush_p0_deferred_outside_worker(ctx, timeout_s=5.0)
         if not ctx.db_closed:
+            if ctx.db is not None:
+                try:
+                    ctx.db.flush_pending_state_writes(timeout_s=2.0)
+                except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
+                    _LOGGER.debug("Failed to flush pending state writes on bridge close", exc_info=True)
             if _should_persist_on_close(ctx) or should_persist_on_bridge_close(ctx):
                 try:
                     persist_fn()

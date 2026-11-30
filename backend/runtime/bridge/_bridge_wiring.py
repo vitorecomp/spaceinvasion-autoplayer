@@ -8,6 +8,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.parsing import InboxMessage
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._runtime_persist_scope import persist_or_defer_runtime_state
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
 from backend.runtime.bridge.intel_sync import IntelSyncService
@@ -63,7 +64,11 @@ def _wire_state_and_planning(
         merge_economy_fn=state_cache.merge_economy_rates,
         stop_sweep_fn=galaxy_sweep.stop_galaxy_sweep_worker,
     )
-    ledgers.bind_hooks(on_persist_runtime_state=lifecycle.persist_runtime_state)
+
+    def _persist_runtime() -> None:
+        persist_or_defer_runtime_state(ctx, lifecycle.persist_runtime_state)
+
+    ledgers.bind_hooks(on_persist_runtime_state=_persist_runtime)
     state_cache.bind_hooks(
         on_note_daily_bonus=_on_note_daily_bonus,
         on_note_building_upgrades=_on_note_building_upgrades,
@@ -72,7 +77,7 @@ def _wire_state_and_planning(
         on_record_new_colonies=intel_sync.record_new_colonies_locked,
         on_record_adaptive_idle_if_due=planner_jobs.record_adaptive_idle_if_due,
         on_sync_spio_if_unread=_sync_spio_hook,
-        on_attach_raid_stats=ledgers.attach_raid_stats,
+        on_attach_raid_stats=lambda st: ledgers.attach_raid_stats(st),
         on_is_galaxy_scan_blocking=galaxy_sweep.is_galaxy_scan_blocking_locked,
         on_galaxy_scan_busy_msg=galaxy_sweep.galaxy_scan_busy_error_message,
         on_maybe_trigger_ai_drift_replan=planner_jobs.maybe_trigger_ai_drift_replan,
@@ -84,11 +89,11 @@ def _wire_state_and_planning(
         evaluate_gate_fn=_evaluate_gate_pos,
         upsert_field_conflict_fn=planner_jobs.upsert_field_conflict_locked,
         compute_live_attack_telemetry_fn=planner_jobs.compute_live_attack_telemetry_locked,
-        on_persist_runtime_state=lifecycle.persist_runtime_state,
+        on_persist_runtime_state=_persist_runtime,
     )
     planner_jobs.bind_hooks(
         on_publish_snapshot=publish_void,
-        on_persist_runtime_state=lifecycle.persist_runtime_state,
+        on_persist_runtime_state=_persist_runtime,
         on_antibot_pause=lifecycle.record_antibot_pause,
         on_is_galaxy_scan_blocking=galaxy_sweep.is_galaxy_scan_blocking_locked,
         on_galaxy_scan_busy_msg=galaxy_sweep.galaxy_scan_busy_error_message,
@@ -96,7 +101,7 @@ def _wire_state_and_planning(
     intel_sync.bind_hooks(
         on_transport_delivery_fn=_on_transport_delivery,
         on_publish_snapshot=publish_void,
-        on_persist_runtime_state=lifecycle.persist_runtime_state,
+        on_persist_runtime_state=_persist_runtime,
         on_plan_smart_sweep=galaxy_sweep.plan_smart_galaxy_sweep_locked,
         on_store_smart_summary=galaxy_sweep.store_smart_sweep_summary_locked,
         on_get_sweep_state=galaxy_sweep.get_galaxy_sweep_state_locked,
@@ -158,7 +163,7 @@ def _wire_execution_and_views(
         on_record_manual_queue_completion=_on_record_manual_queue_completion,
         on_publish_snapshot=publish_void,
         on_refresh_bot_status=refresh_bot_status_void,
-        on_attach_raid_stats=ledgers.attach_raid_stats,
+        on_attach_raid_stats=lambda st: ledgers.attach_raid_stats(st),
     )
 
     def _on_plan_with_summary(
@@ -196,7 +201,7 @@ def _wire_execution_and_views(
         on_get_hourly_production_history=ledgers.get_hourly_production_history_locked,
         on_get_loot_recycle_hourly=ledgers.get_loot_recycle_hourly_locked,
         on_build_building_resource_requests=_on_build_requests,
-        on_attach_raid_stats=ledgers.attach_raid_stats,
+        on_attach_raid_stats=lambda st: ledgers.attach_raid_stats(st),
         on_get_raid_stats_cached=ledgers.get_raid_stats_cached,
         on_record_hourly_production=ledgers.record_hourly_production_locked,
         on_maybe_trigger_ai_drift_replan=planner_jobs.maybe_trigger_ai_drift_replan,

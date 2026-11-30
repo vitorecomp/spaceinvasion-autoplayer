@@ -27,7 +27,7 @@ from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
-from backend.runtime.bridge._p0_deferred_persist import is_p0_defer_db_persist_active, queue_p0_deferred_persist
+from backend.runtime.bridge._hot_snapshot_worker import commit_gateway_state_snapshot
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     has_matured_fleet_queue,
@@ -313,12 +313,7 @@ def commit_recorded_state_metadata(
         ctx.last_shipyard_sync_at = now
         ctx.last_shipyard_sync_sig = (pid_sig, b9_lvl, res_sig)
     if ctx.db is not None:
-        if is_p0_defer_db_persist_active():
-            queue_p0_deferred_persist(ctx, merged_state=merged, runtime_needed=True, persist_fn=persist_runtime_fn)
-        else:
-            ctx.rank_samples = [dict(r) for r in ctx.db.record_state_snapshot(merged) if isinstance(r, Mapping)]
-            ctx.db.record_full_state_snapshot(merged, (), source="bridge", min_interval_seconds=600.0)
-            persist_runtime_fn()
+        commit_gateway_state_snapshot(ctx, ctx.db, merged, persist_runtime_fn=persist_runtime_fn)
     else:
         ctx.rank_samples = [
             dict(r) for r in record_rank_snapshot(ctx.rank_history_path, merged) if isinstance(r, Mapping)

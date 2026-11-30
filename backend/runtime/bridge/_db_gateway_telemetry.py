@@ -265,7 +265,7 @@ class _TelemetryGatewayMixin(_GatewayCore):
         """Read recent executed live `TRANSPORT` actions as fallback cargo telemetry."""
         ref_now = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
         cutoff = ref_now - max(60.0, float(max_age_seconds))
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_executed_transport_actions(session, since_ts=cutoff, limit=limit)
         out: list[dict[str, object]] = []
         for r in rows:
@@ -310,7 +310,7 @@ class _TelemetryGatewayMixin(_GatewayCore):
 
         eff_own: dict[str, int] = {}
         eff_nick = _clean_str(own_nick)
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             if own_researches is None:
                 res_json, db_nick = query_latest_own_researches_and_nick(repos.session)
                 eff_own = {ok: max(0, _safe_int(ov, 0)) for ok, ov in _loads_dict(res_json).items()}
@@ -374,7 +374,7 @@ class _TelemetryGatewayMixin(_GatewayCore):
     ) -> list[dict[str, object]]:
         """Read persisted `universe_research_max` rows, auto-seeding or syncing own levels as needed."""
         defs = _catalog_research_defs()
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.telemetry.list_universe_research_max()
         if len(rows) < len(defs):
             return self.refresh_universe_research_max(
