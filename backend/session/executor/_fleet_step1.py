@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-import contextlib
 from dataclasses import dataclass, replace
 import re
 
@@ -21,16 +20,17 @@ from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
+from backend.session.client._protocols import WebElementLike
 from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value
 from backend.session.executor._escape_fuel_ops import (
     refresh_step1_live_ships,
     resolve_live_escape_ships,
     sync_eff_ships_out,
 )
-from backend.session.executor._planet_state import record_observed_planet
+from backend.session.executor._planet_overlay import build_mismatch_abort_result, build_missing_ships_abort
+from backend.session.executor._planet_state import confirmed_planet_mismatch_id, record_observed_planet
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
-from backend.session.executor._types import ExecutionResult, call_with_interactive_priority
+from backend.session.executor._types import ExecutionResult
 
 type NavigateAndSelectFn = Callable[..., str | tuple[str, bool, str]]
 type SelectPlanetFn = Callable[..., tuple[bool, str | None]]
@@ -58,20 +58,25 @@ def normalize_nav_html(nav_result: str | tuple[str, bool, str] | None) -> str:
 
 
 def confirmed_mismatch_pid(ctx: ExecutorContext, target_planet_id: int) -> int | None:
-    """Return the confirmed active planet ID when it differs from `target_planet_id`, else `None`."""
-    return ctx.observed_active_planet_id if ctx.confirmed_planet_mismatch(target_planet_id) else None
+    """Return the confirmed active planet ID when it differs from `target_planet_id` or foreign-hand detected."""
+    return confirmed_planet_mismatch_id(ctx, target_planet_id)
 
 
-def mismatch_abort_result(action: PlannedAction, mismatch_pid: int) -> ExecutionResult:
+def mismatch_abort_result(
+    action: PlannedAction,
+    mismatch_pid: int,
+    *,
+    ctx: ExecutorContext | None = None,
+) -> ExecutionResult:
     """Build the canonical abort result when active origin planet differs from `action.planet_id`."""
+    if ctx is not None:
+        return build_mismatch_abort_result(ctx, action, mismatch_pid, fleet_origin=True)
+    msg = f"Aborted: active planet is {mismatch_pid}, not requested origin {catalog.fmt_compact_int(action.planet_id)}."
     return ExecutionResult(
         executed=False,
         dry_run=False,
         action=action,
-        message=(
-            f"Aborted: active planet is {mismatch_pid}, "
-            f"not requested origin {catalog.fmt_compact_int(action.planet_id)}."
-        ),
+        message=msg,
         observed_active_planet_id=mismatch_pid,
         observed_active_planet_confirmed=True,
     )
@@ -217,59 +222,31 @@ def ensure_fleet_origin_planet(
     did_force_reconfirm = not active_planet_confirmed
     fleet_html = normalize_nav_html(
         navigate_and_select_fn(
-            client, state, "internalFleet", action.planet_id, active_planet_confirmed=active_planet_confirmed
+            client,
+            state,
+            "internalFleet",
+            action.planet_id,
+            active_planet_confirmed=active_planet_confirmed,
         )
     )
-    if len(state.planets) > 1:
+    if len(state.planets) > 1 and ctx.last_planet_mismatch_case is None:
         obs_pid = _record_observed_from_fleet_html(ctx, state, fleet_html)
         if obs_pid is not None and obs_pid != action.planet_id and not did_force_reconfirm:
             did_force_reconfirm = True
             fleet_html = normalize_nav_html(
-                navigate_and_select_fn(client, state, "internalFleet", action.planet_id, active_planet_confirmed=False)
+                navigate_and_select_fn(
+                    client,
+                    state,
+                    "internalFleet",
+                    action.planet_id,
+                    active_planet_confirmed=False,
+                )
             )
             _record_observed_from_fleet_html(ctx, state, fleet_html)
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
     if mismatch_pid is not None:
-        return fleet_html, did_force_reconfirm, mismatch_abort_result(action, mismatch_pid)
+        return fleet_html, did_force_reconfirm, mismatch_abort_result(action, mismatch_pid, ctx=ctx)
     return fleet_html, did_force_reconfirm, None
-
-
-def _build_missing_ships_abort(
-    client: BrowserClientLike,
-    state: GameState,
-    action: PlannedAction,
-    *,
-    coords_s: str,
-    slot_status: tuple[int, int] | None,
-    build_updated_state_fn: BuildUpdatedStateFn,
-) -> ExecutionResult:
-    obs_avail = slot_status[0] if slot_status is not None else None
-    obs_filled = slot_status[1] if slot_status is not None else None
-    if slot_status is not None and slot_status[1] >= slot_status[0]:
-        return ExecutionResult(
-            executed=False,
-            dry_run=False,
-            action=action,
-            message=(
-                f"Aborted: Fleet bases full ({slot_status[1]}/{slot_status[0]} filled on [{coords_s}]) "
-                "— no ship input fields found on internalFleet."
-            ),
-            observed_fleet_slots_available=obs_avail,
-            observed_fleet_slots_filled=obs_filled,
-        )
-    refreshed_abort_state: GameState | None = None
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        ov_abort = call_with_interactive_priority(client.read_planets_overview, refresh=True)
-        refreshed_abort_state = build_updated_state_fn(client, state, action, ov_abort, is_fleet=True)
-    return ExecutionResult(
-        executed=False,
-        dry_run=False,
-        action=action,
-        message="Aborted: no ship input fields found on internalFleet.",
-        updated_state=refreshed_abort_state,
-        observed_fleet_slots_available=obs_avail,
-        observed_fleet_slots_filled=obs_filled,
-    )
 
 
 def _handle_missing_step1_ships(
@@ -286,16 +263,28 @@ def _handle_missing_step1_ships(
     build_updated_state_fn: BuildUpdatedStateFn,
 ) -> tuple[Step1Dom | None, tuple[int, int] | None, bool, ExecutionResult | None]:
     slots_full = slot_status is not None and slot_status[1] >= slot_status[0]
-    if not slots_full and not did_force_reconfirm and len(state.planets) > 1 and attempt == 0:
+    if (
+        not slots_full
+        and not did_force_reconfirm
+        and ctx.last_planet_mismatch_case is None
+        and len(state.planets) > 1
+        and attempt == 0
+    ):
         re_html = normalize_nav_html(
-            navigate_and_select_fn(client, state, "internalFleet", action.planet_id, active_planet_confirmed=False)
+            navigate_and_select_fn(
+                client,
+                state,
+                "internalFleet",
+                action.planet_id,
+                active_planet_confirmed=False,
+            )
         )
         mismatch_retry = confirmed_mismatch_pid(ctx, action.planet_id)
         if mismatch_retry is not None:
-            return None, slot_status, True, mismatch_abort_result(action, mismatch_retry)
+            return None, slot_status, True, mismatch_abort_result(action, mismatch_retry, ctx=ctx)
         client._switch_frame("F_Hauptframe")
         return parse_step1_dom(re_html), parse_internal_fleet_slot_status(re_html), True, None
-    abort = _build_missing_ships_abort(
+    abort = build_missing_ships_abort(
         client, state, action, coords_s=coords_s, slot_status=slot_status, build_updated_state_fn=build_updated_state_fn
     )
     return None, slot_status, did_force_reconfirm, abort

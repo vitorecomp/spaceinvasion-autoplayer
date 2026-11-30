@@ -194,7 +194,14 @@ def check_fleet_origin_slots_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Verify origin ship & fleet-slot capacity (plus starbase escape slot guard) before dispatch."""
+    """Verify planet-switch hold, origin ship, and fleet-slot capacity before dispatch."""
+    from backend.runtime.bridge._planet_switch_hold import format_planet_switch_hold_preflight_response
+
+    hold_abort = format_planet_switch_hold_preflight_response(
+        ctx, cmd, state, planned, serialize_action_fn=serialize_action_fn
+    )
+    if hold_abort is not None:
+        return hold_abort
     err = _check_fleet_origin_slots_abort_msg(ctx, cmd, state, planned)
     if err is None:
         return None

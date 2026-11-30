@@ -20,6 +20,7 @@ from backend.parsing.teleporter import TeleporterPageData, parse_teleporter_deta
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 from backend.session.executor import ExecutionResult, select_planet_for_teleporter_sync
@@ -184,6 +185,7 @@ def record_teleporter_execution_outcome(
 
 
 def _select_planet_for_teleporter_sync(
+    ctx: BridgeContext,
     client: GameBrowserClient,
     planet_count: int,
     current_active_pid: int | None,
@@ -229,7 +231,7 @@ def sync_teleporter_status_if_due(
     now_ts: float | None = None,
 ) -> bool:
     """Read `internalDetail&type=building&id=18` once per Berlin day (and after build completion) if any `b18 >= 1`."""
-    if state is None or ctx.rate_limit_remaining() > 0.0:
+    if state is None or ctx.rate_limit_remaining() > 0.0 or is_planet_switch_hold_active(ctx):
         return False
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     meta = _load_raw_meta(ctx)
@@ -261,7 +263,7 @@ def sync_teleporter_status_if_due(
                 target_pid = int(planet.planet_id)
                 if cur_active_pid is not None and target_pid != int(cur_active_pid) and planet_count > 1:
                     if not _select_planet_for_teleporter_sync(
-                        client, planet_count, cur_active_pid, target_pid, priority=priority
+                        ctx, client, planet_count, cur_active_pid, target_pid, priority=priority
                     ):
                         continue
                     cur_active_pid = target_pid
@@ -280,7 +282,7 @@ def sync_teleporter_status_if_due(
         if switched_away and orig_active_pid is not None and cur_active_pid != int(orig_active_pid):
             try:
                 _select_planet_for_teleporter_sync(
-                    client, planet_count, cur_active_pid, int(orig_active_pid), priority=priority
+                    ctx, client, planet_count, cur_active_pid, int(orig_active_pid), priority=priority
                 )
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
                 raise

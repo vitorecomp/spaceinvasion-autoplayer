@@ -2002,11 +2002,15 @@ class TestActionExecutor(unittest.TestCase):
             '<form action="indexInternal.es?action=internalSendFleet">'
             '<input type="radio" name="mission" value="1" id="m1"/> Attack<input type="submit"/></form>'
         )
+        switched_html = (
+            '<select name="planet"><option value="indexInternal.es?action=internalBuildings&newPlanet=12476">Home</option>'
+            '<option selected value="indexInternal.es?action=internalBuildings&newPlanet=12477">Colony</option></select>'
+        )
         c_flt = MagicMock(spec=GameBrowserClient)
         c_flt.driver = MagicMock()
         c_flt.read_menu_status.return_value = ({}, 520, 10)
         c_flt.navigate_menu.side_effect = [step1_html, step1_fleet]
-        c_flt._wait_frame_ready.side_effect = ["<div>switched</div>", step2_fleet, "<div>Fleet dispatched</div>"]
+        c_flt._wait_frame_ready.side_effect = [switched_html, step2_fleet, "<div>Fleet dispatched</div>"]
         c_flt.read_planets_overview.return_value = state
         planet_sel = MagicMock()
         opt_1 = MagicMock()
@@ -2350,21 +2354,41 @@ class TestActionExecutor(unittest.TestCase):
         self.assertEqual(ex_b.last_observed_active_planet_id, 12476)
         self.assertTrue(ex_b.last_observed_active_planet_confirmed)
 
-        # (c) Static mock compatibility (auditor Caveat #2): patched Select + minimal updated_html preserves switch
+        # (c) Static mock compatibility: patched Select with verified switched header confirms 12477;
+        #     selector-less stub HTML never confirms a switch (Finding 2 / Case b strict verification).
+        switched_header_html = (
+            '<select name="planet">'
+            '<option value="indexInternal.es?action=internalBuildings&newPlanet=12476">Home</option>'
+            '<option selected="selected" value="indexInternal.es?action=internalBuildings&newPlanet=12477">Colony</option>'
+            "</select>"
+        )
         client_ok = MagicMock(spec=GameBrowserClient)
         client_ok.driver = MagicMock()
         client_ok.driver.find_element.return_value = sel_empty
-        client_ok._wait_frame_ready.return_value = "<div>switched</div>"
+        client_ok._wait_frame_ready.return_value = switched_header_html
         ex_c = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
         with patch("backend.session.executor.Select"):
             switched_c, updated_c = ex_c._select_planet_if_needed(
                 client_ok, 12477, html=stale_html, require_confirm=True
             )
         self.assertTrue(switched_c)
-        self.assertEqual(updated_c, "<div>switched</div>")
+        self.assertEqual(updated_c, switched_header_html)
         client_ok._wait_frame_ready.assert_called_once()
         self.assertEqual(ex_c.last_observed_active_planet_id, 12477)
         self.assertTrue(ex_c.last_observed_active_planet_confirmed)
+
+        client_unverified = MagicMock(spec=GameBrowserClient)
+        client_unverified.driver = MagicMock()
+        client_unverified.driver.find_element.return_value = sel_empty
+        client_unverified._wait_frame_ready.return_value = "<div>switched</div>"
+        ex_c2 = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0))
+        with patch("backend.session.executor.Select"):
+            switched_u, _updated_u = ex_c2._select_planet_if_needed(
+                client_unverified, 12477, html=stale_html, require_confirm=True
+            )
+        self.assertFalse(switched_u)
+        self.assertIsNone(ex_c2.last_observed_active_planet_id)
+        self.assertFalse(ex_c2.last_observed_active_planet_confirmed)
 
         # (d) Live SpaceInvasion RETRO wraps <form name="fselect"> in <div style="display:none;">
         #     and exposes #planet-chooser as the visible control; hovering trigger and clicking the

@@ -205,6 +205,7 @@ class BridgeContext:
 
     def _init_control_and_planner_state(self) -> None:
         self.bot_control: dict[str, object] = default_bot_control_state()
+        self.planet_switch_hold: dict[str, object] = {}
         self.transmitter_state_mem: dict[str, object] = default_transmitter_state()
         self.transmitter_multi_lock_mem: dict[str, object] = {}
         self.pending_transmitter_request: dict[str, object] | None = None

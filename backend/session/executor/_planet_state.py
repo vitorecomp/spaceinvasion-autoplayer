@@ -11,6 +11,7 @@ from typing import Protocol, cast
 from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction, normalize_planet_type
+from backend.core.planet_switch_hold import MISMATCH_CASE_SWITCH_FAILED
 from backend.parsing._header import (
     apply_action_page_offers_and_queues,
     apply_header_overlay_to_state,
@@ -80,7 +81,9 @@ def record_observed_planet(ctx: ExecutorContext, planet_id: int | None, *, confi
 
 
 def confirmed_planet_mismatch_id(ctx: ExecutorContext, planet_id: int) -> int | None:
-    """Return observed planet ID when confirmed active planet differs from `planet_id`."""
+    """Return observed/sentinel planet ID when confirmed active planet mismatches or switch verification failed."""
+    if ctx.last_planet_mismatch_case == MISMATCH_CASE_SWITCH_FAILED:
+        return ctx.observed_active_planet_id if ctx.observed_active_planet_id is not None else 0
     return ctx.observed_active_planet_id if ctx.confirmed_planet_mismatch(planet_id) else None
 
 

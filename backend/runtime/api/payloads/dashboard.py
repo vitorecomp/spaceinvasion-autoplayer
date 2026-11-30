@@ -102,6 +102,12 @@ class BotControlPayload:
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
     browser_restart_in_progress: bool = field(default=False, metadata=OPT)
     browser_restart: BrowserRestartStatusData | None = field(default=None, metadata=OPT)
+    planet_switch_hold: JsonDict | None = field(default=None, metadata=OPT)
+    planet_switch_blocked: bool = field(default=False, metadata=OPT)
+    planet_switch_hold_until_ts: float | None = field(default=None, metadata=OPT)
+    planet_switch_hold_until_utc_hhmm: str | None = field(default=None, metadata=OPT)
+    planet_switch_hold_remaining_seconds: float | None = field(default=None, metadata=OPT)
+    planet_switch_hold_message: str | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)

@@ -37,6 +37,7 @@ from backend.runtime.bridge._notif_autoclose import (
 from backend.runtime.bridge._notif_autoclose import (
     reconcile_action_aborted_notifications_locked as _reconcile_aborted_notifs,
 )
+from backend.runtime.bridge._planet_switch_hold import should_suppress_planet_mismatch_validation_notif
 from backend.runtime.bridge._shutdown import close_bridge_safely
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status
@@ -292,6 +293,8 @@ class BridgeLifecycleService:
         )
         if sb_err is not None:
             return sb_err
+        if should_suppress_planet_mismatch_validation_notif(res):
+            return None
         if res.action.kind == "MERCHANT_TRADE" and should_skip_merchant_validation_notif(
             get_merchant_status(self._ctx), res, now_ts=time.time()
         ):
