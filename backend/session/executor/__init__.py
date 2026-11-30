@@ -34,6 +34,7 @@ from backend.session.executor._merchant import (
     read_merchant_page_impl,
 )
 from backend.session.executor._merchant_dom import navi_has_merchant_entry
+from backend.session.executor._protocols import ExecutorContext
 from backend.session.executor._teleporter import execute_teleporter_action_impl
 from backend.session.executor._teleporter_helpers import select_planet_for_teleporter_sync
 from backend.session.executor._types import ExecutionResult, safe_str
@@ -62,6 +63,7 @@ __all__ = [
     "BuildOps",
     "ColonyOps",
     "ExecutionResult",
+    "ExecutorContext",
     "FleetMissionDispatcher",
     "MissionRunner",
     "PlanetSelector",

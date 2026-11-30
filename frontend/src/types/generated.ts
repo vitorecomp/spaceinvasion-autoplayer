@@ -1676,6 +1676,12 @@ export interface BotControlPayload {
   operator_alerts?: OperatorAlertsStatusData | null;
   browser_restart_in_progress?: boolean;
   browser_restart?: BrowserRestartStatusData | null;
+  planet_switch_hold?: Record<string, any> | null;
+  planet_switch_blocked?: boolean;
+  planet_switch_hold_until_ts?: number | null;
+  planet_switch_hold_until_utc_hhmm?: string | null;
+  planet_switch_hold_remaining_seconds?: number | null;
+  planet_switch_hold_message?: string | null;
   [key: string]: any;
 }
 

@@ -11,6 +11,7 @@ import time
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
@@ -180,6 +181,7 @@ def run_galaxy_sweep_worker_loop(
                     scan_permitted
                     and not bool(ctx.bot_control.get("paused"))
                     and not bool(ctx.bot_control.get("captcha_blocked"))
+                    and not is_planet_switch_hold_active(ctx)
                     and ctx.bot_control.get("mode_override") != "dry-run"
                     and not p0_urg
                     and not auto_blocked

@@ -19,6 +19,7 @@ from backend.runtime.bridge._db_gateway_common import server_day_key
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._intel_messages import is_real_client_method
+from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
 from backend.runtime.bridge.operator_alerts import notify_special_event_alerts
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -177,7 +178,7 @@ def sync_universe_status_if_due(
         return False
     if priority != "normal":
         return False
-    if ctx.bot_control.get("captcha_blocked") or ctx.rate_limit_remaining() > 0.0:
+    if ctx.bot_control.get("captcha_blocked") or ctx.rate_limit_remaining() > 0.0 or is_planet_switch_hold_active(ctx):
         return False
     eff_now = float(now_ts) if now_ts is not None else time.time()
     cur = get_universe_status(ctx)
@@ -279,12 +280,13 @@ def run_post_snapshot_panel_syncs(
     from backend.runtime.bridge._boot_probation import is_boot_probation_active
     from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
     from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+    from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
     from backend.runtime.bridge._tick_sync_budget import active_or_new_tick_sync_budget
     from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
     from backend.runtime.bridge.rank_watch import sync_rank_watch_if_due
     from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
 
-    if is_post_gate_fast_resume(ctx):
+    if is_post_gate_fast_resume(ctx) or is_planet_switch_hold_active(ctx):
         return
     budget = active_or_new_tick_sync_budget()
     if has_active_hostile_attack(raw_snap):
