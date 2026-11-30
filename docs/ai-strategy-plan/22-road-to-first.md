@@ -1,6 +1,6 @@
 # The road to #1 in Universe 31 (RETRO): long-run points model
 
-**Status: strategic study (`2026-11-30`, docs only — zero live bot code changes; branch `swarm/road-to-first` on `main = ad4979859`).** Built from live read-only PostgreSQL (`2026-11-30 00:54:34 UTC`), the exact SpaceInvasion Classic catalog (`backend/core/catalog/`), and the Total toplist snapshot (`2026-11-29 22:17 UTC`, `0e48473de:tests/fixtures/toplist_29nov.html`). All times are **UTC**. Leaders' by-type split (`pointType=2, 3, 4, 6`) and 24-hour multi-rank deltas are explicitly marked **`OPEN`** pending `rank-watch` (`toplist_read`) and the second Total capture (`#1475`).
+**Status: strategic study (`2026-11-30`, docs only — zero live bot code changes; branch `swarm/road-to-first` on `main = ad4979859`).** Built from live read-only PostgreSQL (`2026-11-30 00:54:34 UTC`), the exact SpaceInvasion Classic catalog (`backend/core/catalog/`), and the Total toplist snapshot (`2026-11-29 22:17 UTC`, `0e48473de:tests/fixtures/toplist_29nov.html`). All times are **UTC**. Leaders' by-type split (`pointType=2, 3, 4, 6`) and 24-hour multi-rank deltas are explicitly marked **`OPEN`** pending `rank-watch` (`toplist_read`) and the second Total capture (`#1475`). **Operator ruling (`2026-11-30 02:10 UTC`, `#1488`):** in every mode the Config Optimizer stays tuned to Imperial starbases (`§1.3` rejected); only the planners change (`growth` runs first; `rank` stays off pending the three-position table).
 
 ---
 
@@ -19,7 +19,7 @@
 
 ---
 
-## Part 1 — Point efficiency of every sink and the Config Optimizer objective
+## Part 1 — Point efficiency of every sink and what the Starbase-tuned optimizer costs
 
 ### 1.1 Exact scoring, smelting loss, and Speed-Up cliff efficiency
 
@@ -58,15 +58,41 @@ On our live `14` planets (`r1=13`, `2,775 / 4,447` fields used):
 - **Furnaces `0%` OFF (`1×` / `20×`):** **`1,153,355 PMK/h` (`13,840` pts/d, `+17.7%` more points!)** / **`23.07M PMK/h` (`276,805` pts/d)**, generating `288,709` SpEq/h (`-3.9%` less Spice-value).
 - Running all `14` Blast furnaces today destroys **`-41,708` points/day (`-15.1%` of mine points)** while pushing us toward the `20× -> 10×` Speed-Up cliff faster.
 
-### 1.3 What the Config Optimizer's objective should be for rank
+### 1.3 Proposed Config Optimizer objective — rejected by the operator on 30 Nov
 
-Today `backend/planner/config_optimizer/_horizon_polish_moves.py` (`horizon_objective_score`) optimizes only `net_ships` (`outcome.net_ships_built` of `s16` over `15` years) or `end_rate` (`end_wk_rate` of `s16`), while `_horizon_rollout.py` and `horizon_sim.py` assume **constant `speedup_factor`**, **always-ON `2:1` smelting**, and **`s16` as the sole sink**. That objective forced Config Optimizer Run `#32` (`4,412 / 4,432` fields = `99.5%` full) to burn **`~720+` fields (`16%` of the empire)** on `b2` (`avg L48.3`, `+299` fields above live), `b4` (`avg L38.1`, `+232` fields), plus extra `b5/b12/b14` solely to feed Imperial starbases.
+> **Rejected by the operator on `2026-11-30` (`02:10 UTC`, `#1488`):** the Config Optimizer stays tuned to Starbases in every mode (*"in any mode, the config optimizer should always be tuned to starbases"* and *"you are going to change only the planners"*). No `account_points` objective is added to `backend/planner/config_optimizer/`, not even as an option; the rejected draft spec below is kept for record only, and **Section 1.4** measures what keeping the Starbase-tuned optimizer costs in points.
 
-**Proposed rank objective (`objective="account_points"` — spec only, no code in this package):**
+Today `backend/planner/config_optimizer/_horizon_polish_moves.py` (`horizon_objective_score`) optimizes only `net_ships` (`outcome.net_ships_built` of `s16` over `15` years) or `end_rate` (`end_wk_rate` of `s16`), while `_horizon_rollout.py` and `horizon_sim.py` assume **constant `speedup_factor`**, **always-ON `2:1` smelting**, and **`s16` as the sole sink**. That objective caused Config Optimizer Run `#32` (`4,412 / 4,432` fields = `99.5%` full) to allocate **`~720+` fields (`16%` of the empire)** to `b2` (`avg L48.3`, `+301` levels above live), `b4` (`avg L38.1`, `+231` levels), plus extra `b5/b12/b14` to feed Imperial starbases.
+
+**Rejected rank-objective proposal (`objective="account_points"` — NOT implemented):**
 1. **Scalar score:** maximize **`total_account_points(H) = pts_initial + (P_spent + M_spent + K_spent) / 2,000`** over horizon `H` (default `5` or `10` years), with tie-breaker on `1×` end-of-horizon PMK production rate.
 2. **Endogenous Speed-Up + `+1%/24h` renewal:** compute `spice_own(t) = spice_assets(t) + spice_eq(stock(t))` against `spice_first`, stepping tiers at `0.2% / 0.5% / 1% / 2% / 5% / 10%` and throttling `eff_fac` by the exact `+1%/24h` conservation law (Section 2.2).
 3. **Demand-driven smelting (`b2`):** smelt Pig -> Metal **only** to cover `b11/b13/b17/b8/r2` Metal needs (and final-horizon overflow if field-capped); freeze `b2` and `b4` targets at live levels (reclaiming `~720` fields for `b1/b3/b5/b17`).
 4. **Shipyard & Merchant sink:** spend surplus raided Metal + excess Kry into `s3`/`s10` (or convert surplus Spice/Metal/Kry -> `2.16:1` Pig:Kry during scheduled Space Pass 24h Merchant windows).
+
+### 1.4 What the Starbase-tuned optimizer costs in points
+
+Under the `30 Nov` ruling, Config Optimizer Run `#32` stays the hard cap for every field-using building (`b1` avg `45.9`, `b2` `48.3`, `b3` `43.1`, `b4` `38.1`, `b5` `46.9`, `b9` `7.1`, `b17` `3.9`, `r1=18`, `r2=16`) and only the **planner** changes (`rank` focus: demand-driven `b2`, no `s16` smelting, building order, optional Space Pass 24h Merchant `13d/yr`). Simulating the exact live `30 Nov` snapshot (`14` planets, G2 raids `85M/d` + debris `6.69M/d`, `16.52%` downtime, honest `+1%/24h` Speed-Up renewal) isolates what the Starbase-tuned targets actually cost in account points:
+
+| Policy (all `14p`, G2 raids, `16.52%` dt, `+1%/24h` SU) | `1y` (M) | `2y` (M) | `5y` (M) | `10y` (M) | `Δ1y` vs `P4` | `Δ10y` vs `P4` | Pig smelted | Avg `b1/b2/b3/b17` @ 10y |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| `P2` Growth `pb=30` (CO32 cap, `b2` ON, `s16`) | `46.6` | `60.7` | `96.8` | `154.6` | `-63.8%` | `-81.7%` | `42.5%` | `36.6 / — / 32.0 / —` |
+| `P3` CO32 Full (`b2` ON, `s16`) | `64.1` | `91.6` | `170.5` | `314.3` | `-50.3%` | `-62.7%` | `69.3%` | `39.6 / — / 39.2 / —` |
+| `P3-rank` interleaved `b2/b4` (`b2` OFF, `s3+s10`, no Merch) | `100.5` | `139.5` | `274.2` | `488.6` | `-22.0%` | `-42.1%` | `17.7%` | `42.9 / 43.1 / 40.9 / 3.9` |
+| **`P3-rank` `b1/b3/b5` first, strict CO32 `b17=3.9` (no Merch)** | **`123.2`** | **`188.2`** | **`372.5`** | **`498.2`** | **`-4.4%`** | **`-40.9%`** | **`0.0%`** | `45.0 / 26.8 / 41.8 / 3.6` |
+| `P3-rank` `b1/b3/b5` first, `b17` uncapped (CO32 mine caps only) | `124.2` | `195.1` | `404.7` | `833.1` | `-3.6%` | **`-1.2%`** | `0.1%` | `45.7 / 26.8 / 43.0 / 10.4` |
+| **`P4` Unconstrained `Points-Opt` [BASE] (no Merch)** | **`128.9`** | **`199.5`** | **`416.5`** | **`843.2`** | `0.0%` | `0.0%` | `0.1%` | `46.0 / 26.8 / 45.4 / —` |
+| `P3-rank` interleaved + **Merchant `13d/yr`** | `155.5` | `227.9` | `401.9` | `601.2` | `-3.8%`* | `-48.9%`* | `2.5%` | `44.8 / 42.3 / 41.1 / 3.9` |
+| `P3-rank` `b1/b3/b5` first + **Merchant `13d/yr`** (strict `b17`) | `155.2` | `228.4` | `376.8` | `491.7` | `-4.0%`* | `-58.2%`* | `0.0%` | `45.1 / 26.8 / 41.8 / 3.6` |
+| `P3-rank` `b1/b3/b5` first + **Merchant `13d/yr`** (`b17` uncapped) | `157.7` | `243.3` | `524.4` | `846.9` | `-2.4%`* | `-28.0%`* | `0.2%` | `45.9 / 26.8 / 43.1 / 9.4` |
+| **`P4` + Merchant ONLY (`13d/yr`, no Spacia-wk/`2×`)** | **`161.6`** | **`252.9`** | **`553.2`** | **`1,176.2`** | `0.0%`* | `0.0%`* | `0.0%` | `47.5 / 26.8 / 45.6 / —` |
+
+*\*Merchant rows compare against `P4 + Merchant ONLY (13d/yr)` (`161.6M / 1,176.2M`).*
+
+**Three exact conclusions on what the Starbase-tuned Config Optimizer costs:**
+1. **In Years `1–2`, keeping the Starbase-tuned Config Optimizer costs almost nothing (`-4.4%` at 1y / `-5.7%` at 2y: `123.2M / 188.2M` vs `128.9M / 199.5M`)** — **provided** the `rank` planner builds compounding `b1/b3/b5/b17/r1` ahead of `b2/b4`. Interleaving `b2/b4` early costs **`-22.7M` (`-18.4%`) at Year 1** and **`-48.7M` (`-25.9%`) at Year 2** without Merchant because `b4` (`M:K=2.75:1`) forces `17.7%` smelting and `b2` absorbs Pig+Kry into idle furnace capacity. *(With Merchant active, `b4` Spice converts `1:6` so both reach `~155M` at 1y, within `4%` of unconstrained `P4 + Merch`.)*
+2. **In Years `5–10` (without Merchant), almost the entire `-40.9%` gap (`498.2M` vs `843.2M`) comes from Run `#32`'s `b17=3–4` cap — NOT from its `b1/b3` mine caps!** Run `#32` was solved at constant `20×` Speed-Up and therefore capped `b17` at `3–4` on `12/14` colonies; once real `+1%/24h` Speed-Up decays toward `1×`, Run `#32`'s top steps take `665–8,931` days (`1.8–24.5` years) each (`32–138` years per colony total), stranding `395B` Pig + `157B` Kry unspendable in warehouses. Isolating CO32's mine caps with uncapped `b17` recovers **`833.1M` (`98.8%` of `P4`, costing only `-10.1M` / `-1.2%` over 10 years!)** — meaning simply **re-running the same Starbase-tuned Config Optimizer** once live Speed-Up steps down (`20× -> 5× -> 2× -> 1×`) eliminates the `b17` wall without ever changing the CO objective.
+3. **With Merchant (or multi-galaxy raids) past Year `5`, CO32's `~720` reserved Starbase fields genuinely bind:** higher income hits CO32's `b1=45.9 / b3=43.1 / r1=18` ceilings around Year `5–6`, capping `P3-rank + Merch` (even with uncapped `b17`) at `846.9M` vs `1,176.2M` (`-28.0%`, `-329.3M`) at Year 10. That `-28%` post-Year-5 ceiling is the exact long-run price of keeping the empire on the Starbase-optimal configuration so it can switch back to Starbases at full speed.
 
 ---
 
@@ -97,7 +123,7 @@ All rows share identical starting state (`30 Nov 00:54 UTC`, `1.616M` pts, `spic
 
 **Three structural lessons from the policy table:**
 1. **How long to keep building mines — NEVER stop early for points:** Unlike a Starbase horizon (where stopping mines `1–2` years early maximizes ship count), **every Pig+Kry spent on a mine earns `100%` of its PMK as points immediately**, whereas diverting Pig+Kry to ships forces `2:1` smelting (`-33%` to `-38%` loss) and leaves `118B–239B` unsmeltable Pig idle when `b2` is small (`P4-stop1y = 841.5M`, `P4-stop2y = 774.3M`). The only reason `P4-stop180d` (`870.2M`) edged `P4` (`843.2M`) is flushing the `55B M + 52B K` (`~53M` pts) of raided Metal+Kry still sitting in `P4`'s warehouses on Day 3,652. **Rule:** keep building `b1/b3/b5` until a building's own build time exceeds `H - t`; flush only leftover raided Metal+Kry at the horizon edge.
-2. **What Config Optimizer's field limits cost:** On `CO Run #32` (`P3`), the `s16` objective burns `~720` fields on `b2/b4/b5/b12/b14` and costs **`-528.9M` pts (`-62.7%`) at 10 years** vs `P4`. Once you switch to `Points-Opt`, freezing `b2` and `b4` frees those `~720` fields: at Year 10, `P4` uses only **`3,956 / 4,447` fields** (only the `269`-field Hub `#PP` caps in Year 1; all `13` colonies stay uncapped past Year 20!). Comparing `P4` (`843.2M`) vs `P4-inf` (`870.5M`), **live fields cost only `-27.3M` pts (`-3.1%`) over 10 years** (entirely Hub `#PP` capping early).
+2. **What Config Optimizer's field limits cost (see §1.4 for the full planner-only breakdown):** Running `CO Run #32` under Starbase smelting (`P3`, `b2` ON + `s16`) costs **`-528.9M` pts (`-62.7%`) at 10 years** vs `P4`. Switching ONLY the planner to `rank` (`b2` OFF, `b1/b3/b5` first) inside CO32's Starbase caps recovers **`95.6%` of `P4` at Year 1 (`123.2M`) and `94.3%` at Year 2 (`188.2M`)**, and once `b17` is updated at lower live Speed-Up, CO32's mine caps cost only `-1.2%` (`-10.1M`) over 10 years without Merchant (or `-28.0%` with Merchant once the `~720` reserved Starbase fields bind past Year 5). On unconstrained `Points-Opt`, freezing `b2` and `b4` uses only **`3,956 / 4,447` fields** at Year 10 (only the `269`-field Hub `#PP` caps in Year 1; all `13` colonies stay uncapped past Year 20!): comparing `P4` (`843.2M`) vs `P4-inf` (`870.5M`), **live fields cost only `-27.3M` pts (`-3.1%`) over 10 years**.
 3. **Why `P4` beats `P4-b2on` by `2.25×` (`843M` vs `375M`):** Pure isolation of smelting + `s16` vs direct Pig+Kry reinvestment on the exact same planets, mines, and raids.
 
 ### 2.2 Speed-Up cliffs and the exact `+1%/24h` renewal conservation law
@@ -315,9 +341,9 @@ At Year 10 on `COMBO-2 Strong` (`5.83B` pts, `17` planets, `b1=51, b3=50`), our 
 
 If the goal for Universe 31 is now **rank / maximum points** (reaching **Top 100 in `~1.5–3` years** and **Top 20–50 in `~4–8` years**, with a clear-eyed view that #1 requires `pitbull`/`woody2.0` to retire or a fresh Day-1 universe):
 
-1. **Pivot the economy from Starbases (`s16`) to `Points-Opt` + Space Pass 24h Merchant (`+2.25×` to `+3.7×` points, zero new galaxy risk):**
-   - Stop building Imperial starbases beyond the standing escape-save fleet (`~100 s16`), throttle Blast furnaces (`b2`) OFF except for building/warehouse Metal needs (immediately recovering **`+41.7k` pts/day** and **`2.18×` more points per Speed-Up tier**), freeze `b4` Spice mines at fuel need, and replace `net_ships` in Config Optimizer with `account_points`.
-   - Automate holding surplus Spice and raided Metal/Kry across each 4-week cycle and converting them during the free **Space Pass 24h Merchant** (`1 S -> 6 P`, `1 M -> 2.4 P`, `1 K -> 2 P` straight into `b1/b3/b5` mines — worth **`+525M` pts over 10y** alone).
+1. **Pivot planner execution from Starbases (`s16`) to planner-only `rank` + Space Pass 24h Merchant (`+1.9×` to `+2.6×` Year-1 points, keeping the Config Optimizer tuned to Starbases per `§1.3`):**
+   - Stop smelting Pig for Imperial starbases (leaving only leftover looted Metal for `s16` when not holding for Merchant), throttle Blast furnaces (`b2`) OFF except for funded building/warehouse Metal needs (immediately recovering **`+41.7k` pts/day** and **`2.18×` more points per Speed-Up tier**), and sequence compounding `b1/b3/b5/b17/r1` ahead of `b2/b4` inside the Starbase-tuned CO goals — capturing **`95.6%` of unconstrained `Points-Opt` in Year 1 (`123.2M` vs `128.9M`, `§1.4`)** while still converging to the Starbase-optimal config (and re-running the Starbase CO once Speed-Up steps down so `b17` stays unbottlenecked).
+   - Automate holding surplus Spice and raided Metal/Kry across each 4-week cycle and converting them during the free **Space Pass 24h Merchant** (`1 S -> 6 P`, `1 M -> 2.4 P`, `1 K -> 2 P` straight into `b1/b3/b5` mines — worth **`+525M` pts over 10y** on unconstrained `Points-Opt`, and lifting Year-1 CO32-capped `rank` from `123M` to `155M`).
 2. **Expand Spacia raids to G1 + G3 immediately (`38 -> 128` Spacia, zero `[RK]`, `6.18h` RT), then settle the Pioneer Path 15th planet (`1,200 UP`) + `+30` fields (`900 UP`) — ideally placing the 15th/16th Urplasma planets in G5 & G7:**
    - G1 and G3 (`+90` Spacia) are **closer (`6.18h` RT) than G2's own `7.17h` average**, fit inside our existing **`141` fleet slots** (`47` peak needed) and **`710` Transmitters** (`458` needed), and lift normal-week loot `~3×` (`85M -> ~250–286M/d`) with zero `[RK]` warehouse/haul-back headaches.
    - Finish Pioneer Path before `31 Dec` (`1,200 UP` -> 15th planet, `900 UP` -> `+30` fields on all 15 planets; `+57.5M` pts at 10y), and use distant G5/G7 placement (or `2 [RK]` with `b10=16–18` for top-yield G4–G8 Spacia) only after low-probe spy pacing is in place.
