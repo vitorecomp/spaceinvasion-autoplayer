@@ -33,6 +33,8 @@ from backend.runtime.bridge._db_gateway_common import (
     _loads_list,
     _safe_float,
     _safe_int,
+    attach_escape_snapshot_hwm,
+    sync_snapshot_tutorial_progress,
 )
 
 
@@ -105,28 +107,7 @@ class _StateGatewayMixin(_GatewayCore):
                 planet_min_interval_seconds=planet_min_interval_seconds,
                 ts=now_ts,
             )
-            if state.tutorial is not None:
-                tut = state.tutorial
-                tasks_payload = [
-                    {
-                        "description": t.description,
-                        "category": t.category,
-                        "current": game_data.cap_json_int(_safe_int(t.current, 0)),
-                        "target": game_data.cap_json_int(_safe_int(t.target, 0)),
-                        "completed": bool(t.completed),
-                    }
-                    for t in tut.tasks
-                ]
-                repos.telemetry.record_tutorial_progress(
-                    step=int(tut.step),
-                    total_steps=int(tut.total_steps),
-                    tasks=tasks_payload,
-                    reward_text=str(tut.reward_text),
-                    can_complete=bool(tut.can_complete),
-                    ts=now_ts,
-                )
-            else:
-                repos.telemetry.complete_open_tutorial_steps(ts=now_ts)
+            sync_snapshot_tutorial_progress(repos.telemetry, state.tutorial, now_ts)
             if own_coords:
                 repos.intel.mark_own_planets(own_coords)
             touched = repos.snapshots.sync_empire_planets_hot(
@@ -136,6 +117,7 @@ class _StateGatewayMixin(_GatewayCore):
                 refresh_colony_candidates_hot(repos.session, own_coords, ts=now_ts)
             if touched:
                 refresh_galaxy_sectors_hot(repos.session, touched, ts=now_ts)
+            attach_escape_snapshot_hwm(repos.telemetry, latest_meta, self._last_recorded_exec_action_id, now_ts)
             repos.settings.upsert_meta_json("latest_game_state", latest_meta, ts=now_ts)
 
         self._bump_change()
@@ -372,7 +354,7 @@ class _StateGatewayMixin(_GatewayCore):
             act_map = {}
 
         with self._store.repositories() as repos:
-            repos.telemetry.record_action(
+            row_dto = repos.telemetry.record_action(
                 source=source,
                 command=command,
                 priority=_clean_str(act_map.get("priority")),
@@ -391,6 +373,8 @@ class _StateGatewayMixin(_GatewayCore):
                 details=details,
                 ts=ts,
             )
+        if executed and not dry_run:
+            self._last_recorded_exec_action_id = max(self._last_recorded_exec_action_id, int(row_dto.id))
         self._bump_change()
 
 

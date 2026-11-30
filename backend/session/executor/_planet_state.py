@@ -10,6 +10,7 @@ from typing import Protocol, cast
 
 from backend.core import catalog
 from backend.core.coercion import coerce_int
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.core.planet_switch_hold import MISMATCH_CASE_SWITCH_FAILED
 from backend.parsing._header import (
@@ -95,23 +96,26 @@ def pace_client_action(
     cost: int = 1,
 ) -> None:
     """Pace an interactive action using `ctx` / `client` page-view limiter safely."""
+    eff_prio = "P0" if is_p0_escape_fast_active() else priority
     try:
         limiter: object = client.page_limiter
     except AttributeError:
         limiter = None
     if isinstance(limiter, PageViewLimiter) or isinstance(ctx.page_limiter, PageViewLimiter):
-        ctx.pace_action(client, cost=cost, priority=priority)
+        ctx.pace_action(client, cost=cost, priority=eff_prio)
         return
     try:
-        client._pace(priority=priority, cost=cost)
+        client._pace(priority=eff_prio, cost=cost)
     except AttributeError:
-        ctx.pace_action(None, cost=cost, priority=priority)
+        ctx.pace_action(None, cost=cost, priority=eff_prio)
         return
     ctx.last_action_at = ctx.clock()
 
 
 def sleep_action_delay(ctx: ExecutorContext) -> None:
     """Sleep a randomized human-like pre-click delay using `ctx`'s injectable RNG and sleeper."""
+    if is_p0_escape_fast_active():
+        return
     low, high = ctx.action_delay_range
     if high > 0:
         ctx.sleeper(ctx.rng(low, high))
@@ -255,6 +259,19 @@ def _apply_economy_rates_cache(
             planets[i] = replace(planet, economy_rates=dict(rates))
 
 
+def _resolve_menu_overlay_for_update(
+    client: BrowserClientLike,
+    prev_state: GameState | None,
+) -> tuple[dict[str, int], int | None, int | None]:
+    if is_p0_escape_fast_active():
+        return (
+            dict(prev_state.unread_messages) if prev_state is not None else {},
+            prev_state.account_points if prev_state is not None else None,
+            prev_state.account_rank if prev_state is not None else None,
+        )
+    return _read_menu_status_overlay(client, prev_state)
+
+
 def build_updated_state_impl(
     ctx: ExecutorContext,
     last_economy_rates: Mapping[int, dict[str, int]],
@@ -275,7 +292,7 @@ def build_updated_state_impl(
         return None
     planets = list(updated_overview.planets)
     planet_ids = {p.planet_id for p in planets}
-    unread, account_points, account_rank = _read_menu_status_overlay(client, prev_state)
+    unread, account_points, account_rank = _resolve_menu_overlay_for_update(client, prev_state)
 
     tutorial = prev_state.tutorial if prev_state is not None else None
     speedup = prev_state.speedup_factor if prev_state is not None else None

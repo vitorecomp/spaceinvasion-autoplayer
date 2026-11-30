@@ -17,13 +17,11 @@ from backend.runtime.bridge._gate_probation import apply_ctx_probation_and_night
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._hub_truth import note_hub_truth_plan
+from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager
 from backend.runtime.bridge._plan_finders import find_build_action, find_demolish_action
 from backend.runtime.bridge._plan_finders_research import find_research_action
 from backend.runtime.bridge._plan_finders_ships import find_ship_action
-from backend.runtime.bridge._plan_helpers import (
-    has_urgent_p0_escape_flight,
-    serialize_planned_action,
-)
+from backend.runtime.bridge._plan_helpers import has_urgent_p0_escape_flight, serialize_planned_action
 from backend.runtime.bridge._plan_hybrid import (
     plan_hybrid_ai_actions,
     record_manual_queue_metal_review,
@@ -37,10 +35,7 @@ from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.specialization import get_specialization_planner_status
-from backend.runtime.bridge.urplasma_status import (
-    get_active_co_planned_research_rows,
-    get_urplasma_lab_ledger_input,
-)
+from backend.runtime.bridge.urplasma_status import get_active_co_planned_research_rows, get_urplasma_lab_ledger_input
 
 
 def apply_manual_queue_to_plan(
@@ -176,6 +171,7 @@ class PlanAssemblyService:
         advance_flush_wait: bool = False,
     ) -> tuple[list[PlannedAction], dict[str, object] | None]:
         """Produce the prioritized action plan (hybrid AI-Planner or heuristic) and optional summary."""
+        flush_p0_deferred_if_eager(self._ctx)
         cfg = config or self._ctx.strategy_config
         enriched_state = state if already_enriched else self._ledgers.attach_raid_stats(state)
         if config is not None:
@@ -286,6 +282,7 @@ class PlanAssemblyService:
     ) -> dict[str, object]:
         """Build the sanitized, secret-redacted Action Graph DAG dict for `state`."""
         _ = max_nodes
+        flush_p0_deferred_if_eager(self._ctx)
         effective_cfg = config or self._ctx.strategy_config
         custom_names = self._names.get_custom_planet_names_locked()
         ag_raw_state = self._ledgers.attach_raid_stats(state) if state is not None else None

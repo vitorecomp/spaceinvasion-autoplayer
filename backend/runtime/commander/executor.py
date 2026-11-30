@@ -11,6 +11,7 @@ from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._executor_batch import BatchResult, execute_tick_batch
 from backend.runtime.commander._executor_hostile import (
     ApiHomeObservationState,
+    build_urgent_p0_escape_actions,
     home_observation_cooldown_seconds,
     is_mid_batch_home_check_due,
     seed_home_obs,
@@ -58,17 +59,23 @@ def _run_wait_and_batch_stage(
     note_stop: Callable[[str], None],
     logger: logging.Logger,
 ) -> _TickResult:
-    state, actions = refresh_wait_buildings_if_needed(
-        api,
-        state,
-        plan_ctx.recompute(state, manual_queue),
-        plan_ctx.recompute,
-        manual_queue,
-        live=live,
-        include_buildings=include_buildings,
-        logger=logger,
-        note_stop=note_stop,
+    urgent_p0 = build_urgent_p0_escape_actions(
+        state, cfg, active_fsc=active_fsc, manual_queue=manual_queue, attempted_keys=plan_ctx.attempted_keys
     )
+    if urgent_p0:
+        actions = urgent_p0
+    else:
+        state, actions = refresh_wait_buildings_if_needed(
+            api,
+            state,
+            plan_ctx.recompute(state, manual_queue),
+            plan_ctx.recompute,
+            manual_queue,
+            live=live,
+            include_buildings=include_buildings,
+            logger=logger,
+            note_stop=note_stop,
+        )
     for alert in actions:
         if alert.priority == "P0":
             logger.warning("[CMD][P0 ALERT] %s", redact_sensitive(safe_cmd_str(alert.reason)))

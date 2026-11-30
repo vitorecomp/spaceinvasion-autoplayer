@@ -36,6 +36,7 @@ from backend.runtime.bridge._ledgers_fleet import (
 from backend.runtime.bridge._ledgers_plan_eval import maybe_record_discovery_refusal_pause_event, safe_action_details
 from backend.runtime.bridge._ledgers_transmitter import record_transmitter_failure
 from backend.runtime.bridge._merchant_sync import record_transmitter_merchant_activation
+from backend.runtime.bridge._p0_deferred_persist import persist_runtime_or_defer
 from backend.runtime.bridge._save_cargo_events import record_escape_left_behind
 from backend.runtime.bridge._shipyard_ledger import (
     merge_build_ship_extra_details,
@@ -379,7 +380,7 @@ def record_action_and_manual_queue(
     if not dry_run:
         if not (res.executed and res.validated):
             lifecycle.record_action_validation_notification_locked(cmd, res)
-        lifecycle.persist_runtime_state()
+        persist_runtime_or_defer(ctx, lifecycle.persist_runtime_state)
 
 
 def reconcile_post_action_notifications(

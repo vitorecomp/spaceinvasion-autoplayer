@@ -10,6 +10,7 @@ import time
 from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import GameState, count_allocated_normal_planets
 from backend.core.planet_limit import count_normal_planets_owned, settled_normal_planet_ids
+from backend.runtime._p0_deferred_state import is_p0_defer_db_persist_active, queue_p0_deferred_persist
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
@@ -28,6 +29,9 @@ AUTO_HANDOFF_TRIGGER_SOURCES: frozenset[str] = frozenset({"auto_handoff", "auto_
 def persist_ai_planner_latch(ctx: BridgeContext, latched: bool) -> None:
     """Persist `ai_planner_latched` inside DB `runtime_state` without clobbering other fields."""
     ctx.ai_planner_latched = bool(latched)
+    if is_p0_defer_db_persist_active():
+        queue_p0_deferred_persist(ctx, runtime_needed=True)
+        return
     db = ctx.db
     if db is None:
         return
@@ -120,6 +124,9 @@ def _hydrate_handoff_scalars_from_db(ctx: BridgeContext) -> None:
 
 
 def _persist_handoff_scalars(ctx: BridgeContext, *, ts: float | None = None) -> None:
+    if is_p0_defer_db_persist_active():
+        queue_p0_deferred_persist(ctx, runtime_needed=True)
+        return
     db = ctx.db
     if db is None:
         return
