@@ -56,6 +56,48 @@ class _SpyContextMeta:
     harvest_demand: ReadyHarvestDemand | None = None
 
 
+def _respy_eval_report(
+    slot: _TargetSlot,
+    report: CombatReport,
+    meta: _SpyContextMeta,
+    ctx: _FleetContext,
+    *,
+    spied_ts: float,
+    spied_res: Resources,
+) -> CombatReport:
+    """Estimate current regenerated Spacia stock when evaluating stale Spacia re-spy value."""
+    if not slot.is_spacia:
+        return report
+    latest_own_ts = max((r.launched_ts for r in ctx.own_raids.get(slot.coords, ())), default=0.0)
+    stale_h = max(4.0, (ctx.ref_now - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
+    cur_tot = (
+        max(0, report.resources.pig_iron)
+        + max(0, report.resources.metal)
+        + max(0, report.resources.kryptonite)
+        + max(0, report.resources.spice)
+    )
+    plunder_ratio = max(0.01, float(meta.plunder_pct) / 100.0)
+    grown_tot = (
+        (float(meta.spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
+        if meta.spacia_prior > 0
+        else (
+            float(
+                max(0, spied_res.pig_iron)
+                + max(0, spied_res.metal)
+                + max(0, spied_res.kryptonite)
+                + max(0, spied_res.spice)
+            )
+            * min(1.0, stale_h / 24.0)
+            if report.resources.is_zero()
+            else 0.0
+        )
+    )
+    if grown_tot <= float(cur_tot):
+        return report
+    each = max(1, int(round(grown_tot / 4.0)))
+    return replace(report, resources=Resources(pig_iron=each, metal=each, kryptonite=each, spice=each))
+
+
 def _best_respy_rph_for_report(
     slot: _TargetSlot,
     report: CombatReport,
@@ -171,7 +213,11 @@ def _should_respy_stale_target(
     """Return max expected RPH when raid rule would attack next cycle if fresh, else None."""
     if not cfg.allow_raids or not meta.attack_origins or ctx.tutorial_fight_pending or ctx.tutorial_escape_pending:
         return None
-    if res.is_zero() and not spied_res.is_zero():
+    if slot.is_spacia and any(
+        r.loot.is_zero() and (ctx.ref_now - r.launched_ts) < 4 * 3600.0 for r in ctx.own_raids.get(slot.coords, ())
+    ):
+        return None
+    if res.is_zero() and not spied_res.is_zero() and not slot.is_spacia:
         return None
     if raw.get("ships") is False or raw.get("report_ships") is False or bool(raw.get("probe_shot_down", False)):
         if not clean_fleet and not clean_defense:
@@ -186,13 +232,20 @@ def _should_respy_stale_target(
         shows_defence=bool(clean_fleet or clean_defense),
     ):
         return None
-    report = CombatReport(
-        target_coords=slot.coords,
-        owner=slot.owner,
-        resources=res,
-        fleet=clean_fleet,
-        defense=clean_defense,
-        is_spacia=slot.is_spacia,
+    report = _respy_eval_report(
+        slot,
+        CombatReport(
+            target_coords=slot.coords,
+            owner=slot.owner,
+            resources=res,
+            fleet=clean_fleet,
+            defense=clean_defense,
+            is_spacia=slot.is_spacia,
+        ),
+        meta,
+        ctx,
+        spied_ts=spied_ts,
+        spied_res=spied_res,
     )
     return _best_respy_rph_for_report(slot, report, cfg, ctx, meta)
 

@@ -55,6 +55,14 @@ def home_block_interval_seconds(ctx: BridgeContext) -> float:
     return max(0.0, min(86_400.0, raw_min * 60.0))
 
 
+_ROUTINE_TRANSPORT_MARKER: str = "(transport:"
+
+
+def _is_routine_transport_blocker_reason(reason: str) -> bool:
+    low = str(reason or "").lower()
+    return _ROUTINE_TRANSPORT_MARKER in low and "pinned" not in low
+
+
 def _is_high_value_blocker_reason(reason: str) -> bool:
     low = str(reason or "").lower()
     if "(p2 filler)" in low:
@@ -88,6 +96,7 @@ def classify_ready_sweep_blocker_for_ctx(
 
     waiting_raids = collect_waiting_raid_coords(actions)
     high_match: PlannedAction | None = None
+    transport_match: PlannedAction | None = None
     filler_match: PlannedAction | None = None
     for act in actions:
         if not act.executable_now or act.kind == "SCAN_GALAXY":
@@ -96,13 +105,22 @@ def classify_ready_sweep_blocker_for_ctx(
         if prio == "P0":
             return "high", f"Deferred galaxy sweep for ready P0 action ({act.kind}: {act.target_name})."
         if is_high_value_action(act, waiting_raid_coords=waiting_raids):
-            if high_match is None:
+            if str(act.kind or "").strip().upper() == "TRANSPORT" and act.manual_queue_id is None:
+                if transport_match is None:
+                    transport_match = act
+            elif high_match is None:
                 high_match = act
         elif filler_match is None:
             filler_match = act
     if high_match is not None:
         prio = str(high_match.priority or "").strip().upper() or "P2"
         return "high", f"Deferred galaxy sweep for ready {prio} action ({high_match.kind}: {high_match.target_name})."
+    if transport_match is not None:
+        prio = str(transport_match.priority or "").strip().upper() or "P2"
+        return (
+            "high",
+            f"Deferred galaxy sweep for ready {prio} action ({transport_match.kind}: {transport_match.target_name}).",
+        )
     if filler_match is not None:
         prio = str(filler_match.priority or "").strip().upper() or "P2"
         return (
@@ -160,6 +178,7 @@ def evaluate_auto_sweep_blocked_locked(
     now_ts: float | None = None,
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None = None,
     has_overdue_fn: Callable[[float], bool],
+    has_overdue_spacia_fn: Callable[[float], bool] | None = None,
     default_max_age_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES,
 ) -> tuple[bool, str, bool]:
     """Enforce probation, quiet hours, 300-hit brake, 2.5d backlog cap, view_price, P0/P1/raid protection."""
@@ -204,8 +223,16 @@ def evaluate_auto_sweep_blocked_locked(
         ready, reason = has_p0_p1_ready_fn()
         if ready:
             has_ready_work = True
-            if has_urgent_p0_escape_flight_for_ctx(ctx)[0] or _is_high_value_blocker_reason(reason):
+            if has_urgent_p0_escape_flight_for_ctx(ctx)[0]:
                 return True, reason, False
+            if _is_high_value_blocker_reason(reason):
+                allow_spacia_override = (
+                    _is_routine_transport_blocker_reason(reason)
+                    and has_overdue_spacia_fn is not None
+                    and has_overdue_spacia_fn(eff_now)
+                )
+                if not allow_spacia_override:
+                    return True, reason, False
             if not has_overdue_fn(eff_now):
                 return True, reason, False
 

@@ -8,10 +8,12 @@ level + 1, which is also what the bridge assumes, so the two always count the sa
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from backend.core.coercion import coerce_int
+from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     FLEET_SLOTS_FILLED_KEY,
     GameState,
@@ -21,7 +23,8 @@ from backend.core.model import (
     is_in_flight_fleet_job,
     is_in_flight_spy_job,
 )
-from backend.planner.heuristics._common import _safe_strategy_int
+from backend.core.standing_save_slots import compute_standing_save_relaunch_reserves
+from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
 from backend.planner.heuristics._types import FLEET_BASE
 
 FLEET_SLOT_LIMITS_KEY: str = "fleet_slot_limits"
@@ -136,6 +139,95 @@ def cached_slot_count(
     return val
 
 
+def pick_probe_planet_by_free_slots(
+    candidates: Sequence[PlanetState],
+    *,
+    state: GameState,
+    active_planet_id: int,
+    slot_limits: Mapping[int, int],
+    colony_reserved_slots: int,
+    used_map: dict[int, int] | None = None,
+    spy_map: dict[int, int] | None = None,
+    cfg: StrategyConfig | None = None,
+    save_res_by_pid: Mapping[int, int] | None = None,
+    now_ts: float | None = None,
+) -> PlanetState | None:
+    """Prefer probe-carrying non-raid colonies with free non-escape slots ahead of a near-full Hub."""
+    with_probes = [p for p in candidates if _safe_strategy_int((p.ships or {}).get("s10", 0), 0) > 0]
+    if not with_probes:
+        return None
+    eff_used = {} if used_map is None else used_map
+    eff_spy = {} if spy_map is None else spy_map
+    eff_save = (
+        save_res_by_pid
+        if save_res_by_pid is not None
+        else (
+            compute_standing_save_relaunch_reserves(
+                state,
+                cfg,
+                now_ts=now_ts,
+                slot_limits=slot_limits,
+                colony_reserved=colony_reserved_slots,
+            )
+            if cfg is not None
+            else {}
+        )
+    )
+
+    def _free_slots(p_obj: PlanetState) -> int:
+        phys = slot_limits.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
+        cap = effective_non_escape_slots(phys, p_obj, state=state, colony_reserved=colony_reserved_slots)
+        used = cached_slot_count(state, p_obj, eff_used, eff_spy, spy=False)
+        return max(0, cap - eff_save.get(p_obj.planet_id, 0) - used)
+
+    return max(
+        with_probes,
+        key=lambda p: (
+            1 if _free_slots(p) > 0 else 0,
+            _free_slots(p),
+            1 if p.planet_id == active_planet_id else 0,
+            _safe_strategy_int((p.ships or {}).get("s10", 0), 0),
+            -p.planet_id,
+        ),
+    )
+
+
+def select_probe_planet(
+    state: GameState,
+    active: PlanetState,
+    cfg: StrategyConfig,
+    *,
+    locked_pids: frozenset[int] = frozenset(),
+    slot_limits: Mapping[int, int] | None = None,
+    used_map: dict[int, int] | None = None,
+    spy_map: dict[int, int] | None = None,
+) -> tuple[PlanetState | None, PlanetState | None, bool, bool]:
+    """Resolve designated spy colony or pick best probe-carrying colony sorted by free non-escape slots."""
+    req_spy_pid = max(0, _safe_strategy_int(getattr(cfg, "spy_dispatch_planet_id", 0), 0))
+    designated = (
+        next((p for p in state.planets if p.planet_id == req_spy_pid and _norm_planet_type(p) != "raid"), None)
+        if req_spy_pid > 0
+        else None
+    )
+    if designated is not None:
+        if designated.planet_id in locked_pids:
+            return designated, None, False, False
+        has_probes = _safe_strategy_int(designated.ships.get("s10", 0), 0) > 0
+        return designated, designated, has_probes, not has_probes
+    cands = [p for p in (active, *state.planets) if _norm_planet_type(p) != "raid" and p.planet_id not in locked_pids]
+    probe_planet = pick_probe_planet_by_free_slots(
+        cands,
+        state=state,
+        active_planet_id=active.planet_id,
+        slot_limits=slot_limits or {},
+        colony_reserved_slots=max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1)),
+        used_map=used_map,
+        spy_map=spy_map,
+        cfg=cfg,
+    )
+    return None, probe_planet, probe_planet is not None, False
+
+
 __all__ = [
     "FLEET_SLOT_LIMITS_KEY",
     "cached_slot_count",
@@ -143,4 +235,6 @@ __all__ = [
     "default_fleet_slot_limit",
     "fleet_slot_limit",
     "fleet_slot_limits",
+    "pick_probe_planet_by_free_slots",
+    "select_probe_planet",
 ]

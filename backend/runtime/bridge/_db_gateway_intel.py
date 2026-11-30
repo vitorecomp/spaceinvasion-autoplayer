@@ -337,7 +337,12 @@ class _IntelGatewayMixin(_GatewayCore):
         append_hist = self._should_append_slot_history(now_ts, slots)
         with self._store.repositories() as repos:
             repos.galaxy.record_system_scan(
-                galaxy, system, _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
+                galaxy,
+                system,
+                _to_galaxy_slot_inputs(slots),
+                clear_despawned_spacia=True,
+                append_slot_history=append_hist,
+                ts=now_ts,
             )
         self._bump_change()
 
