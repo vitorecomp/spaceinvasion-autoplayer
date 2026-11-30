@@ -29,6 +29,10 @@ from backend.runtime.bridge._sweep_format import (
     sweep_skip_payload,
 )
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
+from backend.runtime.bridge._targeted_spacia_guard import (
+    evaluate_targeted_spacia_blocked_locked,
+    has_open_hostile_alert_for_ctx,
+)
 
 _LOGGER = logging.getLogger(__name__)
 _HIGH_VALUE_REASON_TOKENS: tuple[str, ...] = (
@@ -181,6 +185,7 @@ def evaluate_auto_sweep_blocked_locked(
     has_overdue_fn: Callable[[float], bool],
     has_overdue_spacia_fn: Callable[[float], bool] | None = None,
     default_max_age_minutes: int = RUBBLE_OFF_MIN_AGE_MINUTES,
+    sweep_mode: str | None = None,
 ) -> tuple[bool, str, bool]:
     """Enforce probation, quiet hours, 300-hit brake, 2.5d backlog cap, view_price, P0/P1/raid protection."""
     if is_manual:
@@ -208,6 +213,13 @@ def evaluate_auto_sweep_blocked_locked(
         )
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return True, "Deferred automatic galaxy sweep during operator quiet hours (UTC).", False
+    has_alert, alert_rsn = has_open_hostile_alert_for_ctx(ctx, now_ts=eff_now)
+    if has_alert:
+        return True, f"Deferred automatic galaxy sweep ({alert_rsn}).", False
+    if str(sweep_mode or "").strip().lower() == "strategic":
+        t_blk, t_rsn, t_hold = evaluate_targeted_spacia_blocked_locked(ctx, now_ts=eff_now)
+        if t_blk:
+            return True, t_rsn, t_hold
     braked, views_since = is_auto_sweep_gate_view_braked(ctx)
     if braked:
         return (

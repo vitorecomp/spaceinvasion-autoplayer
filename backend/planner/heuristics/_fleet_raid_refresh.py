@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from backend.combat.harvest_floor import ReadyHarvestDemand
-from backend.planner.heuristics._fleet_context import _FleetContext
+from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_eval import build_raid_recommendation_fast
 from backend.planner.heuristics._fleet_raid_holds import _AttackCandidate, is_threshold_held
 from backend.planner.heuristics._fleet_raid_prep import _DockedPoolMeta
@@ -58,6 +58,8 @@ def refresh_open_targets_for_origin(
     raids_taken: int,
     low_taken: int,
     hub_can_hold: bool,
+    post_score_fn: Callable[[_AttackEntry, _AttackCandidate], tuple[_AttackCandidate, float]] | None = None,
+    net_txh: dict[tuple[int, str], float] | None = None,
 ) -> tuple[dict[str, _AttackCandidate], bool]:
     """Re-score only targets whose pool key or recycle-floor hold could change after one launch."""
     tut = ctx.tutorial_fight_pending
@@ -96,7 +98,12 @@ def refresh_open_targets_for_origin(
             low_taken=low_taken,
             hub_can_hold=hub_can_hold,
         )
-        if cand is not None and not is_threshold_held(cand):
+        if cand is not None and post_score_fn is not None:
+            cand, net = post_score_fn(cache.targets[t].entry, cand)
+            if net_txh is not None:
+                net_txh[(origin_id, t)] = net
+        safe_ok = True if cand is None or cand.rec is None else cand.rec.combat.safe_to_attack
+        if cand is not None and safe_ok and not is_threshold_held(cand):
             new_open[t] = cand
             changed = changed or (cand != prev_c)
         else:

@@ -152,7 +152,7 @@ def _raids(
         active_planet_id=planets[0].planet_id,
         researches=dict(RESEARCH),
         raid_targets=targets,
-        raid_stats={"history": list(history)},
+        raid_stats={"history": list(history), "spacia_refill_rph_by_coords": {FAR: 2_000_000.0}},
         active_queues=in_flight,
         tutorial=tutorial,
     )

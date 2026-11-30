@@ -25,7 +25,7 @@ from backend.core.model import (
 )
 from backend.core.standing_save_slots import compute_standing_save_relaunch_reserves
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
-from backend.planner.heuristics._types import FLEET_BASE
+from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS, FLEET_BASE
 
 FLEET_SLOT_LIMITS_KEY: str = "fleet_slot_limits"
 
@@ -243,8 +243,36 @@ def select_probe_planet(
     return None, probe_planet, probe_planet is not None, False
 
 
+def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False, reserved_s3: int = 0) -> dict[str, int]:
+    """Return attack/raid ship counts on `planet`, reserving `reserved_s3` `s3` cargo ships."""
+    resv = max(0, reserved_s3)
+    return {
+        k: v
+        for k in _COMBAT_AND_RAID_SHIP_KEYS
+        if (allow_starbases or k != "s16")
+        and (v := max(0, _safe_strategy_int(planet.ships.get(k, 0), 0)) - (resv if k == "s3" else 0)) > 0
+    }
+
+
+def _iter_eligible_planets(
+    state: GameState, active: PlanetState, undersized_pids: set[int], locked_pids: frozenset[int] = frozenset()
+) -> list[PlanetState]:
+    """Return deduplicated planets eligible for fleet dispatch, excluding locked and undersized colonies."""
+    seen: set[int] = set()
+    eligible: list[PlanetState] = []
+    for candidate in (active, *state.planets):
+        pid = candidate.planet_id
+        if pid in seen or pid in locked_pids or (pid in undersized_pids and pid != active.planet_id):
+            continue
+        seen.add(pid)
+        eligible.append(candidate)
+    return eligible
+
+
 __all__ = [
     "FLEET_SLOT_LIMITS_KEY",
+    "_iter_eligible_planets",
+    "_planet_attack_ships",
     "cached_slot_count",
     "count_used_slots_by_planet",
     "default_fleet_slot_limit",
