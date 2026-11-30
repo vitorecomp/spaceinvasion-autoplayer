@@ -32,6 +32,7 @@ from backend.parsing.overview import (
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
+from backend.session.client._frames_p0_fast import extract_json_container_from_html, mark_tracked_frame
 from backend.session.client._page_timing_hooks import run_timed_planets_reload
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -77,8 +78,8 @@ class StateSnapshotReader:
         self._frames = frames
         self._guards = guards
 
-    def _reload_planets_frame(self, *, frame_src: str, wrong_frame_page: bool, priority: str) -> None:
-        run_timed_planets_reload(
+    def _reload_planets_frame(self, *, frame_src: str, wrong_frame_page: bool, priority: str) -> str | None:
+        return run_timed_planets_reload(
             self._state,
             switch_frame_fn=self._frames.switch_frame,
             check_guards_fn=self._guards.check_page_guards,
@@ -115,6 +116,7 @@ class StateSnapshotReader:
                 except SELENIUM_NAV_ERRORS:
                     fsrc = ""
                 self._state.driver.switch_to.frame(planets_frame)
+                mark_tracked_frame(self._state, "F_planets")
                 inner_href = str(self._state.driver.execute_script("return location.href;") or "")
                 wrong = (
                     bool(fsrc)
@@ -132,10 +134,17 @@ class StateSnapshotReader:
         )
 
         if need_reload:
-            self._reload_planets_frame(frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority)
-            with self._state.driver_lock, dom_ipc_scope():
-                self._frames.switch_frame("F_planets")
-                json_text, missing_exc, missing_html = self._read_json_container_locked()
+            reloaded_html = self._reload_planets_frame(
+                frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority
+            )
+            extracted = extract_json_container_from_html(reloaded_html)
+            if extracted:
+                json_text, missing_exc, missing_html = extracted, None, ""
+                self._state.dom_healthy_epoch += 1
+            else:
+                with self._state.driver_lock, dom_ipc_scope():
+                    self._frames.switch_frame("F_planets")
+                    json_text, missing_exc, missing_html = self._read_json_container_locked()
 
         if missing_exc is not None:
             self._guards.check_page_guards(missing_html)

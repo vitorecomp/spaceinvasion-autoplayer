@@ -9,6 +9,7 @@ from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, SyncBudget
 from backend.core.coercion import coerce_int
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_timing import (
+    NavWaitState,
     begin_page_load,
     dom_ipc_scope,
     nav_wait_scope,
@@ -18,10 +19,15 @@ from backend.core.page_timing import (
 )
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._frames_p0_fast import (
+    PLANETS_RELOAD_PROBE_JS,
+    can_accept_interactive_early,
     extract_probe_nav_timing,
     frame_html_usable_after_probe,
     frame_ready_for_wait,
+    is_frame_switch_recovery_error,
+    is_planets_interactive_html_usable,
     make_poll_sleep_tracker,
+    mark_tracked_frame,
     raise_frame_wait_timeout,
     raise_if_frame_sync_budget_low,
     read_live_nav_timing,
@@ -35,6 +41,7 @@ from backend.session.client._protocols import (
     WebDriverLike,
     client_monotonic,
     client_sleep,
+    is_real_selenium_driver,
     safe_positive_timeout,
 )
 from backend.session.client._state import ClientSessionState
@@ -42,45 +49,86 @@ from backend.session.limiter import RateLimitError
 
 
 def _finalize_nav_wait(
-    nav_st: object,
+    nav_st: NavWaitState,
     *,
     slept_box: list[float],
     nav_timing: Mapping[str, object] | None = None,
     page_kind: str | None = None,
     ajax_busy_elapsed_s: float | None = None,
 ) -> None:
-    nav_st.poll_sleep_s = slept_box[0]  # type: ignore[attr-defined]
+    nav_st.poll_sleep_s = slept_box[0]
     if nav_timing is not None:
-        nav_st.nav_timing = nav_timing  # type: ignore[attr-defined]
+        nav_st.nav_timing = nav_timing
     if page_kind is not None:
-        nav_st.page_kind = page_kind  # type: ignore[attr-defined]
+        nav_st.page_kind = page_kind
     if ajax_busy_elapsed_s is not None:
-        nav_st.ajax_busy_elapsed_s = ajax_busy_elapsed_s  # type: ignore[attr-defined]
-    nav_st.succeeded = True  # type: ignore[attr-defined]
+        nav_st.ajax_busy_elapsed_s = ajax_busy_elapsed_s
+    nav_st.succeeded = True
 
 
 def _run_tracked_poll(
     step_fn: Callable[[], tuple[bool, object]],
-    *,
-    timeout_s: float,
+    budget_s: float,
     poll_s: float,
-    max_timeout_s: float,
-    wait_label: str,
+    label: str,
     sleep_fn: Callable[[float], None],
+    *,
+    max_t: float = WAIT_FRAME_MAX_TIMEOUT_SECONDS,
     clock_fn: Callable[[], float] | None = None,
     skip_sleep: list[bool] | None = None,
 ) -> tuple[object, bool]:
+    sleep_step = (lambda _v: not skip_sleep[0]) if skip_sleep is not None else None
     return run_bounded_poll(
         step_fn,
-        timeout_s=timeout_s,
+        timeout_s=budget_s,
         poll_s=poll_s,
-        max_timeout_s=max_timeout_s,
-        wait_label=wait_label,
+        max_timeout_s=max_t,
+        wait_label=label,
         clock_fn=clock_fn or client_monotonic,
         sleep_fn=sleep_fn,
-        sleep_step_fn=(lambda _v: not skip_sleep[0]) if skip_sleep is not None else None,
+        sleep_step_fn=sleep_step,
         emit_timeout_event=True,
     )
+
+
+def _probe_planets_once(
+    state: ClientSessionState, switch_frame_fn: Callable[[str], None]
+) -> tuple[str | None, bool, Mapping[str, object] | None]:
+    with state.driver_lock:
+        switch_frame_fn("F_planets")
+        if is_real_selenium_driver(state.driver):
+            try:
+                probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
+            except SELENIUM_NAV_ERRORS as exc:
+                if not is_frame_switch_recovery_error(exc):
+                    raise
+                mark_tracked_frame(state, None)
+                return None, False, None
+            if isinstance(probe, Mapping) and isinstance(fid := probe.get("fid"), str) and fid and fid != "F_planets":
+                mark_tracked_frame(state, None)
+                switch_frame_fn("F_planets")
+                probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
+            if isinstance(probe, Mapping) and "has_json" in probe:
+                pending, ready, has_json = bool(probe.get("pending")), probe.get("ready"), bool(probe.get("has_json"))
+                html_s = raw_h if isinstance(raw_h := probe.get("html"), str) else ""
+                ok_ready = ready == "complete" or (
+                    ready == "interactive" and is_planets_interactive_html_usable(has_json=has_json, html=html_s)
+                )
+                if not pending and ok_ready:
+                    if not html_s:
+                        with pause_nav_wait_for_dom_read():
+                            html_s = state.driver.page_source or ""
+                    return html_s, has_json, (extract_probe_nav_timing(probe) if has_json else None)
+                return None, False, None
+        pending_old = state.driver.execute_script("return Boolean(window.__siReloadPending);")
+        if not pending_old and state.driver.execute_script("return document.readyState;") == "complete":
+            with pause_nav_wait_for_dom_read():
+                html_s = state.driver.page_source or ""
+                has_json = bool(
+                    state.driver.execute_script("return Boolean(document.getElementById('json-container'));")
+                )
+                return html_s, has_json, (read_live_nav_timing(state.driver) if has_json else None)
+    return None, False, None
 
 
 def run_timed_planets_reload(
@@ -92,7 +140,7 @@ def run_timed_planets_reload(
     frame_src: str,
     wrong_frame_page: bool,
     priority: str,
-) -> None:
+) -> str | None:
     """Reload `F_planets` and record `(a)` nav, `(b)` ready wait, `(c)` DOM/IPC, and `(d)` pacing."""
     begin_page_load("F_planets")
     state.pace(priority=priority)
@@ -101,10 +149,7 @@ def run_timed_planets_reload(
             switch_frame_fn("F_planets")
         with page_nav_trigger_scope("F_planets", clock_fn=client_monotonic):
             if wrong_frame_page:
-                state.driver.execute_script(
-                    "window.__siReloadPending = 1; location.replace(arguments[0]);",
-                    frame_src,
-                )
+                state.driver.execute_script("window.__siReloadPending = 1; location.replace(arguments[0]);", frame_src)
             else:
                 state.driver.execute_script("window.__siReloadPending = 1; location.reload();")
     wait_budget = safe_positive_timeout(state.timeout, 12.0, min_val=0.05, max_val=12.0)
@@ -112,22 +157,8 @@ def run_timed_planets_reload(
 
     with nav_wait_scope("F_planets", clock_fn=client_monotonic) as nav_st:
 
-        def _step() -> tuple[bool, bool]:
-            html_to_check: str | None = None
-            ready_with_json = False
-            nav_timing_val: Mapping[str, object] | None = None
-            with state.driver_lock:
-                switch_frame_fn("F_planets")
-                pending = state.driver.execute_script("return Boolean(window.__siReloadPending);")
-                ready = state.driver.execute_script("return document.readyState;")
-                if not pending and ready == "complete":
-                    with pause_nav_wait_for_dom_read():
-                        html_to_check = state.driver.page_source or ""
-                        ready_with_json = bool(
-                            state.driver.execute_script("return Boolean(document.getElementById('json-container'));")
-                        )
-                        if ready_with_json:
-                            nav_timing_val = read_live_nav_timing(state.driver)
+        def _step() -> tuple[bool, str | None]:
+            html_to_check, ready_with_json, nav_timing_val = _probe_planets_once(state, switch_frame_fn)
             if html_to_check is not None:
                 with pause_nav_wait_for_dom_read():
                     check_guards_fn(html_to_check)
@@ -137,17 +168,11 @@ def run_timed_planets_reload(
                     )
                 if ready_with_json:
                     _finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_timing_val)
-                    return True, True
-            return False, False
+                    return True, html_to_check
+            return False, None
 
-        _run_tracked_poll(
-            _step,
-            timeout_s=wait_budget,
-            poll_s=0.2,
-            max_timeout_s=12.0,
-            wait_label="reload_planets_frame",
-            sleep_fn=tracked_sleep,
-        )
+        out, timed_out = _run_tracked_poll(_step, wait_budget, 0.2, "reload_planets_frame", tracked_sleep, max_t=12.0)
+        return out if (not timed_out and isinstance(out, str) and out) else None
 
 
 def run_timed_frame_wait(
@@ -167,23 +192,24 @@ def run_timed_frame_wait(
     sleep_fn: Callable[[float], None] | None = None,
 ) -> str:
     """Wait until `frame_id` satisfies ready guards while recording `(a)`/`(b)`/`(c)` timings."""
-    eff_clock = clock_fn or client_monotonic
-    eff_sleep = sleep_fn or client_sleep
+    eff_clock, eff_sleep = clock_fn or client_monotonic, sleep_fn or client_sleep
     wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
     if max_wait_seconds is not None:
         wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
     recovered_timeout, skip_sleep = [False], [False]
     tracked_sleep, slept_box = make_poll_sleep_tracker(eff_sleep)
-    init_kind = resolve_wait_page_kind(expected_action, "", frame_id)
 
-    with nav_wait_scope(init_kind, clock_fn=eff_clock) as nav_st:
+    with nav_wait_scope(resolve_wait_page_kind(expected_action, "", frame_id), clock_fn=eff_clock) as nav_st:
 
         def _step() -> tuple[bool, str | None]:
             skip_sleep[0] = False
             try:
                 ready, href, cur_token, nav_info = probe_with_nav_fn(frame_id)
                 p0_fast = is_p0_escape_fast_active() and frame_id == "F_Hauptframe"
-                is_ready = frame_ready_for_wait(ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast)
+                allow_interactive = (frame_id == "F_Hauptframe") and can_accept_interactive_early(expected_action, href)
+                is_ready = frame_ready_for_wait(
+                    ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast, allow_interactive=allow_interactive
+                )
                 if is_ready and (nav_token is None or cur_token != nav_token):
                     with pause_nav_wait_for_dom_read():
                         html = state.driver.page_source or ""
@@ -205,6 +231,7 @@ def run_timed_frame_wait(
             except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                 raise
             except SELENIUM_NAV_ERRORS as wait_exc:
+                mark_tracked_frame(state, None)
                 if not is_renderer_timeout(wait_exc):
                     raise
                 raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
@@ -217,24 +244,15 @@ def run_timed_frame_wait(
                 with pause_nav_wait_for_dom_read():
                     landed = try_landed_fn(frame_id, expected_action, nav_token=nav_token)
                 if landed is not None:
-                    _finalize_nav_wait(
-                        nav_st,
-                        slept_box=slept_box,
-                        page_kind=resolve_wait_page_kind(expected_action, "", frame_id),
-                    )
+                    pk = resolve_wait_page_kind(expected_action, "", frame_id)
+                    _finalize_nav_wait(nav_st, slept_box=slept_box, page_kind=pk)
                     return True, landed
                 skip_sleep[0] = True
             return False, None
 
+        lbl, poll_s = f"wait_frame_ready:{frame_id}", resolve_wait_poll_interval()
         html_out, timed_out = _run_tracked_poll(
-            _step,
-            timeout_s=wait_budget,
-            poll_s=resolve_wait_poll_interval(),
-            max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
-            wait_label=f"wait_frame_ready:{frame_id}",
-            sleep_fn=tracked_sleep,
-            clock_fn=eff_clock,
-            skip_sleep=skip_sleep,
+            _step, wait_budget, poll_s, lbl, tracked_sleep, clock_fn=eff_clock, skip_sleep=skip_sleep
         )
         if not timed_out and isinstance(html_out, str):
             return html_out
@@ -269,10 +287,8 @@ def run_timed_navi_reload(
                             with pause_nav_wait_for_dom_read():
                                 after_html = str(driver.page_source or "")
                                 check_guards_fn(after_html)
-                                check_portal_redirect_fn(
-                                    after_html,
-                                    context_msg="Browser redirected to BitMeUp portal/login while reloading menu frame.",
-                                )
+                                msg = "Browser redirected to BitMeUp portal/login while reloading menu frame."
+                                check_portal_redirect_fn(after_html, context_msg=msg)
                                 nav_timing = read_live_nav_timing(driver)
                             _finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_timing)
                             return True, after_html
@@ -288,13 +304,7 @@ def run_timed_navi_reload(
             return False, None
 
         html_out, timed_out = _run_tracked_poll(
-            _step,
-            timeout_s=wait_budget,
-            poll_s=0.2,
-            max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
-            wait_label="navi_reload_ready",
-            sleep_fn=tracked_sleep,
-            skip_sleep=skip_sleep,
+            _step, wait_budget, 0.2, "navi_reload_ready", tracked_sleep, skip_sleep=skip_sleep
         )
         if not timed_out and isinstance(html_out, str):
             return html_out
@@ -328,6 +338,7 @@ def run_timed_galaxy_step_wait(
                 status = state.driver.execute_script(wait_js)
             except SELENIUM_NAV_ERRORS:
                 try:
+                    mark_tracked_frame(state, None)
                     switch_frame_fn("F_Hauptframe")
                     status = state.driver.execute_script(wait_js)
                 except SELENIUM_NAV_ERRORS:
@@ -353,30 +364,23 @@ def run_timed_galaxy_step_wait(
             wrapped = (
                 not busy
                 and max_galaxy is not None
-                and max_galaxy >= 1
-                and expected_galaxy > max_galaxy
-                and 1 <= res_g <= max_galaxy
                 and res_s == expected_system
+                and (1 <= res_g <= max_galaxy and expected_galaxy > max_galaxy)
             )
             if matched or wrapped:
                 busy_s = max(0.0, float(not_busy_perf[0]) - t0_perf) if not_busy_perf[0] is not None else 0.0
                 _finalize_nav_wait(nav_st, slept_box=slept_box, ajax_busy_elapsed_s=busy_s)
                 return True, (True, (expected_galaxy, expected_system) if matched else (res_g, res_s))
             if bail_if_idle_unchanged and not busy and not animating and (client_monotonic() - started) >= 0.90:
-                if before_coords is not None and (cur_g, cur_s) == before_coords and (res_g, res_s) == before_coords:
-                    return True, (False, None)
-                if res_g > 0 and res_g != expected_galaxy:
+                unchanged = (
+                    before_coords is not None and (cur_g, cur_s) == before_coords and (res_g, res_s) == before_coords
+                )
+                if unchanged or (res_g > 0 and res_g != expected_galaxy):
                     return True, (False, None)
             return False, (False, None)
 
-        out, timed_out = _run_tracked_poll(
-            _step_landed,
-            timeout_s=min(4.0, max(0.4, state.timeout * 0.35)),
-            poll_s=0.025,
-            max_timeout_s=4.0,
-            wait_label="galaxy.step_landed",
-            sleep_fn=tracked_sleep,
-        )
+        wait_s = min(4.0, max(0.4, state.timeout * 0.35))
+        out, timed_out = _run_tracked_poll(_step_landed, wait_s, 0.025, "galaxy.step_landed", tracked_sleep, max_t=4.0)
         typed_out = cast(tuple[bool, tuple[int, int] | None] | None, out)
         return typed_out if (not timed_out and typed_out is not None) else (False, None)
 

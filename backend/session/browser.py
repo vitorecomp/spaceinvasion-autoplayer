@@ -210,6 +210,8 @@ def attach_chrome_driver(port: int = DEFAULT_DEBUG_PORT, timeout: float = 25.0, 
     resolved_host = _resolve_cdp_host(host, DEFAULT_DEBUG_HOST)
     options = ChromeOptions()
     options.debugger_address = f"{resolved_host}:{port}"
+    # Explicit `wait_frame_ready` probes inspect DOM readiness without blocking on slow images/banners.
+    options.page_load_strategy = "none"
     svc = _build_chrome_service()
     msg = f"Failed to attach Selenium to Chrome at {host}:{port}"
     return start_and_configure_driver(webdriver.Chrome, options, svc, timeout, msg)
