@@ -12,10 +12,13 @@ from backend.core.inbox_sweep import (
     INBOX_SWEEP_EVENT_KIND,
     INBOX_SWEEP_PERSONAL_FOLDERS,
     INBOX_SWEEP_PRE_WAVE_BLOCK_SECONDS,
+    INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS,
+    INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS,
     InboxSweepRunState,
     build_personal_inbox_notification_spec,
     compute_remaining_sweep_messages,
     is_in_pre_wave_window,
+    resolve_inbox_sweep_slice_budget_seconds,
 )
 from backend.core.model import GameState
 from backend.core.standing_save import is_standing_save_action
@@ -26,7 +29,11 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_fuel_runtime import collect_recent_hostile_alert_events
 from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, sanitize_json_dict
-from backend.runtime.bridge._hostile_lifecycle import is_enemy_spy_watch_active, resolve_bridge_now_wall
+from backend.runtime.bridge._hostile_lifecycle import (
+    is_enemy_spy_watch_active,
+    resolve_bridge_now_wall,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._inbox_sweep_ops import save_inbox_sweep_state
 from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
 from backend.runtime.bridge._state_freshness import has_matured_research_queue, should_fetch_safety_research
@@ -74,6 +81,74 @@ def _priority_work_guard_reason(
     return None
 
 
+def is_inbox_watch_active(ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None) -> bool:
+    """Return True while enemy SPY 2h heightened watch is active on `state` or `ctx.last_state`."""
+    eff_state = state if state is not None else ctx.last_state
+    eff_now = resolve_bridge_now_wall(ctx, eff_state, now_ts)
+    return is_enemy_spy_watch_active(ctx, eff_state, now_ts=eff_now) or (
+        ctx.last_state is not None and is_enemy_spy_watch_active(ctx, ctx.last_state, now_ts=eff_now)
+    )
+
+
+def resolve_slice_budget_for_ctx(
+    ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
+) -> tuple[bool, float]:
+    """Return `(watch_active, slice_budget_seconds)` accounting for live watch home-obs freshness."""
+    eff_state = state if state is not None else ctx.last_state
+    eff_now = resolve_bridge_now_wall(ctx, eff_state, now_ts)
+    watch_active = is_inbox_watch_active(ctx, eff_state, now_ts=eff_now)
+    obs_age = resolve_seconds_since_last_valid_home_observation(ctx, now_ts=eff_now) if watch_active else None
+    return watch_active, resolve_inbox_sweep_slice_budget_seconds(
+        watch_active=watch_active,
+        obs_age_seconds=obs_age,
+    )
+
+
+def make_sweep_mid_check_fn(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    scheduled: bool,
+    dry_run: bool,
+    wall_fn: Callable[[], float],
+    mono_fn: Callable[[], float],
+) -> Callable[[], str | None]:
+    """Return a zero-arg mid-slice guard using the 50s watch home-observation ceiling."""
+
+    def _check() -> str | None:
+        ok, reason = check_inbox_sweep_preconditions(
+            ctx,
+            state,
+            scheduled=scheduled,
+            dry_run=dry_run,
+            now_ts=float(wall_fn()),
+            now_mono=float(mono_fn()),
+            watch_max_obs_age_seconds=INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS,
+        )
+        return None if ok else reason
+
+    return _check
+
+
+def has_open_hostile_alert_or_escape_target(
+    ctx: BridgeContext, state: GameState | None = None, *, now_ts: float | None = None
+) -> str | None:
+    """Return `"hostile_alert"` or `"hostile_watch"` when an open attack or docked escape target exists."""
+    eff_state = state if state is not None else ctx.last_state
+    eff_now = resolve_bridge_now_wall(ctx, eff_state, now_ts)
+    if (
+        bool(ctx.bot_control.get("hostile_alert_active"))
+        or has_active_hostile_attack(eff_state, now_ts=eff_now)
+        or (ctx.last_state is not None and has_active_hostile_attack(ctx.last_state, now_ts=eff_now))
+    ):
+        return "hostile_alert"
+    if has_docked_hostile_escape_target(eff_state) or (
+        ctx.last_state is not None and has_docked_hostile_escape_target(ctx.last_state)
+    ):
+        return "hostile_watch"
+    return None
+
+
 def check_inbox_sweep_preconditions(
     ctx: BridgeContext,
     state: GameState | None = None,
@@ -82,8 +157,9 @@ def check_inbox_sweep_preconditions(
     dry_run: bool = False,
     now_ts: float | None = None,
     now_mono: float | None = None,
+    watch_max_obs_age_seconds: float = INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS,
 ) -> tuple[bool, str]:
-    """Verify anti-bot, probation, hostile/watch, wave-12m, P0 escape, standing save, and research gates."""
+    """Verify anti-bot, probation, open-alert, watch home-obs freshness, wave-12m, and priority gates."""
     eff_state = state if state is not None else ctx.last_state
     eff_now = resolve_bridge_now_wall(ctx, eff_state, now_ts)
     eff_mono = float(now_mono) if (now_mono is not None and now_mono > 0.0) else time.monotonic()
@@ -100,10 +176,12 @@ def check_inbox_sweep_preconditions(
         return False, "paused"
     if ctx.rate_limit_remaining() > 0.0:
         return False, "rate_limit"
-    if bool(ctx.bot_control.get("hostile_alert_active")) or has_active_hostile_attack(eff_state, now_ts=eff_now):
-        return False, "hostile_alert"
-    if has_docked_hostile_escape_target(eff_state) or is_enemy_spy_watch_active(ctx, eff_state, now_ts=eff_now):
-        return False, "hostile_watch"
+    if (hostile_reason := has_open_hostile_alert_or_escape_target(ctx, eff_state, now_ts=eff_now)) is not None:
+        return False, hostile_reason
+    if is_inbox_watch_active(ctx, eff_state, now_ts=eff_now):
+        obs_age = resolve_seconds_since_last_valid_home_observation(ctx, now_ts=eff_now)
+        if obs_age is None or obs_age >= float(watch_max_obs_age_seconds):
+            return False, "watch_home_stale"
     if dry_run:
         return True, "ok"
 
@@ -303,6 +381,10 @@ __all__ = [
     "emit_personal_inbox_notifications",
     "finalize_sweep_slice",
     "handle_sweep_failure",
+    "has_open_hostile_alert_or_escape_target",
+    "is_inbox_watch_active",
+    "make_sweep_mid_check_fn",
     "record_inbox_sweep_done_event",
     "record_inbox_sweep_failure_bell",
+    "resolve_slice_budget_for_ctx",
 ]
