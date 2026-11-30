@@ -82,23 +82,6 @@ export const AppSidebar: React.FC = () => {
 
   const botCtrl = dashboard?.bot_control || {};
   const paused = Boolean(botCtrl.paused);
-  const modeVal = uiPrefs.modeOverride || botCtrl.mode_override || "auto";
-  const runBadgeText = paused ? "PAUSED" : modeVal === "dry-run" ? "DRY" : "RUN";
-  const runBadgeCls = paused
-    ? "run-badge tabular is-paused"
-    : modeVal === "dry-run"
-      ? "run-badge tabular is-dry"
-      : "run-badge tabular";
-
-  const batchIv = safeFiniteNumber(
-    health.action_batch_interval_seconds ?? dashboard?.config?.action_batch_interval_seconds,
-    null
-  );
-  const budgetText = dashboard
-    ? batchIv !== null && batchIv > 0
-      ? `BATCH ${Math.round(batchIv)}s`
-      : `${health.remaining_hourly_actions ?? "—"} OPS/HR`
-    : "-- OPS/HR";
 
   const cfgMode = String(
     dashboard?.config?.planner_mode ||
@@ -368,15 +351,6 @@ export const AppSidebar: React.FC = () => {
         </nav>
 
         <section className="sidebar-section sidebar-autopilot" aria-label="Commander autopilot">
-          <div className="autopilot-status">
-            <span className={runBadgeCls} id="loop-run-badge">
-              {runBadgeText}
-            </span>
-            <span className="budget-readout tabular" id="val-budget">
-              {budgetText}
-            </span>
-          </div>
-
           <div className="stack-actions">
             <button
               type="button"

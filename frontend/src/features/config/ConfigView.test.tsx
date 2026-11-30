@@ -71,8 +71,10 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       </ConsoleProvider>
     );
 
-    // Sidebar autopilot renders only the Pause/Unpause button (no Sync or Run 1 Tick)
+    // Sidebar autopilot renders only the Pause/Unpause button (no RUN/BATCH status, Sync, or Run 1 Tick)
     expect(container.querySelector("#btn-pause-toggle")?.textContent).toBe("Pause");
+    expect(container.querySelector("#loop-run-badge")).toBeNull();
+    expect(container.querySelector("#val-budget")).toBeNull();
     expect(container.querySelector("#btn-sync")).toBeNull();
     expect(container.querySelector("#btn-tick-now")).toBeNull();
 
@@ -440,8 +442,10 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       </ConsoleProvider>
     );
 
-    // Sidebar autopilot renders only the Pause/Unpause button (no Sync or Run 1 Tick)
+    // Sidebar autopilot renders only the Pause/Unpause button (no RUN/BATCH status, Sync, or Run 1 Tick)
     expect(container.querySelector("#btn-pause-toggle")?.textContent).toBe("Pause");
+    expect(container.querySelector("#loop-run-badge")).toBeNull();
+    expect(container.querySelector("#val-budget")).toBeNull();
     expect(container.querySelector("#btn-sync")).toBeNull();
     expect(container.querySelector("#btn-tick-now")).toBeNull();
 
