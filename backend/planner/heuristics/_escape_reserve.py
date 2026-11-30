@@ -21,6 +21,7 @@ from backend.core.colony_escape_reserve import (
     transmitter_unit_cost,
 )
 from backend.core.config import StrategyConfig
+from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end, simulate_planet_shipyard_queue
@@ -355,9 +356,16 @@ def plan_colony_escape_station_actions(
             if q1 > 0
             else f"+{q2} cargo s3 for {catalog.fmt_compact_int(w_mks)} waiting"
         )
+        under_alert = any(
+            (is_hostile_attack_alert(fa) or bool(getattr(fa, "hostile", False)))
+            and normalize_coords(getattr(fa, "target_coords", "")) == entry.coords
+            for fa in (state.fleet_alerts or ())
+        )
+        escape_cap_mks = max(0, entry.docked_s3 + entry.inbound_station_s3) * max(1, plan.cap_per_s3)
+        prio = "P1" if (q1 > 0 and (under_alert or entry.cur_mks > escape_cap_mks)) else "P2"
         out.append(
             PlannedAction(
-                priority="P1" if q1 > 0 else "P2",
+                priority=prio,
                 kind="STATION",
                 planet_id=hub.planet_id,
                 planet_coords=_safe_strategy_str(hub.coords),
