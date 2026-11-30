@@ -35,7 +35,7 @@ export const AG_NUM_DEFAULTS: Record<string, number> = {
   home_galaxy_min_page_delay_seconds: 0.15,
   strategic_sweep_budget: 50,
   strategic_sweep_min_interval_minutes: 60,
-  strategic_sweep_min_spacia: 2,
+  strategic_sweep_min_spacia: 1,
   galaxy_scan_click_delay_seconds: 1.5,
   galaxy_scan_click_jitter_seconds: 0.6,
   reserved_spy_slots: 1,

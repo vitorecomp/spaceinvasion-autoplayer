@@ -23,13 +23,14 @@ from backend.planner.heuristics import _fleet_bash as _bash
 from backend.planner.heuristics import _tutorial_tasks as _tt
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._fleet_slot_limits import (
+    _iter_eligible_planets,
+    _planet_attack_ships,
     cached_slot_count,
     default_fleet_slot_limit,
     fleet_slot_limits,
     select_probe_planet,
 )
 from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
-from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS
 
 
 @dataclass(frozen=True)
@@ -182,30 +183,6 @@ class _FleetContext:
         return max(0, int(self.save_res_by_pid.get(p_obj.planet_id, 0)))
 
 
-def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False, reserved_s3: int = 0) -> dict[str, int]:
-    resv = max(0, reserved_s3)
-    return {
-        k: v
-        for k in _COMBAT_AND_RAID_SHIP_KEYS
-        if (allow_starbases or k != "s16")
-        and (v := max(0, _safe_strategy_int(planet.ships.get(k, 0), 0)) - (resv if k == "s3" else 0)) > 0
-    }
-
-
-def _iter_eligible_planets(
-    state: GameState, active: PlanetState, undersized_pids: set[int], locked_pids: frozenset[int] = frozenset()
-) -> list[PlanetState]:
-    seen: set[int] = set()
-    eligible: list[PlanetState] = []
-    for candidate in (active, *state.planets):
-        pid = candidate.planet_id
-        if pid in seen or pid in locked_pids or (pid in undersized_pids and pid != active.planet_id):
-            continue
-        seen.add(pid)
-        eligible.append(candidate)
-    return eligible
-
-
 def _collect_ship_pools(
     state: GameState,
     active: PlanetState,
@@ -329,12 +306,8 @@ def _build_fleet_context(
 ) -> _FleetContext | None:
     """Assemble fleet inventory, colony counts, and Bash state; return `None` if nothing can run."""
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    tut_fight, tut_spy, tut_recycle, tut_colonize = (
-        _tt._tutorial_fight_task(state),
-        _tt._tutorial_spy_task(state),
-        _tt._tutorial_recycle_task(state),
-        _tt._tutorial_colonize_task(state),
-    )
+    tut_fight, tut_spy = _tt._tutorial_fight_task(state), _tt._tutorial_spy_task(state)
+    tut_recycle, tut_colonize = _tt._tutorial_recycle_task(state), _tt._tutorial_colonize_task(state)
 
     max_planets_cap = _bash._resolve_ctx_max_planets(cfg, state.raid_stats)
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))

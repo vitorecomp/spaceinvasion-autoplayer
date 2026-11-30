@@ -142,6 +142,7 @@ def resolve_colony_reserve_hub_planet_id(state: object) -> int | None:
         p
         for p in (getattr(state, "planets", ()) or ())
         if normalize_planet_type(getattr(p, "planet_type", "normal")) != "raid"
+        and "[rk]" not in str(getattr(p, "name", "") or "").lower()
     ]
     if not eligible:
         return None
@@ -203,7 +204,11 @@ def _collect_colony_entries(
         if hub_planet is not None and int(planet.planet_id) == int(hub_planet.planet_id):
             continue
         ptype = normalize_planet_type(getattr(planet, "planet_type", "normal"))
-        if ptype in ("raid", "asteroid") or is_undersized_fresh_colony(planet, state, min_fields):
+        if (
+            ptype in ("raid", "asteroid")
+            or "[rk]" in str(getattr(planet, "name", "") or "").lower()
+            or is_undersized_fresh_colony(planet, state, min_fields)
+        ):
             continue
         cur_kryptonite = max(0, coerce_int(planet.resources.kryptonite, 0))
         cur_mks = (
