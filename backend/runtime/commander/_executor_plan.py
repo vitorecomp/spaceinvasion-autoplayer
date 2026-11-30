@@ -16,6 +16,8 @@ from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
+from backend.runtime.commander._batch_deduct import ActionDedupKey as ActionDedupKey
+from backend.runtime.commander._batch_deduct import action_dedup_key as action_dedup_key
 from backend.runtime.commander._executor_hostile import (
     build_urgent_p0_escape_actions,
     filter_hostile_locked_candidates,
@@ -39,14 +41,12 @@ from backend.runtime.commander.errors import (
     is_automation_paused_or_gated,
     is_captcha_error,
     safe_cmd_int,
-    safe_cmd_opt_int,
     safe_cmd_str,
     safe_finite_float,
 )
 from backend.runtime.commander.payloads import hold_busy_fleet_slots, planned_action_from_dict
 from backend.runtime.commander_client import GameApiError
 
-ActionDedupKey = tuple[str, int, int | None, int | None, str]
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
@@ -54,10 +54,6 @@ def decode_matching_state(raw_state: Mapping[str, object], reference: object) ->
     """Decode ``raw_state`` into ``core.model.GameState``."""
     _ = reference
     return model_game_state_from_dict(raw_state)
-
-
-def _to_legacy_state(state: GameStateCmdLike) -> ModelGameState:
-    return cast(ModelGameState, state)
 
 
 def to_canonical_action(act: PlannedActionCmdLike) -> PlannedAction:
@@ -78,17 +74,6 @@ def to_canonical_action(act: PlannedActionCmdLike) -> PlannedAction:
         executable_now=act.executable_now,
         wait_seconds=act.wait_seconds,
         manual_queue_id=act.manual_queue_id,
-    )
-
-
-def action_dedup_key(act: PlannedActionCmdLike) -> ActionDedupKey:
-    """Return stable deduplication identity for a planned action within one tick."""
-    return (
-        act.kind,
-        safe_cmd_int(act.planet_id, 0),
-        safe_cmd_opt_int(act.target_id),
-        safe_cmd_opt_int(act.target_level),
-        safe_cmd_str(act.target_name),
     )
 
 
@@ -134,6 +119,19 @@ def pick_next_ready_action(
     ]
     if p0_escape:
         return p0_escape[0]
+    from backend.runtime.commander._standing_save_wakeup import pick_standing_save_pair_action
+
+    if (
+        pair_act := pick_standing_save_pair_action(
+            cur_actions,
+            attempted,
+            only_parallel_builds=only_parallel_builds,
+            build_streak=build_streak,
+            build_streak_max=build_streak_max,
+            hostile_locked_pids=hostile_locked_pids,
+        )
+    ) is not None:
+        return pair_act
     if only_parallel_builds:
         candidates = [
             a
@@ -256,6 +254,7 @@ def compute_tick_actions(
     last_gate_cleared_ts: float | None = None,
     api_boot_ts: float | None = None,
     night_flush_wait_rounds_by_pid: dict[int, int] | None = None,
+    night_flush_attempted_pids: set[int] | None = None,
     stale_resume_observe_only: bool = False,
     stale_resume_awaiting_fresh_plan: bool = False,
     home_obs_stale: bool = False,
@@ -291,7 +290,7 @@ def compute_tick_actions(
             if compute_rate_limit_backoff(exc_txt) is not None or is_captcha_error(exc_txt):
                 raise
     if chosen is None:
-        st_for_plan = _to_legacy_state(cur_st)
+        st_for_plan = cast(ModelGameState, cur_st)
         raw_base = plan_actions(
             st_for_plan,
             config=cfg,
@@ -325,6 +324,7 @@ def compute_tick_actions(
         eff_await_plan=eff_await_plan,
         home_obs_stale=home_obs_stale,
         night_flush_wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
+        night_flush_attempted_pids=night_flush_attempted_pids,
         attempted_keys=attempted_keys,
     )
 
@@ -353,6 +353,7 @@ class TickPlanContext:
     home_obs_stale: bool = False
     attempted_keys: set[ActionDedupKey] = field(default_factory=set)
     night_flush_wait_rounds_by_pid: dict[int, int] = field(default_factory=dict)
+    night_flush_attempted_pids: set[int] = field(default_factory=set)
     on_plan_response: Callable[[Mapping[str, object]], None] | None = None
 
     def recompute(self, st: GameStateCmdLike, mq: Sequence[Mapping[str, object]] | None) -> list[PlannedAction]:
@@ -377,6 +378,7 @@ class TickPlanContext:
             last_gate_cleared_ts=self.last_gate_cleared_ts,
             api_boot_ts=self.api_boot_ts,
             night_flush_wait_rounds_by_pid=self.night_flush_wait_rounds_by_pid,
+            night_flush_attempted_pids=self.night_flush_attempted_pids,
             stale_resume_observe_only=self.stale_resume_observe_only,
             stale_resume_awaiting_fresh_plan=self.stale_resume_awaiting_fresh_plan,
             home_obs_stale=self.home_obs_stale,
