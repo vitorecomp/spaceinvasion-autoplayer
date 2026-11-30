@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import math
 
 from backend.combat.cargo import fleet_cargo_capacity
+from backend.combat.flight import estimate_resource_per_hour
 from backend.combat.simulator import RaidRecommendation
+from backend.combat.target_discovery import expected_target_loot, min_flight_times_seconds
 from backend.core._open_price_missions import (
     evaluate_attack_open_price,
     evaluate_spy_open_price,
     gate_transport_action_open_price,
 )
+from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.open_price import OpenPriceVerdict
-from backend.planner.heuristics._common import _safe_strategy_int
+from backend.core.page_cost import should_skip_discovery_probe_by_view_price
+from backend.core.target_blocks import is_discovery_scan_fresh
+from backend.planner._eta_helpers import format_duration
+from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext
+from backend.planner.heuristics._fleet_spy_respy import _SpyContextMeta
 from backend.planner.heuristics._transport_format import format_loan_action
 
 
@@ -76,6 +84,83 @@ def resolve_spy_open_price_verdict(
     )
 
 
+def format_discovery_spy_ev_note(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    *,
+    stale_intel: bool,
+    has_attack_origins: bool,
+    raid_rt_seconds: float,
+    op_verdict: OpenPriceVerdict | None,
+) -> tuple[str, float]:
+    """Return `(reason_suffix, unlocked_ev_rph)` when a first-seen raid `SPY` clears active `open_price`."""
+    if (
+        stale_intel
+        or ctx.tutorial_spy_pending
+        or not bool(getattr(cfg, "allow_raids", False))
+        or not has_attack_origins
+        or raid_rt_seconds <= 0.0
+        or op_verdict is None
+        or not op_verdict.active
+        or not op_verdict.allowed
+        or op_verdict.exempt
+    ):
+        return "", 0.0
+    net_ev_wtd = float(op_verdict.value_wtd) - float(op_verdict.open_price_wtd)
+    if not math.isfinite(net_ev_wtd) or net_ev_wtd <= 0.0:
+        return "", 0.0
+    rt_h = max(1.0 / 3_600.0, float(raid_rt_seconds) / 3_600.0)
+    ev_rph = round(net_ev_wtd / rt_h)
+    if ev_rph <= 0:
+        return "", 0.0
+    return f" (ev ~{round(net_ev_wtd):,} · {format_duration(raid_rt_seconds)} raid · {ev_rph:,} res/h)", float(ev_rph)
+
+
+def evaluate_discovery_spy_with_ev(
+    raw: Mapping[str, object],
+    norm_coords: str,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+) -> tuple[OpenPriceVerdict, str, float] | None:
+    """Check discovery freshness/view-price and return `(verdict, ev_note, rank_rph)` when eligible."""
+    max_scan_age_h = max(0, _safe_strategy_int(getattr(cfg, "discovery_max_scan_age_hours", 24), 24))
+    s_gal, s_sys, _ = _parse_gal_sys_pos(norm_coords)
+    raw_scan_ts = _safe_strategy_float(raw.get("last_scanned_ts"), 0.0)
+    eff_scan_ts = raw_scan_ts if raw_scan_ts > 0.0 else ctx.scanned_map.get(f"{s_gal:02d}:{s_sys:03d}", 0.0)
+    if not ctx.tutorial_spy_pending and not is_discovery_scan_fresh(
+        eff_scan_ts, max_age_hours=max_scan_age_h, now_ts=ctx.ref_now
+    ):
+        return None
+    exp_loot = expected_target_loot(
+        raw,
+        spacia_prior_loot=meta.spacia_prior,
+        yellow_prior_loot=meta.yellow_prior,
+        plunder_percent=meta.plunder_pct,
+    )
+    if should_skip_discovery_probe_by_view_price(
+        expected_loot=exp_loot,
+        view_price_res=meta.view_price_res,
+        spy_via_galaxy_bar=meta.spy_via_galaxy_bar,
+        is_tutorial=ctx.tutorial_spy_pending,
+    ):
+        return None
+    _, rt_s = min_flight_times_seconds(
+        meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
+    )
+    op_verdict = resolve_spy_open_price_verdict(raw, ctx, plunder_pct=meta.plunder_pct, is_respy=False)
+    ev_note, ev_rph = format_discovery_spy_ev_note(
+        cfg,
+        ctx,
+        stale_intel=False,
+        has_attack_origins=bool(meta.attack_origins),
+        raid_rt_seconds=rt_s,
+        op_verdict=op_verdict,
+    )
+    score_rph = ev_rph if ev_rph > 0.0 else estimate_resource_per_hour(exp_loot, rt_s)
+    return op_verdict, ev_note, score_rph
+
+
 def format_and_gate_hub_loan(
     state: GameState,
     hub: PlanetState,
@@ -121,7 +206,9 @@ def format_and_gate_hub_loan(
 
 
 __all__ = [
+    "evaluate_discovery_spy_with_ev",
     "format_and_gate_hub_loan",
+    "format_discovery_spy_ev_note",
     "resolve_attack_open_price_hold",
     "resolve_spy_open_price_verdict",
 ]

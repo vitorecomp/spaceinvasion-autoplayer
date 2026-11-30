@@ -314,8 +314,10 @@ def ai_tick_rank_key(
         and (coerce_int(act.planet_id, 0) in idle_shipyard_pids or is_low_horizon_starbase_sink(act))
     ):
         return (2, 0, 0, 0.0, 0)
-    if (tier == 2 and kind == "ATTACK") or (
-        tier == 4 and kind in ("RECYCLE", "STATION", "TRANSPORT") and bool(act.executable_now)
+    if (
+        (tier == 2 and kind == "ATTACK")
+        or (tier == 3 and kind == "SPY" and bool(act.executable_now))
+        or (tier == 4 and kind in ("RECYCLE", "STATION", "TRANSPORT") and bool(act.executable_now))
     ):
         val_rph = unified_high_value_fleet_rph(
             act,
@@ -325,7 +327,11 @@ def ai_tick_rank_key(
         )
         if val_rph is not None:
             val_bs = value_per_browser_second(val_rph, kind, state=state)
-            kind_tie = 0 if kind == "STATION" else (1 if kind == "RECYCLE" else (2 if kind == "TRANSPORT" else 3))
+            kind_tie = (
+                0
+                if kind == "STATION"
+                else (1 if kind == "RECYCLE" else (2 if kind == "TRANSPORT" else (3 if kind == "ATTACK" else 4)))
+            )
             return (2, 1, 0, -val_bs, kind_tie)
         if kind == "ATTACK":
             return (4, is_manual, 6, -priced_action_rph(act, state=state), 0)
