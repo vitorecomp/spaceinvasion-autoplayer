@@ -24,7 +24,7 @@ def query_toplist_watch_rows(
     now_ts: float | None = None,
     limit: int = 5000,
 ) -> tuple[ToplistSnapshotRecord, ...]:
-    """Read recent daily `toplist_snapshots` rows within `window_days` UTC ordered chronologically."""
+    """Read newest daily `toplist_snapshots` rows within `window_days` UTC, returned oldest first."""
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     days = max(1, min(90, int(window_days)))
     cutoff_dt = datetime.fromtimestamp(eff_now, tz=timezone.utc) - timedelta(days=days)
@@ -37,13 +37,13 @@ def query_toplist_watch_rows(
                 ToplistSnapshot.point_type == (str(point_type or "1").strip() or "1"),
                 ToplistSnapshot.day_utc >= cutoff_day,
             )
-            .order_by(ToplistSnapshot.day_utc.asc(), ToplistSnapshot.rank.asc(), ToplistSnapshot.id.asc())
+            .order_by(ToplistSnapshot.day_utc.desc(), ToplistSnapshot.rank.desc(), ToplistSnapshot.id.desc())
             .limit(lim)
         )
         .scalars()
         .all()
     )
-    return tuple(toplist_to_dto(r) for r in rows)
+    return tuple(toplist_to_dto(r) for r in reversed(rows))
 
 
 def query_rank_watch_own_window(
