@@ -167,7 +167,13 @@ def sync_speed_bonus_alarm_for_db(
         for item in matching:
             nid = safe_api_int(item.get("id"), 0)
             if nid > 0:
-                db.acknowledge_notification(nid, status="dismissed", ts=eff_now)
+                db.acknowledge_notification(
+                    nid,
+                    status="dismissed",
+                    note="Speed bonus healthy / goal met",
+                    who="bot:speed_bonus_alarm",
+                    ts=eff_now,
+                )
         return "cleared"
 
     assert alarm is not None
@@ -185,7 +191,13 @@ def sync_speed_bonus_alarm_for_db(
         if item.get("status") != "unread":
             nid = safe_api_int(item.get("id"), 0)
             if nid > 0:
-                db.acknowledge_notification(nid, status="dismissed", ts=eff_now)
+                db.acknowledge_notification(
+                    nid,
+                    status="dismissed",
+                    note=f"Superseded by updated speed bonus alarm ({alarm.reason})",
+                    who="bot:speed_bonus_alarm",
+                    ts=eff_now,
+                )
 
     db.create_or_bump_notification(
         title=alarm.title,

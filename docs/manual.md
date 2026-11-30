@@ -166,6 +166,40 @@ curl -s -X POST http://127.0.0.1:8787/command -H 'Content-Type: application/json
   - **Daily Missions & Pioneer Path (`missions_inspect`)**: Operators may open `internalUniverse` via Navi menu, click the visible `Missions` tab once, wait up to 15 s for `#uni-quests`, and inspect redacted panel HTML/text alongside Events tab Pioneer Path metadata read-only via `missions_inspect`; by default zero mission cards, claim buttons, or external links are clicked (`open_card` optionally accepts only the whitelisted daily `"Debris Harvest"` card after zero-price verification, never the weekly bar or `"Urplasma Mission"`), and no automated planner or executor path may call it.
   - **Bonus Inventory (`inventory_inspect`)**: Operators may open `internalEconomy` via `F_Navi`, click only the `Bonus Inventory` tab (`button[data-targetid="setting-multi"]`) once, and inspect redacted `#setting-multi` stock (`multi production stock`, `alien bonus stock`) and `SI_TPL.ecoOverview` countdown timers read-only via `inventory_inspect`; no activation, conversion, buy, or upgrade control inside `#setting-multi` is ever clicked, and no automated planner, executor, or commander path may call it.
   - **Activate Bonus Inventory Item (`inventory_activate`)**: Operators may dry-run (`dry_run=true` by default) or click `activate` on one uniquely matched in-stock item (`Normal Multi Production`, `Event Multi Production`, `Alien Spice Gain`, `Alien Spice Cap`, or explicit `enableProd=`/`enableAlienBonus=`) inside `#setting-multi` (`inventory_activate`), refusing ambiguous matches, `max`/disabled rows, paid/Urplasma/shop controls, and non-inventory confirmations while preserving the same `finally:` cleanup, planet-switch verification, HTML redaction, and append-only telemetry/alert guarantees as `shop_claim_free`.
+  - **Toplist Inspection (`toplist_read`)**: Operators may read `internalToplist` read-only via `GET` (`point_type` in `"1"` Total [default] / `"2"` Spaceship/Defence / `"3"` Building / `"4"` Research / `"6"` Spice, `place` in `0..100000` step `100` [default `0`], and `dry_run=true` by default — zero browser calls until explicitly set to `false`). Live calls enforce gate, login, pause, rate-limit, boot/gate probation, open hostile/fleet alert, and galaxy-scan guards before touching Chrome, cap views at `<= 4` via `PAGE_LEDGER`, persist rows to append-only `toplist_snapshots` under the page's actual `place`, and never modify daily `rank_watch` coverage or status.
+
+### Economy Focus (`Starbases | Growth | Rank` switch)
+
+The Operator Console Scanner HUD exposes the three-position **`economy_focus`** switch (`Starbases | Growth | Rank`, default `"starbases"`), also configurable via `update_config`. Switching positions derives plan and runtime behavior **without mutating** saved `payback_window_days`, `planner_valuation`, or `starbase_sink_enabled` (so switching back restores prior behavior identically) and triggers an immediate AI-Planner replan.
+
+- **Config Optimizer rule (all modes):** In **every** position (`starbases`, `growth`, and `rank`), the Config Optimizer remains tuned to Imperial starbases and its goals remain the hard cap for every field-using building (`cap_buildings_to_co_targets=True`); economy focus changes **only the planners**.
+- **`Starbases` (`economy_focus="starbases"`, default):** Uses saved `payback_window_days` (default `14 d`), keeps Blast furnaces ON under `furnace-duty`, keeps Hub lender Starbase-horizon and listed-sink withholding active, and runs the continuous `s16` sink.
+- **`Growth` (`economy_focus="growth"`, Row 5b-`168h`):** Uses `economy_focus_growth_payback_days` (default `30 d`); Blast furnaces stay ON under `furnace-duty` untouched; `hub_lender` funds colony building steps ahead of `P2` Starbase orders (zero Starbase horizon or listed-sink withholding) and activates a single FIFO-1 Hub sink reserve only when a funded colony step has been loan-short for `>= economy_focus_loan_starvation_hours` (`168 h` default), releasing it immediately once funded; the Starbase sink stays ON for hourly leftovers. Emits informational non-action milestone bells at `90%` and `100%` build-out without auto-switching back.
+- **`Rank` (`economy_focus="rank"` — kept OFF until the operator reviews [Plan Page 23](./ai-strategy-plan/23-three-positions.md) and chooses to enable it):**
+  - **Planner ordering:** Plan-time `valuation_mode="points"` (`1:1:1:0` Pig/Metal/Kryptonite/Spice, smelting counted as `-1` PMK loss, payback cutoff OFF, still capped at Config Optimizer goals), sequencing compounding mines and accelerators ahead of `b2`/`b4` tail goals so the empire still finishes on the Starbase-optimal configuration.
+  - **Blast furnaces:** Strictly demand-driven — ON only when a funded non-starbase step needs Metal inside its start horizon (local per-step check or empire donor pool) or when local Pig iron storage hits the overflow backstop (`>= 99%` ON / `< 95%` OFF after subtracting executable outgoing Hub convoys and loans); **never** ON for the Starbase sink (and skips `boost-prep` 100% furnace locks).
+  - **Hub loans & leftover Starbase sink:** Runs `hub_lender` first and keeps the Starbase sink ON only for existing/raided Metal and surplus Kryptonite/Spice above Hub JIT/research, planned `P1` loans, and lender-horizon funded colony steps — and **pauses the sink while an active Merchant Assistant window is open**.
+  - **Merchant rebalancing:** While a Merchant window is active, converts surplus Spice, surplus Metal, and excess Kryptonite (`1 K -> 2 P`) into Pig iron and Kryptonite in the active plan's remaining ratio (`2.16:1` fallback) inside all existing Merchant guards and escape fuel floors.
+- See [Plan Page 21](./ai-strategy-plan/21-economy-focus.md) and the three-position forecast table in [Plan Page 23](./ai-strategy-plan/23-three-positions.md) for Pessimistic and Clean Endogenous forecasts and Starbase-vs-points costs.
+
+### Notification Bell Rules (post-`notif-autoclose`)
+
+All Operator Console notifications in `ui_notifications` are strictly append-only: rows are **soft-deleted** (`status="dismissed"`) with structured resolution metadata in `details.resolution` (`{who, why, when}`), never hard-deleted (`DELETE FROM` / `DROP TABLE` never used).
+
+- **Automatic soft-delete:**
+  - `action_aborted` rows auto-dismiss when the same `(action_kind, planet_coords)` executes cleanly afterwards.
+  - Gate and login alerts (`captcha_gate`, `login_blocked`) auto-dismiss when the gate clears and automation resumes.
+  - Escape and hostile alerts (including `escape_starbase_refused`) auto-dismiss only after post-action state confirms `docked_s16 == 0` and no active hostile/fleet alert or pending battle check remains (separating hostile escapes from `standing_save` alerts and protecting post-reload pre-boot alerts).
+  - `furnace_duty_low` auto-dismisses only on positive observed recovery evidence (never on empty/boot snapshots or unknown bindings).
+  - Informational rows (`severity="info"`) auto-dismiss after `24 h`; action-required categories never auto-expire.
+- **Commands & Bell UI:** `notification_ack` accepts an optional `note` (and `who`) stored in `details.resolution`; `notifications_ack_all` accepts `scope` (`"unread"` default, `"read"`, or `"all"`) and preserves existing `details.resolution` when bulk-dismissing without a note. The Operator Console bell lists **active** rows only (`status="active"` default), while the **History** (`dismissed`) filter displays soft-deleted rows together with their stored `details.resolution`.
+
+### Daily Ranking Read (`rank_watch`)
+
+Alongside manual `toplist_read` inspections, the bridge runs an automatic daily ranking watch (`rank_watch`) once per UTC day (`point_type="1"` Total only):
+
+- **Coverage & storage:** Reads page 1 (benchmark ranks `1, 10, 50, 100`) plus the page containing the next `10` ranks ahead of the account's own rank, persisting rows to `toplist_snapshots` and exposing the summary in `/dashboard` (`ranking.rank_watch`, including daily gain and pass-date estimates whenever observed span is `>= 6 h`, with per-rank fallback to the latest observed day if a page is missing).
+- **Guards & retry caps:** Runs only on normal-priority ticks **outside `operator_quiet_hours_utc`**, boot/gate probation, pause/gate/login blocks, rate limits, and open hostile/fleet alerts. Daily coverage is tracked independently of manual `toplist_read` calls, with retries capped at **`3` attempts per UTC day** and a **`15`-minute (`900 s`) cooldown** across restarts.
 
 Quick read-only checks:
 
@@ -260,6 +294,9 @@ npm --prefix frontend run build
 npm --prefix frontend test
 
 # Python tests (hermetic, never touching live ports 8787/5433/9222/7900/5173)
+# Parallel full suite (recommended; point --out outside the repo)
+.venv/bin/python3 scripts/test_parallel.py --shards 6 --out /tmp/si_parallel_gate
+# Sequential fallback / targeted suites
 .venv/bin/pytest -v tests/invariants/ tests/unit/
 .venv/bin/pytest -v tests/e2e/
 ```

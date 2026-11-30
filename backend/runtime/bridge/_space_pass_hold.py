@@ -166,7 +166,13 @@ def sync_space_pass_notifications_for_db(
         if bool(task.get("free_collected", False)) or space_pass_task_key(period, name) in eff_held:
             for row in by_key.get(dkey, ()):
                 if row.get("status") != "dismissed" and (nid := safe_api_int(row.get("id"), 0)) > 0:
-                    db.acknowledge_notification(nid, status="dismissed", ts=eff_now)
+                    db.acknowledge_notification(
+                        nid,
+                        status="dismissed",
+                        note="Space Pass reward collected or claim window held",
+                        who="bot:space_pass",
+                        ts=eff_now,
+                    )
             continue
         done, goal = _opt_nonneg_int(task.get("done")), _opt_nonneg_int(task.get("goal"))
         if done is None or goal is None or goal <= 0 or done < goal or dkey in by_key:

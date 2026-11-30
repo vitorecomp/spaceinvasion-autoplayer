@@ -1,4 +1,4 @@
-"""Runtime state, strategy config, custom planet names, sweep, transmitter, and notifications mixin."""
+"""Runtime state, strategy config, custom planet names, sweep, and transmitter metadata mixin."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import re
 import time
 
 from backend.core.catalog import cap_json_int
-from backend.core.coords import normalize_coords
 from backend.core.transmitter_hold import TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC
 from backend.db.queries.gateway_reads import query_latest_shop_claim_free_ts
 from backend.parsing.statistics import normalize_game_statistics_record
@@ -23,7 +22,6 @@ from backend.runtime.bridge._db_gateway_common import (
     _loads_dict,
     _safe_float,
     _safe_int,
-    notification_to_dict,
 )
 
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
@@ -301,81 +299,6 @@ class _MetaGatewayMixin(_GatewayCore):
             return self.get_game_statistics()
         self.save_meta_json("game_statistics", payload, ts=eff_now)
         return dict(payload)
-
-    def create_or_bump_notification(
-        self,
-        *,
-        title: str,
-        message: str,
-        help_prompt: str = "",
-        severity: str = "warning",
-        category: str = "action_validation",
-        action_kind: str = "",
-        planet_coords: str = "",
-        target_name: str = "",
-        dedupe_key: str = "",
-        details: Mapping[str, object] | None = None,
-        status: str = "unread",
-        requires_action: bool | None = None,
-        dedupe_window_seconds: float | None = None,
-        ts: float | None = None,
-    ) -> dict[str, object]:
-        """Create a notification or increment `occurrence_count` on a matching active key."""
-        with self._store.repositories() as repos:
-            rec = repos.notifications.create_or_bump(
-                title=title,
-                message=message,
-                help_prompt=help_prompt,
-                severity=severity,
-                category=category,
-                action_kind=action_kind,
-                planet_coords=normalize_coords(planet_coords) if planet_coords.strip() else "",
-                target_name=target_name,
-                dedupe_key=dedupe_key,
-                details=details,
-                status=status,
-                requires_action=requires_action,
-                dedupe_window_seconds=dedupe_window_seconds,
-                ts=ts,
-            )
-        self._bump_change()
-        return notification_to_dict(rec)
-
-    def get_notification(self, notification_id: int | str) -> dict[str, object] | None:
-        """Fetch one notification by integer ID or `NTF-XXXX` code."""
-        with self._store.repositories() as repos:
-            rec = repos.notifications.get_by_id(notification_id)
-        return notification_to_dict(rec) if rec is not None else None
-
-    def get_notifications(self, *, status: str | None = None, limit: int = 50) -> list[dict[str, object]]:
-        """List persistent notifications ordered newest first."""
-        with self._store.repositories() as repos:
-            rows = repos.notifications.list_notifications(status=status, limit=limit)
-        return [notification_to_dict(r) for r in rows]
-
-    def unread_notification_count(self) -> int:
-        """Return count of unread UI notifications."""
-        with self._store.repositories() as repos:
-            return repos.notifications.unread_count()
-
-    def acknowledge_notification(
-        self, notification_id: int | str, *, status: str = "read", ts: float | None = None
-    ) -> dict[str, object] | None:
-        """Mark one notification `read`, `dismissed`, or `unread`."""
-        with self._store.repositories() as repos:
-            rec = repos.notifications.acknowledge(notification_id, status=status, ts=ts)
-        if rec is not None:
-            self._bump_change()
-            return notification_to_dict(rec)
-        return None
-
-    def acknowledge_all_notifications(self, *, status: str = "read", ts: float | None = None) -> int:
-        """Acknowledge all unread notifications and return the updated count."""
-        with self._store.repositories() as repos:
-            cnt = repos.notifications.acknowledge_all(status=status, ts=ts)
-        if cnt > 0:
-            self._bump_change()
-        return cnt
 
 
 __all__ = ["_MetaGatewayMixin"]

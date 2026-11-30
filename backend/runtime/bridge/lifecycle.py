@@ -19,6 +19,7 @@ from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_a
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
 from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
 from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import ack_gate_notifications_locked, record_gate_pause
@@ -32,6 +33,12 @@ from backend.runtime.bridge._lifecycle_hydrate import (
 )
 from backend.runtime.bridge._lifecycle_instance import build_runtime_state_payload, record_login_pause_for_ctx
 from backend.runtime.bridge._merchant_window import should_skip_merchant_validation_notif
+from backend.runtime.bridge._notif_autoclose import (
+    prune_expired_info_notifications_locked as _prune_info_notifs,
+)
+from backend.runtime.bridge._notif_autoclose import (
+    reconcile_action_aborted_notifications_locked as _reconcile_aborted_notifs,
+)
 from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
 from backend.runtime.bridge._snapshot_rebuilder import close_snapshot_rebuilder
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
@@ -192,16 +199,59 @@ class BridgeLifecycleService:
         record_login_pause_for_ctx(self._ctx, self.persist_runtime_state, exc, account=account)
 
     def ack_captcha_notifications_locked(self) -> None:
-        """Acknowledge unread CAPTCHA/anti-bot notifications after operator resume."""
+        """Soft-delete active CAPTCHA/anti-bot notifications after operator resume."""
         ack_gate_notifications_locked(
             self._ctx.db,
             dedupe_keys=("captcha:gate", "antibot:captcha_challenge"),
             categories=("captcha_gate", "antibot"),
+            who="bot:gate_resume",
+            why="CAPTCHA / anti-bot gate cleared and bot resumed",
+            now_ts=resolve_bridge_now_wall(self._ctx, self._ctx.last_state),
         )
 
     def ack_login_notifications_locked(self) -> None:
-        """Acknowledge unread manual login / universe selection notifications after operator resume."""
-        ack_gate_notifications_locked(self._ctx.db, dedupe_keys=("login:gate",), categories=("login_gate",))
+        """Soft-delete active manual login / universe notifications after operator resume."""
+        ack_gate_notifications_locked(
+            self._ctx.db,
+            dedupe_keys=("login:gate",),
+            categories=("login_gate",),
+            who="bot:gate_resume",
+            why="Login / universe gate cleared and bot resumed",
+            now_ts=resolve_bridge_now_wall(self._ctx, self._ctx.last_state),
+        )
+
+    def prune_expired_info_notifications_locked(
+        self,
+        *,
+        state: GameState | None = None,
+        now_ts: float | None = None,
+        max_age_seconds: float = _notif_core.INFO_NOTIFICATION_TTL_SECONDS,
+        force: bool = False,
+    ) -> int:
+        """Soft-delete non-action `info` notifications older than 24h."""
+        return _prune_info_notifs(
+            self._ctx,
+            state=state,
+            now_ts=now_ts,
+            max_age_seconds=max_age_seconds,
+            force=force,
+        )
+
+    def sync_periodic_notifications_locked(self, state: GameState, *, now_ts: float | None = None) -> None:
+        """Sync state-driven alarms and auto-dismiss expired `info` notifications."""
+        self.sync_speed_bonus_alarm_locked(state, now_ts=now_ts)
+        self.prune_expired_info_notifications_locked(state=state, now_ts=now_ts)
+
+    def reconcile_notifications_after_action_locked(
+        self,
+        cmd: str,
+        res: ExecutionResult,
+        *,
+        state: GameState | None = None,
+        source: str = "api",
+    ) -> int:
+        """Auto soft-delete prior matching `action_aborted` / escape alerts on clean execution."""
+        return _reconcile_aborted_notifs(self._ctx, cmd=cmd, state=state, res=res, source=source)
 
     def sync_speed_bonus_alarm_locked(self, state: GameState, *, now_ts: float | None = None) -> str:
         """Raise, keep, or clear the persistent speed-bonus alarm notification from ``state``."""
