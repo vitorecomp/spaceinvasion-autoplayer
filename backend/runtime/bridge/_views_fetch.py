@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import time
 
+from selenium.common.exceptions import WebDriverException
+
+from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._driver_pool import run_with_pooled_driver_retry
 from backend.runtime.bridge._gate_hygiene import (
     consume_post_gate_tick_sync,
     post_gate_sync_scope,
@@ -17,6 +21,7 @@ from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.browser import is_fatal_driver_error
 from backend.session.client import RateLimitError
 
 
@@ -49,9 +54,10 @@ def fetch_live_dashboard_snapshot_locked(
         eff_inc = not (fast_resume and can_use_fast_resume_planets_only(ctx))
         inc_r, inc_s, permit = resolve_dashboard_sync_plan(ctx, fast_resume=fast_resume)
         with command_context("dashboard", overwrite=False), post_gate_sync_scope(permit):
-            try:
+
+            def _read_browser_once() -> tuple[GameState, bool, bool, object]:
                 with ctx.client_factory(ctx.debug_port) as client:
-                    snap = state_cache.read_snapshot(
+                    snap_read = state_cache.read_snapshot(
                         client,
                         include_buildings=eff_inc,
                         include_research=inc_r,
@@ -60,21 +66,14 @@ def fetch_live_dashboard_snapshot_locked(
                         return_home=False,
                         priority="normal",
                     )
-                    obs_active, obs_home = read_client_snapshot_flags(client)
-                    state_cache.record_state(
-                        snap,
-                        fetched_buildings=eff_inc,
-                        fetched_research=inc_r,
-                        fetched_shipyard=inc_s,
-                        fetched_home=bool(eff_inc and obs_home),
-                        observed_active_planet=obs_active,
-                    )
-                    if not fast_resume and permit.active:
-                        consume_post_gate_tick_sync(ctx, permit)
-                        lifecycle.persist_runtime_state()
-                    current_url = extract_client_current_url(client)
-                    ctx.last_url = str(current_url) if current_url else None
-                    in_game = True
+                    obs_a, obs_h = read_client_snapshot_flags(client)
+                    cur_u = extract_client_current_url(client)
+                    return snap_read, obs_a, obs_h, cur_u
+
+            try:
+                snap, obs_active, obs_home, cur_u = run_with_pooled_driver_retry(
+                    ctx, _read_browser_once, retry_enabled=True
+                )
             except RateLimitError as exc:
                 ctx.record_server_rate_limit(exc)
                 in_game = port_open
@@ -83,4 +82,22 @@ def fetch_live_dashboard_snapshot_locked(
                 in_game = False
             except SpaceInvasionAuthError:
                 in_game = False
+            except WebDriverException as wd_exc:
+                if not is_fatal_driver_error(wd_exc):
+                    raise
+                in_game = False
+            else:
+                state_cache.record_state(
+                    snap,
+                    fetched_buildings=eff_inc,
+                    fetched_research=inc_r,
+                    fetched_shipyard=inc_s,
+                    fetched_home=bool(eff_inc and obs_home),
+                    observed_active_planet=obs_active,
+                )
+                if not fast_resume and permit.active:
+                    consume_post_gate_tick_sync(ctx, permit)
+                    lifecycle.persist_runtime_state()
+                ctx.last_url = str(cur_u) if cur_u else None
+                current_url, in_game = cur_u, True
     return port_open, in_game, current_url, sweep_blocking

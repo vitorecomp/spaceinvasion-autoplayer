@@ -13,9 +13,19 @@ import subprocess
 from typing import Any, Optional
 
 from backend.core.redaction import redact_sensitive
+from backend.session._driver_process import (
+    build_managed_chrome_service as _build_managed_service,
+)
+from backend.session._driver_process import (
+    reap_tracked_driver_procs,
+    terminate_proc_bounded,
+    tracked_driver_proc_count,
+    untrack_driver_service_proc,
+)
 from backend.session.auth import SpaceInvasionAuthError
 
 _LOGGER = logging.getLogger(__name__)
+_REAL_POPEN = subprocess.Popen
 
 
 class _FallbackNoSuchElementError(RuntimeError):
@@ -26,9 +36,37 @@ class _FallbackWebDriverError(RuntimeError):
     """Fallback exception when Selenium is not installed."""
 
 
+class _FallbackInvalidSessionError(RuntimeError):
+    """Fallback exception when Selenium is not installed."""
+
+
+class _FallbackNoSuchWindowError(RuntimeError):
+    """Fallback exception when Selenium is not installed."""
+
+
+class _FallbackTimeoutError(RuntimeError):
+    """Fallback exception when Selenium is not installed."""
+
+
+class _FallbackStaleElementError(RuntimeError):
+    """Fallback exception when Selenium is not installed."""
+
+
 try:
     from selenium import webdriver
-    from selenium.common.exceptions import NoSuchElementException, WebDriverException
+    from selenium.common.exceptions import (
+        ElementClickInterceptedException,
+        ElementNotInteractableException,
+        InvalidSessionIdException,
+        JavascriptException,
+        NoSuchElementException,
+        NoSuchFrameException,
+        NoSuchWindowException,
+        StaleElementReferenceException,
+        TimeoutException,
+        UnexpectedAlertPresentException,
+        WebDriverException,
+    )
     from selenium.webdriver.chrome.options import Options as ChromeOptions
     from selenium.webdriver.chrome.service import Service as ChromeService
     from selenium.webdriver.common.by import By
@@ -42,7 +80,16 @@ except ImportError:  # pragma: no cover - guarded at runtime
     By = None  # type: ignore[assignment,misc]
     Keys = None  # type: ignore[assignment,misc]
     NoSuchElementException = _FallbackNoSuchElementError  # type: ignore[assignment,misc]
+    NoSuchFrameException = _FallbackNoSuchElementError  # type: ignore[assignment,misc]
     WebDriverException = _FallbackWebDriverError  # type: ignore[assignment,misc]
+    JavascriptException = _FallbackWebDriverError  # type: ignore[assignment,misc]
+    InvalidSessionIdException = _FallbackInvalidSessionError  # type: ignore[assignment,misc]
+    NoSuchWindowException = _FallbackNoSuchWindowError  # type: ignore[assignment,misc]
+    TimeoutException = _FallbackTimeoutError  # type: ignore[assignment,misc]
+    StaleElementReferenceException = _FallbackStaleElementError  # type: ignore[assignment,misc]
+    ElementClickInterceptedException = _FallbackWebDriverError  # type: ignore[assignment,misc]
+    ElementNotInteractableException = _FallbackWebDriverError  # type: ignore[assignment,misc]
+    UnexpectedAlertPresentException = _FallbackWebDriverError  # type: ignore[assignment,misc]
     _SELENIUM_AVAILABLE = False
 
 
@@ -82,13 +129,7 @@ def _resolve_cdp_host(host: str, default_host: str = "127.0.0.1") -> str:
         return raw
 
 
-def finite_bounded_timeout(
-    raw: object,
-    *,
-    default: float,
-    min_val: float = 0.05,
-    max_val: float = 300.0,
-) -> float:
+def finite_bounded_timeout(raw: object, *, default: float, min_val: float = 0.05, max_val: float = 300.0) -> float:
     if raw is None or isinstance(raw, (bool, dict, list, tuple, set, frozenset)):
         return default
     coerced: object = bytes(raw).decode("utf-8", errors="replace") if isinstance(raw, (bytes, bytearray)) else raw
@@ -116,27 +157,7 @@ _TERMINATE_GRACE_SECONDS: float = 5.0
 
 def _terminate_or_kill_process(proc: Optional[subprocess.Popen[Any]]) -> None:
     """Terminate a child process and escalate to SIGKILL + wait so no orphan/ResourceWarning leaks."""
-    if proc is None or proc.poll() is not None:
-        return
-    grace = max(0.05, float(_TERMINATE_GRACE_SECONDS))
-    try:
-        proc.terminate()
-        proc.wait(timeout=grace)
-    except subprocess.TimeoutExpired:
-        try:
-            proc.kill()
-        except OSError as exc:
-            _LOGGER.debug("Process kill failed after terminate timeout: %s", exc)
-        try:
-            proc.wait(timeout=grace)
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            _LOGGER.debug("Process wait failed after kill: %s", exc)
-    except OSError:
-        if proc.poll() is None:
-            try:
-                proc.wait(timeout=0.5)
-            except (subprocess.TimeoutExpired, OSError) as exc:
-                _LOGGER.debug("Process wait failed after OSError: %s", exc)
+    terminate_proc_bounded(proc, grace_seconds=float(_TERMINATE_GRACE_SECONDS))
 
 
 def safe_browser_err(exc: BaseException) -> str:
@@ -207,8 +228,87 @@ def _stop_service_process(service: Any) -> None:
             stop_fn()
         except BROWSER_DOM_ERRORS as exc:
             _LOGGER.debug("ChromeService.stop() failed: %s", exc)
-    if isinstance(proc, subprocess.Popen):
+    if isinstance(proc, _REAL_POPEN):
         _terminate_or_kill_process(proc)
+        untrack_driver_service_proc(proc)
+
+
+_RECOVERABLE_DOM_ERRORS: tuple[type[BaseException], ...] = (
+    NoSuchElementException,
+    NoSuchFrameException,
+    StaleElementReferenceException,
+    ElementClickInterceptedException,
+    ElementNotInteractableException,
+    UnexpectedAlertPresentException,
+    JavascriptException,
+    TimeoutException,
+)
+_FATAL_TRANSPORT_MARKERS: tuple[str, ...] = (
+    "invalid session id",
+    "session deleted",
+    "not connected to devtools",
+    "chrome not reachable",
+    "unable to discover open window",
+    "target window already closed",
+    "disconnected",
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "maxretryerror",
+    "remotedisconnected",
+    "protocolerror",
+    "broken pipe",
+    "eof occurred in violation",
+)
+
+
+def build_chrome_service_managed(executable_path: Optional[str] = None, *, service_cls: Any = None) -> Any:
+    """Return a `ChromeService` guarded by `si-driver-owner` `PR_SET_PDEATHSIG` and fast shutdown."""
+    eff_cls = ChromeService if service_cls is None else service_cls
+    return _build_managed_service(eff_cls, executable_path, grace_seconds=min(1.0, float(_TERMINATE_GRACE_SECONDS)))
+
+
+def is_attached_driver_alive(driver: object) -> bool:
+    """Return True when the attached WebDriver subprocess and browser session are still responsive."""
+    if driver is None:
+        return False
+    svc = getattr(driver, "service", None)
+    proc = getattr(svc, "process", None) if svc is not None else None
+    if isinstance(proc, _REAL_POPEN) and proc.poll() is not None:
+        return False
+    try:
+        handles = driver.window_handles  # type: ignore[attr-defined]
+    except AttributeError:
+        try:
+            _ = driver.current_url  # type: ignore[attr-defined]
+            return True
+        except BROWSER_DOM_ERRORS:
+            return False
+    except BROWSER_DOM_ERRORS:
+        return False
+    return not (isinstance(handles, (list, tuple)) and len(handles) == 0)
+
+
+def _has_fatal_transport_marker(exc: BaseException) -> bool:
+    low = str(exc or "").lower()
+    return any(marker in low for marker in _FATAL_TRANSPORT_MARKERS)
+
+
+def is_fatal_driver_error(exc: BaseException, driver: object = None) -> bool:
+    """Return True when `exc` signals dead ChromeDriver/CDP transport requiring fresh re-attach."""
+    if isinstance(exc, SpaceInvasionAuthError) and type(exc) is not SpaceInvasionAuthError:
+        return False
+    svc = getattr(driver, "service", None) if driver is not None else None
+    proc = getattr(svc, "process", None) if svc is not None else None
+    if isinstance(proc, _REAL_POPEN) and proc.poll() is not None:
+        return True
+    if isinstance(exc, _RECOVERABLE_DOM_ERRORS):
+        return False
+    if isinstance(exc, (InvalidSessionIdException, NoSuchWindowException, ConnectionError)):
+        return True
+    if isinstance(exc, (WebDriverException, OSError, TimeoutError)) or type(exc) is SpaceInvasionAuthError:
+        return _has_fatal_transport_marker(exc)
+    return False
 
 
 def close_or_detach_driver(
@@ -230,17 +330,13 @@ def close_or_detach_driver(
     except BROWSER_DOM_ERRORS as exc:
         _LOGGER.debug("driver.quit() failed during cleanup: %s", exc)
     _close_driver_executor(driver)
-    if isinstance(service_proc, subprocess.Popen):
+    if isinstance(service_proc, _REAL_POPEN):
         _terminate_or_kill_process(service_proc)
     _terminate_or_kill_process(launched_proc)
 
 
 def start_and_configure_driver(
-    chrome_factory: Callable[..., Any],
-    options: Any,
-    service: Any,
-    timeout: float,
-    err_prefix: str,
+    chrome_factory: Callable[..., Any], options: Any, service: Any, timeout: float, err_prefix: str
 ) -> Any:
     """Instantiate Chrome WebDriver, configure timeouts, and clean up partially started services on error."""
     driver: Any = None
@@ -283,10 +379,15 @@ __all__ = [
     "_safe_browser_err",
     "_stop_service_process",
     "_terminate_or_kill_process",
+    "build_chrome_service_managed",
     "close_or_detach_driver",
     "configure_driver_timeouts",
     "finite_bounded_timeout",
+    "is_attached_driver_alive",
+    "is_fatal_driver_error",
+    "reap_tracked_driver_procs",
     "safe_browser_err",
     "start_and_configure_driver",
+    "tracked_driver_proc_count",
     "webdriver",
 ]

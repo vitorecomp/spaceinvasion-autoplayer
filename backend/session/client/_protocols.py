@@ -254,6 +254,59 @@ class CdpCapableDriver(Protocol):
     def execute_cdp_cmd(self, cmd: str, params: dict[str, object]) -> object: ...
 
 
+@runtime_checkable
+class SupportsShellCacheControl(Protocol):
+    """Structural protocol for clients exposing pooled shell-verification and frame-reuse cache controls."""
+
+    def set_shell_verify_ttl(self, ttl_s: float) -> None: ...
+
+    def invalidate_shell_cache(self) -> None: ...
+
+    def mark_hauptframe_action(self, action: str) -> None: ...
+
+    def clear_hauptframe_cache(self) -> None: ...
+
+    def should_skip_hauptframe_reuse(self, menu_action: str) -> bool: ...
+
+    def was_last_ensure_cached(self) -> bool: ...
+
+    def release_pooled_checkout(self) -> bool: ...
+
+
+def set_client_shell_verify_ttl(client: object, ttl_s: float) -> None:
+    if isinstance(client, SupportsShellCacheControl):
+        client.set_shell_verify_ttl(ttl_s)
+
+
+def invalidate_client_shell_cache(client: object) -> None:
+    if isinstance(client, SupportsShellCacheControl):
+        client.invalidate_shell_cache()
+
+
+def note_client_hauptframe_action(client: object, action: str) -> None:
+    if isinstance(client, SupportsShellCacheControl):
+        client.mark_hauptframe_action(action)
+
+
+def clear_client_hauptframe_cache(client: object) -> None:
+    if isinstance(client, SupportsShellCacheControl):
+        client.clear_hauptframe_cache()
+
+
+def should_skip_client_hauptframe_reuse(client: object, menu_action: str) -> bool:
+    return isinstance(client, SupportsShellCacheControl) and client.should_skip_hauptframe_reuse(menu_action)
+
+
+def was_client_ensure_cached(client: object) -> bool:
+    return isinstance(client, SupportsShellCacheControl) and client.was_last_ensure_cached()
+
+
+def release_pooled_client_checkout(client: object) -> bool:
+    if isinstance(client, SupportsShellCacheControl):
+        return client.release_pooled_checkout()
+    return True
+
+
 def close_driver_via_cdp(driver: object, driver_lock: AbstractContextManager[object], logger: logging.Logger) -> bool:
     """Ask Chromium to flush its profile and shut down cleanly via DevTools `Browser.close`."""
     if not isinstance(driver, CdpCapableDriver):

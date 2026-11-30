@@ -12,7 +12,7 @@ from backend.core import catalog
 from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
 from backend.parsing.models import Resources
-from backend.session.client._protocols import WebElementLike
+from backend.session.client._protocols import WebElementLike, note_client_hauptframe_action
 from backend.session.executor._dom import click_visible_element, safe_click, set_text_input_value
 from backend.session.executor._fleet_errors import log_fleet_diag
 from backend.session.executor._fleet_p0_step2 import build_launch_css as build_launch_css
@@ -361,6 +361,7 @@ def submit_step2_launch(
                     nav_token2 = pace_and_mark_nav(ctx, client)
                     paced2 = True
                 safe_click(client, launch_btn)
+                note_client_hauptframe_action(client, "internalSendFleetFinish")
                 return nav_token2, None
         except WebDriverException as exc:
             send_html, send_soup, form_css, launch_css, err_res2 = map_step2_submit_exception(
