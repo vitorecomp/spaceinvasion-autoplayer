@@ -35,6 +35,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._restart_priority import raise_if_restart_priority_hold
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode
 
 
@@ -298,6 +299,8 @@ def _handle_galaxy_sweep(bridge: BridgeApiFacade, params: GalaxySweepParams) -> 
             state = bridge.reset_galaxy_sweep_cursor_locked(galaxy=eff_gal or 1, system=eff_sys or 1, mode=eff_mode)
         bridge.publish_snapshot()
         return sanitize_json_dict({"ok": True, "command": "galaxy_sweep", "galaxy_sweep": state})
+    if not params.dry_run:
+        raise_if_restart_priority_hold(bridge.ctx, cmd_name="galaxy_sweep")
     if action == "start":
         if params.dry_run:
             if eff_mode is not None:

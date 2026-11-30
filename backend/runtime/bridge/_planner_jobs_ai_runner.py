@@ -61,6 +61,7 @@ from backend.runtime.bridge._planner_jobs_telemetry import (
     snapshot_attack_history,
     snapshot_universe_research_max_map,
 )
+from backend.runtime.bridge._restart_priority import should_defer_browser_admission
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -80,11 +81,14 @@ def _maybe_refresh_live_state_for_ai(
     *,
     on_antibot_pause: Callable[[BaseException], None] | None,
 ) -> None:
+    if should_defer_browser_admission(ctx, cmd_name="ai_planner_refresh")[0]:
+        return
     with browser_lock_context("ai_planner"), ctx.lock:
         if (
             not ctx.is_browser_port_open()
             or ctx.page_limiter.rate_limit_remaining() > 0.0
             or ctx.bot_control.get("captcha_blocked")
+            or should_defer_browser_admission(ctx, cmd_name="ai_planner_refresh", latch_if_blocked=False)[0]
         ):
             return
         with command_context("ai_planner", overwrite=False):

@@ -119,16 +119,28 @@ def extract_login_flags(login_meta: Mapping[str, object]) -> tuple[bool | None, 
 
 
 def record_startup_browser_login(ctx: BridgeContext, lifecycle: _SessionLifecycle) -> bool:
-    """Persist `last_login_ts` if `bin/game_api.py` performed a fresh login before bridge construction."""
+    """Persist `last_login_ts`, and reset the scheduled restart anchor on cold container fresh login."""
     meta = consume_last_browser_login_outcome()
     if not isinstance(meta, Mapping) or not bool(meta.get("performed")):
         return False
+    br = ctx.browser_restart
     login_ts = safe_api_float(meta.get("ts"), 0.0) or time.time()
-    if login_ts > ctx.browser_restart.last_login_ts:
-        ctx.browser_restart.last_login_ts = login_ts
+    cur_boot = str(br.last_known_boot_id or "").strip()
+    cold_container_fresh = bool(
+        cur_boot and cur_boot != str(br.hydrated_boot_id or "").strip() and meta.get("already_logged_in") is False
+    )
+    changed = False
+    if login_ts > br.last_login_ts:
+        br.last_login_ts = login_ts
+        changed = True
+    if cold_container_fresh:
+        br.failed_fresh_login_boot_id = ""
+        if login_ts > br.timer_anchor_ts:
+            br.timer_anchor_ts = login_ts
+            changed = True
+    if changed:
         lifecycle.persist_runtime_state()
-        return True
-    return False
+    return changed
 
 
 def record_session_relogin_outcome(

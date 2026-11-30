@@ -228,3 +228,23 @@ def build_shutting_down_response(exc: BaseException) -> dict[str, object]:
         "shutting_down": True,
         "error": format_clean_error(redact_api_payload(exc), max_chars=512),
     }
+
+
+def build_restart_hold_response(exc: BaseException) -> dict[str, object]:
+    """Build a 409 JSON payload when non-P0 browser admission yields to a due scheduled restart."""
+    return {
+        "ok": False,
+        "restart_hold": True,
+        "error_code": "browser_restart_hold",
+        "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
+    }
+
+
+def build_galaxy_scan_busy_response(exc: BaseException) -> dict[str, object]:
+    """Build a 409 JSON payload when an active galaxy scan blocks a request."""
+    return {
+        "ok": False,
+        "sweep_in_progress": True,
+        "sweep_blocked": True,
+        "error": format_clean_error(redact_api_payload(exc), max_chars=1024),
+    }

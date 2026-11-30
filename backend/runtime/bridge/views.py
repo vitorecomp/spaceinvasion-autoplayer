@@ -13,6 +13,7 @@ from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
 from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager
+from backend.runtime.bridge._restart_priority import defer_dashboard_refresh_for_restart_hold
 from backend.runtime.bridge._shutdown import is_shutting_down
 from backend.runtime.bridge._snapshot_rebuilder import (
     current_dirty_seq,
@@ -26,19 +27,17 @@ from backend.runtime.bridge._snapshot_rebuilder import (
 )
 from backend.runtime.bridge._snapshot_staleness import (
     arm_ctx_hold_expiry_timer,
+    resolve_busy_dashboard_fallback,
     serve_cached_dashboard_if_ready,
     serve_dashboard_delta_with_staleness,
 )
-from backend.runtime.bridge._views_assembly import (
-    build_busy_dashboard_overlay,
-    build_dashboard_payload_from_state,
-    extract_snapshot_sections,
-)
+from backend.runtime.bridge._views_assembly import build_dashboard_payload_from_state, extract_snapshot_sections
 from backend.runtime.bridge._views_cache import get_cached_state_section_version
 from backend.runtime.bridge._views_fetch import fetch_live_dashboard_snapshot_locked, read_connection_meta
 from backend.runtime.bridge._views_health import (
     ViewHooks,
     build_bot_control_payload_locked,
+    build_bot_status_poll_payload_locked,
     build_health_payload_lock_free,
     probe_health_with_client_locked,
 )
@@ -49,10 +48,7 @@ from backend.runtime.bridge._views_status_fast import (
 )
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
-from backend.runtime.bridge.snapshot import (
-    PublishedBridgeSnapshot,
-    SnapshotBackedDashboardDict,
-)
+from backend.runtime.bridge.snapshot import PublishedBridgeSnapshot, SnapshotBackedDashboardDict
 from backend.runtime.bridge.state_cache import StateCacheService
 
 
@@ -287,7 +283,7 @@ class DashboardViewService:
     def health(self) -> dict[str, object]:
         """Serve `/health` lock-free when busy or shutting down, probing Chrome `ensure_in_game()` when idle."""
         ctx = self._ctx
-        if is_shutting_down(ctx):
+        if is_shutting_down(ctx) or ctx.browser_restart.in_progress or ctx.inflight_browser_waiters > 0:
             return build_health_payload_lock_free(ctx, include_busy_if_locked=True)
         with browser_lock_context("health"):
             if not ctx.lock.acquire(blocking=False):
@@ -303,7 +299,7 @@ class DashboardViewService:
 
     def get_bot_control(self) -> dict[str, object]:
         """Serve `/bot_status` lock-free from published snapshot + live in-memory overlay (0 DB reads)."""
-        return serve_bot_status_fast(self._ctx, lambda: build_bot_control_payload_locked(self._ctx, self._hooks))
+        return serve_bot_status_fast(self._ctx, lambda: build_bot_status_poll_payload_locked(self._ctx, self._hooks))
 
     def _fetch_live_dashboard_snapshot_locked(self) -> tuple[bool, bool, object, bool]:
         return fetch_live_dashboard_snapshot_locked(
@@ -312,25 +308,23 @@ class DashboardViewService:
 
     def _dashboard_busy_fallback(self) -> dict[str, object]:
         ctx = self._ctx
-        snap = ctx.snapshot_publisher.current()
-        base = snap.full_payload if snap is not None else ctx.last_dashboard_payload
-        if isinstance(base, Mapping):
-            return build_busy_dashboard_overlay(ctx, base)
-        port_open, in_game, current_url = self._read_connection_meta()
-        with get_rebuild_coordinator(ctx).build_lock:
-            cold_res = build_dashboard_payload_from_state(
-                ctx,
-                self._state_cache,
-                self._names,
-                self._lifecycle,
-                self._hooks,
-                refresh=False,
-                port_open=port_open,
-                in_game=in_game,
-                current_url=current_url,
-            )
-        cold_res["busy"] = True
-        return cold_res
+
+        def _cold() -> dict[str, object]:
+            port_open, in_game, current_url = self._read_connection_meta()
+            with get_rebuild_coordinator(ctx).build_lock:
+                return build_dashboard_payload_from_state(
+                    ctx,
+                    self._state_cache,
+                    self._names,
+                    self._lifecycle,
+                    self._hooks,
+                    refresh=False,
+                    port_open=port_open,
+                    in_game=in_game,
+                    current_url=current_url,
+                )
+
+        return resolve_busy_dashboard_fallback(ctx, _cold)
 
     def _wrap_dash(self, snap: PublishedBridgeSnapshot, extra: Mapping[str, object] | None = None) -> dict[str, object]:
         if is_http_raw_dashboard():
@@ -367,6 +361,8 @@ class DashboardViewService:
                 self._hooks.on_maybe_trigger_ai_drift_replan()
             return self._wrap_dash(snap)
 
+        if (held_res := defer_dashboard_refresh_for_restart_hold(ctx, self._dashboard_busy_fallback)) is not None:
+            return held_res
         with browser_lock_context("dashboard_refresh"), ctx.tracked_browser_lock:
             port_open, in_game, current_url, sweep_blocking = self._fetch_live_dashboard_snapshot_locked()
             snap = self.publish_snapshot(refresh_live=(port_open, in_game, current_url))
