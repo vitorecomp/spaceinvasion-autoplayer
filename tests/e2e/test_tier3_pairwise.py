@@ -339,6 +339,8 @@ class TestTier3Pairwise(unittest.TestCase):
 
             plan_after = h.api.send_command({"command": "plan"})["actions"]
             self.assertFalse(any(a.get("target_id") == BLAST_FURNACE and a.get("kind") == "BUILD" for a in plan_after))
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash_after = h.get_dashboard(refresh=0)
             self.assertGreater(len(dash_after["plan"]), 0)
             self.assertEqual(dash_after["config"]["planner_mode"], "ai_planner")

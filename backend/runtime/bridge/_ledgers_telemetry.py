@@ -61,10 +61,10 @@ from backend.runtime.bridge._value_plan import get_value_plan_dashboard_payload
 
 
 def get_db_summary_cached(ctx: BridgeContext) -> dict[str, object] | None:
-    """Return cached `db.summary()` keyed by database change token."""
+    """Return cached `db.summary()` keyed by telemetry database change token."""
     if ctx.db is None:
         return None
-    tok = ctx.db_total_changes_token()
+    tok = ctx.db_telemetry_changes_token()
     ckey = (tok, ctx.db.summary) if tok is not None else None
     if ckey is not None and ctx.db_summary_cache_key == ckey and ctx.db_summary_cache is not None:
         return dict(ctx.db_summary_cache)
@@ -89,7 +89,7 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
             else get_stats()
         )
         return dict(raw_rs) if isinstance(raw_rs, Mapping) else {}
-    tok = ctx.db_total_changes_token()
+    tok = ctx.db_telemetry_changes_token()
     rs_ckey = (tok, get_stats) if tok is not None else None
     now_wall = time.time()
     if rs_ckey is not None and ctx.raid_stats_cache_key == rs_ckey and ctx.raid_stats_cache is not None:

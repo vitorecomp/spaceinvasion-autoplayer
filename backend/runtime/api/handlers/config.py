@@ -11,14 +11,14 @@ from backend.core.model import GameState
 from backend.core.settings import VALID_APPLIABLE_PROFILES, resolve_post_patch_autonomy_profile
 from backend.planner.graph.heuristics import build_action_graph
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
+from backend.runtime.api.handlers._config_publish import (
+    publish_config_update_sections,
+    publish_rename_planet_sections,
+)
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._fresh_login import sync_fresh_login_disk_state
-from backend.runtime.bridge._helpers import (
-    parse_command_int,
-    safe_hourly_budget,
-    sanitize_json_dict,
-)
+from backend.runtime.bridge._helpers import parse_command_int, safe_hourly_budget, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
 from backend.runtime.bridge.economy_focus import record_economy_focus_change
@@ -99,7 +99,9 @@ def _build_optional_action_graph(
     new_cfg: StrategyConfig,
     planet_id: int | None,
 ) -> dict[str, object]:
-    ag_state = bridge.attach_raid_stats(bridge.ctx.last_state) if bridge.ctx.last_state is not None else None
+    with bridge.ctx.state_lock:
+        base_state = bridge.ctx.last_state
+    ag_state = bridge.attach_raid_stats(base_state) if base_state is not None else None
     if ag_state is not None and planet_id is not None:
         bridge.ctx.resolve_planet(ag_state, planet_id)
     if ag_state is not None:
@@ -143,8 +145,6 @@ def _commit_config_update_locked(
     new_cfg: StrategyConfig,
     *,
     command_name: str,
-    inc_ag: bool,
-    planet_id: int | None,
     enforce_hourly_on_max_patch: bool = False,
     updated_keys: Iterable[object] = (),
 ) -> dict[str, object]:
@@ -171,7 +171,7 @@ def _commit_config_update_locked(
     if abs(float(new_cfg.research_urplasma_lab_share) - float(prev_cfg.research_urplasma_lab_share)) > 1e-9:
         reset_urplasma_lab_share_ledger(bridge.ctx, target_share=float(new_cfg.research_urplasma_lab_share))
     record_economy_focus_change(bridge.ctx, prev_cfg, new_cfg)
-    bridge.ctx.invalidate_dashboard_cache()
+    bridge.ctx.invalidate_dashboard_cache(keep_static_state=True)
     if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
         bridge.ctx.smart_sweep_summary_ts = 0.0
         bridge.ctx.sweep_wake_event.set()
@@ -183,14 +183,11 @@ def _commit_config_update_locked(
             executor.max_actions_per_hour = budget
             executor.enforce_hourly_cap = True
     bridge.ctx.sync_page_limiter_from_config(new_cfg)
-    resp: dict[str, object] = {
+    return {
         "ok": True,
         "command": command_name,
         "config": asdict(new_cfg),
     }
-    if inc_ag:
-        resp["action_graph"] = _build_optional_action_graph(bridge, new_cfg, planet_id)
-    return resp
 
 
 def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -> dict[str, object]:
@@ -215,15 +212,15 @@ def _handle_update_config(bridge: BridgeApiFacade, params: UpdateConfigParams) -
             prev_cfg,
             new_cfg,
             command_name="update_config",
-            inc_ag=inc_ag,
-            planet_id=params.planet_id,
             enforce_hourly_on_max_patch=("max_actions_per_hour" in raw_cfg),
             updated_keys=raw_cfg.keys(),
         )
 
     if not new_cfg.allow_galaxy_scan:
         bridge.abort_auto_galaxy_sweep_if_disabled()
-    bridge.publish_snapshot()
+    publish_config_update_sections(bridge, prev_cfg, new_cfg)
+    if inc_ag:
+        upd_resp["action_graph"] = _build_optional_action_graph(bridge, new_cfg, params.planet_id)
     return sanitize_json_dict(upd_resp)
 
 
@@ -250,14 +247,14 @@ def _handle_apply_profile(bridge: BridgeApiFacade, params: ApplyProfileParams) -
             prev_cfg,
             new_cfg,
             command_name="apply_profile",
-            inc_ag=inc_ag,
-            planet_id=params.planet_id,
         )
         resp["profile"] = norm_profile
 
     if not new_cfg.allow_galaxy_scan:
         bridge.abort_auto_galaxy_sweep_if_disabled()
-    bridge.publish_snapshot()
+    publish_config_update_sections(bridge, prev_cfg, new_cfg)
+    if inc_ag:
+        resp["action_graph"] = _build_optional_action_graph(bridge, new_cfg, params.planet_id)
     return sanitize_json_dict(resp)
 
 
@@ -302,7 +299,7 @@ def _rename_planets_batch(bridge: BridgeApiFacade, raw_batch: object) -> dict[st
                 }
             )
 
-    bridge.publish_snapshot()
+    publish_rename_planet_sections(bridge, updated_names)
     first_p = updated_planets[0] if updated_planets else None
     return sanitize_json_dict(
         {
@@ -353,7 +350,7 @@ def _handle_rename_planet(bridge: BridgeApiFacade, params: RenamePlanetParams) -
             "custom_name": c_name,
         }
 
-    bridge.publish_snapshot()
+    publish_rename_planet_sections(bridge, updated_names)
     return sanitize_json_dict(
         {
             "ok": True,

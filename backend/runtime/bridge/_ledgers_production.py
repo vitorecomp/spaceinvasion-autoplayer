@@ -151,7 +151,7 @@ def get_hourly_production_history(
     if ctx.db is None:
         return []
     eff_limit = int(limit) if limit is not None else min(1440, max(1, safe_api_int(hours, 24) * 60))
-    tok = ctx.db_total_changes_token()
+    tok = ctx.db_telemetry_changes_token()
     ckey = (tok, eff_limit) if tok is not None else None
     if ckey is not None and ctx.hourly_prod_cache_key == ckey:
         return [dict(r) for r in ctx.hourly_prod_cache]
@@ -235,7 +235,7 @@ def get_loot_recycle_hourly(
     end_bucket = int(eff_now // 3600) * 3600
     if ctx.db is None:
         return _empty_loot_recycle_payload(end_bucket, win_hours)
-    tok = ctx.db_total_changes_token()
+    tok = ctx.db_telemetry_changes_token()
     ckey = (tok, end_bucket, win_hours) if (tok is not None and now_ts is None) else None
     if ckey is not None and ctx.loot_recycle_cache_key == ckey and ctx.loot_recycle_cache is not None:
         return _copy_loot_recycle_dict(ctx.loot_recycle_cache)
@@ -265,7 +265,7 @@ def get_loot_recycle_hourly(
             },
         }
     if ckey is not None:
-        tok_after = ctx.db_total_changes_token()
+        tok_after = ctx.db_telemetry_changes_token()
         ctx.loot_recycle_cache_key = (tok_after, end_bucket, win_hours) if tok_after is not None else ckey
         ctx.loot_recycle_cache = clean
     return _copy_loot_recycle_dict(clean)

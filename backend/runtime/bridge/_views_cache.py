@@ -8,6 +8,7 @@ import json
 import time
 
 from backend.combat.points import build_combat_overview, build_ranking_evolution, estimate_planet_hourly_economy
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.model import GameState, PlannedAction
 from backend.planner.eta import build_buildings_eta
 from backend.planner.graph import build_action_graph
@@ -254,12 +255,6 @@ def resolve_cached_static_for_dashboard(
             attach_combat_planner_summaries(combat, display_state, ctx.strategy_config, now_ts=time.time())
         static_clean = sanitize_finite_json(
             {
-                "config": cfg_raw,
-                "state": (
-                    names.serialize_state_with_custom_names(dash_state, display_state, custom_names)
-                    if dash_state is not None
-                    else None
-                ),
                 "buildings_eta": buildings_eta,
                 "planet_economies": planet_economies,
                 "current_hourly_production_base": compute_current_hourly_production(dash_state),
@@ -272,7 +267,18 @@ def resolve_cached_static_for_dashboard(
         static_json = json.dumps(static_clean, allow_nan=False)
         ctx.dash_static_cache_json = static_json
     loaded = json.loads(static_json)
-    return dict(loaded) if isinstance(loaded, Mapping) else {}
+    out = dict(loaded) if isinstance(loaded, Mapping) else {}
+    out["config"] = sanitize_json_dict(cfg_raw)
+    out["state"] = _resolve_cached_state_section(
+        ctx,
+        names,
+        dash_state,
+        display_state,
+        custom_names=custom_names,
+        dash_sig=dash_sig,
+        custom_names_sig=custom_names_sig,
+    )
+    return out
 
 
 def resolve_cached_action_graph_for_dashboard(
@@ -349,3 +355,41 @@ def resolve_cached_action_graph_for_dashboard(
         ctx.dash_ag_cache_json = ag_cache_str
     loaded = json.loads(ag_cache_str)
     return dict(loaded) if isinstance(loaded, Mapping) else {}
+
+
+def _resolve_cached_state_section(
+    ctx: BridgeContext,
+    names: PlanetNameService,
+    dash_state: GameState | None,
+    display_state: GameState | None,
+    *,
+    custom_names: Mapping[str, str],
+    dash_sig: object,
+    custom_names_sig: object,
+) -> PreSanitizedJsonDict | None:
+    """Memoize the heavy serialized `state` dict as `PreSanitizedJsonDict` without JSON dump/load."""
+    if dash_state is None:
+        return None
+    state_key = (dash_sig, custom_names_sig)
+    cached_state = ctx.dash_static_state_val
+    if cached_state is not None and safe_sig_eq(ctx.dash_static_state_key, state_key):
+        return cached_state if isinstance(cached_state, PreSanitizedJsonDict) else PreSanitizedJsonDict(cached_state)
+    from backend.runtime.bridge.snapshot import compute_section_version
+
+    raw_state_dict = names.serialize_state_with_custom_names(dash_state, display_state, custom_names)
+    clean_state = PreSanitizedJsonDict(sanitize_json_dict(raw_state_dict))
+    state_ver = compute_section_version(clean_state, pre_sanitized=True)
+    ctx.dash_cache_state_ref = ctx.last_state
+    ctx.dash_static_state_key = state_key
+    ctx.dash_static_state_val = clean_state
+    ctx.dash_static_state_ver = state_ver
+    return clean_state
+
+
+def get_cached_state_section_version(ctx: BridgeContext, raw_state: object) -> str | None:
+    """Return cached `state` section hash when `raw_state` is the memoized static `state` object."""
+    cached_val = ctx.dash_static_state_val
+    cached_ver = ctx.dash_static_state_ver
+    if cached_val is not None and cached_ver and raw_state is cached_val:
+        return cached_ver
+    return None
