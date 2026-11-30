@@ -238,3 +238,99 @@ def test_main_writes_only_inside_out_and_handles_timeout_and_sequential_check(
         rc_to = tp.main(["--repo-root", str(repo), "--shards", "2", "--out", str(out_to)])
     assert rc_to == 1
     assert "TIMEOUT" in capsys.readouterr().out
+
+
+def test_preexisting_shard_xml_unlinked_and_zero_rc_failures_tagged_fail(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    out_dir = tmp_path / "reuse_out"
+    out_dir.mkdir(parents=True)
+    stale_xml = out_dir / "shard_00.xml"
+    stale_xml.write_text(
+        '<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0" time="0.1">'
+        '<testcase classname="tests.unit.test_a" name="test_a" time="0.1"/>'
+        "</testsuite></testsuites>\n",
+        encoding="utf-8",
+    )
+    seen_cmds: list[list[str]] = []
+
+    class _DeadProc:
+        pid = 12345
+
+        def wait(self, timeout: float | None = None) -> int:
+            _ = timeout
+            return 1
+
+    def _fake_popen(cmd: list[str], **_kwargs: object) -> _DeadProc:
+        seen_cmds.append(list(cmd))
+        return _DeadProc()
+
+    with mock.patch.object(tp.subprocess, "Popen", side_effect=_fake_popen):
+        res = tp._run_hermetic_pytest(
+            repo_root=tmp_path,
+            index=0,
+            total_shards=1,
+            label="shard_00",
+            files=("tests/unit/test_a.py",),
+            est_seconds=1.0,
+            python_exe="python3",
+            marker_expr="not notebooks",
+            out_dir=out_dir,
+            shard_timeout_s=30.0,
+            env={},
+        )
+    assert res.returncode == 1
+    assert not stale_xml.exists()
+    assert res.xml_error is not None and "missing JUnit XML" in res.xml_error
+    assert seen_cmds and "ip link set lo up && exec" in " ".join(seen_cmds[0])
+
+    repo = tmp_path / "repo2"
+    (repo / "tests" / "unit").mkdir(parents=True)
+    (repo / "tests" / "unit" / "test_a.py").write_text("def test_a(): pass\n", encoding="utf-8")
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "test_durations.json").write_text(json.dumps({"files": {}}), encoding="utf-8")
+    monkeypatch.setattr(
+        tp,
+        "_preflight_and_discover",
+        lambda *_a, **_kw: (["tests/unit/test_a.py"], {"tests/unit/test_a.py": 1}),
+    )
+
+    def _rc0_with_failure(**kwargs: object) -> tp.ShardResult:
+        od = kwargs["out_dir"]
+        assert isinstance(od, Path)
+        xml_p = od / "shard_00.xml"
+        xml_p.write_text(
+            '<testsuites><testsuite tests="1" failures="1" errors="0" skipped="0" time="0.1">'
+            '<testcase classname="tests.unit.test_a" name="test_a" time="0.1"><failure message="bad"/></testcase>'
+            "</testsuite></testsuites>\n",
+            encoding="utf-8",
+        )
+        return tp.ShardResult(
+            0,
+            1,
+            "shard_00",
+            ("tests/unit/test_a.py",),
+            1.0,
+            0.1,
+            0,
+            False,
+            1,
+            0,
+            1,
+            0,
+            0,
+            ("tests/unit/test_a.py::test_a",),
+            xml_p,
+            od / "shard_00.log",
+            None,
+        )
+
+    out_rc0 = tmp_path / "out_rc0"
+    with mock.patch.object(tp, "_run_hermetic_pytest", side_effect=_rc0_with_failure):
+        rc = tp.main(["--repo-root", str(repo), "--shards", "1", "--out", str(out_rc0)])
+    assert rc == 1
+    out_txt = capsys.readouterr().out
+    assert "[shard_00 01/01] FAIL rc=0" in out_txt
+    assert "[shard_00 01/01] OK" not in out_txt
