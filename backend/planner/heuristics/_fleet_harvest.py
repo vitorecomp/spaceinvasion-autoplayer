@@ -8,13 +8,8 @@ import heapq
 import math
 
 from backend.combat.cargo import fleet_cargo_capacity
-from backend.combat.flight import (
-    DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
-    estimate_fleet_flight_seconds,
-    estimate_resource_per_hour,
-)
+from backend.combat.flight import estimate_fleet_flight_seconds, ship_effective_speed
 from backend.combat.harvest_floor import (
-    MAX_RECYCLE_OUTBOUND_SECONDS,
     ReadyHarvestDemand,
     RecycleCostGate,
     effective_colony_harvest_floor,
@@ -22,8 +17,8 @@ from backend.combat.harvest_floor import (
 )
 from backend.combat.slot_yardstick import SlotYardstickSnapshot, extract_recycle_median_rph_48h
 from backend.core.config import StrategyConfig
+from backend.core.coords import extract_coords_parts
 from backend.core.hub_drain import incoming_s11_within_window
-from backend.core.hub_slot_pricing import priced_slot_rph
 from backend.core.model import GameState, has_in_flight_fleet_from_planet
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _AttackEntry, _DebrisEntry, _FleetContext
@@ -32,6 +27,7 @@ from backend.planner.heuristics._fleet_harvest_demand import (
     _cand_slot_tiers,
     _consume_soft_harvest_slot,
 )
+from backend.planner.heuristics._fleet_harvest_metrics import eval_debris_entry_fast
 from backend.planner.heuristics._fleet_harvest_waves import (
     OWN_PLANET_RUBBLE_SORT_FLOOR,
     is_same_planet_coords,
@@ -46,10 +42,13 @@ from backend.planner.heuristics._fleet_harvest_waves import (
     _RecycleCandidate as _RecycleCandidate,
 )
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
+from backend.planner.heuristics._fleet_raid_prep import hub_pricing_refs_for_ctx
 from backend.planner.heuristics._fleet_slots import _SlotReservations
 from backend.planner.heuristics._opening_guards import build_attack_gate_note, build_harvest_attack_entry
 from backend.planner.heuristics._rubble_event import select_rubblefields_event_choices
 from backend.planner.heuristics._types import PlannedAction
+
+_DEFAULT_ESTIMATE_FLEET_FLIGHT_SECONDS = estimate_fleet_flight_seconds
 
 
 @dataclass(frozen=True)
@@ -70,6 +69,7 @@ def _evaluate_debris_work_items(
 ) -> list[_HarvestWorkItem]:
     debris_count = len(debris_entries)
     miner_spec_rec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    base_s11_cargo = fleet_cargo_capacity({"s11": 1})
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec_rec))
     cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ctx.ref_now)
     ev_choices, ev_anchor = select_rubblefields_event_choices(
@@ -82,7 +82,28 @@ def _evaluate_debris_work_items(
         miner_spec=miner_spec_rec,
         cost_gate=cost_gate,
     )
-
+    s11_spd = ship_effective_speed("s11", state.researches)
+    s11_sqrt = math.sqrt(s11_spd if s11_spd > 0.0 else 3000.0)
+    flight_fn = (
+        None
+        if estimate_fleet_flight_seconds is _DEFAULT_ESTIMATE_FLEET_FLIGHT_SECONDS
+        else estimate_fleet_flight_seconds
+    )
+    hub_refs = hub_pricing_refs_for_ctx(ctx, state)
+    spec_lvl = min(100_000, max(0, miner_spec_rec))
+    allow_rec = bool(cfg.allow_raids or cfg.allow_galaxy_scan)
+    rec_meta = [
+        (
+            rp,
+            max(1, _safe_strategy_int(rp.ships.get("s11", 0), 1)),
+            extract_coords_parts(rp.coords),
+            _safe_strategy_str(rp.coords).strip().split(":", 1)[0].lstrip("0"),
+            effective_colony_harvest_floor(cfg, yardstick, rp.planet_id),
+            bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp)),
+            hub_refs.get(rp.planet_id),
+        )
+        for rp in ctx.pools.recycler_planets
+    ]
     items: list[_HarvestWorkItem] = []
     for entry in debris_entries:
         ev_sel = ev_choices.get(entry.norm_coords)
@@ -95,49 +116,20 @@ def _evaluate_debris_work_items(
             sort_rph = (max(best_ev_rph, ev_anchor) + best_ev_rph) if ev_sel.priority_boost else best_ev_rph
             items.append(_HarvestWorkItem(-sort_rph, "RECYCLE", debris=_DebrisWorkPayload(entry, cands, is_event=True)))
             continue
-        rec_cands: list[_RecycleCandidate] = []
-        best_rph_d = -1.0
-        for rp in ctx.pools.recycler_planets:
-            avail_s11_rp = max(1, _safe_strategy_int(rp.ships.get("s11", 0), 1))
-            if ctx.tutorial_recycle_pending or debris_count <= 1:
-                rec_qty_rp = avail_s11_rp
-            elif entry.known_debris > 0:
-                rec_qty_rp = max(1, min(avail_s11_rp, math.ceil(entry.known_debris / per_rec_cap)))
-            else:
-                rec_qty_rp = max(
-                    1, min(avail_s11_rp, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap)))
-                )
-            rec_cap_rp = fleet_cargo_capacity({"s11": rec_qty_rp}, miner_spec_level=miner_spec_rec)
-            known_d_rp = entry.known_debris if entry.known_debris > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
-            exp_rubble_rp = min(rec_cap_rp, known_d_rp)
-            rec_flight_rp = estimate_fleet_flight_seconds(
-                rp.coords, entry.norm_coords, {"s11": rec_qty_rp}, researches=state.researches, round_trip=True
-            )
-            if (rec_flight_rp / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
-                continue
-            if not ctx.tutorial_recycle_pending and rec_flight_rp > 12.0 * 3600.0:
-                if _safe_strategy_str(rp.coords).strip().split(":", 1)[0].lstrip("0") != entry.norm_coords.split(
-                    ":", 1
-                )[0].lstrip("0"):
-                    continue
-            rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
-            eff_floor = effective_colony_harvest_floor(cfg, yardstick, rp.planet_id)
-            if not ctx.tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
-                continue
-            if cost_gate.rejects(
-                known_debris=entry.known_debris, exp_rubble=exp_rubble_rp, is_tutorial=ctx.tutorial_recycle_pending
-            ):
-                continue
-            hold_rec_rp = bool(ctx.tutorial_recycle_pending and has_in_flight_fleet_from_planet(state, rp))
-            can_exec_rp = bool((cfg.allow_raids or cfg.allow_galaxy_scan) and not hold_rec_rp)
-            rec_cands.append(
-                _RecycleCandidate(rp, rec_qty_rp, exp_rubble_rp, rec_flight_rp, rec_rph_rp, can_exec_rp, hold_rec_rp)
-            )
-            priced_r = priced_slot_rph(
-                rec_rph_rp, state=state, planet_id=rp.planet_id, duration_h=rec_flight_rp / 3600.0
-            )
-            if priced_r > best_rph_d:
-                best_rph_d = priced_r
+        rec_cands, best_rph_d = eval_debris_entry_fast(
+            entry,
+            rec_meta,
+            tutorial_recycle_pending=ctx.tutorial_recycle_pending,
+            debris_count=debris_count,
+            per_rec_cap=per_rec_cap,
+            base_s11_cargo=base_s11_cargo,
+            spec_lvl=spec_lvl,
+            s11_sqrt=s11_sqrt,
+            cost_gate=cost_gate,
+            allow_rec=allow_rec,
+            flight_fn=flight_fn,
+            researches=state.researches,
+        )
         if rec_cands:
             has_own_same_exec = any(
                 c.can_exec and not c.hold_inflight and is_same_planet_coords(c.planet, entry.norm_coords)

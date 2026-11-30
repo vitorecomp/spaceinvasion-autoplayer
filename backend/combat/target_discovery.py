@@ -5,17 +5,21 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
+import math
 import statistics
 from typing import TypeVar
 
 from backend.combat.flight import (
+    FLIGHT_SECONDS_SCALE,
     MAX_RAID_OUTBOUND_SECONDS,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
+    fleet_effective_speed,
     normalize_coords,
 )
 from backend.combat.specs import plunder_percent_for_specs
 from backend.core.catalog import safe_finite_float, safe_int
+from backend.core.coords import extract_coords_parts, flight_time_factor_parts
 from backend.core.model import GameState, PlannedAction, normalize_planet_type
 from backend.core.quiet_hours import is_quiet_hours_utc
 
@@ -131,10 +135,12 @@ def min_flight_times_seconds(
             target_coords, target_coords, ships, researches=researches, round_trip=False
         )
         return one, round(2.0 * one, 2)
-    best_out = min(
-        estimate_fleet_flight_seconds(orig, target_coords, ships, researches=researches, round_trip=False)
-        for orig in clean_origins
-    )
+    speed = fleet_effective_speed(ships, researches)
+    if speed <= 0.0:
+        speed = 3000.0
+    t_parts = extract_coords_parts(target_coords)
+    best_factor = min(flight_time_factor_parts(extract_coords_parts(orig), t_parts) for orig in clean_origins)
+    best_out = round(max(1.0, FLIGHT_SECONDS_SCALE * best_factor / math.sqrt(speed)), 2)
     return best_out, round(2.0 * best_out, 2)
 
 
