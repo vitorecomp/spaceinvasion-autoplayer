@@ -18,12 +18,19 @@ from backend.parsing.fleet_page import parse_send_fleet_mission_block
 from backend.parsing.models import SpyReport
 from backend.combat.points import build_combat_overview
 from backend.core.config import StrategyConfig
+from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     EnergyBalance,
     FleetAlert,
     GameState,
     PlanetState,
+    QueueJob,
     Resources,
+)
+from backend.core.standing_save import STANDING_SAVE_MARKER, is_standing_save_action
+from backend.core.standing_save_slots import (
+    STANDING_SAVE_RELAUNCH_HOLD_MARKER,
+    standing_save_relaunch_reserved_slots,
 )
 from backend.planner.heuristics import plan_actions
 
@@ -248,3 +255,217 @@ class TestCombatInvariants(unittest.TestCase):
         # A server bash-block banner still overrides the specialization Spacia limit until reset.
         spec_tracker.record_block(other_spacia, t0 + 600.0 + cooldown_s, reason=reason)
         self.assertFalse(spec_tracker.can_attack(other_spacia, is_spacia=True, timestamp=t0 + 700.0))
+
+    def test_standing_save_relaunch_slot_reservation_invariant(self) -> None:
+        t0 = 1_795_900_000.0
+        hub = PlanetState(
+            planet_id=101,
+            name="Hub",
+            coords="02:380:12",
+            planet_type="normal",
+            temperature=25,
+            fields_used=120,
+            fields_max=300,
+            resources=Resources(5_000_000, 5_000_000, 5_000_000, 500_000),
+            storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+            energy=EnergyBalance(produced=2_000, used=1_000),
+            buildings={"b1": 10, "b5": 10, "b8": 12, "b9": 13, "b10": 13},
+            ships={"s16": 6, "s3": 40, "s10": 10, "s11": 20},
+        )
+        col = PlanetState(
+            planet_id=102,
+            name="Colony",
+            coords="02:380:08",
+            planet_type="normal",
+            temperature=25,
+            fields_used=40,
+            fields_max=250,
+            resources=Resources(10_000, 10_000, 10_000, 10_000),
+            storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+            energy=EnergyBalance(produced=500, used=200),
+            buildings={"b1": 5, "b5": 5, "b9": 5, "b10": 5},
+            ships={},
+        )
+        cfg = StrategyConfig(
+            allow_fleetsave=True,
+            allow_multi_planet=True,
+            allow_raids=True,
+            allow_transport=True,
+            allow_galaxy_scan=True,
+            starbase_standing_save_enabled=True,
+        )
+        queues_12 = tuple(
+            QueueJob(
+                category="fleet",
+                name=f"Attack -> [02:381:{i:02d}]",
+                detail="Outbound · 6x Small Transporter",
+                origin_coords="02:380:12",
+                remaining_seconds=600.0,
+            )
+            for i in range(1, 13)
+        )
+        targets = (
+            {
+                "coords": "02:381:50",
+                "owner": "InactiveA",
+                "planet_name": "OutpostA",
+                "status_color": "yellow",
+                "last_scanned_ts": t0 - 60.0,
+            },
+            {
+                "coords": "02:381:51",
+                "owner": "InactiveB",
+                "planet_name": "LootB",
+                "status_color": "yellow",
+                "last_scanned_ts": t0 - 60.0,
+                "last_spied_ts": t0 - 60.0,
+                "has_spy_intel": True,
+                "resources": {"pig_iron": 500_000, "metal": 500_000, "kryptonite": 500_000, "spice": 100_000},
+            },
+            {
+                "coords": "02:381:52",
+                "has_debris": True,
+                "debris": {"pig_iron": 400_000, "metal": 400_000, "kryptonite": 400_000, "spice": 0},
+            },
+        )
+        # 1. Permanent P0 escape slot remains 14/14 (usable cap 13/14); standing save still cannot take slot 14.
+        st_docked_12 = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Commander",
+            timestamp=t0,
+            planets=(hub, col),
+            active_planet_id=101,
+            researches={"r6": 10, "r15": 2},
+            active_queues=queues_12,
+            raid_targets=targets,
+            raid_stats={"fleet_slot_limits": {"101": 14, "102": 6}},
+        )
+        self.assertEqual(effective_non_escape_slots(14, hub, state=st_docked_12), 13)
+        self.assertEqual(standing_save_relaunch_reserved_slots(st_docked_12, hub, cfg, now_ts=t0, physical_slots=14), 1)
+        plan_docked = plan_actions(st_docked_12, config=cfg, now_ts=t0)
+        save_acts = [a for a in plan_docked if is_standing_save_action(a) and a.planet_id == 101]
+        self.assertEqual(len(save_acts), 1)
+        self.assertTrue(save_acts[0].executable_now)
+        self.assertIn(STANDING_SAVE_MARKER, save_acts[0].reason)
+        hub_non_save_ready = [
+            a
+            for a in plan_docked
+            if a.planet_id == 101
+            and a.kind in ("ATTACK", "RECYCLE", "TRANSPORT", "STATION", "COLONIZE", "SPY")
+            and a.executable_now
+        ]
+        self.assertEqual(hub_non_save_ready, [])
+        held_docked_relaunch = [
+            a
+            for a in plan_docked
+            if a.planet_id == 101 and not a.executable_now and STANDING_SAVE_RELAUNCH_HOLD_MARKER in a.reason.lower()
+        ]
+        self.assertTrue(any(a.kind == "ATTACK" for a in held_docked_relaunch))
+        self.assertTrue(any(a.kind == "RECYCLE" for a in held_docked_relaunch))
+        self.assertTrue(any(a.kind == "SPY" for a in held_docked_relaunch))
+
+        st_docked_13 = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Commander",
+            timestamp=t0,
+            planets=(hub, col),
+            active_planet_id=101,
+            researches={"r6": 10, "r15": 2},
+            active_queues=(
+                *queues_12,
+                QueueJob(
+                    category="fleet",
+                    name="Attack -> [02:381:13]",
+                    detail="Outbound · 6x Small Transporter",
+                    origin_coords="02:380:12",
+                    remaining_seconds=600.0,
+                ),
+            ),
+            raid_stats={"fleet_slot_limits": {"101": 14, "102": 6}},
+        )
+        plan_13 = plan_actions(st_docked_13, config=cfg, now_ts=t0)
+        save_13 = next(a for a in plan_13 if is_standing_save_action(a) and a.planet_id == 101)
+        self.assertFalse(save_13.executable_now)
+        self.assertIn("reserved for starbase escape", save_13.reason.lower())
+
+        # 2. All s16 in flight: >15m out does not hold slot 13; <=15m (900s) before return holds slot 13!
+        hub_away = PlanetState(
+            planet_id=101,
+            name="Hub",
+            coords="02:380:12",
+            planet_type="normal",
+            temperature=25,
+            fields_used=120,
+            fields_max=300,
+            resources=Resources(5_000_000, 5_000_000, 5_000_000, 500_000),
+            storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+            energy=EnergyBalance(produced=2_000, used=1_000),
+            buildings={"b1": 10, "b5": 10, "b8": 12, "b9": 13, "b10": 13},
+            ships={"s16": 0, "s3": 40, "s10": 10, "s11": 20},
+        )
+        st_away_20m = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Commander",
+            timestamp=t0,
+            planets=(hub_away, col),
+            active_planet_id=101,
+            researches={"r6": 10, "r15": 2},
+            active_queues=(
+                *queues_12[:11],
+                QueueJob(
+                    category="fleet",
+                    name="Save -> [02:380:08]",
+                    detail="Outbound · 6x Imperial starbase",
+                    origin_coords="02:380:12",
+                    finish_ts=t0 - 10_000.0,
+                    return_finish_ts=t0 + 1_200.0,
+                ),
+            ),
+            raid_targets=targets,
+            raid_stats={"fleet_slot_limits": {"101": 14, "102": 6}},
+        )
+        self.assertEqual(
+            standing_save_relaunch_reserved_slots(st_away_20m, hub_away, cfg, now_ts=t0, physical_slots=14), 0
+        )
+        plan_20m = plan_actions(st_away_20m, config=cfg, now_ts=t0)
+        self.assertTrue(
+            any(a.planet_id == 101 and a.kind in ("ATTACK", "RECYCLE", "SPY") and a.executable_now for a in plan_20m)
+        )
+
+        st_away_15m = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Commander",
+            timestamp=t0,
+            planets=(hub_away, col),
+            active_planet_id=101,
+            researches={"r6": 10, "r15": 2},
+            active_queues=(
+                *queues_12[:11],
+                QueueJob(
+                    category="fleet",
+                    name="Escape flight ↩ [02:380:08]",
+                    detail="Returning · 6x Imperial starbase",
+                    origin_coords="02:380:12",
+                    finish_ts=t0 + 900.0,
+                    remaining_seconds=900.0,
+                ),
+            ),
+            raid_targets=targets,
+            raid_stats={"fleet_slot_limits": {"101": 14, "102": 6}},
+        )
+        self.assertEqual(
+            standing_save_relaunch_reserved_slots(st_away_15m, hub_away, cfg, now_ts=t0, physical_slots=14), 1
+        )
+        plan_15m = plan_actions(st_away_15m, config=cfg, now_ts=t0)
+        held_15m = [
+            a
+            for a in plan_15m
+            if a.planet_id == 101 and not a.executable_now and STANDING_SAVE_RELAUNCH_HOLD_MARKER in a.reason.lower()
+        ]
+        self.assertTrue(any(a.kind == "ATTACK" for a in held_15m))
+        self.assertTrue(any(a.kind == "RECYCLE" for a in held_15m))
+        self.assertTrue(any(a.kind == "SPY" for a in held_15m))
