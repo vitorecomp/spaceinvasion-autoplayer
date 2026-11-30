@@ -234,16 +234,41 @@
 
 .hud-sidebar .sidebar-special-events {
   margin: 8px 12px 0;
-  padding: 8px 10px;
+  padding: 5px 8px;
+  width: calc(100% - 24px);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: 5px;
+  text-align: left;
   background: var(--amber-surface);
   border: 1px solid var(--amber);
   border-radius: var(--radius);
+  cursor: pointer;
   word-break: break-word;
   overflow-wrap: anywhere;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.hud-sidebar .sidebar-special-events:hover {
+  border-color: var(--amber-bright);
+}
+
+.hud-sidebar .sidebar-special-events.is-expanded {
+  padding: 8px 10px;
+}
+
+.hud-sidebar .sidebar-special-events-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.hud-sidebar .sidebar-special-events-caret {
+  font-size: 0.79rem;
+  color: var(--amber-bright);
+  flex-shrink: 0;
 }
 
 .hud-sidebar .special-events-badge {

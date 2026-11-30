@@ -717,20 +717,30 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
 
     await waitFor(() => {
       expect(container.querySelector("#view-dashboard #special-events-strip")).toBeNull();
-      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLElement;
+      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLButtonElement;
       expect(strip).not.toBeNull();
+      expect(strip.getAttribute("aria-expanded")).toBe("false");
+      expect((container.querySelector("#special-events-list") as HTMLElement).hidden).toBe(true);
+      expect((container.querySelector("#special-events-note") as HTMLElement).hidden).toBe(true);
       expect(container.querySelector("#special-events-badge")?.textContent).toContain(
         "SPECIAL EVENT · ACTIVE"
       );
-      expect(container.querySelector("#special-events-list")?.textContent).toContain(
+    });
+
+    // Clicking the compact sidebar pill reveals the full notification details
+    fireEvent.click(container.querySelector("#app-sidebar #special-events-strip")!);
+    await waitFor(() => {
+      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLButtonElement;
+      expect(strip.getAttribute("aria-expanded")).toBe("true");
+      const listEl = container.querySelector("#special-events-list") as HTMLElement;
+      const noteEl = container.querySelector("#special-events-note") as HTMLElement;
+      expect(listEl.hidden).toBe(false);
+      expect(noteEl.hidden).toBe(false);
+      expect(listEl.textContent).toContain(
         `Alien-Galaxy Invasion (${upcomingStart} to ${upcomingEnd})`
       );
-      expect(container.querySelector("#special-events-list")?.textContent).not.toContain(
-        "Old Past Event"
-      );
-      expect(container.querySelector("#special-events-note")?.textContent).toContain(
-        "No bot action taken"
-      );
+      expect(listEl.textContent).not.toContain("Old Past Event");
+      expect(noteEl.textContent).toContain("No bot action taken");
     });
     unmount();
 
