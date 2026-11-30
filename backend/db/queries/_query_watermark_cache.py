@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+import math
 import threading
 from typing import TypeVar
 
@@ -14,7 +15,7 @@ from sqlalchemy.orm import InstrumentedAttribute, Session
 
 _T = TypeVar("_T")
 
-TableWatermark = tuple[int, int, int, float]
+TableWatermark = tuple[int, int, int | str, float | str]
 _WM_SCOPE: ContextVar[dict[tuple[object, int, int], TableWatermark] | None] = ContextVar(
     "_si_db_watermark_scope", default=None
 )
@@ -46,6 +47,30 @@ def session_bind_key(session: Session) -> object:
     return id(bind)
 
 
+def _wm_ts_ms(raw: object) -> int | str:
+    if raw is None:
+        return 0
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (ValueError, TypeError, OverflowError):
+        return str(raw)
+    if math.isfinite(val):
+        return int(round(val * 1000.0))
+    return "nan" if math.isnan(val) else ("+inf" if val > 0.0 else "-inf")
+
+
+def _wm_ts_val(raw: object) -> float | str:
+    if raw is None:
+        return 0.0
+    try:
+        val = float(raw)  # type: ignore[arg-type]
+    except (ValueError, TypeError, OverflowError):
+        return str(raw)
+    if math.isfinite(val):
+        return val
+    return "nan" if math.isnan(val) else ("+inf" if val > 0.0 else "-inf")
+
+
 def query_table_watermark(
     session: Session,
     id_col: InstrumentedAttribute[int],
@@ -67,8 +92,8 @@ def query_table_watermark(
     wm: TableWatermark = (
         int(row[0] or 0),
         int(row[1] or 0),
-        int(round(float(row[2] or 0.0) * 1000.0)),
-        float(row[3] or 0.0),
+        _wm_ts_ms(row[2]),
+        _wm_ts_val(row[3]),
     )
     if scope is not None and skey is not None:
         scope[skey] = wm

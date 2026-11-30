@@ -26,8 +26,14 @@ from backend.session.executor import ExecutionResult, execute_alien_scan_impl, n
 _LOGGER = logging.getLogger(__name__)
 _ALIEN_STATUS_BY_CTX: weakref.WeakKeyDictionary[BridgeContext, dict[str, object]] = weakref.WeakKeyDictionary()
 _LAST_NAVI_CHECK_WALL_BY_CTX: weakref.WeakKeyDictionary[BridgeContext, float] = weakref.WeakKeyDictionary()
+_FORCE_NAVI_RECHECK_BY_CTX: weakref.WeakKeyDictionary[BridgeContext, bool] = weakref.WeakKeyDictionary()
 _ALIEN_NAVI_ACTIVE_RECHECK_SECONDS: float = 1800.0
 _ALIEN_NAVI_IDLE_RECHECK_SECONDS: float = 300.0
+
+
+def request_alien_navi_recheck(ctx: BridgeContext) -> None:
+    """Bypass the idle `F_Navi` recheck throttle on the next `sync_alien_status_if_due` call."""
+    _FORCE_NAVI_RECHECK_BY_CTX[ctx] = True
 
 
 def get_alien_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
@@ -158,18 +164,27 @@ def sync_alien_status_if_due(
         return False
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     prev = get_alien_status(ctx, now_ts=eff_now)
+    force_recheck = bool(_FORCE_NAVI_RECHECK_BY_CTX.pop(ctx, False))
     last_scan_ts = safe_api_float(prev.get("last_scan_ts"), 0.0)
     last_navi_ts = max(
         safe_api_float(prev.get("last_navi_check_ts"), 0.0),
         safe_api_float(_LAST_NAVI_CHECK_WALL_BY_CTX.get(ctx), 0.0),
     )
     prev_navi = prev.get("navi_has_alien")
-    if prev_navi is True and last_scan_ts > 0.0 and 0.0 <= (eff_now - last_scan_ts) < ALIEN_SCAN_INTERVAL_SECONDS:
+    if (
+        not force_recheck
+        and prev_navi is True
+        and last_scan_ts > 0.0
+        and 0.0 <= (eff_now - last_scan_ts) < ALIEN_SCAN_INTERVAL_SECONDS
+    ):
         last_probe = max(last_scan_ts, last_navi_ts)
         if 0.0 <= (eff_now - last_probe) < _ALIEN_NAVI_ACTIVE_RECHECK_SECONDS:
             return False
     elif (
-        prev_navi is False and last_navi_ts > 0.0 and 0.0 <= (eff_now - last_navi_ts) < _ALIEN_NAVI_IDLE_RECHECK_SECONDS
+        not force_recheck
+        and prev_navi is False
+        and last_navi_ts > 0.0
+        and 0.0 <= (eff_now - last_navi_ts) < _ALIEN_NAVI_IDLE_RECHECK_SECONDS
     ):
         return False
 
@@ -212,6 +227,7 @@ __all__ = [
     "record_alien_attack_outcome",
     "record_alien_scan_result",
     "record_alien_setup_result",
+    "request_alien_navi_recheck",
     "save_alien_status",
     "sync_alien_status_if_due",
 ]

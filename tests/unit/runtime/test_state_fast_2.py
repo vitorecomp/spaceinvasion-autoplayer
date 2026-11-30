@@ -610,6 +610,22 @@ def test_incremental_action_window_peak_mks_and_full_history_summary_parity(pg_d
         assert any("planet_snapshots.id >" in q for q in sql_texts)
 
         with store.session() as sess:
+            sess.add(
+                SpyReportRecord(
+                    ts=float("nan"),
+                    target_coords="01:200:09",
+                    owner="nan_owner",
+                    pig_iron=1,
+                    metal=1,
+                    kryptonite=1,
+                    spice=1,
+                )
+            )
+        with store.session() as sess:
+            rs_nan = query_raid_stats_detailed(sess, now=now_f, include_telemetry_summary=True)
+            assert int(rs_nan["telemetry_summary"]["spy_reports_count"]) == 3  # type: ignore[index]
+
+        with store.session() as sess:
             assert query_colony_peak_mks_24h(sess, now=now_f + 90_000.0) == {}
             l_exp = query_hub_lender_payloads_24h(sess, now=now_f + 40_000.0)
             assert int(l_exp["hub_lender"]["flights_24h"]) == 2  # type: ignore[index]
@@ -667,6 +683,14 @@ def test_gateway_intel_target_cache_meta_token_and_own_xid_isolation(pg_dsn: str
         assert planner_3[0]["planet_name"] == "Vault"
         assert planner_3[0]["resources"]["spice"] == 4000  # type: ignore[index]
         assert debris_3[0]["resources"]["metal"] == 2000  # type: ignore[index]
+
+        # Extreme ints (>4300 digits) and NaN values in researches must key cleanly without ValueError.
+        debris_huge, _ = gw.get_active_debris_targets_with_stats(
+            origin_coords=("01:150:01",),
+            researches={"r1": 10**5000, "r_nan": float("nan")},
+            limit=10,
+        )
+        assert len(debris_huge) == 1
 
         # Writing new intel/combat state invalidates target cache cleanly with no spurious external XID leaks.
         gw.record_spy_report(
