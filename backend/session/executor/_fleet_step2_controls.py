@@ -282,9 +282,52 @@ def collect_cargo_input_names(
     return cargo_inputs
 
 
+def resolve_cargo_inputs_from_soup(
+    send_soup: BeautifulSoup,
+    form_css: str,
+    input_candidates: Mapping[str, tuple[str, ...]],
+) -> tuple[dict[str, tuple[str, str, str]], list[str]]:
+    """Resolve `{rk: (css_selector, ctrl_key, value)}` and `seen_names` from Step 2 HTML (0 Selenium IPCs)."""
+    root = (send_soup.select_one(form_css) if form_css else None) or send_soup
+    by_key: dict[str, tuple[str, str, str]] = {}
+    seen_names: list[str] = []
+    prefix = f"{form_css} " if form_css else ""
+    for inp in root.find_all("input"):
+        if not isinstance(inp, Tag):
+            continue
+        itype = str(inp.get("type") or "").strip().lower()
+        if itype in ("hidden", "submit", "button", "reset", "radio", "checkbox", "image", "file"):
+            continue
+        raw_nm = str(inp.get("name") or "").strip()
+        raw_id = str(inp.get("id") or "").strip()
+        nm = raw_nm.lower()
+        iid = raw_id.lower()
+        if nm:
+            seen_names.append(nm)
+        if nm in ("gal", "sun", "pla", "sid", "todo") or any(k in nm for k in ("ship", "procent", "percent", "speed")):
+            continue
+        raw_val = str(inp.get("value") or "").strip()
+        for rk, cands in input_candidates.items():
+            if rk in by_key:
+                continue
+            if nm in cands or iid in cands or any(c in (nm.replace("-", "_"), iid.replace("-", "_")) for c in cands):
+                if raw_nm:
+                    esc_n = raw_nm.replace('"', '\\"')
+                    css = f'{prefix}input[name="{esc_n}"]'
+                elif raw_id:
+                    esc_i = raw_id.replace('"', '\\"')
+                    css = f'{prefix}input[id="{esc_i}"]'
+                else:
+                    continue
+                by_key[rk] = (css, raw_nm or raw_id or rk, raw_val)
+                break
+    return by_key, seen_names
+
+
 __all__ = [
     "build_step2_inspect_details",
     "collect_cargo_input_names",
     "collect_step2_form_controls",
     "redact_step2_html",
+    "resolve_cargo_inputs_from_soup",
 ]

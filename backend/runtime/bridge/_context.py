@@ -298,6 +298,7 @@ class BridgeContext:
             executor.allow_synth_nodes = cfg.allow_synth_nodes
             executor.starbases_fly_missions = cfg.starbases_fly_missions
             executor.spy_via_galaxy_bar = cfg.spy_via_galaxy_bar
+            executor.fleet_direct_planet_open = cfg.fleet_direct_planet_open
             executor.colony_escape_reserve_max_per_planet = cfg.colony_escape_reserve_max_per_planet
             if self.max_actions_per_hour_override is None:
                 executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)

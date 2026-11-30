@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import _mission_scoreboard_fleet as _msfl  # noqa: E402
 from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
 from scripts import mission_scoreboard_rank as _msr  # noqa: E402
@@ -57,11 +58,9 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     extract_manual_config_changes,
     galaxy_views_for_period,
     gate_economics_summary,
-    gates_for_period,
     hub_logistics_for_day,
     manual_settings_for_day,
     manual_settings_streak,
-    pages_with_galaxy_for_period,
     pair_gate_intervals,
     parse_utc,
     raids_for_day,
@@ -144,7 +143,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "(empire_json->'slot_yardstick')::text AS yardstick_txt, "
             "(empire_json->'fleet')::text AS fleet_txt, "
             "(empire_json->'pages'->'galaxy_views'->'by_purpose')::text AS galaxy_pages_txt, "
-            "furnaces_on, furnace_capacity_per_hour, metal_per_hour "
+            "furnaces_on, furnace_capacity_per_hour, metal_per_hour, "
+            "(empire_json->'pages'->'fleet_views'->'by_purpose')::text AS fleet_pages_txt "
             "FROM plan_eval_samples WHERE ts >= %s AND ts < %s ORDER BY ts, id",
             span,
         ),
@@ -353,17 +353,8 @@ def _unpack_samples(
     return bindings, pages, sb_samples, slots, colonies
 
 
-def _extract_galaxy_page_samples(empire_rows: Sequence[tuple[object, ...]]) -> list[PageSample]:
-    out: list[PageSample] = []
-    for erow in empire_rows:
-        if len(erow) > 8 and erow[8] is not None:
-            out.append((_f(erow[0], 0.0), str(erow[2] or ""), _json_float_map(erow[8])))
-    return out
-
-
 def _unpack_battles_series_loot(
-    conn: _ConnLike,
-    raw: Mapping[str, Sequence[tuple[object, ...]]],
+    conn: _ConnLike, raw: Mapping[str, Sequence[tuple[object, ...]]]
 ) -> tuple[list[SeriesRow], list[LootBucketRow], list[BattleRow], list[tuple[float, float]]]:
     series = [(_f(r[0]), int(_f(r[1])), _f(r[2]), _f(r[3]), _f(r[4]), _f(r[5])) for r in raw["series"]]
     loot_map = {float(int(_f(r[0]))): (_f(r[1]), _f(r[2])) for r in raw["loot"]}
@@ -385,7 +376,8 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     bindings, page_samples, sb_samples, slot_samples, colonies = _unpack_samples(
         raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
     )
-    galaxy_page_samples = _extract_galaxy_page_samples(raw["empire_samples"])
+    galaxy_page_samples = _msfl.extract_fleet_page_samples(raw["empire_samples"], col_idx=8)
+    fleet_page_samples = _msfl.extract_fleet_page_samples(raw["empire_samples"], col_idx=12)
     gate_events: list[GateEventRow] = [(_f(r[0], 0.0), str(r[1] or "")) for r in raw["gate_events"]]
     sweep_deferred_ts = [ts for ts, kind in gate_events if kind == "sweep_deferred_tick"]
     intervals = pair_gate_intervals(gate_events, until=until)
@@ -405,22 +397,15 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
     day_out: list[dict[str, object]] = []
     for day in days:
-        inc = running_income_stats(series, loot, day)
-        pg = pages_with_galaxy_for_period(page_samples, gscan_ts, day, running_hours=inc["running_hours"])
-        pg_total = _f(pg.get("total"))
-        fleet_run_h = win_inc["fleet_per_running_hour"]
-        if not math.isfinite(fleet_run_h):
-            fleet_run_h = inc["fleet_per_running_hour"]
-        total_run_h = win_inc["total_per_running_hour"]
-        if not math.isfinite(total_run_h):
-            total_run_h = inc["total_per_running_hour"]
-        gt = gates_for_period(
-            intervals,
-            all_action_ts,
+        inc, pg, gt = _msfl.day_income_pages_gates(
             day,
-            pages_total=pg_total,
-            fleet_income_per_run_h=fleet_run_h,
-            total_income_per_run_h=total_run_h,
+            series=series,
+            loot=loot,
+            win_inc=win_inc,
+            page_samples=page_samples,
+            gscan_ts=gscan_ts,
+            intervals=intervals,
+            all_action_ts=all_action_ts,
         )
         day_out.append(
             {
@@ -442,6 +427,12 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "rank_metrics": _msr.rank_metrics_for_day(rank_snaps, furn_samples, series, spend_actions, day),
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
+                "fleet_views": _msfl.fleet_views_for_period(
+                    fleet_page_samples,
+                    day,
+                    gates_detected=int(_f(gt.get("detected"), 0.0)),
+                    running_hours=inc["running_hours"],
+                ),
                 "gates": gt,
                 "slots": slots_for_day(slot_samples, day),
                 "hub_logistics": hub_logistics_for_day(transports, day),
@@ -464,6 +455,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         "gate_economics": gate_economics_summary(
             page_samples, gscan_ts, intervals, all_action_ts, series, loot, since=lo, until=until
         ),
+        "fleet_views": _msfl.fleet_views_window_summary(fleet_page_samples, intervals, until=until),
         "manual_settings_streak": manual_settings_streak(manual_changes, until=until),
         "schema_hydrations": hydrations,
         "lock_hold_stats": lh_summary,
@@ -511,6 +503,7 @@ def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
         ]
     else:
         lines.append("  gate & page economics        -")
+    lines.append(_msfl.format_fleet_views_header_line(scoreboard))
     lines.append("")
     return lines
 
@@ -609,6 +602,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         _msr.format_rank_metrics_day_line(_json_obj(rec.get("rank_metrics"))),
         f"  pages by purpose             {pg_line}",
         f"  galaxy hits by kind          {gv_line}",
+        _msfl.format_fleet_views_day_line(rec),
         f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "
         f"{int(_f(gt.get('cleared'), 0.0))} cleared, {_num(gt.get('hours_stopped'), digits=2)} h stopped "
         f"(Solved->1st act max {_num(gt.get('resume_to_first_action_max_s'), digits=0, suffix='s')}); "
