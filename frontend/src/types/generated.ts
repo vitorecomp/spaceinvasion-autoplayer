@@ -773,6 +773,7 @@ export interface StrategyConfigData {
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
   recycle_hit_price_enabled?: boolean;
+  open_price_night_pricing?: boolean;
   event_calendar_enabled?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
@@ -3737,6 +3738,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "open_price_night_pricing",
+          "id": "cfg-open_price_night_pricing",
+          "title": "Open-Price Night Tiering (23:00–06:00 UTC)",
+          "boundsLabel": "default: false · boolean",
+          "description": "When disabled (default), open-price gating evaluates all scheduled ATTACK, RECYCLE, SPY, TRANSPORT, and STATION opens against the measured daytime price at all hours so night plans match daytime rules. When enabled, opens inside 23:00–06:00 UTC use the measured night stop duration and night hazard rate.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "event_calendar_enabled",
           "id": "cfg-event_calendar_enabled",
           "title": "Weekly Event Calendar Dispatch",
@@ -4603,6 +4613,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "harvest_floor_r_hi_share",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
+    "open_price_night_pricing",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -4700,6 +4711,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
+    "open_price_night_pricing",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",

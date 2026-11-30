@@ -21,6 +21,7 @@ from backend.core.event_rules import (
     summarize_event_rubble,
 )
 from backend.core.model import GameState, PlannedAction
+from backend.core.open_price import default_open_price_economics
 from backend.core.page_cost import default_page_cost_economics
 from backend.db.queries._rubble_event import query_rubble_event_clears_since
 from backend.planner.heuristics import summarize_hub_convoy, summarize_hub_lender, summarize_raid_cargo
@@ -157,6 +158,8 @@ def attach_event_rubble_stats(
     base_rs["rubble_event"] = resolve_rubblefields_event_state(base_rs, ctx.strategy_config, now_ts=now_ts)
     if "page_cost_economics" not in base_rs:
         base_rs["page_cost_economics"] = default_page_cost_economics()
+    if "open_price_economics" not in base_rs:
+        base_rs["open_price_economics"] = default_open_price_economics()
 
 
 def attach_combat_planner_summaries(
