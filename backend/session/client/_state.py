@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import threading
 
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.session.client._protocols import ClientFacadeHooks, WebDriverLike
 from backend.session.limiter import PageViewLimiter
 
@@ -59,9 +60,10 @@ class ClientSessionState:
         self.last_economy_stacking_reading = None
 
     def pace(self, *, priority: str = "normal", cost: int = 1) -> float:
+        p0_fast = is_p0_escape_fast_active()
         return self.page_limiter.acquire(
             cost=cost,
-            priority=priority,
-            delay_range=self.min_nav_delay_override,
+            priority="P0" if p0_fast else priority,
+            delay_range=(0.0, 0.0) if p0_fast else self.min_nav_delay_override,
             max_wait=self.max_limiter_wait,
         )

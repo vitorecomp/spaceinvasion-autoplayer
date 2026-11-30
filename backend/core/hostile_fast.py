@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+import contextlib
+from contextvars import ContextVar
+
 from backend.core._model_types import GameState, PlanetState
 from backend.core.coercion import coerce_int
 from backend.core.hostile_alerts import (
@@ -72,9 +76,58 @@ def is_urgent_hostile_escape_command(
     return False
 
 
+_P0_ESCAPE_FAST_ACTIVE: ContextVar[bool] = ContextVar("si_p0_escape_fast_active", default=False)
+_P0_ESCAPE_WARM_SESSION: ContextVar[bool] = ContextVar("si_p0_escape_warm_session", default=False)
+
+
+def is_p0_escape_action(action: object) -> bool:
+    """Return True only for urgent non-standing, non-tutorial P0 `ESCAPE_FLIGHT` actions."""
+    if action is None:
+        return False
+    kind = str(getattr(action, "kind", "") or "").strip().upper()
+    priority = str(getattr(action, "priority", "") or "").strip().upper()
+    if kind != "ESCAPE_FLIGHT" or priority != "P0":
+        return False
+    reason = str(getattr(action, "reason", "") or "")
+    return not is_standing_save_reason(reason) and "tutorial" not in reason.lower()
+
+
+def is_p0_escape_fast_active() -> bool:
+    """Return True when executing inside a live P0 hostile-escape fast-path scope."""
+    return bool(_P0_ESCAPE_FAST_ACTIVE.get())
+
+
+def is_p0_warm_session_active() -> bool:
+    """Return True when the active P0 fast-path scope was signaled as a warm game shell."""
+    return bool(_P0_ESCAPE_FAST_ACTIVE.get() and _P0_ESCAPE_WARM_SESSION.get())
+
+
+@contextlib.contextmanager
+def p0_escape_fast_scope(active: bool = True, *, warm_session: bool | None = None) -> Iterator[None]:
+    """Scope fast-path execution flags for P0 hostile escapes without mutating global config."""
+    eff_active = bool(active)
+    if eff_active:
+        eff_warm = bool(
+            _P0_ESCAPE_WARM_SESSION.get() if warm_session is None else (warm_session or _P0_ESCAPE_WARM_SESSION.get())
+        )
+    else:
+        eff_warm = False
+    tok_fast = _P0_ESCAPE_FAST_ACTIVE.set(eff_active)
+    tok_warm = _P0_ESCAPE_WARM_SESSION.set(eff_warm)
+    try:
+        yield
+    finally:
+        _P0_ESCAPE_WARM_SESSION.reset(tok_warm)
+        _P0_ESCAPE_FAST_ACTIVE.reset(tok_fast)
+
+
 __all__ = [
     "has_active_hostile_attack",
     "has_docked_hostile_escape_target",
+    "is_p0_escape_action",
+    "is_p0_escape_fast_active",
+    "is_p0_warm_session_active",
     "is_urgent_hostile_escape_command",
+    "p0_escape_fast_scope",
     "planet_has_non_satellite_ships",
 ]

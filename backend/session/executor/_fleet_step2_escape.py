@@ -13,6 +13,7 @@ from backend.core import catalog
 from backend.core.coercion import parse_game_int
 from backend.core.escape_fuel import compute_planet_escape_fuel_floor, resolve_escape_fuel_settings
 from backend.core.hostile_alerts import extract_escape_resource_weights, pack_escape_cargo
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction
 from backend.core.save_cargo import pack_save_surplus_cargo, resources_to_dict
 from backend.parsing import parse_header_resources
@@ -211,7 +212,8 @@ def fill_escape_step2_cargo(
     )
     if filtered.is_zero():
         return
-    ctx.sleeper(0.15)
+    if not is_p0_escape_fast_active():
+        ctx.sleeper(0.15)
     try:
         cargo_ok, seen_inputs = fill_fn(client, form_css, filtered)
     except WebDriverException as exc:

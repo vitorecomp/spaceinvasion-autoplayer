@@ -30,6 +30,12 @@ from backend.planner.ai._runner_summary import (
     enrich_attack_telemetry,
     extract_in_progress_sections,
 )
+from backend.planner.ai._tuning_parallel import (
+    apply_sim_tail_state,
+    build_baseline_strategies,
+    eval_ai_strategy_worker,
+    open_ai_eval_pool,
+)
 from backend.planner.ai._types import PATH_GENE_RANGES, GameStateLike
 from backend.planner.ai._value_plan_prices import build_runner_simulator
 from backend.planner.ai.path_strategy import PathStrategy
@@ -42,6 +48,7 @@ from backend.planner.ai.tuning import (
     strategy_from_genes,
     tune_path_strategy,
 )
+from backend.planner.parallel import PlannerPool
 
 
 def _maybe_run_ga_tuning(
@@ -52,6 +59,7 @@ def _maybe_run_ga_tuning(
     best_run: dict[str, object],
     search_summary: dict[str, object],
     progress_cb: Callable[[str, float], None] | None,
+    pool: PlannerPool | None = None,
 ) -> tuple[PathStrategy, dict[str, object]]:
     reward_ub = float(simulator.reward_upper_bound)
     best_reward = coerce_finite_float(best_run.get("discounted_reward"), 0.0)
@@ -95,6 +103,7 @@ def _maybe_run_ga_tuning(
         revalue_every_steps=reval,
         progress_cb=progress_cb,
         progress_range=(0.25, 0.90),
+        pool=pool,
     )
     search_summary["genetic_algorithm_ran"] = True
     search_summary["simulations_of_the_genetic_algorithm"] = coerce_int(
@@ -115,53 +124,11 @@ def _run_strategies_and_ga(
     warm_genes: tuple[float, ...] | None,
     progress_cb: Callable[[str, float], None] | None,
 ) -> tuple[PathStrategy, dict[str, object], dict[str, object]]:
-    patience, crit_share = (
-        coerce_finite_float(cfg["patience"], 0.25),
-        coerce_finite_float(cfg["critical_queue_share"], 0.9),
-    )
-    speed_w, scarcity_f = coerce_finite_float(cfg["speed_weight"], 1.5), coerce_finite_float(cfg["scarcity_focus"], 1.0)
-    reval = coerce_int(cfg["revalue_every_steps"], 25)
-    val_label = (
-        "Points"
-        if simulator.valuation_mode == POINTS_VALUATION_MODE
-        else ("Starbase" if simulator.valuation_mode == "starbase" else "Merchant")
-    )
-    strategies: list[PathStrategy] = []
-    if simulator.payback_window_hours <= 0.0:
-        strategies.append(PathStrategy("cheapest step first", rule="cheapest", patience=patience))
-    strategies.extend(
-        [
-            PathStrategy(
-                f"discounted payback at {val_label} values",
-                rule="payback",
-                values="merchant",
-                critical_share=crit_share,
-                patience=patience,
-                speed_weight=speed_w,
-                revalue_every_steps=reval,
-            ),
-            PathStrategy(
-                "discounted payback at scarcity values",
-                rule="payback",
-                values="scarcity",
-                focus=scarcity_f,
-                critical_share=crit_share,
-                patience=patience,
-                speed_weight=speed_w,
-                revalue_every_steps=reval,
-            ),
-        ]
-    )
-    if warm_genes is not None:
-        strategies.append(strategy_from_genes("warm-start tuned strategy", warm_genes, reval))
+    strategies = build_baseline_strategies(simulator, cfg, warm_genes)
 
+    ga_gen, ga_pop = coerce_int(cfg["ga_generations"], 6), coerce_int(cfg["ga_population_size"], 10)
+    task_hint = max(len(strategies), ga_pop if ga_gen > 0 and ga_pop >= 2 else 1)
     baseline_runs: dict[str, dict[str, object]] = {}
-    for idx, strat in enumerate(strategies):
-        baseline_runs[strat.name] = simulator.run(strat)
-        if progress_cb is not None:
-            progress_cb("simulating_baselines", 0.12 + 0.13 * (idx + 1) / len(strategies))
-
-    active = [s for s in strategies if coerce_int(baseline_runs[s.name].get("steps_started"), 0) > 0]
     search_summary: dict[str, object] = {
         "reward_upper_bound": float(simulator.reward_upper_bound),
         "genetic_algorithm_ran": False,
@@ -176,17 +143,38 @@ def _run_strategies_and_ga(
         ),
         "ga_history": [],
     }
-    if not active and len(simulator.steps) > 0:
-        best_strategy = strategies[-1]
-        best_run = baseline_runs[best_strategy.name]
-        search_summary["why"] = "no strategy can start any step"
-    else:
-        candidates = active if active else list(strategies)
-        best_strategy = max(candidates, key=lambda s: path_fitness_key(baseline_runs[s.name]))
-        best_run = baseline_runs[best_strategy.name]
-        best_strategy, best_run = _maybe_run_ga_tuning(
-            simulator, cfg, warm_genes, best_strategy, best_run, search_summary, progress_cb
-        )
+    with open_ai_eval_pool(simulator, task_hint=task_hint) as eval_pool:
+        if eval_pool is not None and len(strategies) >= 2:
+            last_s_idx = len(strategies) - 1
+            strat_tasks = [(s, i == last_s_idx) for i, s in enumerate(strategies)]
+            last_baseline_tail = None
+            for idx, (strat, (run_out, tail)) in enumerate(
+                zip(strategies, eval_pool.imap(eval_ai_strategy_worker, strat_tasks), strict=True)
+            ):
+                baseline_runs[strat.name] = run_out
+                if tail is not None:
+                    last_baseline_tail = tail
+                if progress_cb is not None:
+                    progress_cb("simulating_baselines", 0.12 + 0.13 * (idx + 1) / len(strategies))
+            apply_sim_tail_state(simulator, last_baseline_tail)
+        else:
+            for idx, strat in enumerate(strategies):
+                baseline_runs[strat.name] = simulator.run(strat)
+                if progress_cb is not None:
+                    progress_cb("simulating_baselines", 0.12 + 0.13 * (idx + 1) / len(strategies))
+
+        active = [s for s in strategies if coerce_int(baseline_runs[s.name].get("steps_started"), 0) > 0]
+        if not active and len(simulator.steps) > 0:
+            best_strategy = strategies[-1]
+            best_run = baseline_runs[best_strategy.name]
+            search_summary["why"] = "no strategy can start any step"
+        else:
+            candidates = active if active else list(strategies)
+            best_strategy = max(candidates, key=lambda s: path_fitness_key(baseline_runs[s.name]))
+            best_run = baseline_runs[best_strategy.name]
+            best_strategy, best_run = _maybe_run_ga_tuning(
+                simulator, cfg, warm_genes, best_strategy, best_run, search_summary, progress_cb, pool=eval_pool
+            )
 
     search_summary["best_strategy"] = best_strategy.name
     search_summary["best_reward"] = coerce_finite_float(best_run.get("discounted_reward"), 0.0)
