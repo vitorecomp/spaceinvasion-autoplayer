@@ -18,6 +18,7 @@ from selenium.webdriver.common.by import By
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
+from backend.core.page_purpose import note_requested_page
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
 from backend.session.client._protocols import WebElementLike
@@ -364,6 +365,7 @@ def submit_step1_form(
             )
             cont_btn = client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
             if not paced1:
+                note_requested_page("internalSendFleet")
                 nav_token1 = pace_and_mark_nav(ctx, client)
                 paced1 = True
             safe_click(client, cont_btn)

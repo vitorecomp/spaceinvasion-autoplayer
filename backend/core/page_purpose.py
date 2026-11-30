@@ -128,6 +128,8 @@ class PageLedger:
         self._pages: dict[str, int] = {}
         self._galaxy_views: int = 0
         self._galaxy_views_by_purpose: dict[str, int] = {}
+        self._fleet_views: int = 0
+        self._fleet_views_by_purpose: dict[str, int] = {}
         self._spy_fleet_opens: deque[float] = deque()
 
     def _prune_spy_opens_locked(self, now: float) -> None:
@@ -199,6 +201,26 @@ class PageLedger:
         ordered = dict(sorted(by_p.items(), key=lambda item: (-item[1], item[0])))
         return {"total": total, "by_purpose": ordered}
 
+    def add_fleet_views(self, count: int = 1, purpose: str | None = None) -> None:
+        if count <= 0:
+            return
+        key = str(purpose or current_page_purpose() or UNTAGGED).strip().lower()[:_NAME_MAX] or UNTAGGED
+        with self._lock:
+            self._fleet_views += count
+            self._fleet_views_by_purpose[key] = self._fleet_views_by_purpose.get(key, 0) + count
+
+    def fleet_views_total(self) -> int:
+        with self._lock:
+            return int(self._fleet_views)
+
+    def fleet_views_snapshot(self) -> dict[str, object]:
+        """Return `{"total": loads, "by_purpose": {purpose: loads}}` sorted largest first."""
+        with self._lock:
+            total = int(self._fleet_views)
+            by_p = dict(self._fleet_views_by_purpose)
+        ordered = dict(sorted(by_p.items(), key=lambda item: (-item[1], item[0])))
+        return {"total": total, "by_purpose": ordered}
+
     def snapshot(self) -> dict[str, object]:
         """Return `{"total": pages, "by_purpose": {purpose: pages}}`, the largest purpose first."""
         with self._lock:
@@ -211,6 +233,8 @@ class PageLedger:
             self._pages.clear()
             self._galaxy_views = 0
             self._galaxy_views_by_purpose.clear()
+            self._fleet_views = 0
+            self._fleet_views_by_purpose.clear()
             self._spy_fleet_opens.clear()
 
 
@@ -221,8 +245,11 @@ def note_page_views(count: int = 1, *, now_wall: float | None = None) -> None:
     """Add `count` page loads to the ledger under the purpose active in this thread."""
     purpose = current_page_purpose()
     PAGE_LEDGER.add(count, purpose)
-    if count > 0 and purpose == "spy" and current_requested_page().strip().lower().startswith("internalfleet"):
-        PAGE_LEDGER.add_spy_fleet_open(now_wall)
+    req_low = current_requested_page().strip().lower()
+    if count > 0 and req_low.startswith("internalfleet"):
+        PAGE_LEDGER.add_fleet_views(count, purpose=purpose)
+        if purpose == "spy":
+            PAGE_LEDGER.add_spy_fleet_open(now_wall)
 
 
 def note_spy_fleet_open(*, ts: float | None = None) -> None:
@@ -260,6 +287,21 @@ def galaxy_views_snapshot() -> dict[str, object]:
     return PAGE_LEDGER.galaxy_views_snapshot()
 
 
+def note_fleet_views(count: int = 1, *, kind: str | None = None) -> None:
+    """Add `count` `action=internalFleet` loads under `kind` (defaults to current page purpose)."""
+    PAGE_LEDGER.add_fleet_views(count, purpose=kind)
+
+
+def total_fleet_views() -> int:
+    """Return total `action=internalFleet` loads observed in this process since startup/reset."""
+    return PAGE_LEDGER.fleet_views_total()
+
+
+def fleet_views_snapshot() -> dict[str, object]:
+    """Return total and per-purpose `action=internalFleet` loads observed in this process."""
+    return PAGE_LEDGER.fleet_views_snapshot()
+
+
 __all__ = [
     "PAGE_LEDGER",
     "RANK_ACTION",
@@ -272,7 +314,9 @@ __all__ = [
     "current_page_purpose",
     "current_requested_page",
     "export_spy_fleet_opens",
+    "fleet_views_snapshot",
     "galaxy_views_snapshot",
+    "note_fleet_views",
     "note_galaxy_views",
     "note_page_views",
     "note_requested_page",
@@ -280,5 +324,6 @@ __all__ = [
     "page_purpose",
     "seed_spy_fleet_opens",
     "spy_fleet_opens_since",
+    "total_fleet_views",
     "total_galaxy_views",
 ]

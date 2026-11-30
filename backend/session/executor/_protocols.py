@@ -6,7 +6,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import random
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
@@ -100,6 +100,13 @@ class BrowserClientLike(Protocol):
     def _extract_selected_planet_id(html: str, url: str = "") -> int | None: ...
 
 
+@runtime_checkable
+class SupportsDirectFleetOpen(Protocol):
+    """Optional `open_internal_fleet` extension supported by live `GameBrowserClient`."""
+
+    def open_internal_fleet(self, planet_id: int | None = None, *, priority: str = "normal") -> str: ...
+
+
 def _to_model_resources(res: Resources | ModelResources) -> ModelResources:
     if isinstance(res, ModelResources):
         return res
@@ -153,6 +160,7 @@ class ExecutorContext:
     action_delay_range: tuple[float, float] = (0.4, 0.9)
     starbases_fly_missions: bool = False
     spy_via_galaxy_bar: bool = False
+    fleet_direct_planet_open: bool = True
     colony_escape_reserve_max_per_planet: int = 25
     page_limiter: PageViewLimiter | None = None
     max_limiter_wait: float | None = None

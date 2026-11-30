@@ -63,6 +63,21 @@ COMMANDER_FLOW_SPECS: tuple[SettingSpec, ...] = (
             "An open hostile attack alert overrides probation for that planet. Accepts integers 0 to 240 (0 disables)."
         ),
     ),
+    SettingSpec(
+        key="fleet_direct_planet_open",
+        title="Open Fleet Page Directly on Origin Planet",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: On",
+        summary="When off-fleet, open internalFleet&newPlanet=<id> once instead of opening internalFleet and clicking the header switcher.",
+        mechanics_help=(
+            "When enabled (default), off-fleet fleet missions open indexInternal.es?action=internalFleet&newPlanet=<id> "
+            "directly in a single page load when a valid sid token is available, cutting duplicate internalFleet loads "
+            "in half. Set to false to revert to menu navigation plus header planet switching. Boolean toggle."
+        ),
+    ),
 )
 
 __all__ = ["COMMANDER_FLOW_SPECS"]

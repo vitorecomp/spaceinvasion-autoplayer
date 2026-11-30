@@ -231,6 +231,7 @@ class StrategyConfig:
     spy_reserved_slots_only: bool = False
     spy_via_galaxy_bar: bool = False
     spy_dispatch_planet_id: int = 0
+    fleet_direct_planet_open: bool = True
     planner_mode: str = "priority"
     planner_valuation: str = "starbase"
     payback_window_days: float = 14.0

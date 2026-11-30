@@ -314,6 +314,14 @@ class ExecutorCompatMixin:
         self._ctx.spy_via_galaxy_bar = bool(value)
 
     @property
+    def fleet_direct_planet_open(self) -> bool:
+        return self._ctx.fleet_direct_planet_open
+
+    @fleet_direct_planet_open.setter
+    def fleet_direct_planet_open(self, value: bool) -> None:
+        self._ctx.fleet_direct_planet_open = bool(value)
+
+    @property
     def colony_escape_reserve_max_per_planet(self) -> int:
         return self._ctx.colony_escape_reserve_max_per_planet
 

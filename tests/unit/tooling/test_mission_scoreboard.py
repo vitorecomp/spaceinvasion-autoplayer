@@ -497,3 +497,39 @@ def test_furnace_duty_for_day_and_format_line_measure_duty_metal_rate_and_jit_of
     assert "50.0% (7.0 ON)" in line
     assert "Metal 1.20M/h real vs 2.40M/h installed" in line
     assert "JIT off 3.0 h" in line
+
+
+def test_fleet_views_daily_loads_and_checks_per_1k_loads_on_scoreboard() -> None:
+    from scripts._mission_scoreboard_fleet import (
+        fleet_views_for_period,
+        fleet_views_window_summary,
+        format_fleet_views_day_line,
+        format_fleet_views_header_line,
+    )
+
+    samples: list[PageSample] = [
+        (DAY0 + 60.0, "b1", {"transport": 10.0, "attack": 5.0}),
+        (DAY0 + 18.0 * HOUR, "b1", {"transport": 210.0, "attack": 105.0}),
+        (DAY1 + 60.0, "b1", {"transport": 230.0, "attack": 115.0}),
+        (DAY1 + 20.0 * HOUR, "b1", {"transport": 330.0, "attack": 165.0}),
+    ]
+    intervals = [(DAY0 + 12.0 * HOUR, DAY0 + 12.5 * HOUR, True)]
+    day0_fv = fleet_views_for_period(samples, Period("d0", DAY0, DAY1), gates_detected=1, running_hours=20.0)
+    assert day0_fv["has_fleet_views_ledger"] is True
+    assert day0_fv["total"] == pytest.approx(300.0)
+    assert day0_fv["per_running_hour"] == pytest.approx(15.0)
+    assert day0_fv["checks_per_1k_loads"] == pytest.approx(1000.0 / 300.0)
+    day_line = format_fleet_views_day_line({"fleet_views": day0_fv})
+    assert (
+        "  fleet-page loads             300/d (15.0/run h, 3.33 checks/1k loads): transport 200, attack 100" == day_line
+    )
+
+    win_fv = fleet_views_window_summary(samples, intervals, until=DAY1 + 24.0 * HOUR)
+    assert win_fv["has_fleet_views_ledger"] is True
+    assert win_fv["total"] == pytest.approx(480.0)
+    assert win_fv["gates_detected"] == 1
+    assert win_fv["checks_per_1k_loads"] == pytest.approx(1000.0 / 480.0)
+    hdr_line = format_fleet_views_header_line({"fleet_views": win_fv})
+    assert (
+        "fleet-page loads           " in hdr_line and "480 loads" in hdr_line and "checks = 2.08/1k loads" in hdr_line
+    )

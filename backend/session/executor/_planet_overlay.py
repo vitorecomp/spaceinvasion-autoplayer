@@ -12,17 +12,19 @@ from bs4 import BeautifulSoup, Tag
 from backend.core import catalog
 from backend.core.coords import normalize_coords
 from backend.core.model import PlannedAction
+from backend.core.page_purpose import note_requested_page
 from backend.core.planet_switch_hold import MISMATCH_CASE_SWITCH_FAILED
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords
 from backend.parsing.missions import has_visible_mission_modal
 from backend.parsing.models import GameState
 from backend.session.client._missions_overlay_cleanup import dismiss_leftover_alert, try_close_dialog_stack
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, is_real_selenium_driver
 from backend.session.client._reader_enrich import extract_selected_planet_id
 from backend.session.executor._dom import find_header_planet_select_tag, find_newplanet_switch_target
 from backend.session.executor._planet_state import confirmed_planet_mismatch_id, record_observed_planet
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority
+from backend.session.limiter import is_server_rate_limit_html
 
 _OVERLAY_EXC: tuple[type[BaseException], ...] = (*SELENIUM_NAV_ERRORS, AttributeError)
 _HDR_NEWPLANET_RE = re.compile(r"newplanet=(\d{1,18})\b", re.IGNORECASE)
@@ -196,6 +198,7 @@ def switch_planet_with_single_retry(
     verified_1: int | None = None
     verified_2: int | None = None
     if can_switch_header:
+        note_requested_page(menu_action)
         ctx.last_planet_switch_attempts = 1
         switched_1, html_1 = select_fn(ctx, client, planet_id, html=page_html, require_confirm=True, max_attempts=1)
         verified_1 = verify_page_planet_id(state, menu_action, html_1 or "")
@@ -273,10 +276,46 @@ def build_missing_ships_abort(
     )
 
 
+def try_reuse_current_hauptframe(
+    client: BrowserClientLike,
+    menu_action: str,
+    *,
+    allow_fake_driver: bool = False,
+) -> str:
+    """Return current `F_Hauptframe` HTML directly if already on an active clean `menu_action` page."""
+    if not allow_fake_driver and not is_real_selenium_driver(client.driver):
+        return ""
+    try:
+        client._switch_frame("F_Hauptframe")
+        raw_url = client.driver.execute_script("return location.href;")
+        raw_html = client.driver.page_source
+        if not isinstance(raw_url, str) or not isinstance(raw_html, str):
+            return ""
+        cur_url_l = raw_url.lower()
+        cur_html_l = raw_html.lower()
+        if (
+            f"action={menu_action}".lower() in cur_url_l
+            and "internalbuilditem" not in cur_url_l
+            and "internalsendfleetfinish" not in cur_html_l
+            and raw_html.strip()
+            and not is_server_rate_limit_html(raw_html)
+            and "bitmeup-login" not in cur_html_l
+        ):
+            if menu_action.lower() == "internalfleet" and (
+                'name="fleet"' not in cur_html_l and "internalsendfleet" not in cur_html_l
+            ):
+                return ""
+            return raw_html
+    except SELENIUM_NAV_ERRORS:
+        return ""
+    return ""
+
+
 __all__ = [
     "build_mismatch_abort_result",
     "build_missing_ships_abort",
     "switch_planet_with_single_retry",
     "try_close_known_blocking_overlay",
+    "try_reuse_current_hauptframe",
     "verify_page_planet_id",
 ]

@@ -62,6 +62,7 @@ class ActionExecutor(ExecutorCompatMixin):
         allow_synth_nodes: bool = False,
         starbases_fly_missions: bool = False,
         spy_via_galaxy_bar: bool = False,
+        fleet_direct_planet_open: bool = True,
         colony_escape_reserve_max_per_planet: int = 25,
         page_limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
@@ -76,6 +77,7 @@ class ActionExecutor(ExecutorCompatMixin):
             action_delay_range=action_delay_range,
             starbases_fly_missions=starbases_fly_missions,
             spy_via_galaxy_bar=spy_via_galaxy_bar,
+            fleet_direct_planet_open=fleet_direct_planet_open,
             colony_escape_reserve_max_per_planet=max(0, int(colony_escape_reserve_max_per_planet)),
             page_limiter=page_limiter,
             max_limiter_wait=max_limiter_wait,
@@ -83,13 +85,9 @@ class ActionExecutor(ExecutorCompatMixin):
             sleeper=sleeper,
             rng=rng,
         )
-        self.allow_fleetsave = allow_fleetsave
-        self.allow_raids = allow_raids
-        self.allow_colonize = allow_colonize
-        self.allow_transport = allow_transport
-        self.allow_transmitter = allow_transmitter
-        self.allow_free_building_upgrades = allow_free_building_upgrades
-        self.allow_synth_nodes = allow_synth_nodes
+        self.allow_fleetsave, self.allow_raids, self.allow_colonize = allow_fleetsave, allow_raids, allow_colonize
+        self.allow_transport, self.allow_transmitter = allow_transport, allow_transmitter
+        self.allow_free_building_upgrades, self.allow_synth_nodes = allow_free_building_upgrades, allow_synth_nodes
 
         self._selector = PlanetSelector(self._ctx, nav_hook=self._nav_hook)
         self._build_ops = BuildOps(self._ctx, self._selector)

@@ -745,6 +745,7 @@ export interface StrategyConfigData {
   spy_reserved_slots_only?: boolean;
   spy_via_galaxy_bar?: boolean;
   spy_dispatch_planet_id?: number;
+  fleet_direct_planet_open?: boolean;
   ai_resource_spare_pct?: number;
   ga_population_size?: number;
   ga_generations?: number;
@@ -4164,6 +4165,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "min"
         },
         {
+          "key": "fleet_direct_planet_open",
+          "id": "cfg-fleet_direct_planet_open",
+          "title": "Open Fleet Page Directly on Origin Planet",
+          "boundsLabel": "default: On",
+          "description": "When enabled (default), off-fleet fleet missions open indexInternal.es?action=internalFleet&newPlanet=<id> directly in a single page load when a valid sid token is available, cutting duplicate internalFleet loads in half. Set to false to revert to menu navigation plus header planet switching. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "space_pass_status_enabled",
           "id": "cfg-space_pass_status_enabled",
           "title": "Daily Space Pass Status Check",
@@ -4594,6 +4604,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_quiet_hours_utc",
     "quiet_hours_galaxy_hit_budget",
     "gate_probation_minutes",
+    "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",
@@ -4663,6 +4674,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "teleporter_pair_auto",
     "allow_fleetsave",
     "starbase_standing_save_enabled",
+    "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "merchant_auto",

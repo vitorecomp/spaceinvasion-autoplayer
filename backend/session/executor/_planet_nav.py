@@ -17,7 +17,7 @@ from backend.parsing.models import GameState
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebElementLike,
-    is_real_selenium_driver,
+    supports_direct_dom_selectors,
 )
 from backend.session.executor._dom import (
     click_visible_element,
@@ -26,10 +26,12 @@ from backend.session.executor._dom import (
     mark_frame_nav,
     resolve_chooser_target_cell,
     scan_planet_options,
+    scan_planet_options_from_html,
 )
 from backend.session.executor._planet_overlay import (
     extract_verified_header_planet_id,
     switch_planet_with_single_retry,
+    try_reuse_current_hauptframe,
 )
 from backend.session.executor._planet_state import (
     confirmed_planet_mismatch_id,
@@ -37,9 +39,8 @@ from backend.session.executor._planet_state import (
     pace_client_action,
     record_observed_planet,
 )
-from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
+from backend.session.executor._protocols import BrowserClientLike, ExecutorContext, SupportsDirectFleetOpen
 from backend.session.executor._types import call_with_interactive_priority
-from backend.session.limiter import is_server_rate_limit_html
 
 
 def _trigger_option_switch(
@@ -114,7 +115,7 @@ def _try_chooser_attempt(
     paced: bool,
 ) -> tuple[str, bool, str | None]:
     """Return `(status, paced, updated_html)` where status is `ok`, `retry`, `abort`, or `skip`."""
-    cell, chooser_stale = resolve_chooser_target_cell(client, target_re)
+    cell, chooser_stale = resolve_chooser_target_cell(client, target_re, target_pid=pid)
     if cell is None:
         return ("retry" if chooser_stale else "skip"), paced, None
     if not paced:
@@ -130,6 +131,25 @@ def _try_chooser_attempt(
         return "skip", paced, None
     ok, updated_html = _await_confirm_switch(ctx, client, pid, nav_token)
     return ("ok" if ok is True else "retry"), paced, updated_html
+
+
+def _trigger_option_with_fallback(
+    client: BrowserClientLike,
+    select_el: WebElementLike,
+    scan_val: str | None,
+    scan_opt: WebElementLike | None,
+    matched_in_html: bool,
+    target_re: re.Pattern[str],
+    target_value: str | None,
+) -> tuple[bool, bool]:
+    switched, stale_during_switch = _trigger_option_switch(client, select_el, scan_val, scan_opt)
+    if not switched and not stale_during_switch and scan_opt is None and matched_in_html:
+        live_scan = scan_planet_options(select_el, target_re, target_value)
+        if live_scan.chosen_opt is not None:
+            switched, stale_during_switch = _trigger_option_switch(
+                client, select_el, live_scan.chosen_val, live_scan.chosen_opt
+            )
+    return switched, stale_during_switch
 
 
 def select_planet_if_needed_impl(
@@ -184,7 +204,9 @@ def select_planet_if_needed_impl(
 
         try:
             select_el = find_header_select_element(client, eff_html_str)
-            scan = scan_planet_options(select_el, target_re, target_value)
+            use_html_scan = bool(eff_html_str) and supports_direct_dom_selectors(client.driver)
+            html_scan = scan_planet_options_from_html(eff_html_str, target_re, target_value) if use_html_scan else None
+            scan = html_scan if html_scan is not None else scan_planet_options(select_el, target_re, target_value)
             dom_selected_pid = scan.dom_selected_pid
         except NoSuchElementException:
             return False, updated_html
@@ -199,11 +221,10 @@ def select_planet_if_needed_impl(
             return (True, _current_page_or(client, updated_html)) if attempt > 0 else (False, None)
         if dom_selected_pid is not None:
             record_observed_planet(ctx, dom_selected_pid, confirmed=True)
-        if (scan.chosen_val is None and scan.chosen_opt is None) or (
-            scan.dom_has_newplanet and scan.chosen_opt is None
-        ):
+        has_opt = (scan.chosen_opt is not None) or scan.matched_in_html
+        if (scan.chosen_val is None and not has_opt) or (scan.dom_has_newplanet and not has_opt):
             return False, updated_html
-        if scan.chosen_opt is None and dom_selected_pid == pid:
+        if not has_opt and dom_selected_pid == pid:
             return (True, _current_page_or(client, updated_html)) if attempt > 0 else (False, None)
 
         if not paced:
@@ -211,7 +232,9 @@ def select_planet_if_needed_impl(
             paced = True
         record_observed_planet(ctx, None, confirmed=False)
         nav_token = mark_frame_nav(client)
-        switched, stale_during_switch = _trigger_option_switch(client, select_el, scan.chosen_val, scan.chosen_opt)
+        switched, stale_during_switch = _trigger_option_with_fallback(
+            client, select_el, scan.chosen_val, scan.chosen_opt, scan.matched_in_html, target_re, target_value
+        )
         if switched:
             ok, updated_html = _await_confirm_switch(ctx, client, pid, nav_token)
             if ok is True:
@@ -224,40 +247,6 @@ def select_planet_if_needed_impl(
 
     _record_fallback_pid(ctx, dom_selected_pid, obs_html_pid)
     return False, updated_html
-
-
-def _try_reuse_current_hauptframe(
-    client: BrowserClientLike,
-    menu_action: str,
-    *,
-    allow_fake_driver: bool = False,
-) -> str:
-    if not allow_fake_driver and not is_real_selenium_driver(client.driver):
-        return ""
-    try:
-        client._switch_frame("F_Hauptframe")
-        raw_url = client.driver.execute_script("return location.href;")
-        raw_html = client.driver.page_source
-        if not isinstance(raw_url, str) or not isinstance(raw_html, str):
-            return ""
-        cur_url_l = raw_url.lower()
-        cur_html_l = raw_html.lower()
-        if (
-            f"action={menu_action}".lower() in cur_url_l
-            and "internalbuilditem" not in cur_url_l
-            and "internalsendfleetfinish" not in cur_html_l
-            and raw_html.strip()
-            and not is_server_rate_limit_html(raw_html)
-            and "bitmeup-login" not in cur_html_l
-        ):
-            if menu_action.lower() == "internalfleet" and (
-                'name="fleet"' not in cur_html_l and "internalsendfleet" not in cur_html_l
-            ):
-                return ""
-            return raw_html
-    except SELENIUM_NAV_ERRORS:
-        return ""
-    return ""
 
 
 def _resolve_fleet_observed_pid(state: GameState, fleet_html: str) -> int | None:
@@ -302,9 +291,19 @@ def _navigate_fleet_planet(
     active_planet_confirmed: bool,
     reuse_current: bool = True,
 ) -> str:
-    fleet_html = _try_reuse_current_hauptframe(client, "internalFleet", allow_fake_driver=True) if reuse_current else ""
+    fleet_html = try_reuse_current_hauptframe(client, "internalFleet", allow_fake_driver=True) if reuse_current else ""
     if not fleet_html:
-        fleet_res = call_with_interactive_priority(client.navigate_menu, "internalFleet")
+        need_switch = len(state.planets) > 1 and (state.active_planet_id != planet_id or not active_planet_confirmed)
+        if (
+            ctx.fleet_direct_planet_open
+            and need_switch
+            and supports_direct_dom_selectors(client.driver)
+            and isinstance(client, SupportsDirectFleetOpen)
+        ):
+            record_observed_planet(ctx, None, confirmed=False)
+            fleet_res = call_with_interactive_priority(client.open_internal_fleet, planet_id)
+        else:
+            fleet_res = call_with_interactive_priority(client.navigate_menu, "internalFleet")
         fleet_html = fleet_res if isinstance(fleet_res, str) else ""
     if not fleet_html:
         return ""
@@ -343,7 +342,7 @@ def navigate_and_select_planet_impl(
             reuse_current=reuse_current,
         )
 
-    html_str = _try_reuse_current_hauptframe(client, menu_action) if reuse_current else ""
+    html_str = try_reuse_current_hauptframe(client, menu_action) if reuse_current else ""
     if not html_str:
         nav_res = call_with_interactive_priority(client.navigate_menu, menu_action)
         html_str = nav_res if isinstance(nav_res, str) else ""

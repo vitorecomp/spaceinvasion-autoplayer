@@ -8,7 +8,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select
 
 from backend.core.standing_save import STANDING_SAVE_SPEED_OPTIONS, normalize_speed_pct
-from backend.session.executor._dom import safe_click
+from backend.session.client._protocols import supports_direct_dom_selectors
+from backend.session.executor._dom import escape_css_attr, safe_click
 from backend.session.executor._protocols import BrowserClientLike
 
 
@@ -56,7 +57,45 @@ def parse_step2_speed_options(send_soup: BeautifulSoup, form_css: str) -> list[i
     return sorted(found, reverse=True)
 
 
-def _select_from_dropdown(client: BrowserClientLike, form_css: str, want: int) -> bool:
+def _find_speed_ctrl_in_soup(
+    send_soup: BeautifulSoup, form_css: str, want: int
+) -> tuple[str | None, str | None, str | None]:
+    """Resolve `(dropdown_val, radio_val, radio_id)` for `want` from parsed Step 2 HTML."""
+    sel = (send_soup.select_one(f'{form_css} select[name="speed"]') if form_css else None) or send_soup.select_one(
+        'select[name="speed"]'
+    )
+    dd_val: str | None = None
+    if sel is not None:
+        for opt in sel.find_all("option"):
+            ov = str(opt.get("value") or "").strip()
+            ot = opt.get_text(" ", strip=True)
+            if _parse_option_pct(ov, ot) == want:
+                dd_val = ov
+                break
+    radios = (
+        send_soup.select(f'{form_css} input[type="radio"][name="speed"]')
+        if form_css
+        else send_soup.select('input[type="radio"][name="speed"]')
+    )
+    r_val: str | None = None
+    r_id: str | None = None
+    for rad in radios:
+        parent_txt = rad.parent.get_text(" ", strip=True) if rad.parent is not None else ""
+        rv = str(rad.get("value") or "").strip()
+        if _parse_option_pct(rv, parent_txt, is_radio=True) == want:
+            r_val = rv
+            r_id = str(rad.get("id") or "").strip() or None
+            break
+    return dd_val, r_val, r_id
+
+
+def _select_from_dropdown(
+    client: BrowserClientLike,
+    form_css: str,
+    want: int,
+    *,
+    html_val: str | None = None,
+) -> bool:
     selectors = (f'{form_css} select[name="speed"]', 'select[name="speed"]') if form_css else ('select[name="speed"]',)
     for css in selectors:
         try:
@@ -64,6 +103,12 @@ def _select_from_dropdown(client: BrowserClientLike, form_css: str, want: int) -
         except WebDriverException:
             els = []
         for sel_el in els:
+            if html_val is not None:
+                try:
+                    Select(sel_el).select_by_value(html_val)  # type: ignore[arg-type]
+                    return True
+                except WebDriverException:
+                    pass
             try:
                 opts = list(sel_el.find_elements(By.TAG_NAME, "option"))
             except WebDriverException:
@@ -93,7 +138,29 @@ def _select_from_dropdown(client: BrowserClientLike, form_css: str, want: int) -
     return False
 
 
-def _select_from_radios(client: BrowserClientLike, form_css: str, want: int) -> bool:
+def _select_from_radios(
+    client: BrowserClientLike,
+    form_css: str,
+    want: int,
+    *,
+    html_val: str | None = None,
+    html_id: str | None = None,
+) -> bool:
+    prefix = f"{form_css} " if form_css else ""
+    if (html_id or html_val is not None) and supports_direct_dom_selectors(client.driver):
+        direct_css = (
+            f'{prefix}input[type="radio"][id="{escape_css_attr(html_id)}"]'
+            if html_id
+            else f'{prefix}input[type="radio"][name="speed"][value="{escape_css_attr(str(html_val))}"]'
+        )
+        try:
+            direct = list(client.driver.find_elements(By.CSS_SELECTOR, direct_css))
+            if len(direct) == 1:
+                if not direct[0].is_selected():
+                    safe_click(client, direct[0])
+                return True
+        except WebDriverException:
+            pass
     css = f'{form_css} input[type="radio"][name="speed"]' if form_css else 'input[type="radio"][name="speed"]'
     try:
         radios = list(client.driver.find_elements(By.CSS_SELECTOR, css))
@@ -133,11 +200,12 @@ def select_step2_speed_pct(
         return False, None, avail
     if want is None:
         return True, (100 if 100 in avail else (avail[0] if avail else None)), avail
-    if _select_from_dropdown(client, form_css, want):
+    dd_val, r_val, r_id = _find_speed_ctrl_in_soup(send_soup, form_css, want)
+    if _select_from_dropdown(client, form_css, want, html_val=dd_val):
         if want not in avail:
             avail = sorted({*avail, want}, reverse=True)
         return True, want, avail
-    if _select_from_radios(client, form_css, want):
+    if _select_from_radios(client, form_css, want, html_val=r_val, html_id=r_id):
         if want not in avail:
             avail = sorted({*avail, want}, reverse=True)
         return True, want, avail
