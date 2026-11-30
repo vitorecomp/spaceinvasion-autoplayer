@@ -12,7 +12,9 @@ from sqlalchemy.orm import Session
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
-from backend.db.models import ActionHistory, PlanEvalSample
+from backend.db.models import PlanEvalSample
+from backend.db.queries._action_window_cache import load_executed_actions_window
+from backend.db.queries._query_watermark_cache import WatermarkedValueCache, query_table_watermark, session_bind_key
 from backend.db.queries._slot_sat_helpers import (
     MIN_PLANET_MARGINAL_SAMPLES,
     MIN_SLOT_SAT_SAMPLES,
@@ -27,52 +29,62 @@ from backend.db.queries._slot_sat_helpers import (
     _resolve_marginal_rph,
     _resource_shares_48h,
 )
-from backend.db.repos._helpers import RESOURCE_KEYS, to_int
+from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
 _WINDOW_SECONDS: float = 48.0 * 3600.0
 _LOOKBACK_BUFFER_SECONDS: float = 12.0 * 3600.0
 _FLEET_KINDS: tuple[str, ...] = ("ATTACK", "RECYCLE", "TRANSPORT", "STATION", "SPY", "COLONIZE", "ESCAPE_FLIGHT")
+_CompactSlotSample = tuple[float, bool, tuple[tuple[int, str, int, int, int], ...]]
+_SLOT_EVAL_CACHE = WatermarkedValueCache()
 
 
-def _accumulate_plan_eval_slots(
-    eval_rows: Sequence[tuple[object, object]],
+def _is_row_running(row: tuple[object, ...]) -> bool:
+    if len(row) == 2:
+        return _is_running_eval_sample(row[0])
+    return not any(_is_json_flag_true(v) for v in row[:-1])
+
+
+def _is_json_flag_true(val: object) -> bool:
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        return bool(val)
+    if isinstance(val, str):
+        low = val.strip().lower()
+        return low in {"true", "1", "yes"}
+    return False
+
+
+def _extract_compact_slots(raw_cols: object) -> tuple[tuple[int, str, int, int, int], ...]:
+    cols = _parse_json_obj(raw_cols, expect_list=True)
+    if not isinstance(cols, list):
+        return ()
+    items: list[tuple[int, str, int, int, int]] = []
+    for col in cols:
+        if not isinstance(col, Mapping):
+            continue
+        pid = to_int(col.get("planet_id"), 0)
+        slots = col.get("slots")
+        if pid <= 0 or not isinstance(slots, Mapping):
+            continue
+        norm_c = normalize_coords(str(col.get("coords") or ""))
+        lim = to_int(slots.get("limit"), -1)
+        lvl = max(0, to_int(slots.get("level"), 0))
+        items.append((pid, norm_c, lim, lvl, _count_non_spy_flights(slots)))
+    return tuple(items)
+
+
+def _finalize_eval_slots_by_pid(
+    counts_by_pid_lim: Mapping[int, Mapping[int, list[int]]],
+    last_running: Mapping[int, tuple[int, int]],
+    last_any: Mapping[int, tuple[int, int]],
+    paused_skipped: Mapping[int, int],
+    coords_by_pid: dict[int, str],
     *,
     latest_state: GameState | None,
     latest_planets: Mapping[int, PlanetState],
     colony_reserved: int,
 ) -> tuple[dict[int, dict[str, object]], dict[int, str]]:
-    counts_by_pid_lim: dict[int, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
-    last_running: dict[int, tuple[int, int]] = {}
-    last_any: dict[int, tuple[int, int]] = {}
-    paused_skipped: dict[int, int] = defaultdict(int)
-    coords_by_pid: dict[int, str] = {}
-
-    for raw_emp, raw_cols in eval_rows:
-        running = _is_running_eval_sample(raw_emp)
-        cols = _parse_json_obj(raw_cols, expect_list=True)
-        if not isinstance(cols, list):
-            continue
-        for col in cols:
-            if not isinstance(col, Mapping):
-                continue
-            pid = to_int(col.get("planet_id"), 0)
-            slots = col.get("slots")
-            if pid <= 0 or not isinstance(slots, Mapping):
-                continue
-            norm_c = normalize_coords(str(col.get("coords") or ""))
-            if norm_c:
-                coords_by_pid[pid] = norm_c
-            lim = to_int(slots.get("limit"), -1)
-            lvl = max(0, to_int(slots.get("level"), 0))
-            last_any[pid] = (lim, lvl)
-            if not running:
-                paused_skipped[pid] += 1
-                continue
-            last_running[pid] = (lim, lvl)
-            if lim <= 0:
-                continue
-            counts_by_pid_lim[pid][lim].append(_count_non_spy_flights(slots))
-
     by_pid: dict[int, dict[str, object]] = {}
     for pid in sorted(set(last_any) | set(latest_planets)):
         last_lim, last_lvl = last_running.get(pid, last_any.get(pid, (-1, 0)))
@@ -83,7 +95,7 @@ def _accumulate_plan_eval_slots(
             last_sample_lim=last_lim,
             last_sample_lvl=last_lvl,
         )
-        counts = counts_by_pid_lim[pid].get(cur_lim, []) if cur_lim > 0 else []
+        counts = counts_by_pid_lim.get(pid, {}).get(cur_lim, []) if cur_lim > 0 else []
         planet_obj = latest_planets.get(pid) or PlanetState(
             planet_id=pid,
             name="",
@@ -110,7 +122,7 @@ def _accumulate_plan_eval_slots(
             "planet_id": pid,
             "samples": samples,
             "min_samples": MIN_SLOT_SAT_SAMPLES,
-            "running_samples_total": sum(len(v) for v in counts_by_pid_lim[pid].values()),
+            "running_samples_total": sum(len(v) for v in counts_by_pid_lim.get(pid, {}).values()),
             "paused_skipped": int(paused_skipped.get(pid, 0)),
             "current_limit": cur_lim,
             "last_limit": cur_lim,
@@ -126,6 +138,92 @@ def _accumulate_plan_eval_slots(
             "total_cap_samples": sat_samples,
         }
     return by_pid, coords_by_pid
+
+
+def _accumulate_compact_eval_slots(
+    compact_samples: Sequence[_CompactSlotSample],
+    *,
+    latest_state: GameState | None,
+    latest_planets: Mapping[int, PlanetState],
+    colony_reserved: int,
+) -> tuple[dict[int, dict[str, object]], dict[int, str]]:
+    counts_by_pid_lim: dict[int, dict[int, list[int]]] = defaultdict(lambda: defaultdict(list))
+    last_running: dict[int, tuple[int, int]] = {}
+    last_any: dict[int, tuple[int, int]] = {}
+    paused_skipped: dict[int, int] = defaultdict(int)
+    coords_by_pid: dict[int, str] = {}
+
+    for _ts, running, items in compact_samples:
+        for pid, norm_c, lim, lvl, non_spy in items:
+            if norm_c:
+                coords_by_pid[pid] = norm_c
+            last_any[pid] = (lim, lvl)
+            if not running:
+                paused_skipped[pid] += 1
+                continue
+            last_running[pid] = (lim, lvl)
+            if lim > 0:
+                counts_by_pid_lim[pid][lim].append(non_spy)
+    return _finalize_eval_slots_by_pid(
+        counts_by_pid_lim,
+        last_running,
+        last_any,
+        paused_skipped,
+        coords_by_pid,
+        latest_state=latest_state,
+        latest_planets=latest_planets,
+        colony_reserved=colony_reserved,
+    )
+
+
+def _accumulate_plan_eval_slots(
+    eval_rows: Sequence[tuple[object, ...]],
+    *,
+    latest_state: GameState | None,
+    latest_planets: Mapping[int, PlanetState],
+    colony_reserved: int,
+) -> tuple[dict[int, dict[str, object]], dict[int, str]]:
+    compact = [(0.0, _is_row_running(row), _extract_compact_slots(row[-1])) for row in eval_rows]
+    return _accumulate_compact_eval_slots(
+        compact,
+        latest_state=latest_state,
+        latest_planets=latest_planets,
+        colony_reserved=colony_reserved,
+    )
+
+
+def _load_compact_eval_slots_cached(
+    session: Session,
+    *,
+    since_ts: float,
+    eff_now: float,
+    upper_bound_now: bool,
+) -> list[_CompactSlotSample]:
+    bkey = session_bind_key(session)
+    wm = query_table_watermark(session, PlanEvalSample.id, PlanEvalSample.ts)
+    cached = _SLOT_EVAL_CACHE.get(bkey, wm, required_floor_ts=since_ts)
+    if not isinstance(cached, tuple):
+        load_floor = max(0.0, float(since_ts) - 3600.0)
+        eval_rows = list(
+            session.execute(
+                select(
+                    PlanEvalSample.ts,
+                    PlanEvalSample.empire_json["paused"],
+                    PlanEvalSample.empire_json["captcha_blocked"],
+                    PlanEvalSample.empire_json["runtime"]["paused"],
+                    PlanEvalSample.empire_json["runtime"]["captcha_blocked"],
+                    PlanEvalSample.colonies_json,
+                )
+                .where(PlanEvalSample.ts >= load_floor)
+                .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
+            ).all()
+        )
+        parsed = tuple(
+            (to_float(row[0], 0.0), _is_row_running(row[1:]), _extract_compact_slots(row[-1])) for row in eval_rows
+        )
+        cached = parsed
+        _SLOT_EVAL_CACHE.put(bkey, wm, cached, floor_ts=load_floor)
+    return [sample for sample in cached if sample[0] >= since_ts and (not upper_bound_now or sample[0] <= eff_now)]
 
 
 def query_slot_saturation(
@@ -146,33 +244,23 @@ def query_slot_saturation(
         state_override=state,
         colony_reserved_override=colony_reserved,
     )
-    eval_stmt = select(PlanEvalSample.empire_json, PlanEvalSample.colonies_json).where(PlanEvalSample.ts >= since_ts)
-    if upper_bound_now:
-        eval_stmt = eval_stmt.where(PlanEvalSample.ts <= eff_now)
-    eval_rows = list(session.execute(eval_stmt.order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())).all())
-    by_pid, coords_by_pid = _accumulate_plan_eval_slots(
-        eval_rows,
+    compact_samples = _load_compact_eval_slots_cached(
+        session, since_ts=since_ts, eff_now=eff_now, upper_bound_now=upper_bound_now
+    )
+    by_pid, coords_by_pid = _accumulate_compact_eval_slots(
+        compact_samples,
         latest_state=latest_state,
         latest_planets=latest_planets,
         colony_reserved=eff_reserved,
     )
 
-    act_stmt = select(
-        ActionHistory.ts,
-        ActionHistory.kind,
-        ActionHistory.priority,
-        ActionHistory.planet_id,
-        ActionHistory.planet_coords,
-        ActionHistory.details_json,
-    ).where(
-        ActionHistory.kind.in_(_FLEET_KINDS),
-        ActionHistory.executed == 1,
-        ActionHistory.dry_run == 0,
-        ActionHistory.ts >= max(0.0, since_ts - _LOOKBACK_BUFFER_SECONDS),
-    )
-    if upper_bound_now:
-        act_stmt = act_stmt.where(ActionHistory.ts <= eff_now)
-    act_rows = session.execute(act_stmt.order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())).all()
+    act_floor = max(0.0, since_ts - _LOOKBACK_BUFFER_SECONDS)
+    cached_acts = load_executed_actions_window(session, min_ts=act_floor, now=eff_now)
+    act_rows = [
+        r
+        for r in cached_acts
+        if r.kind in _FLEET_KINDS and r.ts >= act_floor and (not upper_bound_now or r.ts <= eff_now)
+    ]
     events_by_pid, rec_rphs, atk_rphs, rec_rphs_by_pid = _collect_action_history_events(
         act_rows, since_ts, coords_by_pid
     )

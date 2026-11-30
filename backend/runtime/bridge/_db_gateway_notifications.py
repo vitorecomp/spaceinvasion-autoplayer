@@ -48,7 +48,8 @@ class _NotificationsGatewayMixin(_GatewayCore):
                 dedupe_window_seconds=dedupe_window_seconds,
                 ts=ts,
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=False, raid_targets=False)
         return notification_to_dict(rec)
 
     def get_notification(self, notification_id: int | str) -> dict[str, object] | None:
@@ -92,8 +93,10 @@ class _NotificationsGatewayMixin(_GatewayCore):
         """Mark one notification `read`, `dismissed`, or `unread` with optional `details.resolution`."""
         with self._store.repositories() as repos:
             rec = repos.notifications.acknowledge(notification_id, status=status, note=note, who=who, ts=ts)
+            if rec is not None:
+                self._record_tx_own_xids(repos)
         if rec is not None:
-            self._bump_change()
+            self._bump_change(telemetry=False, raid_targets=False)
             return notification_to_dict(rec)
         return None
 
@@ -109,8 +112,10 @@ class _NotificationsGatewayMixin(_GatewayCore):
         """Acknowledge notifications in `scope` (`unread`, `read`, `all`) and return the updated count."""
         with self._store.repositories() as repos:
             cnt = repos.notifications.acknowledge_all(status=status, scope=scope, note=note, who=who, ts=ts)
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
-            self._bump_change()
+            self._bump_change(telemetry=False, raid_targets=False)
         return cnt
 
     def dismiss_notifications_by_ids(
@@ -124,8 +129,10 @@ class _NotificationsGatewayMixin(_GatewayCore):
         """Soft-delete active notifications matching `ids` with structured `details.resolution`."""
         with self._store.repositories() as repos:
             cnt = repos.notifications.dismiss_by_ids(ids, who=who, why=why, ts=ts)
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
-            self._bump_change()
+            self._bump_change(telemetry=False, raid_targets=False)
         return cnt
 
     def dismiss_aborted_notifications(
@@ -146,8 +153,10 @@ class _NotificationsGatewayMixin(_GatewayCore):
                 why=why,
                 ts=ts,
             )
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
-            self._bump_change()
+            self._bump_change(telemetry=False, raid_targets=False)
         return cnt
 
     def dismiss_expired_info_notifications(
@@ -166,8 +175,10 @@ class _NotificationsGatewayMixin(_GatewayCore):
                 who=who,
                 why=why,
             )
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
-            self._bump_change()
+            self._bump_change(telemetry=False, raid_targets=False)
         return cnt
 
 

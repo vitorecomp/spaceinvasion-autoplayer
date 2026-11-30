@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from sqlalchemy import not_, or_, select
 from sqlalchemy.orm import Session
 
@@ -67,11 +69,14 @@ def _load_active_blocked_target_entries(
             now_ts=now_f,
         ):
             continue
-        eff_until = (
-            max(b_until, round(now_f + CANT_BE_ATTACKED_BLOCK_SECONDS, 3))
-            if is_cant_be_attacked_reason(b_rsn)
-            else b_until
-        )
+        if is_cant_be_attacked_reason(b_rsn):
+            if b_until >= now_f + 86_400.0:
+                eff_until = b_until
+            else:
+                day_anchor = math.ceil(now_f / 86_400.0) * 86_400.0
+                eff_until = max(b_until, round(day_anchor + CANT_BE_ATTACKED_BLOCK_SECONDS, 3))
+        else:
+            eff_until = b_until
         out.append((bc, eff_until, b_rsn, cap_json_int(max(0, to_int(r[3], 0))), last_blk, last_scan))
     return out
 

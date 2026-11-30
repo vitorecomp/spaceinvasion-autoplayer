@@ -109,6 +109,7 @@ from backend.db.queries.startup_repair import (
 )
 from backend.db.queries.telemetry_summary import (
     query_full_history_summary,
+    query_per_target_raid_stats,
     query_raid_stats_detailed,
 )
 from backend.db.queries.universe_stamp import query_newest_snapshot_universe
@@ -175,6 +176,7 @@ __all__ = [
     "query_needs_loot_recycle_backfill",
     "query_newest_snapshot_universe",
     "query_open_price_economics",
+    "query_per_target_raid_stats",
     "query_planner_raid_targets",
     "query_raid_stats",
     "query_raid_stats_detailed",
