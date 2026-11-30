@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Protocol, runtime_checkable
 from weakref import WeakKeyDictionary
 
+from backend.parsing import extract_message_folder_links
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 from backend.session.client import GameBrowserClient
@@ -13,6 +15,8 @@ from backend.session.client import GameBrowserClient
 _HANDLE_READ_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *BRIDGE_RUNTIME_ERRORS)
 _MAIN_HANDLE_LOCK = threading.Lock()
 _MAIN_WINDOW_HANDLE_BY_CTX: WeakKeyDictionary[BridgeContext, str] = WeakKeyDictionary()
+_FOLDER_TOTALS_BY_CTX: WeakKeyDictionary[BridgeContext, tuple[float, dict[str, int]]] = WeakKeyDictionary()
+_FOLDER_TOTALS_TTL_SECONDS: float = 180.0
 
 
 @runtime_checkable
@@ -86,4 +90,37 @@ def record_session_main_window_handle(ctx: BridgeContext, client: GameBrowserCli
         client.main_window_handle = cand
 
 
-__all__ = ["record_session_main_window_handle", "sync_session_main_window_handle"]
+def record_inbox_folder_totals_from_html(ctx: BridgeContext, html: str) -> dict[str, int]:
+    """Cache latest observed folder header totals from any `internalMessages` HTML on `ctx`."""
+    if not isinstance(html, str) or not html:
+        return {}
+    totals: dict[str, int] = {}
+    for ft, _href, _unread, tot in extract_message_folder_links(html):
+        if ft:
+            totals[ft] = max(0, int(tot))
+    if totals:
+        with _MAIN_HANDLE_LOCK:
+            _FOLDER_TOTALS_BY_CTX[ctx] = (time.monotonic(), totals)
+    return totals
+
+
+def get_recent_inbox_folder_totals(
+    ctx: BridgeContext, *, max_age_seconds: float = _FOLDER_TOTALS_TTL_SECONDS
+) -> dict[str, int]:
+    """Return recently observed `{folder: total}` header counts for `ctx`, or `{}` if stale/absent."""
+    with _MAIN_HANDLE_LOCK:
+        entry = _FOLDER_TOTALS_BY_CTX.get(ctx)
+    if entry is None:
+        return {}
+    ts_m, totals = entry
+    if (time.monotonic() - float(ts_m)) > float(max_age_seconds):
+        return {}
+    return dict(totals)
+
+
+__all__ = [
+    "get_recent_inbox_folder_totals",
+    "record_inbox_folder_totals_from_html",
+    "record_session_main_window_handle",
+    "sync_session_main_window_handle",
+]
