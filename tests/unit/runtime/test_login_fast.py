@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 import json
 from pathlib import Path
 import time
@@ -13,10 +14,21 @@ from selenium.webdriver.common.by import By
 
 from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED
 from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._helpers import clear_entered_portal_universes
 from backend.runtime.bridge.browser_restart import execute_browser_restart
 from backend.session.auth import AntiBotChallengeError, Credentials
 from backend.session.browser import BrowserConfig, login_with_browser
 from backend.session.limiter import PageViewLimiter
+
+
+@pytest.fixture(autouse=True)
+def _isolate_entered_portal_universes() -> Generator[None, None, None]:
+    clear_entered_portal_universes()
+    try:
+        yield
+    finally:
+        clear_entered_portal_universes()
+
 
 _LOGIN_HTML = (
     '<html><head><title>BitMeUp</title></head><body><form id="bitmeup-login">'
