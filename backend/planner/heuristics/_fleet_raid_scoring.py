@@ -20,7 +20,7 @@ from backend.core.hub_slot_pricing import (
     is_hub_slot_pricing_active,
     priced_slot_rph,
 )
-from backend.core.model import GameState, PlanetState, has_in_flight_fleet_from_planet
+from backend.core.model import GameState, PlanetState, Resources, has_in_flight_fleet_from_planet
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.core.raid_ships import raid_hulls_docked
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
@@ -88,6 +88,11 @@ def _low_yield_hold_candidate(
     fuel_spice = estimate_escape_fuel_spice(
         ships, origin_coords=origin.coords, dest_coords=entry.norm_coords, researches=state.researches
     )
+    fuel_cost = (
+        weighted_resource_value(Resources(spice=fuel_spice), rules.resource_weights)
+        if rules.resource_weights is not None
+        else float(fuel_spice)
+    )
     page_hold = should_hold_attack_candidate(
         expected_loot=weighted_res,
         page_threshold=rules.page_cost_threshold,
@@ -96,7 +101,7 @@ def _low_yield_hold_candidate(
         status_color=entry.slot.status_color,
         has_known_stock=True,
         is_tutorial=False,
-        fuel_cost=float(fuel_spice),
+        fuel_cost=fuel_cost,
     )
     rec_hold = 0.0
     if rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6:
@@ -130,7 +135,7 @@ def _low_yield_hold_candidate(
         hold_tut,
         ships,
         hold_page_cost=page_hold,
-        hold_fuel_cost=float(fuel_spice) if page_hold > 0.0 else 0.0,
+        hold_fuel_cost=fuel_cost if page_hold > 0.0 else 0.0,
         hold_recycle_floor=rec_hold,
         weighted_res=weighted_res,
         priced_rph=priced_rph,

@@ -20,7 +20,7 @@ from backend.combat.harvest_floor import (
     effective_colony_harvest_floor,
     extract_recycle_cost_gate,
 )
-from backend.combat.slot_yardstick import SlotYardstickSnapshot
+from backend.combat.slot_yardstick import SlotYardstickSnapshot, extract_recycle_median_rph_48h
 from backend.core.config import StrategyConfig
 from backend.core.hub_drain import incoming_s11_within_window
 from backend.core.hub_slot_pricing import priced_slot_rph
@@ -252,7 +252,7 @@ def estimate_ready_harvest_demand(
     debris_entries: Sequence[_DebrisEntry],
 ) -> ReadyHarvestDemand:
     """Simulate RECYCLE-only dispatch to measure ready harvest slot and `s11` demand per origin."""
-    if not debris_entries:
+    if not debris_entries or extract_recycle_median_rph_48h(state) <= 0.0:
         return ReadyHarvestDemand({}, {}, {}, {})
     (
         soft_free_slots,

@@ -393,3 +393,46 @@ def test_low_yield_held_attacks_remain_visible_past_harvest_cap() -> None:
     assert len(held_low) == 1
     assert held_low[0].executable_now is False
     assert hold_labels(held_low[0].reason) == ["expected loot below page cost"]
+
+
+def test_weighted_resource_weights_scale_fuel_cost_in_same_units() -> None:
+    now_ts = datetime(2026, 11, 25, 17, 0, tzinfo=_BERLIN).timestamp()
+    # Guarded target at 02:150:09 requires 100x s5 -> 57,400 Spice round-trip fuel.
+    # Loot: 25,000 cargo cap -> 12,000 each P/M/K -> 18,000 raw loot (or weighted ~17,580 under kryp=0.93).
+    p_heavy = _planet(ships={"s5": 100, "s3": 1})
+    rs = {"page_cost_economics": {"page_price_res": 2_000, "est_pages": {"ATTACK": 6.5}}}  # 13,000 page cost
+    # Make target have enough stock for higher cap if needed (s5=100 cap=25,000): 16,667 total max plunder -> wait 25k.
+    # Use 02:050:09 (fuel=24,734 Spice; stock=16,600 each -> 24,900 loot across P/M/K, passes 13k+0.2*24.7k=17,947, fails 13k+24.7k=37.7k!)
+    t_guarded = _target("02:050:09", 16_600, spy_ts=now_ts - 600.0, defense={"d1": 5})
+    st = GameState(
+        timestamp=now_ts,
+        universe_id="1",
+        user_id=1,
+        nickname="Tester",
+        planets=(p_heavy,),
+        raid_targets=(t_guarded,),
+        raid_stats=rs,
+        researches={"r4": 8, "r5": 8, "r6": 8},
+        speed_bonus={"fleet_speed": 1.0},
+    )
+    # 1) Low Spice weight (spice=0.2, others=1.0 -> weighted_loot=24,900 > 13,000 + 4,947 = 17,947):
+    # Unweighted fuel (13,000 + 24,734 = 37,734) wrongly held this on d2eb7f1c2; weighted fuel releases it!
+    w_low_spice = {"pig_iron": 1.0, "metal": 1.0, "kryptonite": 1.0, "spice": 0.2}
+    acts_low = [
+        a
+        for a in plan_actions(st, config=_cfg(), raid_stats=rs, now_ts=now_ts, resource_weights=w_low_spice)
+        if a.kind == "ATTACK"
+    ]
+    assert len(acts_low) == 1
+    assert acts_low[0].executable_now is True
+
+    # 2) High Spice weight (spice=1.5): weighted_loot=24,900 < 13,000 + 1.5*24,734 = 50,101 -> HELD cleanly.
+    w_hi_spice = {"pig_iron": 1.0, "metal": 1.0, "kryptonite": 1.0, "spice": 1.5}
+    acts_hi = [
+        a
+        for a in plan_actions(st, config=_cfg(), raid_stats=rs, now_ts=now_ts, resource_weights=w_hi_spice)
+        if a.kind == "ATTACK"
+    ]
+    assert len(acts_hi) == 1
+    assert acts_hi[0].executable_now is False
+    assert hold_labels(acts_hi[0].reason) == ["expected loot below page cost"]
