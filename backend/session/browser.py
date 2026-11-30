@@ -13,6 +13,7 @@ from typing import Any, Optional
 import urllib.error
 import urllib.request
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.core.env import get_env
 from backend.core.page_purpose import current_page_purpose, note_page_views
 from backend.session._browser_driver import (
@@ -111,29 +112,25 @@ def _require_selenium() -> None:
 
 def find_chrome_binary(explicit: Optional[str] = None) -> Optional[str]:
     """Locate Google Chrome / Chromium binary path if present on the system."""
-    if explicit:
-        return explicit
-    for candidate in ("google-chrome", "chromium", "chromium-browser"):
-        if resolved := shutil.which(candidate):
-            return resolved
-    return None
+    bins = ("google-chrome", "chromium", "chromium-browser")
+    return explicit or next((p for c in bins if (p := shutil.which(c))), None)
 
 
 def _build_chrome_service() -> Any:
     if ChromeService is None:
         return None
-    driver_bin = shutil.which("chromedriver")
-    return ChromeService(executable_path=driver_bin) if driver_bin else ChromeService()
+    dbin = shutil.which("chromedriver")
+    return ChromeService(executable_path=dbin) if dbin else ChromeService()
 
 
 def is_debug_port_open(port: int, host: str = DEFAULT_DEBUG_HOST, timeout: float = 0.8) -> bool:
     """Return True if a Chrome DevTools debugging endpoint responds on `host:port`."""
     if isinstance(port, bool) or not isinstance(port, int) or port <= 0 or port > 65535:
         return False
-    safe_timeout = finite_bounded_timeout(timeout, default=0.8, min_val=0.05, max_val=60.0)
-    resolved_host = _resolve_cdp_host(host, DEFAULT_DEBUG_HOST)
+    safe_t = finite_bounded_timeout(timeout, default=0.8, min_val=0.05, max_val=60.0)
+    url = f"http://{_resolve_cdp_host(host, DEFAULT_DEBUG_HOST)}:{port}/json/version"
     try:
-        with urllib.request.urlopen(f"http://{resolved_host}:{port}/json/version", timeout=safe_timeout) as resp:
+        with urllib.request.urlopen(url, timeout=safe_t) as resp:
             return bool(resp.status == 200)
     except (urllib.error.URLError, OSError, ValueError, TimeoutError, RuntimeError):
         return False
@@ -171,18 +168,31 @@ def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subproces
         stderr=subprocess.DEVNULL,
         start_new_session=config.detach,
     )
-    deadline = time.monotonic() + finite_bounded_timeout(config.timeout, default=25.0, min_val=10.0, max_val=300.0)
+    wait_s = finite_bounded_timeout(config.timeout, default=25.0, min_val=10.0, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
     ready = False
+
+    def _step() -> tuple[bool, bool]:
+        if proc.poll() is not None:
+            raise SpaceInvasionAuthError(
+                f"Chrome exited early with code {proc.returncode} while opening debug port {port}."
+            )
+        return (True, True) if is_debug_port_open(port, config.debug_host) else (False, False)
+
     try:
-        while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                raise SpaceInvasionAuthError(
-                    f"Chrome exited early with code {proc.returncode} while opening debug port {port}."
-                )
-            if is_debug_port_open(port, config.debug_host):
-                ready = True
-                return proc
-            time.sleep(0.2)
+        got, timed_out = run_bounded_poll(
+            _step,
+            timeout_s=wait_s,
+            poll_s=0.2,
+            min_timeout_s=0.05,
+            max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+            wait_label="browser.launch_chrome",
+            clock_fn=lambda: time.monotonic(),
+            sleep_fn=lambda s: time.sleep(s),
+            emit_timeout_event=True,
+        )
+        if not timed_out and got:
+            ready = True
+            return proc
     finally:
         if not ready:
             _terminate_or_kill_process(proc)
@@ -227,21 +237,18 @@ def open_browser_session(config: BrowserConfig) -> tuple[object, Optional[subpro
     if config.attach:
         port = config.debug_port or DEFAULT_DEBUG_PORT
         if not is_debug_port_open(port, config.debug_host):
-            raise SpaceInvasionAuthError(
-                f"No Chrome debug session is listening on {config.debug_host}:{port}. "
-                f"Start one first with `--debug-port {port} --detach` (or `--keep-open`)."
-            )
+            msg = f"No Chrome debug session is listening on {config.debug_host}:{port}. Start one first with `--debug-port {port} --detach` (or `--keep-open`)."
+            raise SpaceInvasionAuthError(msg)
         return attach_chrome_driver(port, config.timeout, config.debug_host), None, True
 
     if config.debug_port is not None:
         if is_debug_port_open(config.debug_port, config.debug_host):
             return attach_chrome_driver(config.debug_port, config.timeout, config.debug_host), None, True
-        proc = launch_chrome_with_debug_port(config, config.debug_port)
-        attached = False
+        proc, attached = launch_chrome_with_debug_port(config, config.debug_port), False
         try:
-            driver = attach_chrome_driver(config.debug_port, config.timeout, config.debug_host)
+            drv = attach_chrome_driver(config.debug_port, config.timeout, config.debug_host)
             attached = True
-            return driver, proc, False
+            return drv, proc, False
         finally:
             if not attached:
                 _terminate_or_kill_process(proc)
@@ -253,15 +260,14 @@ def sync_browser_cookies(
 ) -> tuple[Path, tuple[str, ...]]:
     """Persist Selenium browser cookies into `.sessions/<account>.json` (`0o600`)."""
     with build_http_session() as sess:
-        for cookie in driver.get_cookies():
-            sess.cookies.set(
-                name=cookie["name"],
-                value=cookie["value"],
-                domain=cookie.get("domain") or "",
-                path=cookie.get("path") or "/",
-                secure=bool(cookie.get("secure", False)),
-                expires=cookie.get("expiry"),
-            )
+        for c in driver.get_cookies():
+            kw = {
+                "domain": c.get("domain") or "",
+                "path": c.get("path") or "/",
+                "secure": bool(c.get("secure", False)),
+                "expires": c.get("expiry"),
+            }
+            sess.cookies.set(c["name"], c["value"], **kw)
         cookie_path = session_dir / f"{creds.account_name}.json"
         save_session_cookies(
             sess,
@@ -296,35 +302,30 @@ def login_with_browser(
     cfg = config or BrowserConfig(profile_dir=DEFAULT_PROFILE_ROOT / creds.account_name)
     landing_url = f"{base_url.rstrip('/')}/?locale={creds.locale}"
     driver: Any
-    launched_proc: Optional[subprocess.Popen[bytes]]
-    if driver_factory is not None:
-        driver, launched_proc, was_already_open = driver_factory(cfg), None, False
-    else:
-        driver, launched_proc, was_already_open = open_browser_session(cfg)
-
+    driver, launched_proc, was_already_open = (
+        (driver_factory(cfg), None, False) if driver_factory is not None else open_browser_session(cfg)
+    )
     effective_port = cfg.debug_port or (DEFAULT_DEBUG_PORT if cfg.attach else None)
     debug_address = f"{cfg.debug_host}:{effective_port}" if effective_port else None
     keep_running = cfg.detach or (was_already_open and not cfg.keep_open)
     try:
-        already_logged_in, universes, entered_universe, cookie_path, cookie_names, page_title = (
-            _execute_browser_login_flow(
-                driver,
-                creds,
-                cfg,
-                session_dir=session_dir,
-                landing_url=landing_url,
-                was_already_open=was_already_open,
-                two_factor_provider=two_factor_provider,
-                wait_for_manual_gate=wait_for_manual_gate,
-                enter_universe=enter_universe,
-                allow_join=allow_join,
-                require_in_game=require_in_game,
-                sync_cookies_fn=sync_browser_cookies,
-                fresh_login=fresh_login,
-                expect_login_form=expect_login_form,
-            )
+        logged_in, universes, entered, cookie_path, cookie_names, page_title = _execute_browser_login_flow(
+            driver,
+            creds,
+            cfg,
+            session_dir=session_dir,
+            landing_url=landing_url,
+            was_already_open=was_already_open,
+            two_factor_provider=two_factor_provider,
+            wait_for_manual_gate=wait_for_manual_gate,
+            enter_universe=enter_universe,
+            allow_join=allow_join,
+            require_in_game=require_in_game,
+            sync_cookies_fn=sync_browser_cookies,
+            fresh_login=fresh_login,
+            expect_login_form=expect_login_form,
         )
-        if entered_universe and current_page_purpose() == "browser_restart":
+        if entered and current_page_purpose() == "browser_restart":
             note_page_views(4)  # indexGame.es + top/menu/planets/home frames
         result = BrowserLoginResult(
             account_name=creds.account_name,
@@ -334,9 +335,9 @@ def login_with_browser(
             profile_dir=cfg.profile_dir,
             cookie_path=cookie_path,
             cookie_names=cookie_names,
-            already_logged_in=already_logged_in,
+            already_logged_in=logged_in,
             universes=universes,
-            entered_universe=entered_universe,
+            entered_universe=entered,
             debug_address=debug_address,
         )
         if on_session_ready is not None:

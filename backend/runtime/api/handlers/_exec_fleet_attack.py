@@ -41,6 +41,7 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     safe_api_int,
 )
+from backend.runtime.bridge._lock_hold_meter import note_active_browser_lock_meta
 
 
 @dataclass(frozen=True)
@@ -312,6 +313,8 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         urgent_pre = (not params.dry_run) and is_urgent_hostile_escape_command(
             bridge.ctx.last_state, pid, reason=params.reason
         )
+        if urgent_pre:
+            note_active_browser_lock_meta(bridge.ctx, priority="P0")
         state = session.resolve_fleet_command_state(pid, is_spy=False, allow_warm_hostile=urgent_pre)
         planet = bridge.ctx.resolve_planet(state, pid)
         t_coords = resolve_escape_target_coords(params.target_coords, params.target_name, planet.coords)
@@ -353,6 +356,8 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         urgent_exec = (not params.dry_run) and is_urgent_hostile_escape_command(
             state, planet.planet_id, reason=esc_reason
         )
+        if urgent_exec:
+            note_active_browser_lock_meta(bridge.ctx, priority="P0")
         return bridge.execute_and_summarize_browser(
             "escape_flight",
             live_client,

@@ -7,6 +7,7 @@ import logging
 from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_income_horizon import (
     EventIncomeWindow,
     extract_event_income_windows,
@@ -130,7 +131,7 @@ def build_value_plan_context_for_ai(
     pb_days = (
         max(0.0, coerce_finite_float(payback_window_days, 14.0))
         if payback_window_days is not None
-        else max(0.0, coerce_finite_float(cfg.payback_window_days, 14.0))
+        else max(0.0, effective_payback_window_days(cfg, default=14.0))
     )
     ev_horizon_h = max(VALUE_PLAN_FORWARD_HOURS, pb_days * 24.0) if pb_days > 0.0 else VALUE_PLAN_FORWARD_HOURS
     target = compute_slow_hub_target_w123(

@@ -36,6 +36,14 @@ class ClientCompatMixin:
         return self._state.last_expand_fetch_count
 
     @property
+    def last_expand_attempted_server_msg_ids(self) -> tuple[str, ...]:
+        return self._state.last_expand_attempted_server_msg_ids
+
+    @property
+    def last_expand_failed_server_msg_ids(self) -> tuple[str, ...]:
+        return self._state.last_expand_failed_server_msg_ids
+
+    @property
     def last_delete_single_clicks(self) -> int:
         return self._state.last_delete_single_clicks
 

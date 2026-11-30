@@ -6,8 +6,9 @@ from collections.abc import Sequence
 import re
 from typing import Protocol
 
+from backend.core.catch_up_value import is_blast_furnace_on_throttle, value_per_browser_second
 from backend.core.coercion import coerce_int
-from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.hub_drain import (
@@ -146,13 +147,15 @@ def action_value_tier(
     kind = str(act.kind or "").strip().upper()
     if pr == 0:
         return 0
+    if is_blast_furnace_on_throttle(act):
+        return 1
     if kind == "THROTTLE_BUILDING" and is_emergency_throttle_reason(act.reason):
         return 1
     if act.manual_queue_id is not None:
         return 1
     if pr == 1 and (
         kind in _BUILDER_UNBLOCK_P1_KINDS
-        or is_colony_escape_reserve_station(act)
+        or is_p1_colony_escape_reserve_station(act)
         or is_hub_surplus_recycler_station(act)
     ):
         return 1
@@ -272,13 +275,15 @@ def ai_tick_rank_key(
         if recycle_floor_rph is not None
         else (
             extract_yardstick_r_hi_floor(state, act.planet_id)
-            if (state is not None and kind in ("RECYCLE", "STATION", "ATTACK"))
+            if (state is not None and kind in ("RECYCLE", "STATION", "ATTACK", "TRANSPORT"))
             else None
         )
     )
     if is_own_planet_high_value_recycle(act, state=state, rph_floor=eff_floor):
         return (1, is_manual, 3, -extract_attack_rph(act), 0)
     if tier == 1:
+        if is_blast_furnace_on_throttle(act):
+            return (1, 0, -2, 0.0, 0)
         if kind == "ESCAPE_FLIGHT":
             return (1, 0, -1, 0.0, 0)
         if kind == "RECALL_FLEET":
@@ -300,7 +305,7 @@ def ai_tick_rank_key(
             return (1, is_manual, 2, 0.0, 0)
         if is_hub_surplus_station_ready(act, state):
             return (1, is_manual, 4, 0.0, 0)
-        if kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if kind == "TRANSPORT" or is_p1_colony_escape_reserve_station(act):
             return (1, is_manual, 5, 0.0, 0)
         return (1, is_manual, 6, 0.0, 0)
     if (
@@ -309,11 +314,19 @@ def ai_tick_rank_key(
         and (coerce_int(act.planet_id, 0) in idle_shipyard_pids or is_low_horizon_starbase_sink(act))
     ):
         return (2, 0, 0, 0.0, 0)
-    if (tier == 2 and kind == "ATTACK") or (tier == 4 and kind in ("RECYCLE", "STATION") and bool(act.executable_now)):
-        val_rph = unified_high_value_fleet_rph(act, state=state, rph_floor=eff_floor)
+    if (tier == 2 and kind == "ATTACK") or (
+        tier == 4 and kind in ("RECYCLE", "STATION", "TRANSPORT") and bool(act.executable_now)
+    ):
+        val_rph = unified_high_value_fleet_rph(
+            act,
+            state=state,
+            rph_floor=eff_floor,
+            require_floor_for_recycle_and_station=False,
+        )
         if val_rph is not None:
-            kind_tie = 0 if kind == "STATION" else (1 if kind == "RECYCLE" else 2)
-            return (2, 1, 0, -val_rph, kind_tie)
+            val_bs = value_per_browser_second(val_rph, kind, state=state)
+            kind_tie = 0 if kind == "STATION" else (1 if kind == "RECYCLE" else (2 if kind == "TRANSPORT" else 3))
+            return (2, 1, 0, -val_bs, kind_tie)
         if kind == "ATTACK":
             return (4, is_manual, 6, -priced_action_rph(act, state=state), 0)
     if tier == 2:

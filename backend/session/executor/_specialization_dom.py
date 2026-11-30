@@ -11,6 +11,7 @@ from selenium.common.exceptions import (
 )
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.redaction import redact_text
 from backend.core.specialization import (
     SpecializationCandidate,
@@ -119,32 +120,43 @@ def poll_specialization_confirm_or_nav(
     nav_token: str | None,
 ) -> tuple[str, str | None, bool, str | None]:
     """Poll briefly for JS `confirm()` or frame navigation; dismiss any unsafe prompt immediately."""
-    deadline = ctx.clock() + _POST_CLICK_POLL_S
-    while True:
+
+    def _step() -> tuple[bool, tuple[str, str | None, bool, str | None] | None]:
         try:
             alert = client.driver.switch_to.alert
             alert_txt = redact_text(str(alert.text or ""))
             if is_safe_specialization_confirm_text(alert_txt):
                 alert.accept()
-                return "accepted", alert_txt, False, None
+                return True, ("accepted", alert_txt, False, None)
             alert.dismiss()
-            return "dismissed", alert_txt, False, f"Aborted: dismissed unsafe confirm dialog ({alert_txt})."
+            return True, ("dismissed", alert_txt, False, f"Aborted: dismissed unsafe confirm dialog ({alert_txt}).")
         except (NoAlertPresentException, AttributeError):
             pass
         if nav_token is not None:
             try:
                 client._switch_frame("F_Hauptframe")
                 if client.driver.execute_script("return (window.__siNavToken || '');") != nav_token:
-                    return "none", None, True, None
+                    return True, ("none", None, True, None)
             except UnexpectedAlertPresentException:
-                continue
+                return False, None
             except SECURITY_ERRORS:
                 raise
             except SELENIUM_NAV_ERRORS:
                 pass
-        if ctx.clock() >= deadline:
-            return "none", None, False, None
-        ctx.sleeper(_POST_CLICK_STEP_S)
+        return False, None
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=_POST_CLICK_POLL_S,
+        poll_s=_POST_CLICK_STEP_S,
+        wait_label="specialization.confirm_or_nav",
+        clock_fn=ctx.clock,
+        sleep_fn=ctx.sleeper,
+        emit_timeout_event=False,
+    )
+    if not timed_out and res is not None:
+        return res
+    return "none", None, False, None
 
 
 def read_after_specialization_click(

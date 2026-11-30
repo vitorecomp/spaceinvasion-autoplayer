@@ -11,7 +11,6 @@ from backend.core.bash_arrivals import extract_outbound_attack_finishes
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
 from backend.db.dto.serializers import (
-    battle_report_to_dict,
     colony_attempt_to_dict,
     game_message_to_dict,
     recycle_report_to_dict,
@@ -27,6 +26,7 @@ from backend.db.queries import (
     query_target_raid_risks,
 )
 from backend.db.repos import GameMessageInput
+from backend.db.repos._battle_loot import serialize_battle_reports_with_fallback
 from backend.parsing.inbox import is_non_recycle_fleet_notice_text
 from backend.parsing.models import InboxMessage
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _safe_float, _safe_int
@@ -122,9 +122,10 @@ class _CombatGatewayMixin(_GatewayCore):
     ) -> list[dict[str, object]]:
         """List structured battle reports ordered newest first."""
         eff_coords = target_coords if target_coords is not None else coords
-        with self._store.repositories() as repos:
-            rows = repos.raids.list_battle_reports(target_coords=eff_coords, limit=limit)
-        return [battle_report_to_dict(r) for r in rows]
+        with self._store.session() as session:
+            with self._store.repositories() as repos:
+                rows = repos.raids.list_battle_reports(target_coords=eff_coords, limit=limit)
+            return serialize_battle_reports_with_fallback(session, rows)
 
     def get_recycle_reports(self, *, coords: str | None = None, limit: int = 200) -> list[dict[str, object]]:
         """List structured recycle reports (filtering non-recycle fleet notices)."""

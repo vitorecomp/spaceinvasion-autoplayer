@@ -13,7 +13,8 @@ from backend.core.action_priority import (
     extract_yardstick_r_hi_floor,
     is_own_planet_high_value_recycle,
 )
-from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.catch_up_value import is_blast_furnace_on_throttle
+from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
@@ -21,6 +22,8 @@ from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import ai as ai_mod
+from backend.planner._boost_prep_plan import is_boost_prep_action
+from backend.planner._jit_reserve import compute_jit_action_reserve, resolve_early_need_jit_reserve
 from backend.planner.heuristics import (
     AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
@@ -43,9 +46,9 @@ _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
 def _is_target_resource_action(act: PlannedAction) -> bool:
-    if act.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH"):
-        return True
-    return act.kind == "BUILD_SHIP" and act.priority == "P1"
+    if is_boost_prep_action(act):
+        return False
+    return act.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH") or (act.kind == "BUILD_SHIP" and act.priority == "P1")
 
 
 def _scaled_action_cost(act: PlannedAction) -> Resources:
@@ -62,24 +65,24 @@ def _scaled_action_cost(act: PlannedAction) -> Resources:
 
 def extract_ai_resource_targets(
     ai_actions: Sequence[PlannedAction],
+    *,
+    state: GameState | None = None,
+    plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> tuple[Resources, dict[int, Resources]]:
     """Derive `(reserved_cost, priority_resource_need_by_planet)` from live AI-Planner steps."""
     reserved = Resources()
-    first_waiting = next(
-        (
-            a
-            for a in ai_actions
-            if _is_target_resource_action(a) and not a.executable_now and not _scaled_action_cost(a).is_zero()
-        ),
-        None,
-    )
-    if first_waiting is None:
-        first_waiting = next(
-            (a for a in ai_actions if _is_target_resource_action(a) and not _scaled_action_cost(a).is_zero()),
-            None,
-        )
+    waiting = [a for a in ai_actions if _is_target_resource_action(a) and not _scaled_action_cost(a).is_zero()]
+    first_waiting = next((a for a in waiting if not a.executable_now), waiting[0] if waiting else None)
     if first_waiting is not None:
-        reserved = _scaled_action_cost(first_waiting)
+        scaled = _scaled_action_cost(first_waiting)
+        reserved = (
+            scaled
+            if first_waiting.kind == "BUILD_SHIP" or first_waiting.executable_now
+            else compute_jit_action_reserve(
+                first_waiting, cost=scaled, state=state, plan_result=plan_result, now_ts=now_ts
+            )
+        )
 
     needs_by_pid: dict[int, list[int]] = {}
     for act in ai_actions:
@@ -170,12 +173,7 @@ def collect_early_transport_needs(
             early_needs_map.values(),
             key=lambda item: safe_api_float(item.get("need_by_sec"), 0.0),
         )
-        reserved_cost = Resources(
-            pig_iron=max(0, safe_api_int(first_early.get("pig_iron"), 0)),
-            metal=max(0, safe_api_int(first_early.get("metal"), 0)),
-            kryptonite=max(0, safe_api_int(first_early.get("kryptonite"), 0)),
-            spice=max(0, safe_api_int(first_early.get("spice"), 0)),
-        )
+        reserved_cost = resolve_early_need_jit_reserve(first_early, state=enriched_state)
     return reserved_cost, merged_needs
 
 
@@ -263,6 +261,8 @@ def hybrid_action_subrank(
     """Return intra-priority ordering tuple for hybrid AI-Planner + fleet/throttle plans."""
     if act.priority == "P0":
         return (0 if act.kind == "ALERT_HOSTILE" else (1 if act.kind == "ESCAPE_FLIGHT" else 2), 0)
+    if is_blast_furnace_on_throttle(act):
+        return (0, -2)
     if act.priority == "P1":
         if act.kind == "ESCAPE_FLIGHT":
             return (0, -1)
@@ -290,7 +290,7 @@ def hybrid_action_subrank(
             return (0, 7)
         if is_hub_surplus_recycler_station(act):
             return (0, 8)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if act.kind == "TRANSPORT" or is_p1_colony_escape_reserve_station(act):
             return (0, 9)
         if act.kind == "SPY":
             return (0, 10)
@@ -341,7 +341,7 @@ def hybrid_action_subrank(
 def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
     rs = state.raid_stats
-    kinds_v = ("RECYCLE", "STATION", "ATTACK")
+    kinds_v = ("RECYCLE", "STATION", "ATTACK", "TRANSPORT")
     floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind in kinds_v}
     combined.sort(
         key=lambda a: (

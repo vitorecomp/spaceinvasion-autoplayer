@@ -1,5 +1,6 @@
 import { safeFiniteNumber } from "../../api/httpClient";
 import type {
+  ConfigOptimizerB10GoalDetail,
   ConfigOptimizerGetPayload,
   ConfigOptimizerResultData,
   PlannerJobState,
@@ -68,6 +69,7 @@ export interface NormalizedPlanetRow {
   reservedFloors: Record<string, number>;
   levelsToDemolish: number;
   demolitionsWhenFull: number;
+  b10GoalDetail?: ConfigOptimizerB10GoalDetail | null;
   buildingsDetail: Array<{
     key: string;
     name: string;
@@ -77,6 +79,7 @@ export interface NormalizedPlanetRow {
     toDemolish: number;
     reserved: number;
     lastTimeText: string;
+    holdReason?: string;
   }>;
 }
 

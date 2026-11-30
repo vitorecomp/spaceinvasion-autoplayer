@@ -28,6 +28,8 @@ from backend.runtime.bridge._intel_messages_ops import (
     sync_session_main_window_handle,
 )
 from backend.runtime.bridge._message_budget import MessageSyncBudget
+from backend.runtime.bridge._message_detail_fallback import reconcile_messages_with_detail_fallback
+from backend.runtime.bridge.battle_loot_watchdog import check_battle_loot_watchdog
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.client import GameBrowserClient
 
@@ -327,9 +329,11 @@ def ingest_page_messages_for_ctx(
         now_mono=now_mono,
         budget=budget,
     )
+    expand_source_html = pre_html if (pre_deleted and pre_html.strip()) else html
+    had_expand_room = budget is None or (not budget.time_expired() and budget.remaining_expands_for(folder_type) > 0)
     eff_html = expand_messages_html(
         client,
-        pre_html if (pre_deleted and pre_html.strip()) else html,
+        expand_source_html,
         is_real_method_fn=is_real_client_method,
         folder_type=folder_type,
         known_server_msg_ids=known_ids,
@@ -338,36 +342,39 @@ def ingest_page_messages_for_ctx(
     )
     record_session_main_window_handle(ctx, client)
     messages = parse_inbox_messages_html(eff_html, folder_type=folder_type, exclude_coords=excl)
-    page_spy_reports = _extract_page_spy_reports(eff_html, messages, folder_type=folder_type, excl=excl)
-    # Never persist unexpanded `recycle_report` list-row headers as 0/0/0/0 stubs or clear debris until read.
-    persistable = [
-        m
-        for m in messages
-        if bool(m.body_complete)
-        or m.category != "recycle_report"
-        or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
-    ]
+    resolved_messages, persistable, fallback_ready_ids = reconcile_messages_with_detail_fallback(
+        ctx,
+        client,
+        post_messages=messages,
+        folder_type=folder_type,
+        known_ids=known_ids,
+        pre_html=expand_source_html,
+        had_expand_room=had_expand_room,
+    )
+    page_spy_reports = _extract_page_spy_reports(eff_html, resolved_messages, folder_type=folder_type, excl=excl)
     persisted_uids: list[str] = []
     newly_inserted: list[InboxMessage] = list(persistable)
     if ctx.db is not None and persistable:
         persisted_uids, newly_inserted = ctx.db.record_game_messages(persistable)
     reports_to_persist = _select_reports_to_persist(
-        ctx, messages, newly_inserted, page_spy_reports, always_persist_spy=always_persist_spy
+        ctx, resolved_messages, newly_inserted, page_spy_reports, always_persist_spy=always_persist_spy
     )
     if reports_to_persist:
         persist_spy_reports_for_ctx(ctx, state_cache, reports_to_persist, exclude_coords=excl)
     _process_newly_inserted_side_effects(
         ctx, state_cache, newly_inserted, excl=excl, on_transport_delivery_fn=on_transport_delivery_fn
     )
+    if ctx.db is not None and any(m.category == "battle_report" for m in newly_inserted):
+        check_battle_loot_watchdog(ctx)
     deleted, post_html = delete_persisted_messages_on_page(
         ctx,
         client,
         eff_html,
-        messages,
+        resolved_messages,
         persisted_uids,
         is_real_method_fn=is_real_client_method,
         folder_type=folder_type,
-        known_ids=known_ids,
+        known_ids=known_ids | fallback_ready_ids,
         priority=priority,
         delete_after_persist=delete_after_persist,
         force_delete=force_delete,

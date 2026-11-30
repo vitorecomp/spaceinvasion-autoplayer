@@ -14,6 +14,7 @@ from typing import Protocol, cast
 
 from backend.core._hostile_slots import hub_has_permanent_escape_reserve
 from backend.core._model_types import GameState, PlanetState
+from backend.core.catch_up_value import hub_convoy_cost_rph, value_per_browser_second
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.hub_drain import is_hub_surplus_recycler_station, resolve_hub_planet
@@ -208,11 +209,11 @@ def priced_slot_rph(
 
 
 def priced_action_rph(act: ActionValueLike, *, state: object | None = None) -> float:
-    """Return Hub-slot-hour-priced `res/h` for an `ATTACK`, `RECYCLE`, or `STATION` `PlannedAction`."""
-    gross = extract_attack_rph(act)
+    """Return Hub-slot-hour-priced `res/h` for `ATTACK`, `RECYCLE`, `STATION`, or `Hub convoy:` `TRANSPORT`."""
+    dur_h = extract_action_duration_hours(act)
+    gross = extract_attack_rph(act) or hub_convoy_cost_rph(act, dur_h)
     if gross <= 0.0:
         return 0.0
-    dur_h = extract_action_duration_hours(act)
     return priced_slot_rph(gross, state=state, planet_id=coerce_int(act.planet_id, 0), duration_h=dur_h)
 
 
@@ -269,14 +270,25 @@ def is_high_value_station(
     return priced_action_rph(act, state=state) >= float(eff) - 1e-6
 
 
+def is_high_value_hub_convoy(act: ActionValueLike, *, state: object | None = None) -> bool:
+    """Return True when ready `P2 TRANSPORT` is a valued `Hub convoy:` (or carries priced `res/h`)."""
+    if str(act.kind or "").strip().upper() != "TRANSPORT" or not bool(act.executable_now):
+        return False
+    reason_s = str(act.reason or "")
+    if not reason_s.startswith("Hub convoy:") and extract_attack_rph(act) <= 0.0:
+        return False
+    return priced_action_rph(act, state=state) > 0.0
+
+
 def unified_high_value_fleet_rph(
     act: ActionValueLike,
     *,
     state: object | None = None,
     rph_floor: float | None = None,
     require_floor_for_attack: bool = False,
+    require_floor_for_recycle_and_station: bool = True,
 ) -> float | None:
-    """Return Hub-priced `res/slot-h` if `act` belongs in the unified `ATTACK`/`RECYCLE`/`STATION` value band."""
+    """Return Hub-priced `res/slot-h` if `act` belongs in the unified `ATTACK`/`RECYCLE`/`STATION`/`TRANSPORT` band."""
     if not bool(act.executable_now):
         return None
     kind = str(act.kind or "").strip().upper()
@@ -287,13 +299,23 @@ def unified_high_value_fleet_rph(
         else (extract_yardstick_r_hi_floor(state, pid) if state is not None else None)
     )
     if kind == "RECYCLE":
-        if not is_high_value_recycle(act, rph_floor=eff_floor):
+        if require_floor_for_recycle_and_station or eff_floor is not None:
+            if not is_high_value_recycle(act, rph_floor=eff_floor):
+                return None
+        elif str(act.reason or "").startswith(RUBBLE_EVENT_PREFIX):
             return None
-        return priced_action_rph(act, state=state)
+        p_rph = priced_action_rph(act, state=state)
+        return p_rph if p_rph > 0.0 else None
     if kind == "STATION":
-        if not is_high_value_station(act, state=state, rph_floor=eff_floor):
+        if require_floor_for_recycle_and_station or eff_floor is not None:
+            if not is_high_value_station(act, state=state, rph_floor=eff_floor):
+                return None
+        elif is_hub_surplus_recycler_station(act):
             return None
-        return priced_action_rph(act, state=state)
+        p_rph = priced_action_rph(act, state=state)
+        return p_rph if p_rph > 0.0 else None
+    if kind == "TRANSPORT":
+        return priced_action_rph(act, state=state) if is_high_value_hub_convoy(act, state=state) else None
     if kind == "ATTACK":
         if require_floor_for_attack and (eff_floor is None or eff_floor <= 0.0):
             return None
@@ -328,7 +350,7 @@ def p2_value_sort_key(
     recycle_floor_rph: float | None = None,
     require_floor_for_attack: bool = True,
 ) -> tuple[int, int] | None:
-    """Return `(1, -capped_priced_rph)` for unified `ATTACK`/`RECYCLE`/`STATION` value ordering."""
+    """Return `(1, -scaled_value_per_browser_s)` for unified `ATTACK`/`RECYCLE`/`STATION`/`TRANSPORT` ordering."""
     val_rph = unified_high_value_fleet_rph(
         act,
         state=state,
@@ -337,7 +359,8 @@ def p2_value_sort_key(
     )
     if val_rph is None:
         return None
-    return (1, -min(_P2_RPH_CAP, max(1, round(val_rph))))
+    val_per_bs = value_per_browser_second(val_rph, act.kind, state=state)
+    return (1, -min(_P2_RPH_CAP, max(1, round(val_per_bs * 1_000.0))))
 
 
 __all__ = [
@@ -353,6 +376,7 @@ __all__ = [
     "extract_yardstick_r_hi_floor",
     "hub_slot_lock_multiplier",
     "hub_slot_shadow_rph",
+    "is_high_value_hub_convoy",
     "is_high_value_recycle",
     "is_high_value_station",
     "is_hub_slot_cost_held",

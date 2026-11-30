@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.parsing.inventory import BonusInventoryPanelState, parse_bonus_inventory_panel
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._protocols import (
@@ -171,9 +172,9 @@ def open_economy_bonus_inventory_tab_impl(
             f"Failed clicking 'Bonus Inventory' tab button: {type(exc).__name__}: {exc}"
         ) from exc
 
-    deadline = client_monotonic() + eff_timeout
-    last_html = ""
-    while True:
+    last_html = [""]
+
+    def _step() -> tuple[bool, str]:
         try:
             switch_frame_fn("F_Hauptframe")
             cur_html = str(driver.page_source or "")
@@ -183,10 +184,10 @@ def open_economy_bonus_inventory_tab_impl(
                 error_code="inventory_read_failed",
                 status_code=502,
                 clicked=True,
-                after_html=last_html,
+                after_html=last_html[0],
             ) from exc
         if cur_html:
-            last_html = cur_html
+            last_html[0] = cur_html
         try:
             _check_frame_stays_on_economy(driver, guards, cur_html)
         except (AntiBotChallengeError, SpaceInvasionAuthError, RateLimitError, InventoryInspectError):
@@ -197,18 +198,26 @@ def open_economy_bonus_inventory_tab_impl(
                 error_code="inventory_guard_failed",
                 status_code=502,
                 clicked=True,
-                after_html=cur_html or last_html,
+                after_html=cur_html or last_html[0],
             ) from exc
-
         parsed = parse_bonus_inventory_panel(cur_html)
-        if _is_panel_ready(parsed):
-            return cur_html
-        if client_monotonic() >= deadline:
-            raise InventoryPanelTimeoutError(
-                f"Timed out after {eff_timeout:.1f}s waiting for #setting-multi Bonus Inventory to open.",
-                after_html=cur_html or last_html,
-            )
-        client_sleep(0.05)
+        return (_is_panel_ready(parsed), cur_html or last_html[0])
+
+    got_html, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=eff_timeout,
+        poll_s=0.05,
+        wait_label="inventory.open_tab",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=True,
+    )
+    if not timed_out:
+        return str(got_html or last_html[0])
+    raise InventoryPanelTimeoutError(
+        f"Timed out after {eff_timeout:.1f}s waiting for #setting-multi Bonus Inventory to open.",
+        after_html=str(got_html or last_html[0]),
+    )
 
 
 __all__ = [

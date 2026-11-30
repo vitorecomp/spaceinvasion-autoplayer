@@ -18,6 +18,7 @@ from backend.core.hostile_alerts import (
 from backend.core.model import GameState
 from backend.core.research_queue_state import (
     has_active_research_jobs,
+    is_queue_job_finished,
 )
 from backend.core.research_queue_state import (
     has_matured_research_queue as has_matured_research_queue_state,
@@ -188,6 +189,25 @@ def has_matured_research_queue(state: GameState | None, *, now_wall: float) -> b
     return has_matured_research_queue_state(state, now_ts=now_wall)
 
 
+def has_matured_building_queue(state: GameState | None, *, now_wall: float) -> bool:
+    """Return True when any active `building` queue entry on `state` has reached completion."""
+    if state is None or now_wall <= 0.0:
+        return False
+    return any(
+        str(q.category or "").strip().lower() == "building" and is_queue_job_finished(q, now_wall)
+        for q in (state.active_queues or ())
+    )
+
+
+def has_matured_any_queue(state: GameState | None, *, now_wall: float) -> bool:
+    """Return True when any fleet, research, or building queue job has finished at `now_wall`."""
+    return (
+        has_matured_fleet_queue(state, now_wall=now_wall)
+        or has_matured_research_queue(state, now_wall=now_wall)
+        or has_matured_building_queue(state, now_wall=now_wall)
+    )
+
+
 def should_fetch_expired_research(
     ctx: BridgeContext,
     *,
@@ -275,6 +295,8 @@ __all__ = [
     "HOME_STARBASE_REFRESH_COOLDOWN_SECONDS",
     "PLANET_REFRESH_COOLDOWN_SECONDS",
     "clear_planet_page_freshness",
+    "has_matured_any_queue",
+    "has_matured_building_queue",
     "has_matured_research_queue",
     "home_refresh_cooldown_seconds",
     "hydrate_state_freshness",

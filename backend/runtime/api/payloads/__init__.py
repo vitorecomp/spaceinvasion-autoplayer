@@ -15,6 +15,8 @@ from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAutoReplanStatus,
     AiPlannerColonyDiag,
     AiPlannerGetPayload,
+    AiPlannerGrowthBuildout,
+    AiPlannerGrowthBuildoutPlanet,
     AiPlannerLiveBlastFurnace,
     AiPlannerSmeltingEvent,
     AiPlannerSmeltingPlanet,
@@ -122,6 +124,7 @@ from backend.runtime.api.payloads.navigate import (
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerGetPayload,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
@@ -205,6 +208,8 @@ __all__ = [
     "AiPlannerAutoReplanStatus",
     "AiPlannerColonyDiag",
     "AiPlannerGetPayload",
+    "AiPlannerGrowthBuildout",
+    "AiPlannerGrowthBuildoutPlanet",
     "AiPlannerLiveBlastFurnace",
     "AiPlannerSmeltingEvent",
     "AiPlannerSmeltingPlanet",
@@ -242,6 +247,7 @@ __all__ = [
     "ColonyAttemptsSummary",
     "CommanderFlowData",
     "ConfigOptimizerActiveRun",
+    "ConfigOptimizerB10GoalDetail",
     "ConfigOptimizerGetPayload",
     "ConfigOptimizerGoalsPayload",
     "ConfigOptimizerPlanetRecord",

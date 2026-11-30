@@ -54,8 +54,10 @@ def resolve_slot_saturation_event_vectors(
     raw_marg_vec: Vec4,
     sat_root: Mapping[str, object],
     event_ctx: Mapping[str, object] | None,
+    *,
+    sat_share: float = 1.0,
 ) -> tuple[Vec4, Vec4, float]:
-    """Split a planet's slot-saturation marginal vector into `(base_vec, event_excess_vec, rem_hours)`."""
+    """Split a planet's share-scaled slot-saturation marginal vector into `(base_vec, event_excess_vec, rem_hours)`."""
     if not isinstance(event_ctx, Mapping):
         return raw_marg_vec, _ZERO4, 0.0
     rec_rem_raw, raid_rem_raw = event_ctx.get("recycle_remaining_hours"), event_ctx.get("raid_remaining_hours")
@@ -63,12 +65,13 @@ def resolve_slot_saturation_event_vectors(
     if (rec_rem_raw is None and raid_rem_raw is None) or raw_sum <= 0.0:
         return raw_marg_vec, _ZERO4, 0.0
 
+    eff_share = max(0.0, min(1.0, coerce_finite_float(sat_share, 1.0)))
     basis = str(sat_root.get("marginal_basis") or "").strip().lower()
-    base_emp = vec4_from_map(event_ctx.get("baseline_slot_income"))
+    base_emp = _scale_vec4(vec4_from_map(event_ctx.get("baseline_slot_income")), eff_share)
     base_emp_sum = sum(base_emp)
     if basis == "measured_recycle_median" and rec_rem_raw is not None:
         ev_rem = max(0.0, coerce_finite_float(rec_rem_raw, 0.0))
-        atk_mh = vec4_from_map(sat_root.get("attack_marginal_hourly"))
+        atk_mh = _scale_vec4(vec4_from_map(sat_root.get("attack_marginal_hourly")), eff_share)
         if raid_rem_raw is None and sum(atk_mh) > 0.0 and base_emp_sum > 0.0:
             base_vec = _scale_vec4(atk_mh, min(sum(atk_mh), base_emp_sum, raw_sum) / sum(atk_mh))
         elif base_emp_sum > 0.0:

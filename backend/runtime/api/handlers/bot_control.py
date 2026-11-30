@@ -25,6 +25,11 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     record_runtime_event,
 )
 from backend.runtime.bridge._lifecycle_gates import clear_gate_resuming, mark_gate_resuming
+from backend.runtime.bridge._resume_safe import (
+    activate_stale_resume_on_event,
+    complete_stale_resume_observe_tick,
+    maybe_trigger_stale_ai_replan_at_resume,
+)
 from backend.runtime.bridge.operator_alerts import notify_operator_pause_state, send_operator_alert_test
 from backend.runtime.bridge.universe_guard import (
     UNIVERSE_MISMATCH_NOTIFICATION_CODE,
@@ -163,6 +168,8 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
                     bridge.ctx.bot_control.pop("login_message", None)
                     if was_gated:
                         mark_gate_resuming(bridge.ctx)
+                    if was_paused or was_gated:
+                        activate_stale_resume_on_event(bridge.ctx, trigger="bot_resumed")
                     bridge.lifecycle.ack_captcha_notifications_locked()
                     bridge.lifecycle.ack_login_notifications_locked()
                     clear_fresh_login_attempt_latch(bridge.ctx)
@@ -177,6 +184,12 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             record_runtime_event(bridge.ctx, EVENT_BOT_PAUSED if paused_in else EVENT_BOT_RESUMED, source="api")
         if paused_in is False and was_gated:
             record_runtime_event(bridge.ctx, EVENT_GATE_CLEARED, source="api")
+        if paused_in is False and (was_paused or was_gated):
+            maybe_trigger_stale_ai_replan_at_resume(
+                bridge.ctx,
+                evaluate_gate_fn=bridge.evaluate_ai_planner_gate_locked,
+                start_ai_fn=bridge.start_ai_planner_job,
+            )
         if paused_in is not None:
             notify_operator_pause_state(bridge.ctx, paused=paused_in, was_gated=was_gated)
     bridge.publish_bot_control_snapshot()
@@ -317,6 +330,7 @@ def _handle_commander_telemetry(
         wake_reason=params.wake_reason,
         sweep_deferred=bool(params.sweep_deferred),
     )
+    complete_stale_resume_observe_tick(bridge.ctx)
     bridge.ctx.snapshot_dirty = True
     return sanitize_json_dict({"ok": True, "command": "commander_telemetry", "commander_flow": flow})
 

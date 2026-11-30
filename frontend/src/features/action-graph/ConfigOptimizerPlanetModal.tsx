@@ -19,6 +19,7 @@ export interface EditablePlanetModalModel {
   builtLevels: Record<string, number>;
   targetLevels: Record<string, number>;
   reservedFloors: Record<string, number>;
+  b10HoldReason?: string;
 }
 
 export interface PlanetModalSavePayload {
@@ -483,6 +484,11 @@ export const ConfigOptimizerPlanetModal: React.FC<ConfigOptimizerPlanetModalProp
                             <span>—</span>
                           )}
                         </div>
+                        {bk === "b10" && planet.b10HoldReason ? (
+                          <div className="ag-co-modal-bld-sub tabular" data-co-modal-b10-hold="true">
+                            <span className="text-amber">{planet.b10HoldReason}</span>
+                          </div>
+                        ) : null}
                         <div className="ag-co-modal-stepper">
                           <button
                             type="button"

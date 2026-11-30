@@ -15,6 +15,7 @@ from backend.runtime.bridge._context import BridgeContext
 
 MESSAGE_SYNC_MAX_NON_URGENT_FOLDERS: int = 1
 MESSAGE_EXPAND_MAX_FETCHES: int = 4
+BATTLE_EXPAND_MAX_FETCHES: int = 8
 MESSAGE_DELETE_MAX_CLICKS: int = 20
 MESSAGE_SYNC_MAX_SECONDS: float = 18.0
 OVERDUE_FLEET_CATCHUP_MAX_SECONDS: float = 12.0
@@ -62,16 +63,19 @@ def order_due_message_folders(
     all_folders: Sequence[str],
     spio_urgent: bool,
     battle_urgent: bool,
+    battle_priority: bool = False,
     last_read_at_fn: Callable[[str], float],
 ) -> list[str]:
-    """Keep urgent `spio`/`battle` first and order due non-urgent folders stalest-read-first."""
+    """Keep urgent `spio`/`battle` and unread `battle` ahead of `fleet`, else sort stalest-read-first."""
     out = list(chosen)
     if len(out) <= 1:
         return out
     order_idx = {str(ft): idx for idx, ft in enumerate(all_folders)}
     out.sort(
         key=lambda ft: (
-            0 if ((ft == "spio" and spio_urgent) or (ft == "battle" and battle_urgent)) else 1,
+            0
+            if ((ft == "spio" and spio_urgent) or (ft == "battle" and battle_urgent))
+            else (1 if (ft == "battle" and battle_priority) else 2),
             float(last_read_at_fn(ft)),
             order_idx.get(ft, len(order_idx)),
         )
@@ -108,10 +112,25 @@ class MessageSyncBudget:
     battle_urgent: bool = False
     max_non_urgent_folders: int = MESSAGE_SYNC_MAX_NON_URGENT_FOLDERS
     remaining_expands: int = MESSAGE_EXPAND_MAX_FETCHES
+    remaining_battle_expands: int = BATTLE_EXPAND_MAX_FETCHES
     remaining_checkbox_clicks: int = MESSAGE_DELETE_MAX_CLICKS
     deadline_mono: float | None = None
     clock_fn: Callable[[], float] | None = None
     non_urgent_opened: int = 0
+
+    def remaining_expands_for(self, folder: str) -> int:
+        """Return remaining expand allowance for `folder` (`battle` has dedicated reserve)."""
+        if normalize_folder_key_simple(folder) == "battle":
+            return max(0, int(self.remaining_battle_expands))
+        return max(0, int(self.remaining_expands))
+
+    def consume_expands_for(self, folder: str, used: int) -> None:
+        """Deduct used expand operations from `folder`'s expand budget pool."""
+        cnt = max(0, int(used))
+        if normalize_folder_key_simple(folder) == "battle":
+            self.remaining_battle_expands = max(0, self.remaining_battle_expands - cnt)
+        else:
+            self.remaining_expands = max(0, self.remaining_expands - cnt)
 
     def time_expired(self) -> bool:
         """Return True once the per-tick elapsed wall/monotonic budget has been reached."""
@@ -173,6 +192,7 @@ def create_interactive_message_sync_budget(
 
 
 __all__ = [
+    "BATTLE_EXPAND_MAX_FETCHES",
     "MESSAGE_DELETE_MAX_CLICKS",
     "MESSAGE_EXPAND_MAX_FETCHES",
     "MESSAGE_SYNC_MAX_NON_URGENT_FOLDERS",

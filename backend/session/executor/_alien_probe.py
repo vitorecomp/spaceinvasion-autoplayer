@@ -8,6 +8,7 @@ from dataclasses import replace
 from selenium.common.exceptions import WebDriverException
 
 from backend.core.alien_probe import classify_blackhole_verdict
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.model import PlannedAction
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.parsing.models import GameState
@@ -85,22 +86,33 @@ def poll_hole_snapshot_with_clock(
     sleep_fn: Callable[[float], None] = _exec_sleep,
 ) -> tuple[object, int, str | None]:
     """Poll `READ_HOLE_STATE_JS` in `F_Hauptframe` until AJAX completes or 8s elapses."""
-    deadline = monotonic_fn() + _PROBE_WAIT_TIMEOUT_S
     snap: object = None
     polls = 0
-    while True:
+
+    def _step() -> tuple[bool, tuple[object, int, str | None] | None]:
+        nonlocal snap, polls
         polls += 1
         client._check_page_guards(client.driver.page_source or "")
         try:
             snap = client.driver.execute_script(READ_HOLE_STATE_JS, want_g, want_s)
         except WebDriverException as exc:
-            return (None, polls, f"Aborted: failed to read si.hole state on {want_g}:{want_s}: {exc}")
+            return True, (None, polls, f"Aborted: failed to read si.hole state on {want_g}:{want_s}: {exc}")
         if hole_snapshot_is_ready(snap, want_g=want_g, want_s=want_s):
-            return (snap, polls, None)
-        remaining = deadline - monotonic_fn()
-        if remaining <= 0.0:
-            return (snap, polls, None)
-        sleep_fn(min(_PROBE_POLL_STEP_S, remaining))
+            return True, (snap, polls, None)
+        return False, None
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=_PROBE_WAIT_TIMEOUT_S,
+        poll_s=_PROBE_POLL_STEP_S,
+        wait_label="alien_probe.hole_state",
+        clock_fn=monotonic_fn,
+        sleep_fn=sleep_fn,
+        emit_timeout_event=True,
+    )
+    if not timed_out and res is not None:
+        return res
+    return (snap, polls, None)
 
 
 def execute_alien_probe_impl(

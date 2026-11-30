@@ -7,7 +7,7 @@ import math
 
 from backend.core.coercion import coerce_int
 from backend.core.model import normalize_planet_type
-from backend.planner._slot_saturation import clamp_config_opt_b10_target
+from backend.planner.config_optimizer._plan_b10_payback import assemble_planet_plan_dict, clamp_misc_b10_for_planet
 from backend.planner.config_optimizer._protocols import PlanetLike, as_float_dict, as_int_dict, as_str_dict
 from backend.planner.config_optimizer.catalog_math import (
     catalog_top_level,
@@ -26,7 +26,6 @@ from backend.planner.config_optimizer.params import (
     _resolve_planet_display_name,
     _resolve_planet_reserved_floors,
     _resolve_planet_specialization,
-    normalize_planet_name,
     normalize_planet_specialization,
 )
 from backend.planner.config_optimizer.tech_graph import (
@@ -194,29 +193,6 @@ def _compute_fleet_and_upgrade_capacity(
     return stationed, fleet_missing, capacity_needed, capacity_needed_for, fleet_cost_spice_eq
 
 
-def _clamp_misc_b10_for_planet(
-    misc_levels: Mapping[str, int],
-    built: Mapping[str, int],
-    reserved: Mapping[str, int],
-    planet: PlanetLike,
-    is_placeholder: bool,
-    sat_state: object | None,
-    sat_enabled: bool,
-) -> dict[str, int]:
-    eff_misc = dict(misc_levels)
-    if sat_enabled and "b10" in eff_misc:
-        eff_misc["b10"] = clamp_config_opt_b10_target(
-            sat_state,
-            planet,
-            int(eff_misc["b10"]),
-            built_b10=built.get("b10", 0),
-            reserved_b10=reserved.get("b10", 0),
-            is_placeholder=is_placeholder,
-            slot_saturation_enabled=True,
-        )
-    return eff_misc
-
-
 def build_planet_plan(
     *,
     slot_index: int,
@@ -235,14 +211,32 @@ def build_planet_plan(
     game_name: str | None = None,
     slot_saturation_state: object | None = None,
     slot_saturation_enabled: bool = False,
+    planner_valuation: str = "starbase",
+    payback_window_days: float = 14.0,
+    colony_escape_reserved_slots: int | None = None,
+    speedup_factor: float | None = None,
+    starbase_prices: object = None,
+    prev_starbase_prices: object = None,
 ) -> dict[str, object]:
     """Fixed part, built/reserved floors, specialization lock, and search range of one planet."""
     all_keys = (*misc_levels, *optimized_max_levels)
     built = {key: max(0, coerce_int(planet.buildings.get(key, 0), 0)) for key in all_keys}
     reserved = {key: max(0, coerce_int(reserved_floors.get(key, 0), 0)) for key in all_keys}
     reserved_nonzero = {key: lvl for key, lvl in reserved.items() if lvl > 0}
-    eff_misc = _clamp_misc_b10_for_planet(
-        misc_levels, built, reserved, planet, is_placeholder, slot_saturation_state, slot_saturation_enabled
+    eff_misc, b10_dec = clamp_misc_b10_for_planet(
+        misc_levels,
+        built,
+        reserved,
+        planet,
+        is_placeholder,
+        slot_saturation_state,
+        slot_saturation_enabled,
+        valuation_mode=planner_valuation,
+        payback_window_days=payback_window_days,
+        colony_reserved=colony_escape_reserved_slots,
+        speedup_factor=speedup_factor,
+        starbase_prices=starbase_prices,
+        prev_starbase_prices=prev_starbase_prices,
     )
     locked_spec = normalize_planet_specialization(specialization)
     allowed_for_spec = SPECIALIZATION_ALLOWED_BUILDINGS.get(locked_spec)
@@ -274,47 +268,29 @@ def build_planet_plan(
     stationed, fleet_missing, capacity_needed, capacity_needed_for, fleet_cost_spice_eq = (
         _compute_fleet_and_upgrade_capacity(planet, built, fixed_levels, min_fleet)
     )
-    fixed_fields = sum(fixed_levels.values())
-    fields_max = max(int(planet.fields_max), sum(built.values()))
-    resolved_game_name = normalize_planet_name(game_name) or normalize_planet_name(planet.name) or str(planet.coords)
-    resolved_name = (
-        normalize_planet_name(display_name)
-        or normalize_planet_name(planet.name)
-        or resolved_game_name
-        or str(planet.coords)
+    return assemble_planet_plan_dict(
+        slot_index=slot_index,
+        planet=planet,
+        is_placeholder=is_placeholder,
+        display_name=display_name,
+        game_name=game_name,
+        built=built,
+        reserved_nonzero=reserved_nonzero,
+        locked_spec=locked_spec,
+        fixed_levels=fixed_levels,
+        min_levels=min_levels,
+        max_levels=max_levels,
+        locked_by=locked_by,
+        wh_min_levels=wh_min_levels,
+        wh_min_set_by=wh_min_set_by,
+        capacity_needed=capacity_needed,
+        capacity_needed_for=capacity_needed_for,
+        is_central=(central_min_warehouse_level is not None),
+        solar_cells=max(int(min_fleet.get("s9", 0)), stationed["s9"]),
+        fleet_missing=fleet_missing,
+        fleet_cost_spice_eq=fleet_cost_spice_eq,
+        b10_dec=b10_dec,
     )
-    return {
-        "slot_index": int(slot_index),
-        "slot": int(slot_index),
-        "planet_id": int(planet.planet_id),
-        "coords": str(planet.coords),
-        "name": resolved_name,
-        "game_name": resolved_game_name,
-        "planet_status": "empty_colony_slot" if is_placeholder else "colonized",
-        "is_placeholder": bool(is_placeholder),
-        "temperature_c": int(planet.temperature),
-        "temperature": int(planet.temperature),
-        "fields_max": fields_max,
-        "fields_used_current": int(planet.fields_used),
-        "fixed_fields": fixed_fields,
-        "free_fields": fields_max - fixed_fields,
-        "built_levels": built,
-        "reserved_floors": reserved_nonzero,
-        "locked_specialization": locked_spec,
-        "fixed_levels": fixed_levels,
-        "min_levels": min_levels,
-        "max_levels": max_levels,
-        "locked_by": locked_by,
-        "warehouse_min_levels": wh_min_levels,
-        "warehouse_min_set_by": wh_min_set_by,
-        "capacity_needed": capacity_needed,
-        "capacity_needed_for": capacity_needed_for,
-        "is_central_planet": central_min_warehouse_level is not None,
-        "pays_for_research": False,
-        "solar_cells": max(int(min_fleet.get("s9", 0)), stationed["s9"]),
-        "fleet_missing": fleet_missing,
-        "fleet_cost_spice_eq": fleet_cost_spice_eq,
-    }
 
 
 def build_planet_plans(
@@ -336,6 +312,12 @@ def build_planet_plans(
     planet_names: Mapping[str, str] | None = None,
     slot_saturation_state: object | None = None,
     slot_saturation_enabled: bool = False,
+    planner_valuation: str = "starbase",
+    payback_window_days: float = 14.0,
+    colony_escape_reserved_slots: int | None = None,
+    speedup_factor: float | None = None,
+    starbase_prices: object = None,
+    prev_starbase_prices: object = None,
 ) -> list[dict[str, object]]:
     """Build per-planet plans for every normal planet in the roster."""
     plans: list[dict[str, object]] = []
@@ -369,6 +351,12 @@ def build_planet_plans(
                 game_name=resolved_game_name,
                 slot_saturation_state=slot_saturation_state,
                 slot_saturation_enabled=slot_saturation_enabled,
+                planner_valuation=planner_valuation,
+                payback_window_days=payback_window_days,
+                colony_escape_reserved_slots=colony_escape_reserved_slots,
+                speedup_factor=speedup_factor,
+                starbase_prices=starbase_prices,
+                prev_starbase_prices=prev_starbase_prices,
             )
         )
     if not plans:

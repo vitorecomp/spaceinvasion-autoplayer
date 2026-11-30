@@ -14,6 +14,7 @@ from backend.core.account_end import (
     resolve_remaining_end_hours,
 )
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.economy_focus import effective_payback_window_days
 from backend.planner._starbase_counts import count_docked_starbases, count_in_flight_starbases, select_hub_planet
 from backend.planner._starbase_horizon import estimate_queued_starbases_before_end
 from backend.planner._starbase_prices import STARBASE_RECIPE
@@ -243,9 +244,9 @@ def step_kept_under_end_date(
 
 def resolve_end_date_filter_params(config: object | None) -> tuple[float, bool]:
     """Return ``(payback_window_days, teleporter_pair_auto)`` cleanly without ``getattr``."""
-    pb_days = coerce_finite_float(config.payback_window_days, 14.0) if isinstance(config, _PaybackDaysLike) else 14.0
-    if isinstance(config, Mapping):
-        pb_days = coerce_finite_float(config.get("payback_window_days"), pb_days)
+    pb_days = (
+        effective_payback_window_days(config, default=14.0) if isinstance(config, (_PaybackDaysLike, Mapping)) else 14.0
+    )
     tele_auto = bool(config.teleporter_pair_auto) if isinstance(config, _TeleporterAutoLike) else True
     if isinstance(config, Mapping) and "teleporter_pair_auto" in config:
         tele_auto = bool(config.get("teleporter_pair_auto", True))
