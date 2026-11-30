@@ -366,7 +366,8 @@ class _TelemetryGatewayMixin(_GatewayCore):
             dtos = repos.telemetry.bulk_upsert_universe_research_max(
                 entries, source=source, append_history=(source != "auto_seed"), ts=eff_now
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False, meta=True)
         return [research_max_to_dict(d) for d in dtos]
 
     def get_universe_research_max(

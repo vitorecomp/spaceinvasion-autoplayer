@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+import math
 
 from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
-    estimate_fleet_flight_seconds,
+    FLIGHT_SECONDS_SCALE,
     estimate_resource_per_hour,
+    fleet_effective_speed,
 )
 from backend.combat.harvest_floor import MAX_RECYCLE_OUTBOUND_SECONDS
 from backend.core.coercion import coerce_int
-from backend.core.coords import circular_system_distance, normalize_coords, parse_coords
+from backend.core.coords import circular_system_distance, flight_time_factor_parts, normalize_coords, parse_coords
 
 _CROSS_GALAXY_RECYCLE_MAX_RT_SECONDS: float = 12.0 * 3600.0
 _RECYCLE_PROBE_SHIPS: dict[str, int] = {"s11": 1}
@@ -92,6 +94,8 @@ def select_ranked_debris_indices(
     lim = max(1, coerce_int(limit, 200))
     origins = _origin_coords_from_iterable(origin_coords)
     own_coord_set = {nc for nc, _ in origins}
+    rec_speed = fleet_effective_speed(_RECYCLE_PROBE_SHIPS, researches)
+    rec_sqrt = math.sqrt(rec_speed if rec_speed > 0.0 else 3000.0)
     rt_cache: dict[tuple[int, int, int, int, int, int], float] = {}
 
     seen = 0
@@ -116,15 +120,15 @@ def select_ranked_debris_indices(
 
         if origins and p_t is not None:
             tg, tsys, tp = p_t.galaxy, p_t.system, p_t.position
+            t_parts = (tg, tsys, tp)
             best_key: tuple[int, float, int, float] | None = None
-            for orig_c, (og, osys, op) in origins:
+            for _orig_c, (og, osys, op) in origins:
                 same_sys = og == tg and osys == tsys
                 ckey = (og, osys, op if same_sys else 0, tg, tsys, tp if same_sys else 0)
                 rt_s = rt_cache.get(ckey)
                 if rt_s is None:
-                    rt_s = estimate_fleet_flight_seconds(
-                        orig_c, coords, _RECYCLE_PROBE_SHIPS, researches=researches, round_trip=True
-                    )
+                    one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor_parts((og, osys, op), t_parts) / rec_sqrt
+                    rt_s = round(max(1.0, 2.0 * one_way_s), 2)
                     rt_cache[ckey] = rt_s
                 reachable = _is_debris_flight_reachable(og, tg, rt_s)
                 rph = estimate_resource_per_hour(eff_tot, rt_s)

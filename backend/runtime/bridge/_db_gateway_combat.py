@@ -20,6 +20,7 @@ from backend.db.queries import (
     query_active_blocked_targets,
     query_colony_attempts_summary,
     query_colony_candidates,
+    query_per_target_raid_stats,
     query_raid_stats_detailed,
     query_reconciled_raids_for_bash,
     query_ship_ledger,
@@ -52,6 +53,16 @@ class _CombatGatewayMixin(_GatewayCore):
                 now=now,
                 include_telemetry_summary=include_telemetry_summary,
             )
+
+    def get_per_target_raid_stats(
+        self,
+        *,
+        window_seconds: float | None = None,
+        now: float | None = None,
+    ) -> dict[str, dict[str, object]]:
+        """Compute lightweight per-target raid statistics from `raid_history` and `battle_reports`."""
+        with self._unflushed_or_read_session() as session:
+            return query_per_target_raid_stats(session, window_seconds=window_seconds, now=now)
 
     def load_bash_tracker(
         self,

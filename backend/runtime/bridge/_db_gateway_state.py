@@ -364,12 +364,13 @@ class _StateGatewayMixin(_GatewayCore):
         else:
             act_map = {}
 
+        act_kind = (_clean_str(act_map.get("kind")) or _clean_str(command)).upper()
         with self._store.repositories() as repos:
             row_dto = repos.telemetry.record_action(
                 source=source,
                 command=command,
                 priority=_clean_str(act_map.get("priority")),
-                kind=_clean_str(act_map.get("kind")) or _clean_str(command).upper(),
+                kind=act_kind,
                 planet_id=_safe_int(act_map.get("planet_id")) if act_map.get("planet_id") is not None else None,
                 planet_coords=_clean_str(act_map.get("planet_coords")),
                 target_id=_safe_int(act_map.get("target_id")) if act_map.get("target_id") is not None else None,
@@ -384,9 +385,11 @@ class _StateGatewayMixin(_GatewayCore):
                 details=details,
                 ts=ts,
             )
+            self._record_tx_own_xids(repos)
         if executed and not dry_run:
             self._last_recorded_exec_action_id = max(self._last_recorded_exec_action_id, int(row_dto.id))
-        self._bump_change()
+        is_raid_kind = act_kind in {"ATTACK", "SPY", "COLONIZE", "RECYCLE", "SCAN_GALAXY", "EXPEDITION"}
+        self._bump_change(telemetry=True, raid_targets=is_raid_kind)
 
 
 __all__ = ["_StateGatewayMixin"]

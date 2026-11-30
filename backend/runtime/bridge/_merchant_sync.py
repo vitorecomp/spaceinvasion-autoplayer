@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import time
+import weakref
 
 from backend.core.merchant_status import (
     MERCHANT_REFRESH_INTERVAL_SECONDS,
@@ -22,6 +23,9 @@ from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._merchant_window import read_and_record_merchant_page, run_merchant_end_menu_refresh
 from backend.session.client import GameBrowserClient
 from backend.session.executor import navi_has_merchant_entry
+
+_MERCHANT_NAVI_CHECK_WALL_BY_CTX: weakref.WeakKeyDictionary[BridgeContext, float] = weakref.WeakKeyDictionary()
+_MERCHANT_NAVI_RECHECK_SECONDS: float = 300.0
 
 
 def _handle_expired_merchant_sync(
@@ -52,6 +56,37 @@ def _handle_expired_merchant_sync(
     if was_active or prev_exp != prev.get("expired_started_ts"):
         save_fn(ctx, prev, now_ts=eff_now, assistant_pack_claim_ts=claim_ts, assistant_pack_duration_seconds=claim_dur)
     return False
+
+
+def _poll_navi_merchant_presence(
+    ctx: BridgeContext,
+    client: GameBrowserClient,
+    prev: Mapping[str, object],
+    *,
+    eff_now: float,
+    claim_ts: float | None,
+    record_navi_fn: Callable[..., dict[str, object]],
+) -> bool:
+    last_navi_ts = max(
+        safe_api_float(prev.get("last_navi_check_ts"), 0.0),
+        safe_api_float(_MERCHANT_NAVI_CHECK_WALL_BY_CTX.get(ctx), 0.0),
+    )
+    has_newer_claim = claim_ts is not None and claim_ts > last_navi_ts
+    if (
+        prev.get("navi_has_merchant") in (True, False)
+        and not has_newer_claim
+        and last_navi_ts > 0.0
+        and 0.0 <= (eff_now - last_navi_ts) < _MERCHANT_NAVI_RECHECK_SECONDS
+    ):
+        return False
+
+    has_merchant = navi_has_merchant_entry(client)
+    _MERCHANT_NAVI_CHECK_WALL_BY_CTX[ctx] = eff_now
+    if has_merchant is False:
+        if prev.get("navi_has_merchant") is not False or bool(prev.get("active")):
+            record_navi_fn(ctx, navi_has_merchant=False, now_ts=eff_now)
+        return False
+    return has_merchant is True
 
 
 def sync_merchant_status_if_due(
@@ -105,12 +140,14 @@ def sync_merchant_status_if_due(
             record_menu_refresh_fn=record_menu_refresh_fn,
         )
 
-    has_merchant = navi_has_merchant_entry(client)
-    if has_merchant is False:
-        if prev.get("navi_has_merchant") is not False or bool(prev.get("active")):
-            record_navi_fn(ctx, navi_has_merchant=False, now_ts=eff_now)
-        return False
-    if has_merchant is not True:
+    if not _poll_navi_merchant_presence(
+        ctx,
+        client,
+        prev,
+        eff_now=eff_now,
+        claim_ts=claim_ts,
+        record_navi_fn=record_navi_fn,
+    ):
         return False
 
     obs = apply_merchant_navi_observation(
@@ -193,6 +230,7 @@ def record_transmitter_merchant_activation(ctx: BridgeContext, reward_text: str)
         return
     from backend.runtime.bridge.merchant_status import record_merchant_activation
 
+    _MERCHANT_NAVI_CHECK_WALL_BY_CTX.pop(ctx, None)
     dur = parse_assistant_duration_seconds(reward_text) or shortest_duration_for_source("transmitter")
     record_merchant_activation(ctx, source="transmitter", now_ts=time.time(), duration_seconds=dur)
 

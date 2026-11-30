@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-import json
 import statistics
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.db.models import ActionHistory
+from backend.db.queries._action_window_cache import load_executed_actions_window
 from backend.db.repos._helpers import to_float, to_int
 
 _YARDSTICK_KINDS: tuple[str, ...] = ("ATTACK", "RECYCLE", "TRANSPORT", "STATION")
@@ -19,19 +17,6 @@ _VALUE_KINDS: frozenset[str] = frozenset({"ATTACK", "TRANSPORT"})
 _WINDOW_S: float = 86400.0
 _RECYCLE_WINDOW_48H_S: float = 172_800.0
 _MAX_RECENT_CLASSES: int = 200
-
-
-def _parse_details_obj(raw: object) -> Mapping[str, object]:
-    if isinstance(raw, Mapping):
-        return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, Mapping):
-                return parsed
-        except (ValueError, TypeError):
-            return {}
-    return {}
 
 
 def _build_by_planet_rollups(
@@ -78,23 +63,7 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
     """Summarize 24h executed fleet launches and 48h median `RECYCLE` yield from `action_history`."""
     since_24h = max(0.0, float(now) - _WINDOW_S)
     since_48h = max(0.0, float(now) - _RECYCLE_WINDOW_48H_S)
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.kind,
-            ActionHistory.planet_id,
-            ActionHistory.planet_coords,
-            ActionHistory.target_name,
-            ActionHistory.details_json,
-        )
-        .where(
-            ActionHistory.kind.in_(_YARDSTICK_KINDS),
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= since_48h,
-        )
-        .order_by(ActionHistory.ts.desc(), ActionHistory.id.desc())
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=since_48h, now=float(now))
 
     emp_hi_cnt = 0
     emp_rt_h: list[float] = []
@@ -108,10 +77,12 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
     coords_by_pid: dict[int, str] = {}
     recent_classes: list[dict[str, object]] = []
 
-    for row_ts, raw_kind, raw_pid, raw_coords, raw_target, raw_details in rows:
-        details = _parse_details_obj(raw_details)
-        kind_u = str(raw_kind or "").upper()
-        ts_f = to_float(row_ts, 0.0)
+    for row in reversed(rows):
+        kind_u = row.kind
+        ts_f = row.ts
+        if kind_u not in _YARDSTICK_KINDS or ts_f < since_48h:
+            continue
+        details = row.details
         rph = to_float(details.get("value_per_slot_hour"), 0.0)
         if kind_u == "RECYCLE" and rph > 0.0:
             rec_48h_rph.append(rph)
@@ -120,10 +91,10 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
         rt_s = to_float(details.get("flight_seconds_round_trip"), 0.0)
         if rt_s <= 0.0:
             continue
-        pid = to_int(details.get("origin_planet_id"), 0) or to_int(raw_pid, 0)
+        pid = to_int(details.get("origin_planet_id"), 0) or to_int(row.planet_id, 0)
         if pid <= 0:
             continue
-        norm_orig = normalize_coords(str(raw_coords or ""))
+        norm_orig = normalize_coords(row.planet_coords)
         if norm_orig and pid not in coords_by_pid:
             coords_by_pid[pid] = norm_orig
         cls_raw = str(details.get("slot_class") or "").strip().lower()
@@ -138,7 +109,7 @@ def query_slot_yardstick_history_24h(session: Session, *, now: float) -> dict[st
                 {
                     "pid": pid,
                     "kind": kind_u,
-                    "target_coords": extract_coords_from_text(str(raw_target or "")),
+                    "target_coords": extract_coords_from_text(row.target_name),
                     "slot_class": slot_cls,
                     "finish_ts": round(ts_f + rt_s, 1),
                 }
