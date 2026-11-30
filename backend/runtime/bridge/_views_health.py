@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass
 import math
 import time
 
+from selenium.common.exceptions import WebDriverException
+
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
@@ -14,6 +16,7 @@ from backend.core.page_purpose import command_context
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._driver_pool import run_with_pooled_driver_retry
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import (
@@ -37,7 +40,9 @@ from backend.runtime.bridge.operator_alerts import get_operator_alerts_status
 from backend.runtime.bridge.specialization import get_specialization_planner_status
 from backend.runtime.bridge.teleporter_status import get_teleporter_status
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.browser import is_fatal_driver_error
 from backend.session.client import RateLimitError
+from backend.session.client._protocols import invalidate_client_shell_cache
 
 
 @dataclass
@@ -188,15 +193,20 @@ def probe_health_with_client_locked(
         elif rate_rem > 0.0 or sweep_active:
             in_game = True
         else:
+
+            def _probe_health() -> tuple[bool, object]:
+                with ctx.client_factory(ctx.debug_port) as client:
+                    invalidate_client_shell_cache(client)
+                    client.ensure_in_game()
+                    url_now = extract_client_current_url(client)
+                    if url_now:
+                        ctx.last_url = url_now
+                        return True, url_now
+                    return True, current_url
+
             with command_context("health", overwrite=False):
                 try:
-                    with ctx.client_factory(ctx.debug_port) as client:
-                        client.ensure_in_game()
-                        in_game = True
-                        url_now = extract_client_current_url(client)
-                        if url_now:
-                            current_url = url_now
-                            ctx.last_url = url_now
+                    in_game, current_url = run_with_pooled_driver_retry(ctx, _probe_health, retry_enabled=True)
                 except RateLimitError as exc:
                     ctx.record_server_rate_limit(exc)
                     in_game = True
@@ -205,6 +215,10 @@ def probe_health_with_client_locked(
                     in_game = False
                     antibot_hit = True
                 except SpaceInvasionAuthError:
+                    in_game = False
+                except WebDriverException as wd_exc:
+                    if not is_fatal_driver_error(wd_exc):
+                        raise
                     in_game = False
     payload = _base_health_fields(
         ctx,

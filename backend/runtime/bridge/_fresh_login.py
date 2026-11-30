@@ -20,6 +20,7 @@ from backend.runtime.bridge._browser_restart_state import (
 )
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._driver_pool import invalidate_bridge_client, run_with_pooled_driver_retry
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
 from backend.runtime.bridge._session_loss_breadcrumb import (
     build_session_loss_breadcrumb,
@@ -41,6 +42,7 @@ from backend.session.auth import (
     TwoFactorRequiredError,
 )
 from backend.session.client import RateLimitError
+from backend.session.client._protocols import invalidate_client_shell_cache
 
 _ClientT = TypeVar("_ClientT")
 
@@ -121,6 +123,7 @@ def _perform_fresh_self_login_locked(
             capture_browser_login_outcome() as login_meta,
         ):
             login_start_m = time.monotonic()
+            invalidate_bridge_client(ctx)
             ctx.ensure_session_fn()
             login_seconds = round(max(0.0, time.monotonic() - login_start_m), 3)
             with ctx.client_factory(ctx.debug_port) as client:
@@ -174,10 +177,15 @@ def _is_browser_currently_in_game(ctx: BridgeContext) -> bool:
     """Probe the attached browser tab via `ensure_in_game()` without forcing a login."""
     if ctx.debug_host not in ("127.0.0.1", "localhost", "::1") and not ctx.is_browser_port_open():
         return False
-    try:
+
+    def _probe_once() -> bool:
         with ctx.client_factory(ctx.debug_port) as client:
+            invalidate_client_shell_cache(client)
             client.ensure_in_game()
         return True
+
+    try:
+        return run_with_pooled_driver_retry(ctx, _probe_once, retry_enabled=True)
     except _RECOVERY_ERRORS as exc:
         if isinstance(exc, (AntiBotChallengeError, TwoFactorRequiredError, LoginRejectedError, RateLimitError)):
             raise
@@ -272,15 +280,16 @@ def recover_bridge_self_restart_locked(
 def run_with_single_fresh_login_recovery(
     bridge: _RecoverableBridgeProto,
     run_once_fn: Callable[[], dict[str, object]],
+    *,
+    retry_fatal_driver: bool = False,
 ) -> dict[str, object]:
     """Run a browser command closure and recover once via fresh login when stale session hits login form."""
+    target = _resolve_recovery_target(bridge)
+    ctx_for_retry = target[0] if target is not None else None
     try:
-        return run_once_fn()
+        return run_with_pooled_driver_retry(ctx_for_retry, run_once_fn, retry_enabled=retry_fatal_driver)
     except SpaceInvasionAuthError as exc:
-        if type(exc) is not SpaceInvasionAuthError:
-            raise
-        target = _resolve_recovery_target(bridge)
-        if target is None:
+        if type(exc) is not SpaceInvasionAuthError or target is None:
             raise
         ctx, state_cache, lifecycle = target
         if ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked"):

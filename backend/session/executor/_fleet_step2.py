@@ -15,7 +15,7 @@ from backend.core import catalog
 from backend.core.model import PlannedAction
 from backend.core.redaction import redact_sensitive
 from backend.parsing.models import Resources
-from backend.session.client._protocols import WebElementLike
+from backend.session.client._protocols import WebElementLike, note_client_hauptframe_action
 from backend.session.executor._dom import click_visible_element, safe_click, set_text_input_value
 from backend.session.executor._fleet_errors import log_fleet_diag, pick_send_fleet_form_css
 from backend.session.executor._fleet_radio import match_mission_radio
@@ -353,6 +353,7 @@ def submit_step2_launch(
                 nav_token2 = pace_and_mark_nav(ctx, client)
                 paced2 = True
             safe_click(client, launch_btn)
+            note_client_hauptframe_action(client, "internalSendFleetFinish")
             return nav_token2, None
         except StaleElementReferenceException:
             if attempt == 1:

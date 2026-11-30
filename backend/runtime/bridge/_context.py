@@ -35,9 +35,10 @@ from backend.runtime.bridge._context_locks import (
 )
 from backend.runtime.bridge._context_locks import (
     TrackedBrowserLock,
-    build_default_browser_factories,
+    build_default_browser_factories_with_pool,
     configure_page_limiter_from_config,
 )
+from backend.runtime.bridge._driver_pool import ReusableAttachedClientPool
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     safe_debug_port,
@@ -116,7 +117,8 @@ class BridgeContext:
         )
         self._init_runtime_caches()
         self._init_control_and_planner_state()
-        self.client_factory, self.ensure_session_fn = build_default_browser_factories(
+        self.client_pool: ReusableAttachedClientPool | None
+        self.client_factory, self.ensure_session_fn, self.client_pool = build_default_browser_factories_with_pool(
             debug_host=self.debug_host,
             debug_port=self.debug_port,
             env_file=self.env_file,

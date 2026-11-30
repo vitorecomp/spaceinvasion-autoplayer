@@ -15,6 +15,7 @@ from backend.runtime.bridge._boot_probation import hydrate_boot_and_limiter_payl
 from backend.runtime.bridge._browser_restart_state import hydrate_browser_restart_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._driver_pool import close_bridge_client
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
 from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
@@ -379,6 +380,7 @@ class BridgeLifecycleService:
 
         flush_lock_hold_stats(ctx, force=True)
         with browser_lock_context("lifecycle_close"), ctx.lock:
+            close_bridge_client(ctx)
             if not ctx.db_closed:
                 if ctx.db is not None and (
                     ctx.page_limiter.total_views() > 0

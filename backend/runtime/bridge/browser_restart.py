@@ -22,6 +22,7 @@ from backend.runtime.bridge._browser_restart_status import (
     ledger_restart_pages,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._driver_pool import invalidate_bridge_client
 from backend.runtime.bridge._fresh_login import note_browser_login_success, sync_fresh_login_disk_state
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -71,6 +72,7 @@ def _perform_restart_recovery_locked(
         expect_login_form_scope(enabled=fresh_login),
     ):
         login_t0 = monotonic_fn()
+        invalidate_bridge_client(ctx)
         ctx.ensure_session_fn()
         if fresh_login:
             login_seconds = round(max(0.0, monotonic_fn() - login_t0), 3)
@@ -125,6 +127,7 @@ def _run_locked_restart_sequence(
         )
         with ctx.client_factory(ctx.debug_port) as client:
             close_browser_via_client_cdp(client)
+        invalidate_bridge_client(ctx)
 
         reopened, container_restarted, wait_err = wait_for_browser_restart_reopen(
             host=ctx.debug_host,

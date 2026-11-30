@@ -22,12 +22,7 @@ from backend.session.client._frames_inspect import (
     read_page_frames_impl,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
-from backend.session.client._protocols import (
-    SELENIUM_NAV_ERRORS,
-    client_monotonic,
-    client_sleep,
-    safe_positive_timeout,
-)
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic, client_sleep, safe_positive_timeout
 from backend.session.client._state import ClientSessionState
 from backend.session.client.guards import PageGuardChecker
 from backend.session.limiter import RateLimitError
@@ -74,10 +69,14 @@ class FrameNavigator:
         self._guards = guards
 
     def switch_frame_impl(self, frame_id: str) -> None:
-        with self._state.driver_lock:
-            self._state.driver.switch_to.default_content()
-            frame = self._state.driver.find_element(By.ID, frame_id)
-            self._state.driver.switch_to.frame(frame)
+        refresh_fn = self._state.hooks.read_planets_overview if self._state.hooks else (lambda **_kw: None)
+
+        def _switch() -> None:
+            with self._state.driver_lock:
+                self._state.driver.switch_to.default_content()
+                self._state.driver.switch_to.frame(self._state.driver.find_element(By.ID, frame_id))
+
+        self._guards.run_with_cached_shell_frame_recovery(frame_id, _switch, refresh_planets_fn=refresh_fn)
 
     def switch_frame(self, frame_id: str) -> None:
         if self._state.hooks is not None:
@@ -301,25 +300,26 @@ class FrameNavigator:
     ) -> str:
         """Navigate `frame_id` to `target_url` via `location.href`, recovering once on renderer timeout."""
         note_requested_page(expected_action or target_url)
-        for attempt in range(2):
-            nav_token: str | None = None
-            try:
-                nav_token = self.mark_frame_navigation(frame_id)
-                self.switch_frame(frame_id)
-                self._state.driver.execute_script("location.href = arguments[0];", target_url)
-                return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
-            except (RateLimitError, SpaceInvasionAuthError):
-                raise
-            except SELENIUM_NAV_ERRORS as nav_exc:
-                if not is_renderer_timeout(nav_exc):
+        with self._state.track_frame_nav(expected_action or target_url, client_monotonic):
+            for attempt in range(2):
+                nav_token: str | None = None
+                try:
+                    nav_token = self.mark_frame_navigation(frame_id)
+                    self.switch_frame(frame_id)
+                    self._state.driver.execute_script("location.href = arguments[0];", target_url)
+                    return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
+                except (RateLimitError, SpaceInvasionAuthError):
                     raise
-                if attempt >= 1:
-                    raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.") from nav_exc
-                self.recover_renderer_timeout()
-                landed = self.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
-                if landed is not None:
-                    return landed
-        raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.")
+                except SELENIUM_NAV_ERRORS as nav_exc:
+                    if not is_renderer_timeout(nav_exc):
+                        raise
+                    if attempt >= 1:
+                        raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.") from nav_exc
+                    self.recover_renderer_timeout()
+                    landed = self.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
+                    if landed is not None:
+                        return landed
+            raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.")
 
     def navigate_menu(
         self,
@@ -332,37 +332,38 @@ class FrameNavigator:
         note_requested_page(action)
         if action == "internalGalaxy" and open_galaxy_fn is not None:
             return open_galaxy_fn(priority=priority)
-        for attempt in range(2):
-            self._state.pace(priority=priority)
-            nav_token: str | None = None
-            try:
-                nav_token = self.mark_frame_navigation("F_Hauptframe")
-                for click_attempt in range(2):
-                    try:
-                        self.switch_frame("F_Navi")
-                        link = find_menu_action_link_impl(self._state.driver, action)
-                        self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
+        with self._state.track_frame_nav(action, client_monotonic):
+            for attempt in range(2):
+                self._state.pace(priority=priority)
+                nav_token: str | None = None
+                try:
+                    nav_token = self.mark_frame_navigation("F_Hauptframe")
+                    for click_attempt in range(2):
                         try:
-                            link.click()
-                        except ElementClickInterceptedException:
-                            self._state.driver.execute_script("arguments[0].click();", link)
-                        break
-                    except StaleElementReferenceException:
-                        if click_attempt >= 1:
-                            raise
-                return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
-            except (RateLimitError, SpaceInvasionAuthError):
-                raise
-            except SELENIUM_NAV_ERRORS as nav_exc:
-                if not is_renderer_timeout(nav_exc):
+                            self.switch_frame("F_Navi")
+                            link = find_menu_action_link_impl(self._state.driver, action)
+                            self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
+                            try:
+                                link.click()
+                            except ElementClickInterceptedException:
+                                self._state.driver.execute_script("arguments[0].click();", link)
+                            break
+                        except StaleElementReferenceException:
+                            if click_attempt >= 1:
+                                raise
+                    return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
+                except (RateLimitError, SpaceInvasionAuthError):
                     raise
-                if attempt >= 1:
-                    raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.") from nav_exc
-                self.recover_renderer_timeout()
-                landed = self.try_read_landed_frame("F_Hauptframe", action, nav_token=nav_token)
-                if landed is not None:
-                    return landed
-        raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.")
+                except SELENIUM_NAV_ERRORS as nav_exc:
+                    if not is_renderer_timeout(nav_exc):
+                        raise
+                    if attempt >= 1:
+                        raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.") from nav_exc
+                    self.recover_renderer_timeout()
+                    landed = self.try_read_landed_frame("F_Hauptframe", action, nav_token=nav_token)
+                    if landed is not None:
+                        return landed
+            raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.")
 
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str:
         """Open `internalDetail&type=building&id=<building_id>` in `F_Hauptframe`."""

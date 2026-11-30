@@ -7,7 +7,9 @@ import threading
 from typing import TYPE_CHECKING
 
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
+from backend.session._browser_driver import is_fatal_driver_error
 from backend.session.client._frames_linked import open_linked_page_impl
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.galaxy import GalaxyNavigator
@@ -313,3 +315,39 @@ class ClientCompatMixin:
     @staticmethod
     def _extract_selected_planet_id(html: str, url: str = "") -> int | None:
         return extract_selected_planet_id(html, url)
+
+    def set_shell_verify_ttl(self, ttl_s: float) -> None:
+        """Enable/configure recent game-shell skip TTL for persistent pooled drivers."""
+        self._state.shell_verify_ttl_s = max(0.0, float(ttl_s))
+
+    def invalidate_shell_cache(self) -> None:
+        """Clear shell verification and frame-action caches before forced health/login probes."""
+        self._state.invalidate_shell_health()
+
+    def mark_hauptframe_action(self, action: str) -> None:
+        """Record the last known `F_Hauptframe` action to skip redundant page checks."""
+        self._state.mark_hauptframe_action(action, client_monotonic())
+
+    def clear_hauptframe_cache(self) -> None:
+        """Forget the cached `F_Hauptframe` action marker."""
+        self._state.clear_hauptframe_action()
+
+    def should_skip_hauptframe_reuse(self, menu_action: str) -> bool:
+        """Return True when `F_Hauptframe` was recently seen on a different known action."""
+        return self._state.is_recent_other_hauptframe_action(menu_action, client_monotonic())
+
+    def was_last_ensure_cached(self) -> bool:
+        """Return True if the last `ensure_in_game()` call short-circuited via fresh cache."""
+        return bool(self._state.last_ensure_in_game_cached)
+
+    def release_pooled_checkout(self) -> bool:
+        """Restore `default_content()` frame focus after a pooled checkout; return False if driver died."""
+        reset_needed = bool(self._state.reset_frame_on_close)
+        self._state.reset_frame_on_close = True
+        if reset_needed:
+            try:
+                self._state.driver.switch_to.default_content()
+            except SELENIUM_NAV_ERRORS as exc:
+                self._state.invalidate_shell_health()
+                return not is_fatal_driver_error(exc, self._state.driver)
+        return True
