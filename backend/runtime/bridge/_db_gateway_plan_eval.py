@@ -6,8 +6,6 @@ from collections.abc import Mapping, Sequence
 import logging
 import time
 
-from sqlalchemy.exc import SQLAlchemyError
-
 from backend.core import catalog as game_data
 from backend.core.event_income_horizon import EventIncomeWindow
 from backend.db.queries import (
@@ -23,6 +21,7 @@ from backend.db.queries import (
 )
 from backend.db.queries.furnace_duty import FurnaceDutySummary
 from backend.db.queries.hub_ledger import HubShipInflowSeries
+from backend.db.store import DB_RUNTIME_ERRORS
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
 
 _LOGGER = logging.getLogger(__name__)
@@ -72,7 +71,7 @@ class _PlanEvalGatewayMixin(_GatewayCore):
                     ts=ts,
                 )
                 self._record_tx_own_xids(repos)
-        except SQLAlchemyError:
+        except DB_RUNTIME_ERRORS:
             _LOGGER.warning("Plan evaluation sample was not stored", exc_info=True)
             return False
         if inserted:
@@ -96,7 +95,7 @@ class _PlanEvalGatewayMixin(_GatewayCore):
                     kind, source=source, message=message, details=details, plan_run_id=plan_run_id, ts=ts
                 )
                 self._record_tx_own_xids(repos)
-        except (SQLAlchemyError, ValueError):
+        except DB_RUNTIME_ERRORS:
             _LOGGER.warning("Runtime event %r was not stored", kind, exc_info=True)
             return False
         is_tel = str(kind or "").strip() not in _NON_TELEMETRY_RUNTIME_EVENTS

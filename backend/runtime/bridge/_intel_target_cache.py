@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+import math
 import threading
 from typing import Protocol
 from weakref import WeakKeyDictionary
@@ -134,10 +135,24 @@ def assemble_debris_target_dicts(
     return out
 
 
-def _research_cache_key(researches: Mapping[str, object] | None) -> tuple[tuple[str, str], ...]:
+def _safe_cache_atom(val: object) -> tuple[int, object]:
+    if isinstance(val, bool):
+        return (0, val)
+    if isinstance(val, int):
+        return (1, val)
+    if isinstance(val, float):
+        return (2, val) if math.isfinite(val) else (3, str(val))
+    if isinstance(val, str):
+        return (4, val)
+    return (5, repr(val))
+
+
+def _research_cache_key(
+    researches: Mapping[str, object] | None,
+) -> tuple[tuple[tuple[int, object], tuple[int, object]], ...]:
     if not isinstance(researches, Mapping) or not researches:
         return ()
-    return tuple(sorted((str(k), str(v)) for k, v in researches.items()))
+    return tuple(sorted((_safe_cache_atom(k), _safe_cache_atom(v)) for k, v in researches.items()))
 
 
 def get_cached_planner_targets(
