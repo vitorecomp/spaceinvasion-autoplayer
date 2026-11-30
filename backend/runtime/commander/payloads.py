@@ -17,6 +17,7 @@ from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import PlannedAction, Resources
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
+from backend.core.standing_save_priority import apply_fleet_slot_or_priority_resort
 from backend.parsing.trade import decode_merchant_target_id
 from backend.runtime.commander._payloads_alien import build_alien_action_payload
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
@@ -388,11 +389,12 @@ def hold_busy_fleet_slots(
         out.append(act)
 
     if changed and re_sort_priority:
-        out.sort(
+        apply_fleet_slot_or_priority_resort(
+            out,
             key=lambda a: (
                 _PRIO_RANK.get(a.priority, 9),
                 -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
                 _cmd_fleet_subrank(a, state=state, recycle_floor_rph=recycle_floor_rph),
-            )
+            ),
         )
     return out

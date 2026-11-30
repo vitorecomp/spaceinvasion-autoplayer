@@ -21,6 +21,7 @@ from backend.core.hostile_alerts import pick_escape_destination, plan_ready_esca
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
+from backend.core.standing_save_priority import apply_fleet_slot_or_priority_resort
 from backend.planner import ai as ai_mod
 from backend.planner._boost_prep_plan import is_boost_prep_action
 from backend.planner._jit_reserve import compute_jit_action_reserve, resolve_early_need_jit_reserve
@@ -343,14 +344,15 @@ def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedActio
     rs = state.raid_stats
     kinds_v = ("RECYCLE", "STATION", "ATTACK", "TRANSPORT")
     floors = {a.planet_id: extract_yardstick_r_hi_floor(rs, a.planet_id) for a in combined if a.kind in kinds_v}
-    combined.sort(
+    apply_fleet_slot_or_priority_resort(
+        combined,
         key=lambda a: (
             _PRIO_RANK.get(a.priority, 9),
             -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
             hybrid_action_subrank(
                 a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind in kinds_v else None
             ),
-        )
+        ),
     )
     deduped: list[PlannedAction] = []
     seen: set[tuple[str, int, int | None, str]] = set()
