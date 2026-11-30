@@ -187,6 +187,8 @@ def build_browser_restart_status(
         boot_probation_remaining_seconds=boot_prob_rem,
         restart_in_quiet_hours=bool(cfg.browser_restart_in_quiet_hours),
         fresh_login_on_restart=bool(cfg.browser_fresh_login_on_restart),
+        last_login_ts=br.last_login_ts,
+        recent_session_loss_ages_s=br.recent_session_loss_ages_s,
     )
     return {
         **ready,

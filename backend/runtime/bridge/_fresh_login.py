@@ -5,15 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 import logging
-import os
-from pathlib import Path
 import time
 from typing import Protocol, TypeVar
 
-from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED, fresh_login_flag_path
+from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
 from backend.core.redaction import redact_text
+from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome
 from backend.runtime.bridge._browser_restart_state import (
     _RestartLifecycle,
     handle_restart_failure,
@@ -21,10 +20,12 @@ from backend.runtime.bridge._browser_restart_state import (
 )
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    bounded_api_str,
-    expect_login_form_scope,
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
+from backend.runtime.bridge._session_relogin import (
+    extract_login_flags,
+    record_session_relogin_failure,
+    record_session_relogin_outcome,
+    sync_fresh_login_disk_state,
 )
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
 from backend.session._browser_restart import (
@@ -37,7 +38,6 @@ from backend.session.auth import (
     LoginRejectedError,
     SpaceInvasionAuthError,
     TwoFactorRequiredError,
-    delete_saved_session_cookies,
 )
 from backend.session.client import RateLimitError
 
@@ -69,37 +69,6 @@ class _RecoverableBridgeProto(Protocol):
     def lifecycle(self) -> _RestartLifecycle: ...
     @property
     def state_cache(self) -> _RecoveryStateCache: ...
-
-
-def sync_fresh_login_disk_state(
-    sessions_dir: Path,
-    account: object,
-    *,
-    enabled: bool,
-    force_delete_cookies: bool = False,
-) -> bool:
-    """Create/remove `.browser_fresh_login_<acct>` flag and unlink saved cookie jar when armed."""
-    flag_path = fresh_login_flag_path(sessions_dir, account)
-    if not enabled:
-        try:
-            flag_path.unlink(missing_ok=True)
-        except OSError:
-            _LOGGER.debug("Failed to unlink fresh-login flag %s", redact_text(str(flag_path)), exc_info=True)
-        return False
-
-    was_absent = not flag_path.exists()
-    sessions_dir.mkdir(parents=True, exist_ok=True)
-    if was_absent:
-        tmp = sessions_dir / f".tmp_{flag_path.name}.{os.getpid()}"
-        tmp.write_text("1\n", encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o644)
-        except OSError:
-            pass
-        os.replace(tmp, flag_path)
-    if force_delete_cookies or was_absent:
-        delete_saved_session_cookies(sessions_dir, account)
-    return True
 
 
 def seed_initial_browser_boot_id(ctx: BridgeContext) -> str:
@@ -134,6 +103,7 @@ def _perform_fresh_self_login_locked(
     *,
     reason: str,
     cur_boot: str,
+    is_container_restart: bool,
 ) -> bool:
     attempt_ts = time.time()
     start_m = time.monotonic()
@@ -145,6 +115,7 @@ def _perform_fresh_self_login_locked(
             command_context("browser_restart"),
             page_purpose("browser_restart", rank=RANK_ACTION),
             expect_login_form_scope(),
+            capture_browser_login_outcome() as login_meta,
         ):
             login_start_m = time.monotonic()
             ctx.ensure_session_fn()
@@ -162,40 +133,58 @@ def _perform_fresh_self_login_locked(
         ctx.browser_restart.last_known_boot_id = after_boot or cur_boot or ctx.browser_restart.last_known_boot_id
         ctx.browser_restart.failed_fresh_login_boot_id = ""
         elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
-        msg = (
-            f"Browser container self-restarted with fresh login and game session verified "
-            f"({pages_loaded} page(s), {elapsed_s:.1f}s)."
-        )
-        record_restart_outcome(
-            ctx,
-            lifecycle,
-            attempt_ts=end_ts,
-            reason=reason,
-            elapsed_s=elapsed_s,
-            pages_loaded=pages_loaded,
-            result=RESULT_RESTARTED,
-            message=msg,
-            fresh_login=True,
-            login_seconds=login_seconds,
-        )
-        ctx.invalidate_dashboard_cache()
+        if is_container_restart:
+            msg = (
+                f"Browser container self-restarted with fresh login and game session verified "
+                f"({pages_loaded} page(s), {elapsed_s:.1f}s)."
+            )
+            record_restart_outcome(
+                ctx,
+                lifecycle,
+                attempt_ts=end_ts,
+                reason=reason,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                result=RESULT_RESTARTED,
+                message=msg,
+                fresh_login=True,
+                login_seconds=login_seconds,
+            )
+            ctx.invalidate_dashboard_cache()
+        else:
+            form_sub, portal_reused = extract_login_flags(login_meta)
+            record_session_relogin_outcome(
+                ctx,
+                lifecycle,
+                attempt_ts=end_ts,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                login_seconds=login_seconds,
+                form_submitted=form_sub,
+                portal_session_reused=portal_reused,
+            )
         return True
     except RateLimitError:
         ctx.browser_restart.failed_fresh_login_boot_id = ""
         raise
     except _RECOVERY_ERRORS as exc:
         elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
-        handle_restart_failure(
-            ctx,
-            lifecycle,
-            exc=exc,
-            reason=reason,
-            elapsed_s=elapsed_s,
-            pages_loaded=pages_loaded,
-            now_ts=end_ts,
-            fresh_login=True,
-            login_seconds=None,
-        )
+        if is_container_restart:
+            handle_restart_failure(
+                ctx,
+                lifecycle,
+                exc=exc,
+                reason=reason,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                now_ts=end_ts,
+                fresh_login=True,
+                login_seconds=None,
+            )
+        else:
+            record_session_relogin_failure(
+                ctx, lifecycle, exc=exc, elapsed_s=elapsed_s, pages_loaded=pages_loaded, now_ts=end_ts
+            )
         raise
 
 
@@ -252,7 +241,10 @@ def detect_and_recover_self_restart_locked(
         elif cur_boot == last_boot:
             return False
 
-    return _perform_fresh_self_login_locked(ctx, state_cache, lifecycle, reason=reason, cur_boot=cur_boot)
+    is_container_restart = bool(cur_boot and (not last_boot or cur_boot != last_boot))
+    return _perform_fresh_self_login_locked(
+        ctx, state_cache, lifecycle, reason=reason, cur_boot=cur_boot, is_container_restart=is_container_restart
+    )
 
 
 def _resolve_recovery_target(

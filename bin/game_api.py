@@ -34,6 +34,7 @@ from backend.core.instances import (  # noqa: E402
 from backend.core.redaction import redact_sensitive  # noqa: E402
 from backend.runtime.api.http_server import create_api_server  # noqa: E402
 from backend.runtime.bridge import GameApiBridge, ensure_debug_browser_ready  # noqa: E402
+from backend.runtime.bridge._session_relogin import record_startup_browser_login  # noqa: E402
 from backend.runtime.postgres_ctl import is_container_runtime  # noqa: E402
 from backend.runtime.reloader import (  # noqa: E402
     current_python_cmd,
@@ -210,6 +211,8 @@ def main(argv: list[str] | None = None) -> int:
             bridge.record_antibot_pause(startup_auth_exc)
         else:
             bridge.record_login_pause(startup_auth_exc)
+    else:
+        record_startup_browser_login(bridge.ctx, bridge.lifecycle)
 
     server = None
     is_main = threading.current_thread() is threading.main_thread()

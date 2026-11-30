@@ -17,10 +17,38 @@ from backend.session.auth import (
     SpaceInvasionAuthError,
     TwoFactorRequiredError,
 )
-from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_PROFILE_ROOT, BrowserConfig
+from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_PROFILE_ROOT, BrowserConfig, BrowserLoginResult
 from backend.session.client import RateLimitError
 
 _EXPECT_LOGIN_FORM_LOCAL = threading.local()
+_LAST_LOGIN_OUTCOME_LOCAL = threading.local()
+
+
+@contextmanager
+def capture_browser_login_outcome() -> Iterator[dict[str, object]]:
+    """Track whether the enclosed `ensure_session_fn()` ran `login_with_browser` and how."""
+    bucket: dict[str, object] = {"performed": False, "already_logged_in": None, "ts": 0.0}
+    prev = _LAST_LOGIN_OUTCOME_LOCAL.__dict__.get("bucket")
+    _LAST_LOGIN_OUTCOME_LOCAL.bucket = bucket
+    try:
+        yield bucket
+    finally:
+        _LAST_LOGIN_OUTCOME_LOCAL.bucket = prev
+
+
+def consume_last_browser_login_outcome() -> dict[str, object] | None:
+    """Return and clear the latest login outcome recorded outside `capture_browser_login_outcome`."""
+    val = _LAST_LOGIN_OUTCOME_LOCAL.__dict__.pop("last", None)
+    return dict(val) if isinstance(val, dict) else None
+
+
+def _record_login_outcome(res: object) -> None:
+    already = bool(res.already_logged_in) if isinstance(res, BrowserLoginResult) else None
+    info: dict[str, object] = {"performed": True, "already_logged_in": already, "ts": time.time()}
+    _LAST_LOGIN_OUTCOME_LOCAL.last = dict(info)
+    bucket = _LAST_LOGIN_OUTCOME_LOCAL.__dict__.get("bucket")
+    if isinstance(bucket, dict):
+        bucket.update(info)
 
 
 def is_expect_login_form_scope() -> bool:
@@ -69,6 +97,7 @@ def _run_browser_login_attach(
         fresh_login=fresh_login,
         expect_login_form=expect_login_form,
     )
+    _record_login_outcome(res)
     record_universe_fn(eff_host, debug_port, res)
 
 
@@ -158,6 +187,8 @@ def run_ensure_debug_browser_ready(
 
 
 __all__ = [
+    "capture_browser_login_outcome",
+    "consume_last_browser_login_outcome",
     "expect_login_form_scope",
     "is_expect_login_form_scope",
     "run_ensure_debug_browser_ready",
