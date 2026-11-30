@@ -4,24 +4,31 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import math
 from types import SimpleNamespace
 
 from sqlalchemy import event
 
 from backend.combat.debris_targets import select_ranked_debris_indices
+from backend.combat.flight import estimate_resource_per_hour
 from backend.combat.target_discovery import rank_and_filter_raid_targets
 from backend.core.coords import flight_time_factor_parts
+from backend.core.model import Resources
 from backend.db.models import (
     ActionHistory,
     ColonyCandidateHot,
     PlanEvalSample,
     PlanetSnapshot,
     RankSnapshot,
+    SpyReportRecord,
     SpyTarget,
 )
-from backend.db.queries import query_colony_candidates, query_raid_stats_detailed
+from backend.db.queries import query_colony_candidates, query_full_history_summary, query_raid_stats_detailed
 from backend.db.queries._blocked_targets import query_blocked_targets_map
-from backend.db.queries._colony_escape_reserve import query_colony_escape_reserve_payloads
+from backend.db.queries._colony_escape_reserve import (
+    query_colony_escape_reserve_payloads,
+    query_colony_peak_mks_24h,
+)
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
 from backend.db.queries._slot_saturation import query_slot_saturation_48h
@@ -33,6 +40,7 @@ from backend.db.queries._telemetry_summary_parts import (
 )
 from backend.db.repos._helpers import spice_equivalent_from_counts
 from backend.db.store import DatabaseStore
+from backend.parsing.models import InboxMessage, SpyReport
 from backend.runtime._lock_timing import (
     format_state_timing_note,
     note_state_cache_stats,
@@ -424,3 +432,272 @@ def test_watermark_caches_invalidation_and_advancing_window(pg_dsn: str) -> None
             )
         with store.session() as sess:
             assert len(query_shipyard_orders_72h(sess, now=now_f).get(101, ())) == 1
+
+
+def test_estimate_resource_per_hour_and_multi_origin_debris_parity() -> None:
+    """RPH fast-path matches coercion semantics across edge types and multi-origin circular debris ranking."""
+    assert estimate_resource_per_hour(7200, 1800) == 14400.0
+    assert estimate_resource_per_hour(7200.5, 3600.0) == 7200.5
+    assert estimate_resource_per_hour("7200", "1800") == 14400.0
+    assert estimate_resource_per_hour(True, 1800) == 0.0
+    assert estimate_resource_per_hour(7200, True) == 0.0
+    assert estimate_resource_per_hour(float("nan"), 1800) == 0.0
+    assert estimate_resource_per_hour(7200, float("inf")) == 0.0
+    assert estimate_resource_per_hour(None, 1800) == 0.0
+    assert estimate_resource_per_hour(10**500, 1800) == 2e300
+
+    rows = [
+        SimpleNamespace(coords="01:100:05", is_own_planet=False, last_scanned_ts=100.0),
+        SimpleNamespace(coords="1:5:3", is_own_planet=False, last_scanned_ts=100.0),
+        SimpleNamespace(coords="02:010:02", is_own_planet=False, last_scanned_ts=100.0),
+        SimpleNamespace(coords="03:010:02", is_own_planet=False, last_scanned_ts=100.0),
+        SimpleNamespace(coords="", is_own_planet=False, last_scanned_ts=100.0),
+        SimpleNamespace(coords="01:395:09", is_own_planet=False, last_scanned_ts=100.0),
+    ]
+    lookup = {
+        "01:100:05": (0, 0, 0, 50_000),
+        "01:005:03": (0, 0, 0, 50_000),
+        "01:395:09": (0, 0, 0, 50_000),
+        "02:010:02": (0, 0, 0, 50_000),
+        "03:010:02": (0, 0, 0, 50_000),
+    }
+    kept, stats = select_ranked_debris_indices(
+        rows,
+        lookup,
+        origin_coords=("01:395:09", "01:006:01", "02:100:01"),
+        limit=10,
+        include_own=False,
+    )
+    assert stats.seen == 5
+    assert stats.dropped_own == 1
+    assert [c.coords for c in kept] == ["01:005:03", "02:010:02", "01:100:05", "03:010:02"]
+    assert all(math.isfinite(c.best_rph) and c.best_rph > 0.0 for c in kept)
+
+
+def test_incremental_action_window_peak_mks_and_full_history_summary_parity(pg_dsn: str) -> None:
+    """Append-only `id >` deltas update action window and 24h peak MKS without full scans."""
+    now_f = 1_700_100_000.0
+    sql_texts: list[str] = []
+
+    def _capture_sql(_conn: object, _cur: object, statement: str, *_args: object, **_kwargs: object) -> None:
+        sql_texts.append(statement)
+
+    with DatabaseStore.from_dsn(pg_dsn, pool_size=2, max_overflow=0) as store:
+        with store.session() as sess:
+            sess.add_all(
+                [
+                    PlanetSnapshot(
+                        ts=now_f - 600.0,
+                        universe_id=1,
+                        planet_id=201,
+                        coords="01:200:01",
+                        name="Hub",
+                        planet_type="normal",
+                        temperature=20,
+                        fields_used=50,
+                        fields_max=300,
+                        pig_iron=1000,
+                        metal=2000,
+                        kryptonite=3000,
+                        spice=1000,
+                        energy_produced=1000,
+                        energy_used=500,
+                        buildings_json="{}",
+                        ships_json="{}",
+                        defense_json="{}",
+                        economy_rates_json="{}",
+                        researches_json="{}",
+                    ),
+                    ActionHistory(
+                        ts=now_f - 500.0,
+                        source="commander",
+                        command="tick",
+                        priority="P1",
+                        kind="TRANSPORT",
+                        planet_id=201,
+                        planet_coords="01:200:01",
+                        target_id=202,
+                        target_name="01:201:01",
+                        executed=1,
+                        dry_run=0,
+                        reason="Hub loan: init",
+                        details_json='{"flight_seconds_round_trip": 300, "cost": {"metal": 2000}}',
+                    ),
+                    SpyReportRecord(
+                        ts=now_f - 400.0,
+                        target_coords="01:200:07",
+                        owner="target",
+                        pig_iron=100,
+                        metal=200,
+                        kryptonite=300,
+                        spice=400,
+                    ),
+                ]
+            )
+        with store.session() as sess:
+            p0 = query_colony_peak_mks_24h(sess, now=now_f)
+            assert p0["201"] == 6000
+            l0 = query_hub_lender_payloads_24h(sess, now=now_f)
+            assert int(l0["hub_lender"]["flights_24h"]) == 1  # type: ignore[index]
+            rs0 = query_raid_stats_detailed(sess, now=now_f, include_telemetry_summary=True)
+            assert rs0["telemetry_summary"] == query_full_history_summary(sess)
+
+        with store.session() as sess:
+            sess.add_all(
+                [
+                    PlanetSnapshot(
+                        ts=now_f - 100.0,
+                        universe_id=1,
+                        planet_id=201,
+                        coords="01:200:01",
+                        name="Hub",
+                        planet_type="normal",
+                        temperature=20,
+                        fields_used=50,
+                        fields_max=300,
+                        pig_iron=1000,
+                        metal=5000,
+                        kryptonite=4000,
+                        spice=2000,
+                        energy_produced=1000,
+                        energy_used=500,
+                        buildings_json="{}",
+                        ships_json="{}",
+                        defense_json="{}",
+                        economy_rates_json="{}",
+                        researches_json="{}",
+                    ),
+                    ActionHistory(
+                        ts=now_f - 650.0,
+                        source="commander",
+                        command="tick",
+                        priority="P1",
+                        kind="TRANSPORT",
+                        planet_id=201,
+                        planet_coords="01:200:01",
+                        target_id=202,
+                        target_name="01:201:01",
+                        executed=1,
+                        dry_run=0,
+                        reason="Hub loan: out_of_order_append",
+                        details_json='{"flight_seconds_round_trip": 300, "cost": {"metal": 3000}}',
+                    ),
+                    SpyReportRecord(
+                        ts=now_f - 100.0,
+                        target_coords="01:200:08",
+                        owner="target2",
+                        pig_iron=100,
+                        metal=200,
+                        kryptonite=300,
+                        spice=400,
+                    ),
+                ]
+            )
+        sql_texts.clear()
+        event.listen(store.engine, "before_cursor_execute", _capture_sql)
+        try:
+            with store.session() as sess:
+                p1 = query_colony_peak_mks_24h(sess, now=now_f)
+                assert p1["201"] == 11000
+                l1 = query_hub_lender_payloads_24h(sess, now=now_f)
+                assert int(l1["hub_lender"]["flights_24h"]) == 2  # type: ignore[index]
+                rs1 = query_raid_stats_detailed(sess, now=now_f, include_telemetry_summary=True)
+                assert rs1["telemetry_summary"] == query_full_history_summary(sess)
+                assert int(rs1["telemetry_summary"]["spy_reports_count"]) == 2  # type: ignore[index]
+        finally:
+            event.remove(store.engine, "before_cursor_execute", _capture_sql)
+        assert any("action_history.id >" in q for q in sql_texts)
+        assert any("planet_snapshots.id >" in q for q in sql_texts)
+
+        with store.session() as sess:
+            assert query_colony_peak_mks_24h(sess, now=now_f + 90_000.0) == {}
+            l_exp = query_hub_lender_payloads_24h(sess, now=now_f + 40_000.0)
+            assert int(l_exp["hub_lender"]["flights_24h"]) == 2  # type: ignore[index]
+
+
+def test_gateway_intel_target_cache_meta_token_and_own_xid_isolation(pg_dsn: str) -> None:
+    """Gateway raid/debris target caches reuse `raid_targets_change_token`, isolate clones, and track own XIDs."""
+    now_f = 1_700_200_000.0
+    with DatabaseStore.from_dsn(pg_dsn, pool_size=2, max_overflow=0) as store:
+        gw = RuntimeDatabaseGateway(store, run_startup_maintenance=False)
+        gw.record_spy_report(
+            SpyReport(
+                target_coords="01:150:05",
+                owner="raider",
+                planet_name="Vault",
+                resources=Resources(pig_iron=1000, metal=2000, kryptonite=3000, spice=4000),
+                fleet={"s4": 0},
+                defense={},
+            ),
+            is_inactive=True,
+            status_color="yellow",
+            ts=now_f,
+        )
+        gw.set_target_debris("01:150:05", True, debris_amounts=(1000, 2000, 3000, 4000))
+
+        raid_tok_before = gw.raid_targets_change_token()
+        gw.save_meta_json("galaxy_debris_amounts", {"01:150:05": [2000, 2000, 3000, 4000]}, ts=now_f + 1.0)
+        assert gw.raid_targets_change_token() != raid_tok_before
+
+        planner_1 = gw.get_planner_raid_targets()
+        debris_1, stats_1 = gw.get_active_debris_targets_with_stats(origin_coords=("01:150:01",), limit=10)
+        assert len(planner_1) == 1 and len(debris_1) == 1 and stats_1.kept == 1
+        assert int(debris_1[0]["debris_pig_iron"]) == 2000  # type: ignore[arg-type]
+
+        sql_texts: list[str] = []
+
+        def _capture_sql(_conn: object, _cur: object, statement: str, *_args: object, **_kwargs: object) -> None:
+            sql_texts.append(statement)
+
+        event.listen(store.engine, "before_cursor_execute", _capture_sql)
+        try:
+            planner_2 = gw.get_planner_raid_targets()
+            debris_2, _stats_2 = gw.get_active_debris_targets_with_stats(origin_coords=("01:150:01",), limit=10)
+        finally:
+            event.remove(store.engine, "before_cursor_execute", _capture_sql)
+        assert len(sql_texts) <= 2 and all("pg_current_snapshot" in q for q in sql_texts)
+        assert planner_2 == planner_1 and debris_2 == debris_1
+
+        # Mutating returned copies must not corrupt cached entries.
+        planner_2[0]["planet_name"] = "Corrupted"
+        planner_2[0]["resources"]["spice"] = 999999  # type: ignore[index]
+        debris_2[0]["resources"]["metal"] = 999999  # type: ignore[index]
+        planner_3 = gw.get_planner_raid_targets()
+        debris_3, _ = gw.get_active_debris_targets_with_stats(origin_coords=("01:150:01",), limit=10)
+        assert planner_3[0]["planet_name"] == "Vault"
+        assert planner_3[0]["resources"]["spice"] == 4000  # type: ignore[index]
+        assert debris_3[0]["resources"]["metal"] == 2000  # type: ignore[index]
+
+        # Writing new intel/combat state invalidates target cache cleanly with no spurious external XID leaks.
+        gw.record_spy_report(
+            SpyReport(
+                target_coords="01:150:05",
+                owner="raider",
+                planet_name="Vault",
+                resources=Resources(pig_iron=5000, metal=6000, kryptonite=7000, spice=8000),
+                fleet={},
+                defense={},
+            ),
+            is_inactive=True,
+            status_color="yellow",
+            ts=now_f + 2.0,
+        )
+        planner_4 = gw.get_planner_raid_targets()
+        assert planner_4[0]["resources"]["spice"] == 8000  # type: ignore[index]
+
+        tok_before_muts = gw.telemetry_change_token()
+        gw.record_raid("01:150:05", attacked_ts=now_f + 3.0, outcome="win")
+        gw.record_target_block("01:150:06", blocked_until_ts=now_f + 3600.0, reason="bash")
+        gw.record_game_messages(
+            [InboxMessage(msg_uid="uid-1", server_msg_id="srv-1", folder_type="inbox", subject="Test", body_text="hi")],
+            ts=now_f + 4.0,
+        )
+        gw.mark_game_messages_deleted(["uid-1"], ts=now_f + 5.0)
+        gw.discard_colony_candidate("01:150:09", ts=now_f + 6.0)
+        gw.restore_colony_candidate("01:150:09", ts=now_f + 7.0)
+        gw.record_colony_attempt(target_coords="01:150:10", event_type="dispatched", ts=now_f + 8.0)
+
+        tok_after_muts = gw.telemetry_change_token()
+        assert tok_after_muts[2] == tok_before_muts[2]
+        gw.save_meta_json("program_phase_latch", False, ts=now_f + 9.0)
+        assert gw.telemetry_change_token() == tok_after_muts

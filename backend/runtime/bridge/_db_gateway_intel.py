@@ -15,22 +15,26 @@ from backend.db.dto.serializers import (
 )
 from backend.db.queries import (
     query_active_debris_candidates,
-    query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
     query_inactive_refresh_pages_24h,
     query_planner_raid_targets,
     query_recent_spy_launches,
-    query_recycle_debris_candidates,
     query_spy_targets,
     query_spy_targets_by_coords,
     query_stage0_inactive_systems,
     rebuild_hot_tables_sql,
 )
 from backend.db.repos import GalaxySlotInput, SpyReportInput
-from backend.parsing.inbox import is_non_recycle_fleet_notice_text
 from backend.parsing.models import GalaxySlot, SpyReport
 from backend.parsing.spy import is_non_spy_notice_text
 from backend.runtime.bridge._db_gateway_common import _GatewayCore, _safe_float, _safe_int
+from backend.runtime.bridge._intel_target_cache import (
+    assemble_debris_target_dicts,
+    build_debris_lookup_for_db,
+    enrich_debris_target_list,
+    get_cached_debris_targets,
+    get_cached_planner_targets,
+)
 
 
 def _parse_gsp(coords: str) -> tuple[int, int, int] | None:
@@ -68,52 +72,10 @@ class _IntelGatewayMixin(_GatewayCore):
     """Espionage targets/reports, debris enrichment & ranking, and galaxy scans/slots/sector intel."""
 
     def _build_debris_lookup(self, debris_coords: Sequence[str]) -> dict[str, tuple[int, int, int, int]]:
-        if not debris_coords:
-            return {}
-        lookup: dict[str, tuple[int, int, int, int]] = {}
-        raw_meta = self.load_meta_json("galaxy_debris_amounts")
-        if isinstance(raw_meta, Mapping):
-            for nc in debris_coords:
-                entry = raw_meta.get(nc)
-                if isinstance(entry, Sequence) and not isinstance(entry, (str, bytes)) and len(entry) >= 4:
-                    dp, dm, dk, ds = (
-                        cap_json_int(max(0, _safe_int(entry[0], 0))),
-                        cap_json_int(max(0, _safe_int(entry[1], 0))),
-                        cap_json_int(max(0, _safe_int(entry[2], 0))),
-                        cap_json_int(max(0, _safe_int(entry[3], 0))),
-                    )
-                    if dp + dm + dk + ds > 0:
-                        lookup[nc] = (dp, dm, dk, ds)
-        missing = [c for c in debris_coords if c not in lookup]
-        if not missing:
-            return lookup
-        with self._store.session() as session:
-            lookup.update(query_battle_debris_fallbacks(session, missing))
-            still_missing = [c for c in missing if c not in lookup]
-            if still_missing:
-                still_set = set(still_missing)
-                for nc, ap, am, hp, hm, raw_txt in query_recycle_debris_candidates(session, still_missing):
-                    if not nc or nc not in still_set or nc in lookup or is_non_recycle_fleet_notice_text(raw_txt):
-                        continue
-                    dp, dm = max(0, ap - hp), max(0, am - hm)
-                    if dp + dm > 0:
-                        lookup[nc] = (cap_json_int(dp), cap_json_int(dm), 0, 0)
-        return lookup
+        return build_debris_lookup_for_db(self, debris_coords)
 
     def _enrich_debris(self, targets: list[dict[str, object]]) -> None:
-        coords = [str(t["coords"]) for t in targets if t.get("has_debris") and t.get("coords")]
-        if not coords:
-            return
-        lookup = self._build_debris_lookup(coords)
-        for t in targets:
-            c = str(t.get("coords") or "")
-            if t.get("has_debris") and c in lookup:
-                dp, dm, dk, ds = lookup[c]
-                t["debris_pig_iron"] = dp
-                t["debris_metal"] = dm
-                t["debris_kryptonite"] = dk
-                t["debris_spice"] = ds
-                t["debris_total"] = cap_json_int(dp + dm + dk + ds)
+        enrich_debris_target_list(self, targets)
 
     def get_spy_targets(self, *, limit: int = 50, include_own: bool = False) -> list[dict[str, object]]:
         """Return prioritized espionage targets enriched with known debris amounts."""
@@ -130,15 +92,25 @@ class _IntelGatewayMixin(_GatewayCore):
         include_free_colonies: bool = True,
     ) -> list[dict[str, object]]:
         """Return all eligible raid, spy, debris, and colony-slot targets without `limit=100` truncation."""
-        with self._read_session() as session:
-            rows = query_planner_raid_targets(
-                session,
-                include_light_red=include_light_red,
-                include_free_colonies=include_free_colonies,
-            )
-        targets = [spy_target_to_dict(r) for r in rows]
-        self._enrich_debris(targets)
-        return targets
+
+        def _load() -> list[dict[str, object]]:
+            with self._read_session() as session:
+                rows = query_planner_raid_targets(
+                    session,
+                    include_light_red=include_light_red,
+                    include_free_colonies=include_free_colonies,
+                )
+            targets = [spy_target_to_dict(r) for r in rows]
+            self._enrich_debris(targets)
+            return targets
+
+        return get_cached_planner_targets(
+            self,
+            self.raid_targets_change_token(),
+            include_light_red=include_light_red,
+            include_free_colonies=include_free_colonies,
+            loader=_load,
+        )
 
     def get_spy_target_by_coords(self, coords: str) -> dict[str, object] | None:
         """Fetch one active non-own espionage target by coordinates."""
@@ -191,6 +163,7 @@ class _IntelGatewayMixin(_GatewayCore):
             repos.intel.record_spy_report(
                 rep_in, points=points, is_inactive=is_inactive, status_color=status_color, ts=ts
             )
+            self._record_tx_own_xids(repos)
         self._bump_change()
 
     def set_target_debris(
@@ -199,6 +172,7 @@ class _IntelGatewayMixin(_GatewayCore):
         """Set or clear the debris flag on `spy_targets`, `galaxy_slots`, and debris metadata."""
         with self._read_repositories() as repos:
             repos.intel.set_target_debris(target_coords, has_debris=has_debris, debris_amounts=debris_amounts)
+            self._record_tx_own_xids(repos)
         self._bump_change()
 
     def get_active_debris_targets_with_stats(
@@ -211,38 +185,34 @@ class _IntelGatewayMixin(_GatewayCore):
     ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
         """Rank all active debris fields by circular-distance RPH before hydrating only the top `[:limit]`."""
         lim = max(1, _safe_int(limit, 100))
-        with self._read_session() as session:
-            cand_rows = query_active_debris_candidates(session, include_own=True)
-        lookup = self._build_debris_lookup([r.coords for r in cand_rows if r.coords])
-        kept_cands, stats = select_ranked_debris_indices(
-            cand_rows,
-            lookup,
+
+        def _load() -> tuple[list[dict[str, object]], DebrisSelectionStats]:
+            with self._read_session() as session:
+                cand_rows = query_active_debris_candidates(session, include_own=True)
+            lookup = self._build_debris_lookup([r.coords for r in cand_rows if r.coords])
+            kept_cands, stats = select_ranked_debris_indices(
+                cand_rows,
+                lookup,
+                origin_coords=origin_coords,
+                researches=researches,
+                limit=lim,
+                include_own=include_own,
+            )
+            sel_coords = [cand_rows[cand.index].coords for cand in kept_cands]
+            with self._store.session() as session:
+                dtos_by_coords = query_spy_targets_by_coords(session, sel_coords)
+            out = assemble_debris_target_dicts(kept_cands, [r.coords for r in cand_rows], dtos_by_coords, lookup)
+            return out, stats
+
+        return get_cached_debris_targets(
+            self,
+            self.raid_targets_change_token(),
             origin_coords=origin_coords,
             researches=researches,
             limit=lim,
             include_own=include_own,
+            loader=_load,
         )
-        sel_coords = [cand_rows[cand.index].coords for cand in kept_cands]
-        with self._store.session() as session:
-            dtos_by_coords = query_spy_targets_by_coords(session, sel_coords)
-        out: list[dict[str, object]] = []
-        for cand in kept_cands:
-            rec = dtos_by_coords.get(cand_rows[cand.index].coords)
-            if rec is None:
-                continue
-            t = spy_target_to_dict(rec)
-            if bool(rec.is_own_planet) or cand.is_own:
-                t["is_own_planet"] = True
-            c = str(t["coords"])
-            if t["has_debris"] and c in lookup:
-                dp, dm, dk, ds = lookup[c]
-                t["debris_pig_iron"] = dp
-                t["debris_metal"] = dm
-                t["debris_kryptonite"] = dk
-                t["debris_spice"] = ds
-                t["debris_total"] = cap_json_int(dp + dm + dk + ds)
-            out.append(t)
-        return out, stats
 
     def get_active_debris_targets(
         self,
@@ -334,6 +304,7 @@ class _IntelGatewayMixin(_GatewayCore):
             saved = repos.galaxy.record_galaxy_slots(
                 _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
             )
+            self._record_tx_own_xids(repos)
         self._bump_change()
         return saved
 
@@ -347,6 +318,7 @@ class _IntelGatewayMixin(_GatewayCore):
             repos.galaxy.record_system_scan(
                 galaxy, system, _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
             )
+            self._record_tx_own_xids(repos)
         self._bump_change()
 
     def get_galaxy_sector_intel(

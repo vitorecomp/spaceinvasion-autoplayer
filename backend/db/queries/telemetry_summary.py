@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
-from backend.db.models import BashBlock, GalaxyScan, SpyReportRecord
+from backend.db.models import ActionHistory, BashBlock, GalaxyScan, SpyReportRecord
 from backend.db.queries._action_window_cache import load_executed_actions_window
 from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
 from backend.db.queries._blocked_targets import query_blocked_targets_map
@@ -27,7 +27,11 @@ from backend.db.queries._per_target_raids import (
 from backend.db.queries._per_target_raids import (
     load_norm_raid_rows as _load_norm_raid_rows,
 )
-from backend.db.queries._query_watermark_cache import db_watermark_cache_scope
+from backend.db.queries._query_watermark_cache import (
+    WatermarkedValueCache,
+    cached_table_call,
+    db_watermark_cache_scope,
+)
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
@@ -74,32 +78,53 @@ def _last_attack_dict(
     return None
 
 
-def query_full_history_summary(session: Session) -> dict[str, object]:
+_FULL_HIST_ACTIONS_CACHE = WatermarkedValueCache()
+_FULL_HIST_SPY_REP_CNT_CACHE = WatermarkedValueCache()
+
+
+def query_full_history_summary(
+    session: Session,
+    *,
+    norm_rows: Sequence[NormRaidRow] | None = None,
+    norm_battles: Sequence[BattleSample] | None = None,
+) -> dict[str, object]:
     """Compute the full longitudinal telemetry summary embedded inside `get_raid_stats()`."""
     with db_watermark_cache_scope():
-        norm_raids = _load_norm_raid_rows(session)
-        norm_battles = load_norm_battle_samples(session)
-        launches = [r.to_launch_sample() for r in norm_raids]
+        eff_raids = norm_rows if norm_rows is not None else _load_norm_raid_rows(session)
+        eff_battles = norm_battles if norm_battles is not None else load_norm_battle_samples(session)
+        launches = [r.to_launch_sample() for r in eff_raids]
         max_ts = max(
-            [*(r.attacked_ts for r in norm_raids), *(b.ts for b in norm_battles)],
+            [*(r.attacked_ts for r in eff_raids), *(b.ts for b in eff_battles)],
             default=0.0,
         )
-        raid_agg = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=max_ts)
-        all_coords = {r.target_coords for r in norm_raids if r.target_coords} | {
-            b.target_coords for b in norm_battles if b.target_coords
+        raid_agg = aggregate_raid_slice_dict(launches, eff_battles, ref_ts=max_ts)
+        all_coords = {r.target_coords for r in eff_raids if r.target_coords} | {
+            b.target_coords for b in eff_battles if b.target_coords
         }
         raid_summary: dict[str, object] = {
-            "count": len(norm_raids),
+            "count": len(eff_raids),
             **raid_agg,
             "targets_count": len(all_coords),
-            "last_attack": _last_attack_dict(norm_raids, norm_battles),
+            "last_attack": _last_attack_dict(eff_raids, eff_battles),
         }
         spy_count, spy_summary = summarize_spy_targets(session)
         gal_scans_cnt = int(session.execute(select(func.count()).select_from(GalaxyScan)).scalar_one() or 0)
-        spy_rep_cnt = int(session.execute(select(func.count()).select_from(SpyReportRecord)).scalar_one() or 0)
+        spy_rep_cnt = cached_table_call(
+            _FULL_HIST_SPY_REP_CNT_CACHE,
+            session,
+            SpyReportRecord.id,
+            SpyReportRecord.ts,
+            lambda: int(session.execute(select(func.count()).select_from(SpyReportRecord)).scalar_one() or 0),
+        )
         p_count, planet_summary = summarize_planet_snapshots(session)
         rk_count, srv_pts_delta, est_delta, latest_pph, pph_delta, rank_summary = summarize_rank_snapshots(session)
-        act_total, act_exec, act_sr, action_summary = summarize_actions(session)
+        act_total, act_exec, act_sr, action_summary = cached_table_call(
+            _FULL_HIST_ACTIONS_CACHE,
+            session,
+            ActionHistory.id,
+            ActionHistory.ts,
+            lambda: summarize_actions(session),
+        )
     pts_delta = float(srv_pts_delta) if srv_pts_delta != 0 else est_delta
     return {
         "raid_history": raid_summary,
@@ -275,7 +300,15 @@ def _query_raid_stats_detailed_scoped(
         "spy_hygiene": query_spy_hygiene_state(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
-        "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
+        "telemetry_summary": (
+            query_full_history_summary(
+                session,
+                norm_rows=norm_rows if window_seconds is None else None,
+                norm_battles=norm_battles if window_seconds is None else None,
+            )
+            if include_telemetry_summary
+            else {}
+        ),
         "blocked_targets": blocked_targets,
     }
     if (

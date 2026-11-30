@@ -27,12 +27,11 @@ from backend.db.queries import (
     query_target_raid_risks,
     query_target_spy_intel_flags,
 )
-from backend.db.repos import GameMessageInput
 from backend.db.repos._battle_loot import serialize_battle_reports_with_fallback
 from backend.parsing.inbox import is_non_recycle_fleet_notice_text
 from backend.parsing.models import InboxMessage
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _safe_float, _safe_int
-from backend.runtime.bridge._db_gateway_ops_fmt import _colony_attempts_summary_to_dict
+from backend.runtime.bridge._db_gateway_ops_fmt import _build_game_message_inputs, _colony_attempts_summary_to_dict
 
 
 class _CombatGatewayMixin(_GatewayCore):
@@ -111,6 +110,7 @@ class _CombatGatewayMixin(_GatewayCore):
                 outcome=outcome,
                 loot=loot,
             )
+            self._record_tx_own_xids(repos)
         self._bump_change()
 
     def record_target_block(
@@ -129,6 +129,7 @@ class _CombatGatewayMixin(_GatewayCore):
             repos.raids.record_target_block(
                 target_coords, blocked_until_ts=blocked_until_ts, reason=reason, is_bash=is_bash, blocked_ts=eff_ts
             )
+            self._record_tx_own_xids(repos)
         self._bump_change()
 
     def get_battle_reports(
@@ -207,29 +208,11 @@ class _CombatGatewayMixin(_GatewayCore):
         """Batch-ingest inbox messages and return `(persisted_uids, newly_inserted_messages)`."""
         if not messages:
             return ([], [])
-        by_uid: dict[str, InboxMessage] = {}
-        inputs: list[GameMessageInput] = []
-        for m in messages:
-            uid = _clean_str(m.msg_uid, 120).strip()
-            if uid and uid not in by_uid:
-                by_uid[uid] = m
-            inputs.append(
-                GameMessageInput(
-                    msg_uid=m.msg_uid,
-                    server_msg_id=m.server_msg_id,
-                    folder_type=m.folder_type,
-                    category=m.category,
-                    msg_date_text=m.msg_date_text,
-                    sender=m.sender,
-                    subject=m.subject,
-                    coords=m.coords,
-                    body_text=m.body_text,
-                    raw_html=m.raw_html,
-                    parsed_data=m.parsed_data,
-                )
-            )
+        by_uid, inputs = _build_game_message_inputs(messages)
         with self._read_repositories() as repos:
             persisted, newly_uids = repos.messages.ingest_messages(inputs, ts=ts)
+            if persisted:
+                self._record_tx_own_xids(repos)
         if persisted:
             self._bump_change()
         return (list(persisted), [by_uid[u] for u in newly_uids if u in by_uid])
@@ -238,6 +221,8 @@ class _CombatGatewayMixin(_GatewayCore):
         """Mark inbox messages deleted in-game while preserving archive rows."""
         with self._read_repositories() as repos:
             cnt = repos.messages.mark_deleted_in_game(msg_uids, ts=ts)
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
             self._bump_change()
         return cnt
@@ -256,6 +241,7 @@ class _CombatGatewayMixin(_GatewayCore):
         clean_reason = _clean_str(reason or "operator_discard", 160) or "operator_discard"
         with self._read_repositories() as repos:
             cnt = repos.colonies.discard_candidate(norm_c, reason=clean_reason, ts=eff_now)
+            self._record_tx_own_xids(repos)
         self._bump_change()
         return {
             "coords": norm_c,
@@ -269,6 +255,8 @@ class _CombatGatewayMixin(_GatewayCore):
         """Restore a previously discarded colony candidate coordinate."""
         with self._read_repositories() as repos:
             restored = repos.colonies.restore_candidate(coords, ts=ts)
+            if restored:
+                self._record_tx_own_xids(repos)
         if restored:
             self._bump_change()
         return restored
@@ -359,6 +347,8 @@ class _CombatGatewayMixin(_GatewayCore):
                 details=details,
                 ts=ts,
             )
+            if rec is not None:
+                self._record_tx_own_xids(repos)
         if rec is None:
             return {}
         self._bump_change()
