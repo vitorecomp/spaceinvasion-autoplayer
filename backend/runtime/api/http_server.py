@@ -31,6 +31,7 @@ from backend.runtime.api._http_helpers import (
     RequestTooLargeError,
     build_antibot_response,
     build_rate_limit_response,
+    build_shutting_down_response,
     is_client_disconnect_error,
     parse_dashboard_delta_query,
     read_post_body_json,
@@ -50,6 +51,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import automation_caller_scope, compute_ui_assets_state
+from backend.runtime.bridge._shutdown_state import BridgeShuttingDownError, inflight_http_request_scope
 from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, SnapshotBackedDashboardDict
 from backend.runtime.logs import append_api_log
 from backend.runtime.postgres_ctl import is_container_runtime
@@ -215,7 +217,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/state":
             qs = parse_qs(query)
             inc = qs.get("include_buildings", ["1"])[0].lower() not in ("0", "false", "no")
-            with state_read_timing_scope() as st_timing:
+            with inflight_http_request_scope(self.bridge), state_read_timing_scope() as st_timing:
                 try:
                     state_body = self.bridge.get_state(include_buildings=inc)
                     with timed_state_phase("send_json_s"):
@@ -248,6 +250,8 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         except RateLimitError as exc:
             body, headers = build_rate_limit_response(self.bridge, exc)
             self._send_json(HTTPStatus.TOO_MANY_REQUESTS, body, extra_headers=headers)
+        except BridgeShuttingDownError as exc:
+            self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, build_shutting_down_response(exc))
         except AntiBotChallengeError as exc:
             self._send_json(HTTPStatus.SERVICE_UNAVAILABLE, build_antibot_response(self.bridge, exc))
         except SpaceInvasionAuthError as exc:
@@ -313,7 +317,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         bot_summary = (self.headers.get("X-SpaceInvasion-Summary") or "").strip().lower() == "bot"
         compact_state = (self.headers.get("X-SpaceInvasion-State") or "").strip().lower() == "delta"
         t0 = timing_perf_counter()
-        with browser_cmd_timing_scope() as cmd_timing:
+        with inflight_http_request_scope(self.bridge), browser_cmd_timing_scope() as cmd_timing:
             try:
                 payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
                 with (
@@ -339,6 +343,9 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
             except RateLimitError as exc:
                 body, extra_headers = build_rate_limit_response(self.bridge, exc)
                 status_code = HTTPStatus.TOO_MANY_REQUESTS
+            except BridgeShuttingDownError as exc:
+                status_code = HTTPStatus.SERVICE_UNAVAILABLE
+                body = build_shutting_down_response(exc)
             except AntiBotChallengeError as exc:
                 status_code = HTTPStatus.SERVICE_UNAVAILABLE
                 body = build_antibot_response(self.bridge, exc)

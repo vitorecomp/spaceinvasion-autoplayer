@@ -11,6 +11,7 @@ import time
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._shutdown import is_shutting_down, raise_if_shutting_down
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_modes import normalize_sweep_mode, pick_due_worker_sweep_mode_locked
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
@@ -48,6 +49,7 @@ def launch_background_galaxy_sweep(
     run_sweep_fn: Callable[..., dict[str, object]],
 ) -> dict[str, object]:
     """Start an asynchronous galaxy sweep thread when neither CAPTCHA nor another sweep blocks it."""
+    raise_if_shutting_down(ctx, label="galaxy_sweep")
     eff_mode = normalize_sweep_mode(mode)
     if ctx.browser_restart.in_progress:
         return sanitize_json_dict(
@@ -141,7 +143,7 @@ def run_galaxy_sweep_worker_loop(
         return
     next_idle_probe_mono = 0.0
     last_logged_decision = ""
-    while not ctx.sweep_stop_event.is_set():
+    while not ctx.sweep_stop_event.is_set() and not is_shutting_down(ctx):
         evaluate_operator_alerts(ctx)
         chosen_mode: str | None = None
         is_manual_cycle = False

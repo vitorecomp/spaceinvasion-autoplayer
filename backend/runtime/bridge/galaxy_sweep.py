@@ -377,12 +377,13 @@ class GalaxySweepService:
         ctx.sweep_thread = worker
         worker.start()
 
-    def stop_galaxy_sweep_worker(self) -> None:
+    def stop_galaxy_sweep_worker(self, *, join_timeout_s: float = 1.0) -> None:
         """Signal and join the background galaxy sweep worker if active."""
         ctx = self._ctx
         ctx.sweep_stop_event.set()
+        ctx.sweep_preempt_event.set()
         ctx.sweep_wake_event.set()
         worker = ctx.sweep_thread
         if worker is not None and worker.is_alive() and worker is not threading.current_thread():
-            worker.join(timeout=3.0)
+            worker.join(timeout=max(0.05, float(join_timeout_s)))
         ctx.sweep_thread = None

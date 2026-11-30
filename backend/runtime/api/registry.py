@@ -159,6 +159,16 @@ class CommandRegistry(Generic[B]):
         needs_browser_now = (
             bool(spec.needs_browser_fn(parsed_params)) if spec.needs_browser_fn is not None else spec.needs_browser
         )
+        bridge_ctx: object | None = bridge.ctx if isinstance(bridge, _BridgeWithCtx) else None
+        marker_scope: AbstractContextManager[None] = nullcontext()
+        if needs_browser_now and bridge_ctx is not None:
+            from backend.runtime.bridge._shutdown_marker import browser_command_marker_scope
+            from backend.runtime.bridge._shutdown_state import raise_if_shutting_down
+
+            raise_if_shutting_down(bridge_ctx, label=f"browser command '{cmd}'")
+            marker_scope = browser_command_marker_scope(
+                bridge_ctx, command=cmd, dry_run=bool(payload.get("dry_run", False))
+            )
         if (cmd_rec := current_browser_cmd_timing()) is not None:
             cmd_rec.cmd = cmd
             cmd_rec.is_browser_cmd = bool(needs_browser_now)
@@ -175,7 +185,7 @@ class CommandRegistry(Generic[B]):
             if (needs_browser_now and browser_lock is not None)
             else nullcontext()
         )
-        with lock_scope, lock_ctx, command_context(cmd, overwrite=False), timed_cmd_phase("handler_s"):
+        with lock_scope, lock_ctx, marker_scope, command_context(cmd, overwrite=False), timed_cmd_phase("handler_s"):
             result = spec.handler(bridge, parsed_params)
 
         with timed_cmd_phase("post_serialize_s"):

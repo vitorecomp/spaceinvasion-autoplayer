@@ -38,6 +38,7 @@ from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
 from backend.runtime.bridge._ledgers_transmitter import attach_transmitter_execution_state
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
 from backend.runtime.bridge._lock_timing import timed_cmd_phase
+from backend.runtime.bridge._shutdown import clear_browser_command_marker, update_inflight_browser_action
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -327,6 +328,7 @@ class ActionExecutionService:
             executor = ctx.pick_executor(dry_run)
             eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
             if res is None:
+                update_inflight_browser_action(ctx, cmd, planned, dry_run=dry_run)
                 try:
                     if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
                         res = executor.execute_action(
@@ -336,8 +338,10 @@ class ActionExecutionService:
                         res = executor.execute_action(client, exec_state, planned)
                 finally:
                     if res is None and not dry_run:
-                        raw_pid = executor.last_observed_active_planet_id
-                        raw_conf = executor.last_observed_active_planet_confirmed
+                        raw_pid, raw_conf = (
+                            executor.last_observed_active_planet_id,
+                            executor.last_observed_active_planet_confirmed,
+                        )
                         self._state_cache.sync_observed_active_planet_state(
                             state,
                             obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
@@ -348,14 +352,9 @@ class ActionExecutionService:
             ctx.last_url = url_now
 
         self._record_post_execution(
-            cmd,
-            executor,
-            state,
-            res,
-            dry_run=dry_run,
-            manual_queue_id=manual_queue_id,
-            source=source,
+            cmd, executor, state, res, dry_run=dry_run, manual_queue_id=manual_queue_id, source=source
         )
+        clear_browser_command_marker(ctx, persist_clear=True, release_active=False)
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)
         record_teleporter_execution_outcome(ctx, res)
