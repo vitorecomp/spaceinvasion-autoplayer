@@ -9,14 +9,15 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.combat.fuel import compute_planet_escape_fuel_floor
+from backend.core._open_price_missions import resolve_convoy_open_price_or_launch
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
 from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
-from backend.core.hub_convoy_policy import resolve_convoy_launch_reason
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE
 from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
@@ -193,8 +194,8 @@ def _build_colony_convoy(
         rph=flight_slot_value_per_hour(load_tot, flight_s),
     )
     capped_relief = convoy_relieves_capped_storage(planet, load_res, storage_warn_ratio)
-    exec_now, reason = resolve_convoy_launch_reason(
-        reason, now_ts, getattr(state, "timestamp", None), flight_s, load_tot, capped_relief
+    exec_now, reason = resolve_convoy_open_price_or_launch(
+        state, planet.planet_id, load_res, load_tot, flight_s, reason, capped_relief, now_ts
     )
     return PlannedAction(
         priority="P2",
@@ -264,46 +265,52 @@ def plan_hub_convoys(
     )
     reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
     out: list[PlannedAction] = []
-    for planet in state.planets or ():
-        if (
-            planet.planet_id == hub.planet_id
-            or planet.planet_id in locked_pids
-            or _norm_planet_type(planet) == "asteroid"
-        ):
-            continue
-        if planet.planet_id in loan_blocked or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins:
-            continue
-        p_spice_floor = max(
-            limits[0],
-            compute_planet_escape_fuel_floor(state, planet, cfg, now_ts=now_ts).floor_spice,
-        )
-        p_limits = (p_spice_floor, limits[1], limits[2], limits[3])
-        if (
-            act := _build_colony_convoy(
-                state,
-                planet,
-                hub_meta,
-                eff_plan,
-                priority_resource_need,
-                p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
-                p1_ships_map.get(planet.planet_id, {}),
-                raid_map.get(planet.planet_id, {}),
-                p_limits,
-                reserve_local_starbase=planet.planet_id in local_s16_pids,
-                loan_locks=hub_loan_locked_resources(state, planet, hub_id=hub.planet_id, p1_transports=p1_transports),
-                policy=policy,
-                rubble_week=rubble_week,
-                recycler_reserve=effective_recycler_reserve(
-                    state, cfg, planet.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts
-                ),
-                rubble_rph=ready_rubble.get(planet.planet_id, 0.0),
-                max_wait_seconds=reserve_max_wait_s,
-                storage_warn_ratio=warn_ratio,
-                reserved_s3=reserve_plan.reserved_docked_on(planet.planet_id),
-                now_ts=now_ts,
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        for planet in state.planets or ():
+            if (
+                planet.planet_id == hub.planet_id
+                or planet.planet_id in locked_pids
+                or _norm_planet_type(planet) == "asteroid"
+            ):
+                continue
+            if (
+                planet.planet_id in loan_blocked
+                or normalize_coords(_safe_strategy_str(planet.coords)) in inflight_origins
+            ):
+                continue
+            p_spice_floor = max(
+                limits[0],
+                compute_planet_escape_fuel_floor(state, planet, cfg, now_ts=now_ts).floor_spice,
             )
-        ) is not None:
-            out.append(act)
+            p_limits = (p_spice_floor, limits[1], limits[2], limits[3])
+            if (
+                act := _build_colony_convoy(
+                    state,
+                    planet,
+                    hub_meta,
+                    eff_plan,
+                    priority_resource_need,
+                    p1_res_map.get(planet.planet_id, (0, 0, 0, 0)),
+                    p1_ships_map.get(planet.planet_id, {}),
+                    raid_map.get(planet.planet_id, {}),
+                    p_limits,
+                    reserve_local_starbase=planet.planet_id in local_s16_pids,
+                    loan_locks=hub_loan_locked_resources(
+                        state, planet, hub_id=hub.planet_id, p1_transports=p1_transports
+                    ),
+                    policy=policy,
+                    rubble_week=rubble_week,
+                    recycler_reserve=effective_recycler_reserve(
+                        state, cfg, planet.planet_id, ready_rph_by_pid=ready_rubble, now_ts=now_ts
+                    ),
+                    rubble_rph=ready_rubble.get(planet.planet_id, 0.0),
+                    max_wait_seconds=reserve_max_wait_s,
+                    storage_warn_ratio=warn_ratio,
+                    reserved_s3=reserve_plan.reserved_docked_on(planet.planet_id),
+                    now_ts=now_ts,
+                )
+            ) is not None:
+                out.append(act)
     return out
 
 

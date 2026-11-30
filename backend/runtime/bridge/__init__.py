@@ -13,7 +13,7 @@ from backend.runtime.bridge._helpers import (
     ensure_debug_browser_ready,
     resolve_ui_dir,
 )
-from backend.runtime.bridge._helpers_sig import compute_ui_assets_state
+from backend.runtime.bridge._helpers_sig import automation_caller_scope, compute_ui_assets_state
 from backend.runtime.bridge.bridge import GameApiBridge, ModularGameApiBridge
 from backend.runtime.bridge.execution import ActionExecutionService
 from backend.runtime.bridge.galaxy_sweep import GalaxySweepService
@@ -54,6 +54,7 @@ __all__ = [
     "SnapshotPublisher",
     "StateCacheService",
     "UI_DIR",
+    "automation_caller_scope",
     "build_dashboard_delta_response",
     "compute_section_version",
     "compute_ui_assets_state",

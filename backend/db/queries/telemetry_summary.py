@@ -16,6 +16,7 @@ from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
 from backend.db.queries._blocked_targets import query_blocked_targets_map
 from backend.db.queries._colony_escape_reserve import query_colony_escape_reserve_payloads
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
+from backend.db.queries._open_price import query_open_price_economics
 from backend.db.queries._page_cost import query_page_cost_economics_7d
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
 from backend.db.queries._raid_stats_calc import (
@@ -365,6 +366,9 @@ def query_raid_stats_detailed(
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
         "raid_shortfalls": query_raid_shortfalls_24h(session, now=ref_ts if ref_ts > 0.0 else active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
+        "open_price_economics": query_open_price_economics(
+            session, now=active_now, preloaded_battles=norm_battles, preloaded_window_seconds=window_seconds
+        ),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "spy_budget_24h": query_spy_budget_24h(session, now=active_now),

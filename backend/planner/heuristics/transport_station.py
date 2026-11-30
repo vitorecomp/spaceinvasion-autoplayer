@@ -13,6 +13,7 @@ from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.hub_drain import colony_has_ready_harvest_debris
 from backend.core.model import GameState, PlanetState, Resources, is_undersized_fresh_colony
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner._storage_truth_weights import resolve_hub_spice_skip_planet_id
@@ -121,6 +122,7 @@ def _dispatch_regular_transports(
     ready_rubble: Mapping[int, float],
     raid_s3_map: Mapping[int, int],
     skip_spice_pid: int | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     planet_by_id = {p.planet_id: p for p in normal_planets}
     planned_trips = _plan_pass1_trips(
@@ -146,7 +148,7 @@ def _dispatch_regular_transports(
             skip_spice=skip_s,
             raid_s3_reserve=max(0, int(raid_s3_map.get(trip.donor.planet_id, 0))),
         )
-        out.append(format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added))
+        out.append(format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added, now_ts=now_ts))
     return out
 
 
@@ -170,7 +172,6 @@ def plan_interplanet_transports(
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) not in ("asteroid", "raid")]
     if len(normal_planets) < 2:
         return []
-
     eff_plan = filter_plan_for_end_date(
         existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
     )
@@ -207,29 +208,28 @@ def plan_interplanet_transports(
     r_s3_map = raid_s3_by_pid or {}
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
-    if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
-        lender_loans, served_pids = plan_hub_lender_loans(
-            state,
-            cfg,
-            hub_planet,
-            normal_planets,
-            eff_plan,
-            pools,
-            inbound_coords=inbound_coords,
-            exclude_pids=blocked_pids,
-            miner_spec=miner_spec,
-            planned_research_rows=planned_research_rows,
-            now_ts=now_ts,
-            prefer_fast_before_recycler=bool(ready_rubble),
-            raid_s3_reserve=max(0, int(r_s3_map.get(hub_planet.planet_id, 0))),
-        )
-    rem_demands = [d for d in demands if d.dest.planet_id not in served_pids] if served_pids else demands
-    if not pools.ships_rem or not rem_demands:
-        return lender_loans
-    skip_hub_pid = resolve_hub_spice_skip_planet_id(state, cfg, existing_plan=eff_plan, now_ts=now_ts)
-    return [
-        *lender_loans,
-        *_dispatch_regular_transports(
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
+            lender_loans, served_pids = plan_hub_lender_loans(
+                state,
+                cfg,
+                hub_planet,
+                normal_planets,
+                eff_plan,
+                pools,
+                inbound_coords=inbound_coords,
+                exclude_pids=blocked_pids,
+                miner_spec=miner_spec,
+                planned_research_rows=planned_research_rows,
+                now_ts=now_ts,
+                prefer_fast_before_recycler=bool(ready_rubble),
+                raid_s3_reserve=max(0, int(r_s3_map.get(hub_planet.planet_id, 0))),
+            )
+        rem_demands = [d for d in demands if d.dest.planet_id not in served_pids] if served_pids else demands
+        if not pools.ships_rem or not rem_demands:
+            return lender_loans
+        skip_hub_pid = resolve_hub_spice_skip_planet_id(state, cfg, existing_plan=eff_plan, now_ts=now_ts)
+        tr_acts = _dispatch_regular_transports(
             state,
             normal_planets,
             rem_demands,
@@ -240,8 +240,9 @@ def plan_interplanet_transports(
             ready_rubble=ready_rubble,
             raid_s3_map=r_s3_map,
             skip_spice_pid=skip_hub_pid,
-        ),
-    ]
+            now_ts=now_ts,
+        )
+    return [*lender_loans, *tr_acts]
 
 
 def _dispatch_station_deployments(
@@ -256,6 +257,7 @@ def _dispatch_station_deployments(
     ready_rubble: Mapping[int, float],
     spread_keep: Mapping[int, int] | None,
     rem_end_h: float | None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     donor_pool, donor_keep_min = build_station_pools(
         state, donors, combat_keys, ready_rubble_rph=ready_rubble, spread_keep_by_pid=spread_keep
@@ -282,11 +284,23 @@ def _dispatch_station_deployments(
         if picked is None:
             continue
         best_donor, best_bundle = picked
-        for skey, qty in best_bundle.items():
-            donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
-        if any(k in best_bundle for k in combat_keys):
-            needy_atk_count = max(0, needy_atk_count - 1)
-        out_stations.append(format_station_action(state, best_donor, dest, norm_dest, best_bundle))
+        need_combat = dest.planet_id in atk_need_pids and any(k in best_bundle for k in combat_keys)
+        st_act = format_station_action(
+            state,
+            best_donor,
+            dest,
+            norm_dest,
+            best_bundle,
+            has_combat_need=need_combat,
+            horizon_hours=min(4.0, rem_end_h) if rem_end_h is not None else 4.0,
+            now_ts=now_ts,
+        )
+        if st_act.executable_now:
+            for skey, qty in best_bundle.items():
+                donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
+            if any(k in best_bundle for k in combat_keys):
+                needy_atk_count = max(0, needy_atk_count - 1)
+        out_stations.append(st_act)
     return out_stations
 
 
@@ -353,32 +367,33 @@ def plan_interplanet_stationing(
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
         return [*gather_actions, *esc_stations, *raid_s3_stations]
-
-    spread_keep = (
-        compute_spread_keep_by_pid(
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        spread_keep = (
+            compute_spread_keep_by_pid(
+                state,
+                donors,
+                cfg,
+                hub=hub,
+                target_wave=target_wave,
+                ready_rubble=ready_rubble,
+                own_debris=own_debris,
+                yardstick=eff_ys,
+                now_ts=now_ts,
+            )
+            if spread_active
+            else None
+        )
+        out_stations = _dispatch_station_deployments(
             state,
-            donors,
             cfg,
-            hub=hub,
-            target_wave=target_wave,
+            recipients,
+            donors,
+            rec_need_by_pid,
+            atk_need_pids,
+            combat_keys,
             ready_rubble=ready_rubble,
-            own_debris=own_debris,
-            yardstick=eff_ys,
+            spread_keep=spread_keep,
+            rem_end_h=rem_end_h,
             now_ts=now_ts,
         )
-        if spread_active
-        else None
-    )
-    out_stations = _dispatch_station_deployments(
-        state,
-        cfg,
-        recipients,
-        donors,
-        rec_need_by_pid,
-        atk_need_pids,
-        combat_keys,
-        ready_rubble=ready_rubble,
-        spread_keep=spread_keep,
-        rem_end_h=rem_end_h,
-    )
     return [*gather_actions, *esc_stations, *raid_s3_stations, *out_stations]

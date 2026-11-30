@@ -155,6 +155,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
+    "open_price_night_pricing",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",

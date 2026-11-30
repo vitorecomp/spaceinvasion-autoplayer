@@ -43,6 +43,7 @@ class _DebrisEntry:
     owner: str
     pname: str
     known_debris: int
+    debris_resources: tuple[int, int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,7 @@ class _FleetContext:
     save_res_by_pid: Mapping[int, int] = field(default_factory=dict)
     max_slots_by_pid: dict[int, int] = field(default_factory=dict)
     raid_plan_cache: dict[object, object] = field(default_factory=dict)
+    hostile_locked_pids: frozenset[int] = frozenset()
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -387,4 +389,5 @@ def _build_fleet_context(
         own_raids=own_raids_by_target(stats_sources),
         colony_escape_reserved_slots=col_res,
         save_res_by_pid=save_res_map,
+        hostile_locked_pids=resolve_hostile_locked_planet_ids(state, now_ts=ref_now),
     )

@@ -138,6 +138,7 @@ class StrategyConfigData:
     harvest_floor_r_hi_share: float = field(default=0.0, metadata=OPT)
     flight_page_cost_enabled: bool = field(default=True, metadata=OPT)
     recycle_hit_price_enabled: bool = field(default=True, metadata=OPT)
+    open_price_night_pricing: bool = field(default=False, metadata=OPT)
     event_calendar_enabled: bool = field(default=True, metadata=OPT)
     rubble_event_enabled: bool = field(default=True, metadata=OPT)
     rubble_event_bypass_low_cap: bool = field(default=True, metadata=OPT)

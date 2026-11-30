@@ -7,6 +7,7 @@ from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
 from backend.planner import alien_wave_rules, specialization, teleporter_program
 from backend.planner._urplasma_co import (
@@ -18,6 +19,7 @@ from backend.planner.heuristics._actions import _plan_synth_action, _plan_transm
 from backend.planner.heuristics._assembly_escape import init_fleet_escape_and_save
 from backend.planner.heuristics._assembly_guards import (
     _append_post_throttle_actions,
+    _apply_plan_throttles,
     hold_hostile_locked_fleet_actions,
 )
 from backend.planner.heuristics._assembly_plan import _build_pre_throttle_plan
@@ -38,7 +40,6 @@ from backend.planner.heuristics._escape_reserve import plan_colony_escape_build_
 from backend.planner.heuristics._hub_raid_s3_station import log_raid_origin_telemetry
 from backend.planner.heuristics._shipyard_quota_guards import collect_empire_shipyard_targets
 from backend.planner.heuristics._types import PlannedAction
-from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
 from backend.planner.heuristics.fleet_missions import _plan_combat_and_raid_actions
 from backend.planner.heuristics.shipyard_budgets import (
     _plan_fleet_research_actions,
@@ -154,76 +155,79 @@ def plan_fleet_and_attack_actions(
     if active is None:
         return []
 
-    actions = init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
-    raid_cargo_acts = plan_raid_cargo_actions(
-        state_for_plan,
-        cfg,
-        existing_plan=[*existing_plan, *actions],
-        priority_resource_need=priority_resource_need,
-        now_ts=now_ts,
-        resource_weights=resource_weights,
-    )
-    actions.extend(raid_cargo_acts)
-    actions.extend(
-        plan_colony_escape_build_actions(state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts)
-    )
-    combined_context = [*existing_plan, *actions]
-    actions.extend(
-        _plan_combat_and_raid_actions(
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        actions = init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
+        raid_cargo_acts = plan_raid_cargo_actions(
+            state_for_plan,
+            cfg,
+            existing_plan=[*existing_plan, *actions],
+            priority_resource_need=priority_resource_need,
+            now_ts=now_ts,
+            resource_weights=resource_weights,
+        )
+        actions.extend(raid_cargo_acts)
+        actions.extend(
+            plan_colony_escape_build_actions(
+                state_for_plan, cfg, existing_plan=[*existing_plan, *actions], now_ts=now_ts
+            )
+        )
+        combined_context = [*existing_plan, *actions]
+        actions.extend(
+            _plan_combat_and_raid_actions(
+                state_for_plan,
+                active,
+                cfg,
+                scanned_systems=scanned_systems,
+                now_ts=now_ts,
+                existing_plan=combined_context,
+                priority_resource_need=priority_resource_need,
+                resource_weights=resource_weights,
+                planned_research_rows=planned_research_rows,
+            )
+        )
+        actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))
+
+        _append_shipyard_target_actions(
+            actions,
             state_for_plan,
             active,
             cfg,
-            scanned_systems=scanned_systems,
+            transport_demand=transport_demand,
+            raid_cargo_acts=raid_cargo_acts,
+            existing_plan=[*combined_context, *actions],
+            planned_research_rows=planned_research_rows,
             now_ts=now_ts,
-            existing_plan=combined_context,
+        )
+        _append_alien_fleet_actions(
+            actions,
+            state_for_plan,
+            cfg,
+            alien_status=alien_status,
+            existing_plan=[*combined_context, *actions],
             priority_resource_need=priority_resource_need,
-            resource_weights=resource_weights,
+            now_ts=now_ts,
+        )
+        _append_auxiliary_plan_actions(
+            actions,
+            state_for_plan,
+            cfg,
+            transmitter_status=transmitter_status,
+            building_upgrades=building_upgrades,
+            synth_status=synth_status,
+            specialization_status=None,
+            now_ts=now_ts,
+            include_specialization=False,
+        )
+        return _finalize_fleet_and_attack_actions(
+            state,
+            state_for_plan,
+            actions,
+            cfg,
+            spare_budget=spare_budget,
+            existing_plan=existing_plan,
+            now_ts=now_ts,
             planned_research_rows=planned_research_rows,
         )
-    )
-    actions.extend(_plan_fleet_research_actions(state_for_plan, cfg, existing_plan=combined_context))
-
-    _append_shipyard_target_actions(
-        actions,
-        state_for_plan,
-        active,
-        cfg,
-        transport_demand=transport_demand,
-        raid_cargo_acts=raid_cargo_acts,
-        existing_plan=[*combined_context, *actions],
-        planned_research_rows=planned_research_rows,
-        now_ts=now_ts,
-    )
-    _append_alien_fleet_actions(
-        actions,
-        state_for_plan,
-        cfg,
-        alien_status=alien_status,
-        existing_plan=[*combined_context, *actions],
-        priority_resource_need=priority_resource_need,
-        now_ts=now_ts,
-    )
-    _append_auxiliary_plan_actions(
-        actions,
-        state_for_plan,
-        cfg,
-        transmitter_status=transmitter_status,
-        building_upgrades=building_upgrades,
-        synth_status=synth_status,
-        specialization_status=None,
-        now_ts=now_ts,
-        include_specialization=False,
-    )
-    return _finalize_fleet_and_attack_actions(
-        state,
-        state_for_plan,
-        actions,
-        cfg,
-        spare_budget=spare_budget,
-        existing_plan=existing_plan,
-        now_ts=now_ts,
-        planned_research_rows=planned_research_rows,
-    )
 
 
 def _finalize_fleet_and_attack_actions(
@@ -317,70 +321,69 @@ def plan_actions(
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     state_for_plan = replace(state, raid_stats=dict(raid_stats)) if isinstance(raid_stats, Mapping) else state
 
-    plan, planets_to_check = _build_pre_throttle_plan(
-        state_for_plan,
-        warn_ratio=warn_ratio,
-        cfg=cfg,
-        scanned_systems=scanned_systems,
-        now_ts=now_ts,
-        include_combat=True,
-        priority_resource_need=priority_resource_need,
-        alien_status=alien_status,
-        resource_weights=resource_weights,
-        space_pass_status=space_pass_status,
-        planned_research_rows=planned_research_rows,
-        urplasma_lab_ledger=urplasma_lab_ledger,
-    )
-    _append_auxiliary_plan_actions(
-        plan,
-        state_for_plan,
-        cfg,
-        transmitter_status=transmitter_status,
-        building_upgrades=building_upgrades,
-        synth_status=synth_status,
-        specialization_status=specialization_status,
-        now_ts=now_ts,
-    )
-    if not planets_to_check:
-        return attach_action_etas(state, hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts))
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        plan, planets_to_check = _build_pre_throttle_plan(
+            state_for_plan,
+            warn_ratio=warn_ratio,
+            cfg=cfg,
+            scanned_systems=scanned_systems,
+            now_ts=now_ts,
+            include_combat=True,
+            priority_resource_need=priority_resource_need,
+            alien_status=alien_status,
+            resource_weights=resource_weights,
+            space_pass_status=space_pass_status,
+            planned_research_rows=planned_research_rows,
+            urplasma_lab_ledger=urplasma_lab_ledger,
+        )
+        _append_auxiliary_plan_actions(
+            plan,
+            state_for_plan,
+            cfg,
+            transmitter_status=transmitter_status,
+            building_upgrades=building_upgrades,
+            synth_status=synth_status,
+            specialization_status=specialization_status,
+            now_ts=now_ts,
+        )
+        if not planets_to_check:
+            return attach_action_etas(state, hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts))
 
-    plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
-    append_starbase_sink_with_research_reserve(
-        plan,
-        state,
-        state_for_plan,
-        cfg,
-        planned_research_rows=planned_research_rows,
-        merchant_status=merchant_status,
-        now_ts=now_ts,
-    )
+        plan.extend(teleporter_program.plan_teleporter_pair_actions(state_for_plan, cfg, existing_plan=plan))
+        append_starbase_sink_with_research_reserve(
+            plan,
+            state,
+            state_for_plan,
+            cfg,
+            planned_research_rows=planned_research_rows,
+            merchant_status=merchant_status,
+            now_ts=now_ts,
+        )
 
-    if cfg.auto_throttle_blast_furnace and not cfg.merchant_mode:
-        cooldown_map = throttle_cooldowns or {}
-        for planet in planets_to_check:
-            throttle_act = _plan_blast_furnace_throttle(
-                state,
-                planet,
-                plan,
-                cfg,
-                last_throttle_ts=cooldown_map.get(planet.planet_id),
-                now_ts=now_ts,
-                storage_warn_ratio=warn_ratio,
-                pre_throttle_plan_fn=_build_pre_throttle_plan,
-                throttle_events=throttle_events,
-            )
-            if throttle_act is not None:
-                plan.append(throttle_act)
-
-    _append_post_throttle_actions(
-        plan, state_for_plan, cfg, merchant_status=merchant_status, space_pass_status=space_pass_status, now_ts=now_ts
-    )
-
-    plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
-    plan.sort(key=lambda a: plan_band_sort_key(a, state=state_for_plan))
-    acts = attach_action_etas(state, dedupe_actions(plan))
-    out = attach_save_cargo_reserves_with_research(
-        state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts
-    )
-    log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
-    return out
+        _apply_plan_throttles(
+            state,
+            planets_to_check,
+            plan,
+            cfg,
+            throttle_cooldowns=throttle_cooldowns,
+            throttle_events=throttle_events,
+            warn_ratio=warn_ratio,
+            pre_throttle_plan_fn=_build_pre_throttle_plan,
+            now_ts=now_ts,
+        )
+        _append_post_throttle_actions(
+            plan,
+            state_for_plan,
+            cfg,
+            merchant_status=merchant_status,
+            space_pass_status=space_pass_status,
+            now_ts=now_ts,
+        )
+        plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
+        plan.sort(key=lambda a: plan_band_sort_key(a, state=state_for_plan))
+        acts = attach_action_etas(state, dedupe_actions(plan))
+        out = attach_save_cargo_reserves_with_research(
+            state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts
+        )
+        log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
+        return out
