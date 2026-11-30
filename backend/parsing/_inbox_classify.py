@@ -99,7 +99,10 @@ _DATE_TIME_COORD_RE = re.compile(
     r"\b\d{4}-\d{2}-\d{2}\b|\b\d{2}\.\d{2}\.\d{4}\b|\b\d{1,2}:\d{2}(?::\d{2})?\b|\[\s*\d{1,2}\s*:\s*\d{1,3}\s*:\s*\d{1,2}\s*\]",
     re.ASCII,
 )
-_MSG_ROW_LINK_PARAM_RE = re.compile(r"[?&](?:read|deleteid|announceid|del)=", re.IGNORECASE | re.ASCII)
+_MSG_ROW_LINK_PARAM_RE = re.compile(
+    r"[?&](?:read|deleteid|announceid|del|start|favfilter)=",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 def _parse_folder_counts(txt: str, primary_txt: str = "") -> tuple[int, int]:
@@ -264,9 +267,38 @@ def should_expand_read_row(row_text: str, folder_type: str) -> bool:
     return True
 
 
+_NON_MESSAGES_PAGE_MARKERS: tuple[str, ...] = (
+    "bitmeup-login",
+    "sip-tab-universe",
+    "action=login",
+    'name="password"',
+    "name='password'",
+    "cf-turnstile",
+    "g-recaptcha",
+    "h-captcha",
+)
+
+
+def is_confirmed_messages_page_html(html: str) -> bool:
+    """Return True when HTML positively identifies an authenticated SpaceInvasion `internalMessages` page."""
+    raw = str(html or "").strip()
+    if not raw:
+        return False
+    low = raw.lower()
+    if any(tok in low for tok in _NON_MESSAGES_PAGE_MARKERS):
+        return False
+    if extract_message_folder_links(raw):
+        return True
+    soup = BeautifulSoup(raw, "html.parser")
+    if soup.select_one('form[name="messages"]') is not None:
+        return True
+    return "action=internalmessages" in low and soup.select_one('input[name="password"]') is None
+
+
 __all__ = [
     "detect_inbox_flags",
     "extract_message_folder_links",
+    "is_confirmed_messages_page_html",
     "is_non_recycle_fleet_notice_text",
     "should_expand_read_row",
 ]

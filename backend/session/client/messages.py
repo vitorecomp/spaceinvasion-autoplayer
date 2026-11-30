@@ -98,29 +98,113 @@ class MessageInboxOps:
             _LOGGER.debug("Message subtype click skipped: %s", exc)
             return html
 
-    def open_messages(self, msg_type: str = "spio", *, priority: str = "interactive") -> str:
-        """Open `internalMessages` (e.g. `type=spio` espionage reports or main inbox) in `F_Hauptframe`."""
+    def _click_pager_offset_if_needed(self, start: int | None, html: str) -> str:
+        if start is None or int(start) <= 0:
+            return html
+        target_s = int(start)
+        sels = (
+            f'.msg-top__pager a[href*="start={target_s}"]',
+            f'a[href*="action=internalMessages"][href*="start={target_s}"]',
+            f'[onclick*="start={target_s}"]',
+        )
+        try:
+            self._frames.switch_frame("F_Hauptframe")
+            if first_visible_element(self._state.driver, *sels) is None:
+                return html
+            tok = self._frames.mark_frame_navigation("F_Hauptframe")
+            ok, warn = click_with_scroll_retry(
+                self._state.driver,
+                lambda: first_visible_element(self._state.driver, *sels),
+                label=f"messages:pager:{target_s}",
+            )
+            if not ok:
+                self._state.last_message_ui_warnings = (warn,)
+                return html
+            return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=tok)
+        except (RateLimitError, SpaceInvasionAuthError):
+            raise
+        except SELENIUM_NAV_ERRORS as exc:
+            _LOGGER.debug("Message pager click skipped: %s", exc)
+            return html
+
+    def select_messages_page_size(self, page_size: int = 100, *, priority: str = "interactive") -> str | None:
+        """Select `page_size` (e.g. 100) in the unnamed inbox page-size `<select>` if present and different."""
+        from selenium.webdriver.common.by import By
+        from selenium.webdriver.support.ui import Select
+
+        target_str = str(max(10, int(page_size)))
+        skip_names = {"todo", "todo_top", "filter_battle_own", "planet"}
+        std_opts = {"10", "25", "50", "75", "100"}
+        with self._state.driver_lock:
+            self._frames.switch_frame("F_Hauptframe")
+            target_sel = None
+            for cand in self._state.driver.find_elements(By.CSS_SELECTOR, "select"):
+                try:
+                    nm = str(cand.get_attribute("name") or "").strip().lower()
+                    if nm in skip_names or not cand.is_displayed():
+                        continue
+                    sel_obj = Select(cand)  # type: ignore[arg-type]
+                    vals = [str(o.get_attribute("value") or o.text or "").strip() for o in sel_obj.options]
+                    if target_str in vals and (std_opts & set(vals)):
+                        if any(
+                            o.is_selected() and str(o.get_attribute("value") or o.text or "").strip() == target_str
+                            for o in sel_obj.options
+                        ):
+                            return None
+                        target_sel = cand
+                        break
+                except SELENIUM_NAV_ERRORS:
+                    continue
+            if target_sel is None:
+                return None
+        self._state.pace(priority=priority)
+        nav_tok = self._frames.mark_frame_navigation("F_Hauptframe")
+        with self._state.driver_lock:
+            self._frames.switch_frame("F_Hauptframe")
+            Select(target_sel).select_by_value(target_str)  # type: ignore[arg-type]
+        return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=nav_tok)
+
+    def open_messages(
+        self,
+        msg_type: str = "spio",
+        *,
+        priority: str = "interactive",
+        start: int | None = None,
+        page_size: int | None = None,
+    ) -> str:
+        """Open `internalMessages` (e.g. `type=spio`, optional `&start=<offset>` / page size) in `F_Hauptframe`."""
         self._state.last_message_ui_warnings = ()
         raw_type = str(msg_type) if msg_type is not None else "spio"
         clean_type = re.sub(r"[^a-zA-Z0-9_-]", "", raw_type.strip())
+        clean_start = max(0, int(start)) if start is not None else None
         self._state.pace(priority=priority)
         with self._state.driver_lock:
             ensure_main_window_focused(self._state)
         sid_query = self._frames.resolve_sid_query()
         if sid_query:
-            q_str = (
-                f"action=internalMessages&type={clean_type}&{sid_query}"
-                if (clean_type and clean_type.lower() != "all")
-                else f"action=internalMessages&{sid_query}"
-            )
+            parts = ["action=internalMessages"]
+            if clean_type and clean_type.lower() != "all":
+                parts.append(f"type={clean_type}")
+            if clean_start is not None:
+                parts.append(f"start={clean_start}")
+            parts.append(sid_query)
             html = self._frames.open_frame_url_with_retry(
-                self._frames.build_internal_url(q_str),
+                self._frames.build_internal_url("&".join(parts)),
                 expected_action="internalMessages",
             )
+            if page_size is not None and int(page_size) >= 10:
+                resized = self.select_messages_page_size(int(page_size), priority=priority)
+                if isinstance(resized, str) and resized.strip():
+                    html = resized
             resolve_main_window_handle(self._state)
             return html
         html = self._open_messages_via_menu_click(clean_type)
         out = self._select_message_subtype_if_needed(clean_type, html)
+        if page_size is not None and int(page_size) >= 10:
+            resized = self.select_messages_page_size(int(page_size), priority=priority)
+            if isinstance(resized, str) and resized.strip():
+                out = resized
+        out = self._click_pager_offset_if_needed(clean_start, out)
         resolve_main_window_handle(self._state)
         return out
 

@@ -8,7 +8,10 @@ import inspect
 import logging
 import math
 import re
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
+
+if TYPE_CHECKING:
+    from backend.session.limiter import PageViewLimiter
 
 from selenium.common.exceptions import (
     ElementClickInterceptedException,
@@ -234,6 +237,26 @@ def safe_positive_timeout(
     val: object, default: float = 20.0, *, min_val: float = 0.05, max_val: float = 300.0
 ) -> float:
     return safe_bounded_float(val, default, min_val=min_val, max_val=max_val)
+
+
+def clamp_optional_limiter_wait(val: float | None) -> float | None:
+    """Bound optional max page-limiter wait seconds while preserving `None`."""
+    return None if val is None else safe_bounded_float(val, 60.0, min_val=0.0, max_val=3600.0)
+
+
+def format_chrome_attach_error(port_s: str, host: str) -> str:
+    """Format the actionable error when Chrome's remote debug port is unreachable."""
+    return (
+        f"No Chrome debug session is listening on {host}:{port_s}. "
+        f"Start Chrome with `python3 login.py --debug-port {port_s} --detach`."
+    )
+
+
+def resolve_default_page_limiter() -> PageViewLimiter:
+    """Return the package-level default `PageViewLimiter` instance."""
+    import backend.session.client as client_pkg
+
+    return client_pkg._DEFAULT_PAGE_VIEW_LIMITER
 
 
 def call_with_optional_priority(

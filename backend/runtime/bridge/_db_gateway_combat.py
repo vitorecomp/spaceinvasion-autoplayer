@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 import time
 
 from backend.combat.colonies import grade_colony_candidate
@@ -173,11 +173,19 @@ class _CombatGatewayMixin(_GatewayCore):
         self,
         *,
         folder_type: str | None = None,
-        limit: int = 500,
+        limit: int = 2000,
+        server_msg_ids: Collection[str] | None = None,
     ) -> frozenset[str]:
         """Return server message IDs already persisted with full content so undeleted rows are not re-opened."""
         with self._read_repositories() as repos:
-            return repos.messages.list_complete_server_msg_ids(folder_type=folder_type, limit=limit)
+            return repos.messages.list_complete_server_msg_ids(
+                folder_type=folder_type, limit=limit, server_msg_ids=server_msg_ids
+            )
+
+    def get_existing_game_message_uids(self, msg_uids: Sequence[str]) -> frozenset[str]:
+        """Return persisted `msg_uid` strings matching the candidate set without a fixed row limit."""
+        with self._read_repositories() as repos:
+            return repos.messages.list_existing_msg_uids(msg_uids)
 
     def record_game_messages(
         self,

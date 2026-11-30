@@ -357,7 +357,7 @@ def test_command_registry_60_commands_docs_dispatcher_loc_and_section4_ast() -> 
         for step in API_STEPS
         if step.command is not None and step.command.get("command") != "no_such_command"
     }
-    assert len(registered_names) == 92
+    assert len(registered_names) == 93
     assert registered_names == expected_names
     assert registered_names.isdisjoint(REMOVED_COMMANDS)
 

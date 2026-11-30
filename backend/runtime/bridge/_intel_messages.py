@@ -302,6 +302,7 @@ def ingest_page_messages_for_ctx(
     force_delete: bool = False,
     now_mono: float | None = None,
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None = None,
+    on_newly_inserted_fn: Callable[[Sequence[InboxMessage]], None] | None = None,
     budget: MessageSyncBudget | None = None,
 ) -> tuple[list[SpyReport], int, bool, str]:
     """Parse, persist, trigger side-effects, and batch-delete persisted inbox messages on one page."""
@@ -364,6 +365,8 @@ def ingest_page_messages_for_ctx(
     _process_newly_inserted_side_effects(
         ctx, state_cache, newly_inserted, excl=excl, on_transport_delivery_fn=on_transport_delivery_fn
     )
+    if newly_inserted and on_newly_inserted_fn is not None:
+        on_newly_inserted_fn(newly_inserted)
     if ctx.db is not None and any(m.category == "battle_report" for m in newly_inserted):
         check_battle_loot_watchdog(ctx)
     deleted, post_html = delete_persisted_messages_on_page(
