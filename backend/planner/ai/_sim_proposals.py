@@ -78,7 +78,7 @@ class ProposalDispatcher:
         )
 
     def _pig_smelting_suppressed(self) -> bool:
-        return (
+        return self._data.valuation_mode == "points" or (
             self._data.pig_build_value_enabled
             and self._data.valuation_mode == "starbase"
             and pig_smelting_unprofitable(self._data.price_weights)

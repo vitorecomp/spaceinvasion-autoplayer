@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 import time
 
@@ -29,49 +30,122 @@ def _resolve_hw_target(ctx: BridgeContext) -> tuple[int | None, str]:
     return (int(pl.planet_id) if pl.planet_id > 0 else None), str(pl.coords or "")
 
 
+def _occurrence_keys(rows: Sequence[tuple[str, float, str, str, bool]]) -> list[str]:
+    counts: Counter[tuple[str, str]] = Counter()
+    keys: list[str] = []
+    for ts_s, _row_ts, _dk, rew, _is_free in rows:
+        pair = (ts_s, rew)
+        counts[pair] += 1
+        n = counts[pair]
+        keys.append(f"{ts_s}|{rew}" if n == 1 else f"{ts_s}|{rew}#{n}")
+    return keys
+
+
 def _find_live_skip_indices(
     rows: Sequence[tuple[str, float, str, str, bool]],
+    occ_keys: Sequence[str],
+    seen_set: set[str],
     *,
     exclude_live_ts: float | None,
     exclude_live_reward: str,
+    exclude_live_prizes: Sequence[str] | None = None,
     exclude_live_count: int = 1,
 ) -> set[int]:
     if exclude_live_ts is None or exclude_live_count <= 0:
         return set()
-    rew_low = exclude_live_reward.strip().lower()
-    scored: list[tuple[int, float, int]] = []
+    target_cnt = max(1, int(exclude_live_count))
+    cands: list[tuple[int, float, str]] = []
     for idx, (_ts_s, row_ts, _dk, rew, _free) in enumerate(rows):
-        diff = abs(row_ts - exclude_live_ts)
-        if diff > _RECONCILE_MATCH_WINDOW_S:
+        if occ_keys[idx] in seen_set:
             continue
-        rew_rank = 0 if (rew_low and rew_low in rew.lower()) else 1
-        scored.append((rew_rank, diff, idx))
-    scored.sort()
-    return {item[2] for item in scored[: max(1, int(exclude_live_count))]}
+        diff = abs(row_ts - exclude_live_ts)
+        if diff <= _RECONCILE_MATCH_WINDOW_S:
+            cands.append((idx, diff, rew.strip().lower()))
+    if not cands:
+        return set()
+    tokens = [str(p).strip().lower() for p in (exclude_live_prizes or ()) if str(p or "").strip()]
+    if not tokens and exclude_live_reward.strip():
+        tokens = [exclude_live_reward.strip().lower()]
+    picked: set[int] = set()
+    for tok in tokens[:target_cnt]:
+        best: tuple[tuple[int, int, float, int], int] | None = None
+        for idx, diff, rew_low in cands:
+            if idx in picked or not rew_low:
+                continue
+            if rew_low == tok:
+                m_kind = 0
+            elif tok in rew_low or rew_low in tok:
+                m_kind = 1
+            else:
+                continue
+            rank = (0 if diff <= 15.0 else 1, m_kind, diff, idx)
+            if best is None or rank < best[0]:
+                best = (rank, idx)
+        if best is not None:
+            picked.add(best[1])
+    if len(picked) < target_cnt:
+        for idx, _diff, _rew_low in sorted(cands, key=lambda c: (c[1], c[0])):
+            if idx in picked:
+                continue
+            picked.add(idx)
+            if len(picked) >= target_cnt:
+                break
+    return picked
 
 
 def _match_existing_db_row(
-    unmatched: Sequence[tuple[int, float, str]],
-    consumed: set[int],
+    unmatched: list[tuple[float, str, list[int], Counter[str]]],
     *,
     row_ts: float,
     rew: str,
-) -> int:
+) -> bool:
     rew_low = rew.strip().lower()
     best_i = -1
     best_score: tuple[int, float] = (9, 999.0)
-    for idx, ah_ts, ah_msg in unmatched:
-        if idx in consumed:
+    best_tok: str | None = None
+    for idx, (ah_ts, ah_msg, cap_box, prize_counts) in enumerate(unmatched):
+        if cap_box[0] <= 0:
             continue
         diff = abs(ah_ts - row_ts)
-        rew_hit = bool(rew_low and rew_low in ah_msg.lower())
+        matched_tok: str | None = None
+        if rew_low:
+            if prize_counts.get(rew_low, 0) > 0:
+                matched_tok = rew_low
+            else:
+                for p_tok, p_cnt in prize_counts.items():
+                    if p_cnt > 0 and (p_tok in rew_low or rew_low in p_tok):
+                        matched_tok = p_tok
+                        break
+                if matched_tok is None and not prize_counts and rew_low in ah_msg.lower():
+                    matched_tok = ""
+        rew_hit = matched_tok is not None
         max_w = 180.0 if rew_hit else _RECONCILE_MATCH_WINDOW_S
         if diff <= max_w:
             cand = (0 if rew_hit else 1, diff)
             if cand < best_score:
                 best_score = cand
                 best_i = idx
-    return best_i
+                best_tok = matched_tok
+    if best_i >= 0:
+        unmatched[best_i][2][0] -= 1
+        if best_tok:
+            unmatched[best_i][3][best_tok] = max(0, unmatched[best_i][3][best_tok] - 1)
+        return True
+    return False
+
+
+def _load_db_bursts(
+    db: object,
+    *,
+    min_ts: float,
+    max_ts: float,
+) -> list[tuple[float, str, str, int, tuple[str, ...]]]:
+    try:
+        fn = db.get_executed_transmitter_bursts_in_window  # type: ignore[attr-defined]
+    except AttributeError:
+        rows = db.get_executed_transmitter_actions_in_window(since_ts=min_ts - 180.0, until_ts=max_ts + 180.0)  # type: ignore[attr-defined]
+        return [(ah_ts, ah_msg, ah_key, 1, ()) for ah_ts, ah_msg, ah_key in rows]
+    return list(fn(since_ts=min_ts - 180.0, until_ts=max_ts + 180.0))
 
 
 def reconcile_transmitter_history_rows(
@@ -80,10 +154,11 @@ def reconcile_transmitter_history_rows(
     *,
     exclude_live_ts: float | None = None,
     exclude_live_reward: str = "",
+    exclude_live_prizes: Sequence[str] | None = None,
     exclude_live_count: int = 1,
     now_ts: float | None = None,
 ) -> tuple[int, list[float]]:
-    """Persist missing win-table rows idempotently by `(server_ts_str, reward)` into `action_history`."""
+    """Persist missing win-table rows idempotently as an occurrence multiset per `(server_ts_str, reward)`."""
     if ctx.db is None or not history_rows:
         return 0, []
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
@@ -97,33 +172,33 @@ def reconcile_transmitter_history_rows(
     seen_keys: list[str] = [str(k) for k in raw_keys if k] if isinstance(raw_keys, list) else []
     seen_set = set(seen_keys)
     min_ts, max_ts = float(recent[0][1]), float(recent[-1][1])
-    db_rows = ctx.db.get_executed_transmitter_actions_in_window(since_ts=min_ts - 180.0, until_ts=max_ts + 180.0)
-    for _ah_ts, _ah_msg, ah_key in db_rows:
+    db_bursts = _load_db_bursts(ctx.db, min_ts=min_ts, max_ts=max_ts)
+    for _ah_ts, _ah_msg, ah_key, _cnt, _prizes in db_bursts:
         if ah_key:
             seen_set.add(ah_key)
-    unmatched = [(i, ah_ts, ah_msg) for i, (ah_ts, ah_msg, ah_key) in enumerate(db_rows) if not ah_key]
-    consumed: set[int] = set()
+    unmatched: list[tuple[float, str, list[int], Counter[str]]] = [
+        (ah_ts, ah_msg, [max(1, int(cnt))], Counter(p.strip().lower() for p in prizes if p.strip()))
+        for ah_ts, ah_msg, ah_key, cnt, prizes in db_bursts
+        if not ah_key
+    ]
+    occ_keys = _occurrence_keys(recent)
     live_skip_indices = _find_live_skip_indices(
         recent,
+        occ_keys,
+        seen_set,
         exclude_live_ts=exclude_live_ts,
         exclude_live_reward=exclude_live_reward,
+        exclude_live_prizes=exclude_live_prizes,
         exclude_live_count=exclude_live_count,
     )
     hw_pid, hw_coords = _resolve_hw_target(ctx)
     added, keys_changed = 0, False
     added_free_timestamps: list[float] = []
     for idx, (ts_s, row_ts, _dk, rew, is_free) in enumerate(recent):
-        key = f"{ts_s}|{rew}"
+        key = occ_keys[idx]
         if key in seen_set:
             continue
-        if idx in live_skip_indices:
-            seen_set.add(key)
-            seen_keys.append(key)
-            keys_changed = True
-            continue
-        matched = _match_existing_db_row(unmatched, consumed, row_ts=row_ts, rew=rew)
-        if matched >= 0:
-            consumed.add(matched)
+        if idx in live_skip_indices or _match_existing_db_row(unmatched, row_ts=row_ts, rew=rew):
             seen_set.add(key)
             seen_keys.append(key)
             keys_changed = True
@@ -244,6 +319,9 @@ def extract_transmitter_postprocess_kwargs(
         else 1,
         "history_entries": g("history_entries") if isinstance(g("history_entries"), (list, tuple)) else None,
         "history_rows": g("history_rows") if isinstance(g("history_rows"), (list, tuple)) else None,
+        "prizes": [str(p) for p in raw_pz if str(p or "").strip()]
+        if isinstance((raw_pz := g("prizes")), (list, tuple))
+        else None,
     }
     return free_rem, str(g("latest_reward") or ""), common_kw
 

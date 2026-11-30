@@ -12,7 +12,8 @@ from backend.core.economy_focus import (
     ECONOMY_FOCUS_BUILDOUT_COMPLETE_EVENT_KIND,
     ECONOMY_FOCUS_BUILDOUT_COMPLETE_MSG,
     ECONOMY_FOCUS_GROWTH_PROGRESS_META_KEY,
-    is_growth_economy_focus,
+    is_growth_or_rank_economy_focus,
+    is_rank_economy_focus,
 )
 from backend.core.model import GameState
 from backend.planner.economy_focus import compute_growth_buildout_progress
@@ -79,6 +80,7 @@ def _emit_milestone(
     details: dict[str, object],
     dedupe_key: str,
     eff_now: float,
+    target_name: str = "Growth",
 ) -> None:
     record_runtime_event(ctx, kind, source="economy_focus", message=message, details=details, ts=eff_now)
     if ctx.db is None:
@@ -91,7 +93,7 @@ def _emit_milestone(
             severity="info",
             category=kind,
             action_kind="ECONOMY_FOCUS",
-            target_name="Growth",
+            target_name=target_name,
             dedupe_key=dedupe_key,
             details=details,
             requires_action=False,
@@ -124,7 +126,7 @@ def evaluate_and_notify_growth_buildout(
     if not persist or ctx.db is None:
         return progress
 
-    if is_growth_economy_focus(cfg) and bool(progress.get("plan_matches_focus")):
+    if is_growth_or_rank_economy_focus(cfg) and bool(progress.get("plan_matches_focus")):
         done = coerce_int(progress.get("growth_steps_done"), 0)
         total = coerce_int(progress.get("growth_steps_total"), 0)
         rem = coerce_int(progress.get("growth_steps_remaining"), 0)
@@ -142,35 +144,44 @@ def evaluate_and_notify_growth_buildout(
             "optimizer_goals_total_planets": total_p,
             "co_run_id": co_run_id,
         }
+        rank_mode = is_rank_economy_focus(cfg)
+        mode_lbl = "Rank" if rank_mode else "Growth"
         if bool(progress.get("buildout_complete")) and not bool(updated_session.get("notified_100_pct")):
             msg = (
-                f"{ECONOMY_FOCUS_BUILDOUT_COMPLETE_MSG} "
-                f"({done}/{total} growth steps; {reached_p}/{total_p} planets at optimizer goals)."
+                f"Rank build-out complete: optimizer building goals reached ({done}/{total} plan steps; "
+                f"{reached_p}/{total_p} planets at optimizer goals). Switch back to Starbases when ready to smelt."
+                if rank_mode
+                else (
+                    f"{ECONOMY_FOCUS_BUILDOUT_COMPLETE_MSG} "
+                    f"({done}/{total} growth steps; {reached_p}/{total_p} planets at optimizer goals)."
+                )
             )
             _emit_milestone(
                 ctx,
                 kind=ECONOMY_FOCUS_BUILDOUT_COMPLETE_EVENT_KIND,
-                title="Growth build-out complete",
+                title=f"{mode_lbl} build-out complete",
                 message=msg,
                 details={**base_details, "milestone": "complete"},
                 dedupe_key=f"{ECONOMY_FOCUS_BUILDOUT_COMPLETE_EVENT_KIND}:{co_run_id}:{int(eff_now)}",
                 eff_now=eff_now,
+                target_name=mode_lbl,
             )
             updated_session["notified_100_pct"] = True
             updated_session["notified_90_pct"] = True
         elif total > 0 and done * 100 >= 90 * total and not bool(updated_session.get("notified_90_pct")):
             msg = (
-                f"Growth build-out reached {pct:.1f}% ({done}/{total} growth steps, {rem} remaining; "
+                f"{mode_lbl} build-out reached {pct:.1f}% ({done}/{total} growth steps, {rem} remaining; "
                 f"{reached_p}/{total_p} planets at optimizer goals)."
             )
             _emit_milestone(
                 ctx,
                 kind=ECONOMY_FOCUS_BUILDOUT_90PCT_EVENT_KIND,
-                title="Growth build-out 90% complete",
+                title=f"{mode_lbl} build-out 90% complete",
                 message=msg,
                 details={**base_details, "milestone": "90pct"},
                 dedupe_key=f"{ECONOMY_FOCUS_BUILDOUT_90PCT_EVENT_KIND}:{co_run_id}:{int(eff_now)}",
                 eff_now=eff_now,
+                target_name=mode_lbl,
             )
             updated_session["notified_90_pct"] = True
 

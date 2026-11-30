@@ -6,6 +6,7 @@ import heapq
 
 from backend.core.coercion import coerce_int
 from backend.planner.ai._late_game_horizon import accrue_weekly_starbase_flows
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE, points_weekly_mine_rates
 from backend.planner.ai._sim_lab_jit import has_unstarted_lab_step, next_lab_jit_wakeup_hours
 from backend.planner.ai._sim_queries import SimMutableState
 from backend.planner.ai._sim_smelting import SmeltingTracker
@@ -115,16 +116,21 @@ class RolloutEngine:
         if elapsed <= 0.0 or start_hour >= data.horizon_hours:
             return
         end_hour = min(data.horizon_hours, start_hour + elapsed)
-        g0 = g1 = g2 = g3 = 0.0
-        for planet in range(data.planet_count):
-            if sim.founded[planet]:
-                made = sim.output[planet]
-                g0 += made[1]
-                g1 += made[2]
-                g2 += made[3]
-                g3 += made[4]
-        keep = data.keep
-        r0, r1, r2, r3 = keep[0] * g0, keep[1] * g1, keep[2] * g2, keep[3] * g3
+        if data.valuation_mode == POINTS_VALUATION_MODE:
+            r0, r1, r2, r3 = points_weekly_mine_rates(
+                data.planet_count, sim.founded, sim.output, data.keep, smelting=sim.smelting
+            )
+        else:
+            g0 = g1 = g2 = g3 = 0.0
+            for planet in range(data.planet_count):
+                if sim.founded[planet]:
+                    made = sim.output[planet]
+                    g0 += made[1]
+                    g1 += made[2]
+                    g2 += made[3]
+                    g3 += made[4]
+            keep = data.keep
+            r0, r1, r2, r3 = keep[0] * g0, keep[1] * g1, keep[2] * g2, keep[3] * g3
         week = int(start_hour // PATH_HOURS_PER_WEEK)
         cursor = start_hour
         while cursor < end_hour and week < data.reward_weeks:

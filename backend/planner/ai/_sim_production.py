@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from backend.core.catalog import research_seconds
 from backend.core.coercion import coerce_finite_float
 from backend.planner.ai._end_date import remaining_discounted_hours_with_cap
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE
 from backend.planner.ai._sim_types import PlanetOutput, RateSnapshot, SimProblemData, Vec4, int_mapping
 from backend.planner.ai._slot_sat_helpers import resolve_sat_fixed_attack_vec
 from backend.planner.ai._types import (
@@ -69,8 +70,10 @@ class ProductionModel:
         self._flow_cache: dict[tuple[str, int, int, int], tuple[float, ...]] = {}
         self._solar_cache: dict[tuple[int, int], float] = {}
         self._accelerator_cache: dict[tuple[int, int, int], float] = {}
-        self._baseline_furnace_duty: float = max(
-            0.0, min(1.0, coerce_finite_float(data.problem.get("baseline_furnace_duty"), 0.0))
+        self._baseline_furnace_duty: float = (
+            0.0
+            if data.valuation_mode == POINTS_VALUATION_MODE
+            else max(0.0, min(1.0, coerce_finite_float(data.problem.get("baseline_furnace_duty"), 0.0)))
         )
 
     def remaining_discounted_hours(self, hour: float) -> float:
