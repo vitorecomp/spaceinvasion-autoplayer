@@ -169,10 +169,12 @@ class CommandRegistry(Generic[B]):
         bridge_ctx: object | None = bridge.ctx if isinstance(bridge, _BridgeWithCtx) else None
         marker_scope: AbstractContextManager[None] = nullcontext()
         if needs_browser_now and bridge_ctx is not None:
+            from backend.runtime.bridge._restart_priority import raise_if_bridge_restart_priority_hold
             from backend.runtime.bridge._shutdown_marker import browser_command_marker_scope
             from backend.runtime.bridge._shutdown_state import raise_if_shutting_down
 
             raise_if_shutting_down(bridge_ctx, label=f"browser command '{cmd}'")
+            raise_if_bridge_restart_priority_hold(bridge_ctx, cmd_name=cmd, parsed_params=parsed_params)
             marker_scope = browser_command_marker_scope(
                 bridge_ctx, command=cmd, dry_run=bool(payload.get("dry_run", False))
             )
@@ -211,6 +213,12 @@ class CommandRegistry(Generic[B]):
                 command_context(cmd, overwrite=False),
                 timed_cmd_phase("handler_s"),
             ):
+                if needs_browser_now and raw_ctx is not None:
+                    from backend.runtime.bridge._restart_priority import raise_if_bridge_restart_priority_hold
+
+                    raise_if_bridge_restart_priority_hold(
+                        raw_ctx, cmd_name=cmd, parsed_params=parsed_params, latch_if_blocked=False
+                    )
                 result = spec.handler(bridge, parsed_params)
             if bridge_ctx is not None:
                 kick_p0_deferred_persist(bridge_ctx)

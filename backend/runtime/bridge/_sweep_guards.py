@@ -22,6 +22,7 @@ from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._restart_priority import should_defer_browser_admission
 from backend.runtime.bridge._sweep_format import (
     check_sweep_view_price_deferral,
     sweep_debris_backlog_status_for_ctx,
@@ -166,6 +167,11 @@ def evaluate_auto_sweep_blocked_locked(
     if is_manual:
         return False, "", False
     eff_now = float(now_ts) if now_ts is not None else time.time()
+    restart_held, restart_hold_msg, _ = should_defer_browser_admission(
+        ctx, cmd_name="galaxy_sweep", now_ts=eff_now, latch_if_blocked=False
+    )
+    if restart_held:
+        return True, restart_hold_msg, False
     prob = get_ctx_gate_probation_status(ctx, now_ts=eff_now)
     if prob.active:
         win_lbl = "post-boot probation" if (prob.boot_active and not prob.gate_active) else "post-gate probation"
@@ -243,6 +249,11 @@ def check_sweep_start_preconditions_impl(
             p0_urg, p0_rsn = has_p0_escape_fn()
             if p0_urg:
                 return sweep_skip_payload(False, p0_rsn, get_state_fn(), preempted=True)
+            restart_held, restart_hold_msg, _ = should_defer_browser_admission(
+                ctx, cmd_name="galaxy_sweep", latch_if_blocked=False
+            )
+            if restart_held:
+                return sweep_skip_payload(False, restart_hold_msg, get_state_fn(), preempted=True)
             blocked, reason, is_hold = check_blocked_fn()
             if blocked:
                 return sweep_skip_payload(

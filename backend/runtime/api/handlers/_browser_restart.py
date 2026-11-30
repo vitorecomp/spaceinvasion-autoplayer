@@ -38,9 +38,8 @@ def _handle_restart_browser(
         background=params.background,
         ignore_boot_cooldown=params.ignore_boot_cooldown,
         publish_fn=lambda: bridge.publish_snapshot(),
+        in_progress_publish_fn=lambda: bridge.publish_bot_control_snapshot(),
     )
-    if not params.dry_run and not params.background:
-        bridge.publish_snapshot()
     return sanitize_json_dict(res)
 
 

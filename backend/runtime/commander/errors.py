@@ -17,6 +17,11 @@ from backend.core.coercion import cap_json_int, coerce_int, coerce_optional_int
 from backend.core.env import get_env
 from backend.core.planet_switch_hold import is_p0_escape_action, parse_planet_switch_hold_active
 from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.core.restart_priority import (
+    is_restart_hold_error_message,
+    is_restart_hold_exempt_action,
+    is_scheduled_ready_loop_hold_active,
+)
 from backend.runtime._logs_helpers import safe_summary_text
 from backend.runtime.commander._types import (
     CAPTCHA_STOP_MARKERS,
@@ -134,6 +139,11 @@ def is_galaxy_scan_busy_error(
         return True
     low = safe_cmd_str(error_text).lower()
     return "galaxy scan in progress" in low or "galaxy sweep in progress" in low
+
+
+def is_restart_hold_error(error_text: object = "") -> bool:
+    """Return True when an API error indicates a scheduled-restart priority hold rejection."""
+    return is_restart_hold_error_message(safe_cmd_str(error_text))
 
 
 def is_connection_refused_error(exc: BaseException, exc_txt: str = "") -> bool:
@@ -277,6 +287,47 @@ def is_bot_control_stopped(bot_ctrl: Mapping[str, object]) -> bool:
     )
 
 
+def is_browser_restart_priority_holding(bot_ctrl: Mapping[str, object] | None) -> bool:
+    """Return True when `/bot_status` signals a due scheduled restart holds non-exempt admission."""
+    if not isinstance(bot_ctrl, Mapping) or is_bot_control_stopped(bot_ctrl):
+        return False
+    br = bot_ctrl.get("browser_restart")
+    if not isinstance(br, Mapping):
+        return False
+    if bool(br.get("priority_hold_active")):
+        return True
+    return bool(is_scheduled_ready_loop_hold_active() and br.get("enabled") and br.get("scheduled_ready"))
+
+
+def classify_control_stop(
+    api: object,
+    *,
+    logger: logging.Logger | None = None,
+    action: object | None = None,
+) -> str | None:
+    """Return `'paused'` or `'restart_hold'` when automation is stopped, gated, or held, else `None`."""
+    if not isinstance(api, _BotControlProvider):
+        return None
+    bot_ctrl = api.get_bot_control()
+    if not isinstance(bot_ctrl, Mapping):
+        return None
+    if is_bot_control_stopped(bot_ctrl):
+        if logger is not None:
+            logger.info("[CMD] Pause or control gate active; stopping before next browser action.")
+        return "paused"
+    if action is not None and not is_p0_escape_action(action):
+        hold_active, hold_kind, _rem = parse_planet_switch_hold_active(bot_ctrl)
+        if hold_active:
+            if logger is not None:
+                logger.info("[CMD] Planet switch hold (%s) active; deferring non-P0 action.", hold_kind)
+            return "paused"
+    if is_browser_restart_priority_holding(bot_ctrl) and not is_restart_hold_exempt_action(action):
+        if logger is not None:
+            logger.info("[CMD] Scheduled browser restart priority hold active; deferring non-exempt browser action.")
+        return "restart_hold"
+    return None
+
+
 def is_automation_paused_or_gated(
     api: object,
     *,
@@ -284,22 +335,7 @@ def is_automation_paused_or_gated(
     action: object | None = None,
 ) -> bool:
     """Poll `/bot_status` and return True if automation is paused, gated, or held (non-P0)."""
-    if not isinstance(api, _BotControlProvider):
-        return False
-    bot_ctrl = api.get_bot_control()
-    if not isinstance(bot_ctrl, Mapping):
-        return False
-    if is_bot_control_stopped(bot_ctrl):
-        if logger is not None:
-            logger.info("[CMD] Pause or control gate active; stopping before next browser action.")
-        return True
-    if action is not None and not is_p0_escape_action(action):
-        hold_active, hold_kind, _rem = parse_planet_switch_hold_active(bot_ctrl)
-        if hold_active:
-            if logger is not None:
-                logger.info("[CMD] Planet switch hold (%s) active; deferring non-P0 action.", hold_kind)
-            return True
-    return False
+    return classify_control_stop(api, logger=logger, action=action) is not None
 
 
 def enter_automation_scope(api: object) -> contextlib.AbstractContextManager[None]:

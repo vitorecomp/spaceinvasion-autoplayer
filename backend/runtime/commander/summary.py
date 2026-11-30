@@ -25,7 +25,7 @@ from backend.runtime.commander._types import (
     PlanetCmdLike,
     PlannedActionCmdLike,
 )
-from backend.runtime.commander.errors import is_automation_paused_or_gated, safe_cmd_int, safe_cmd_str
+from backend.runtime.commander.errors import classify_control_stop, safe_cmd_int, safe_cmd_str
 from backend.runtime.commander.wakeup import compute_next_wakeup_seconds
 from backend.runtime.logs import append_tick_logs, format_action_summary, pick_next_action
 
@@ -280,14 +280,15 @@ def should_stop_batch_for_control(
 ) -> bool:
     """Check response stop flags and `/bot_status` pause/gates before continuing a live batch."""
     if stop_early:
-        if on_control_stop is not None and (
-            res_dict is None or bool(res_dict.get("paused")) or bool(res_dict.get("captcha_gate"))
-        ):
-            on_control_stop("paused")
-        return True
-    if live and is_automation_paused_or_gated(api, logger=logger, action=action):
         if on_control_stop is not None:
-            on_control_stop("paused")
+            if res_dict is not None and bool(res_dict.get("restart_hold")):
+                on_control_stop("restart_hold")
+            elif res_dict is None or bool(res_dict.get("paused")) or bool(res_dict.get("captcha_gate")):
+                on_control_stop("paused")
+        return True
+    if live and (stop_kind := classify_control_stop(api, logger=logger, action=action)) is not None:
+        if on_control_stop is not None:
+            on_control_stop(stop_kind)
         return True
     return False
 
@@ -333,8 +334,8 @@ def refresh_wait_buildings_if_needed(
         or not should_refresh_buildings_for_wait(state, actions)
     ):
         return state, actions
-    if live and is_automation_paused_or_gated(api, logger=logger):
-        note_stop("paused")
+    if live and (stop_kind := classify_control_stop(api, logger=logger)) is not None:
+        note_stop(stop_kind)
         return state, actions
     refetched = api.get_state(include_buildings=True)
     if isinstance(refetched, GameStateCmdLike):

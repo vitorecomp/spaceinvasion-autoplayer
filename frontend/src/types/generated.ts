@@ -1611,7 +1611,10 @@ export interface BrowserRestartStatusData {
   all_conditions_hold?: boolean;
   manual_eligible?: boolean;
   scheduled_due?: boolean;
+  scheduled_gap_eligible?: boolean;
   scheduled_ready?: boolean;
+  priority_hold_active?: boolean;
+  priority_hold_reason?: string | null;
   standing_save_deferring?: boolean;
   standing_save?: BrowserRestartStandingSavePayload;
   standing_save_deadline_ts?: number | null;

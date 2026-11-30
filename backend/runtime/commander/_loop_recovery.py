@@ -11,6 +11,7 @@ import requests
 from backend.core.coercion import fmt_compact_int
 from backend.core.config import StrategyConfig, strategy_config_from_dict
 from backend.core.redaction import format_clean_error, redact_sensitive
+from backend.runtime.commander._browser_restart import recover_from_restart_hold_error
 from backend.runtime.commander._types import (
     LOOP_BOUNDARY_ERRORS,
     RATE_LIMIT_MARKERS,
@@ -25,6 +26,7 @@ from backend.runtime.commander.errors import (
     is_captcha_error,
     is_connection_refused_error,
     is_galaxy_scan_busy_error,
+    is_restart_hold_error,
     maybe_run_hold_hostile_home_check,
     recover_alive_api_timeout,
     safe_cmd_str,
@@ -283,6 +285,7 @@ def handle_api_tick_error(
     *,
     eff_min_interval_s: float,
     run_loop: bool,
+    effective_live: bool | None = None,
     logger: logging.Logger,
     jitter_fn: Callable[[float, float], float],
     sleep_fn: Callable[[float], None],
@@ -294,6 +297,11 @@ def handle_api_tick_error(
     if is_captcha_error(exc_txt):
         wait_s = pause_on_captcha(api, rt_state, exc_txt, eff_min_interval_s=eff_min_interval_s, logger=logger)
         return (None, wait_s) if run_loop else (0, None)
+    if is_restart_hold_error(exc_txt):
+        live_flag = bool(opts.live if effective_live is None else effective_live)
+        return recover_from_restart_hold_error(
+            api, tick_s, eff_min_interval_s, run_loop, live_flag, logger, report_commander_telemetry_safe
+        )
     if is_galaxy_scan_busy_error(exc_txt):
         logger.info("[CMD tick %s] Galaxy scan in progress; deferring actions until sweep finishes.", tick_s)
         wait_sw = max(2.0, min(4.0, eff_min_interval_s))
