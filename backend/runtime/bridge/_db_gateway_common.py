@@ -205,10 +205,6 @@ class _TelemetryHwmRepoProto(Protocol):
     def complete_open_tutorial_steps(self, *, ts: float) -> object: ...
 
 
-class _SettingsHwmRepoProto(Protocol):
-    def upsert_meta_json(self, key: str, value: object, *, ts: float | None = None) -> object: ...
-
-
 class _TutorialTaskProto(Protocol):
     @property
     def description(self) -> str: ...
@@ -272,18 +268,18 @@ def sync_snapshot_tutorial_progress(
     )
 
 
-def persist_escape_snapshot_hwm(
+def attach_escape_snapshot_hwm(
     telemetry: _TelemetryHwmRepoProto,
-    settings: _SettingsHwmRepoProto,
+    latest_meta: dict[str, object],
     recorded_exec_action_id: int,
     now_ts: float,
 ) -> None:
-    """Commit `escape_snapshot_hwm` atomically alongside `latest_game_state`."""
+    """Embed `escape_snapshot_hwm` inside `latest_meta` atomically before persisting `latest_game_state`."""
     recent = telemetry.list_recent_actions(limit=10)
     db_exec_id = max((int(r.id) for r in recent if r.executed and not r.dry_run), default=0)
     hwm_id = max(int(recorded_exec_action_id) if recorded_exec_action_id > 0 else 0, db_exec_id)
     if hwm_id > 0:
-        settings.upsert_meta_json("escape_snapshot_hwm", {"action_id": hwm_id, "ts": now_ts}, ts=now_ts)
+        latest_meta["escape_snapshot_hwm"] = {"action_id": hwm_id, "ts": now_ts}
 
 
 __all__ = [
@@ -293,8 +289,8 @@ __all__ = [
     "_loads_list",
     "_safe_float",
     "_safe_int",
+    "attach_escape_snapshot_hwm",
     "notification_to_dict",
-    "persist_escape_snapshot_hwm",
     "server_day_key",
     "sync_snapshot_tutorial_progress",
 ]

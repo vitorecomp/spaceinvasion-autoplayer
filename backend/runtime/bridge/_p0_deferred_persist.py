@@ -166,9 +166,10 @@ def reconcile_post_crash_escape_actions(
     gs_ts = coerce_finite_float(persisted_gs.timestamp, 0.0) if persisted_gs is not None else 0.0
     eff_snap_ts = max(snap_wall, gs_ts)
     try:
-        hwm_raw: object = db.load_meta_json("escape_snapshot_hwm")
+        latest_raw: object = db.load_meta_json("latest_game_state")
     except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
-        hwm_raw = None
+        latest_raw = None
+    hwm_raw: object = latest_raw.get("escape_snapshot_hwm") if isinstance(latest_raw, Mapping) else None
     hwm_action_id = coerce_int(hwm_raw.get("action_id"), 0) if isinstance(hwm_raw, Mapping) else 0
     hwm_ts = coerce_finite_float(hwm_raw.get("ts"), 0.0) if isinstance(hwm_raw, Mapping) else 0.0
     query_since = max(0.0, min(eff_snap_ts, hwm_ts) - 5.0) if hwm_ts > 0.0 else max(0.0, eff_snap_ts - 5.0)

@@ -33,7 +33,7 @@ from backend.runtime.bridge._db_gateway_common import (
     _loads_list,
     _safe_float,
     _safe_int,
-    persist_escape_snapshot_hwm,
+    attach_escape_snapshot_hwm,
     sync_snapshot_tutorial_progress,
 )
 
@@ -117,8 +117,8 @@ class _StateGatewayMixin(_GatewayCore):
                 refresh_colony_candidates_hot(repos.session, own_coords, ts=now_ts)
             if touched:
                 refresh_galaxy_sectors_hot(repos.session, touched, ts=now_ts)
+            attach_escape_snapshot_hwm(repos.telemetry, latest_meta, self._last_recorded_exec_action_id, now_ts)
             repos.settings.upsert_meta_json("latest_game_state", latest_meta, ts=now_ts)
-            persist_escape_snapshot_hwm(repos.telemetry, repos.settings, self._last_recorded_exec_action_id, now_ts)
 
         self._bump_change()
         return self.get_rank_samples()
