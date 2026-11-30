@@ -11,6 +11,7 @@ from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.page_purpose import RANK_ACTION, page_purpose
 from backend.planner.heuristics import attach_action_etas
+from backend.runtime.bridge import _runtime_persist_scope as _persist_scope
 from backend.runtime.bridge._alien_status import record_alien_attack_outcome, record_alien_setup_result
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_after_state import build_execution_summary, refresh_after_state_and_plan
@@ -39,6 +40,7 @@ from backend.runtime.bridge._ledgers_transmitter import attach_transmitter_execu
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
 from backend.runtime.bridge._lock_timing import timed_cmd_phase
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
+from backend.runtime.bridge._transport_exec_meta import prepare_execution_state
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.merchant_status import get_merchant_status, record_merchant_trade_outcome
@@ -53,7 +55,8 @@ from backend.runtime.bridge.universe_guard import (
     raise_if_automation_blocked,
     verify_or_stamp_live_universe,
 )
-from backend.session.client import GameBrowserClient, p0_limiter_exempt_scope
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client import GameBrowserClient, RateLimitError, p0_limiter_exempt_scope
 from backend.session.executor import ActionExecutor, ExecutionResult, build_merchant_window_closed_result
 
 
@@ -170,7 +173,15 @@ class ActionExecutionService:
         Every page loaded on the way, the checks before and the state read after included, is counted
         under the kind of the action: that is what the action costs in pages.
         """
-        with page_purpose(action.kind, rank=RANK_ACTION):
+        with (
+            page_purpose(action.kind, rank=RANK_ACTION),
+            _persist_scope.action_execution_persist_scope(
+                self.__dict__.get("_ctx"),
+                flush_fn=self._lifecycle.persist_runtime_state if "_lifecycle" in self.__dict__ else None,
+                dry_run=dry_run,
+                skip_flush_errors=(AntiBotChallengeError, RateLimitError, SpaceInvasionAuthError),
+            ),
+        ):
             return self._execute_and_summarize(
                 cmd,
                 client,
@@ -252,7 +263,7 @@ class ActionExecutionService:
             if ledger_hit:
                 ctx.invalidate_dashboard_cache()
             if slot_obs or slot_cd or ledger_hit:
-                self._lifecycle.persist_runtime_state()
+                _persist_scope.persist_or_defer_runtime_state(ctx, self._lifecycle.persist_runtime_state)
         if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
         if not dry_run and isinstance(executor, ActionExecutor):
@@ -312,9 +323,7 @@ class ActionExecutionService:
                 if abort_resp is not None:
                     return abort_resp
 
-            exec_state = state
-            if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
-                exec_state = self._hooks.on_attach_raid_stats(state)
+            exec_state = prepare_execution_state(self._ctx, state, planned, hooks=self._hooks)
             res: ExecutionResult | None = None
             if planned.kind == "MERCHANT_TRADE":
                 ms_now = get_merchant_status(ctx)
@@ -327,22 +336,23 @@ class ActionExecutionService:
             executor = ctx.pick_executor(dry_run)
             eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
             if res is None:
-                try:
-                    if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                        res = executor.execute_action(
-                            client, exec_state, planned, active_planet_confirmed=eff_confirmed
-                        )
-                    else:
-                        res = executor.execute_action(client, exec_state, planned)
-                finally:
-                    if res is None and not dry_run:
-                        raw_pid = executor.last_observed_active_planet_id
-                        raw_conf = executor.last_observed_active_planet_confirmed
-                        self._state_cache.sync_observed_active_planet_state(
-                            state,
-                            obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
-                            obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
-                        )
+                with _persist_scope.persist_on_unexpected_crash(ctx, enabled=not dry_run):
+                    try:
+                        if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
+                            res = executor.execute_action(
+                                client, exec_state, planned, active_planet_confirmed=eff_confirmed
+                            )
+                        else:
+                            res = executor.execute_action(client, exec_state, planned)
+                    finally:
+                        if res is None and not dry_run:
+                            raw_pid = executor.last_observed_active_planet_id
+                            raw_conf = executor.last_observed_active_planet_confirmed
+                            self._state_cache.sync_observed_active_planet_state(
+                                state,
+                                obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
+                                obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
+                            )
 
         if client is not None and (url_now := extract_client_current_url(client)):
             ctx.last_url = url_now

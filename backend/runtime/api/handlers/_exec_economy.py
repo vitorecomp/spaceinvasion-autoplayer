@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import observe_economy_html
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 
@@ -82,7 +83,7 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
                     "economy_rates": {},
                     "blast_furnace_pct": 0,
                     "metal_production_enabled": False,
-                    "state": asdict(bridge.attach_raid_stats(state)),
+                    "state": asdict(state),
                 }
             )
         client = session.get_client()
@@ -100,7 +101,9 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
         observe_economy_html(ctx, e_html, planet_id=planet.planet_id, state=ctx.last_state or state)
         synced_state = bridge.state_cache.refresh_cached_economy(ctx.last_state or state)
         bf_pct = safe_api_int((ctx.economy_rates.get(planet.planet_id) or rates or {}).get("resource2", 100), 100)
-        bridge.publish_snapshot()
+        mark_snapshot_dirty_for(ctx)
+        ctx.snapshot_dirty = True
+        bridge.refresh_bot_control_status_snapshot()
         return sanitize_json_dict(
             {
                 "ok": True,
@@ -109,7 +112,7 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
                 "economy_rates": dict(ctx.economy_rates.get(planet.planet_id) or rates or {}),
                 "blast_furnace_pct": bf_pct,
                 "metal_production_enabled": bf_pct > 0,
-                "state": asdict(bridge.attach_raid_stats(synced_state)),
+                "state": asdict(synced_state),
             }
         )
 

@@ -26,6 +26,13 @@ from backend.runtime.bridge._gate_hygiene import (
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
+from backend.runtime.bridge._hot_snapshot_worker import enqueue_gateway_state_snapshot
+from backend.runtime.bridge._runtime_persist_scope import (
+    is_hot_snapshot_deferred,
+    mark_runtime_persist_deferred,
+    skip_hot_flush_on_persist_scope,
+)
+from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     has_matured_fleet_queue,
@@ -311,9 +318,29 @@ def commit_recorded_state_metadata(
         ctx.last_shipyard_sync_at = now
         ctx.last_shipyard_sync_sig = (pid_sig, b9_lvl, res_sig)
     if ctx.db is not None:
-        ctx.rank_samples = [dict(r) for r in ctx.db.record_state_snapshot(merged) if isinstance(r, Mapping)]
-        ctx.db.record_full_state_snapshot(merged, (), source="bridge", min_interval_seconds=600.0)
-        persist_runtime_fn()
+        if is_hot_snapshot_deferred():
+
+            def _apply_rank_samples(samples: list[dict[str, object]]) -> None:
+                ctx.rank_samples = samples
+                ctx.snapshot_dirty = True
+                mark_snapshot_dirty_for(ctx)
+
+            enqueue_gateway_state_snapshot(
+                ctx.db,
+                merged,
+                on_rank_samples=_apply_rank_samples,
+                full_min_interval_seconds=600.0,
+            )
+        else:
+            try:
+                ctx.db.flush_pending_state_writes()
+            except AttributeError:
+                pass
+            ctx.rank_samples = [dict(r) for r in ctx.db.record_state_snapshot(merged) if isinstance(r, Mapping)]
+            ctx.db.record_full_state_snapshot(merged, (), source="bridge", min_interval_seconds=600.0)
+        if not mark_runtime_persist_deferred(ctx):
+            with skip_hot_flush_on_persist_scope(True):
+                persist_runtime_fn()
     else:
         ctx.rank_samples = [
             dict(r) for r in record_rank_snapshot(ctx.rank_history_path, merged) if isinstance(r, Mapping)

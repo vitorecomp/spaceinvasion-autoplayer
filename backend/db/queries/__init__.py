@@ -60,6 +60,7 @@ from backend.db.queries.gateway_reads import (
     query_recycle_debris_candidates,
     query_spy_fleet_opens_since,
     query_spy_research_observations,
+    query_state_snapshot_stamp,
 )
 from backend.db.queries.hub_ledger import (
     HubCargoFlightEvent,
@@ -174,6 +175,7 @@ __all__ = [
     "query_spy_hygiene_state",
     "query_spy_research_observations",
     "query_spy_targets",
+    "query_state_snapshot_stamp",
     "query_target_raid_risks",
     "query_toplist_watch_rows",
     "rebuild_hot_tables_sql",

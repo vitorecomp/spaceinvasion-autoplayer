@@ -380,6 +380,8 @@ class BridgeLifecycleService:
         flush_lock_hold_stats(ctx, force=True)
         with browser_lock_context("lifecycle_close"), ctx.lock:
             if not ctx.db_closed:
+                if ctx.db is not None:
+                    ctx.db.flush_pending_state_writes(timeout_s=2.0)
                 if ctx.db is not None and (
                     ctx.page_limiter.total_views() > 0
                     or ctx.last_state is not None

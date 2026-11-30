@@ -158,11 +158,12 @@ class RuntimeDatabaseGateway(
 
     def close(self) -> None:
         """Dispose the underlying `DatabaseStore` connection pool."""
+        self.close_hot_writer()
         self._store.close()
 
     def summary(self) -> dict[str, object]:
         """Return PostgreSQL table counts, tiers, migration info, and dashboard previews."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rec = query_db_summary(session, recent_actions_limit=12, spy_targets_limit=25)
             migs = self._store.settings_repo(session).list_schema_migrations()
 
@@ -238,7 +239,7 @@ class RuntimeDatabaseGateway(
 
     def get_newest_snapshot_universe(self) -> tuple[int, float] | None:
         """Return `(universe_id, ts)` from the newest snapshot row in this database, or `None`."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_newest_snapshot_universe(session)
 
     def get_latest_target_full_battle_loot(self, target_coords: str) -> tuple[int, int, int, int] | None:
@@ -258,7 +259,7 @@ class RuntimeDatabaseGateway(
 
     def verify_schema(self, *, full_integrity: bool = False) -> dict[str, object]:
         """Verify PostgreSQL catalog tables, ORM zero-drift equivalence, Alembic revision, and ledger."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             ver = query_db_verify(session, self._store.db_engine)
         return {
             "ok": ver.ok,

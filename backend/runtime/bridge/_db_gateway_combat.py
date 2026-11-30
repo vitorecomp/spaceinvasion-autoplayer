@@ -43,7 +43,7 @@ class _CombatGatewayMixin(_GatewayCore):
         include_telemetry_summary: bool = True,
     ) -> dict[str, object]:
         """Compute full raid KPIs, per-target stats, bash blocks, and telemetry summary."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_raid_stats_detailed(
                 session,
                 window_seconds=window_seconds,
@@ -84,7 +84,7 @@ class _CombatGatewayMixin(_GatewayCore):
         loot: Mapping[str, object] | None = None,
     ) -> None:
         """Append one raid row and clear expired target block cooldowns."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.raids.record_raid(
                 target_coords,
                 attacked_ts=attacked_ts,
@@ -107,7 +107,7 @@ class _CombatGatewayMixin(_GatewayCore):
     ) -> None:
         """Upsert target cooldown block and append a `bash_blocks` ledger row."""
         eff_ts = blocked_ts if blocked_ts is not None else ts
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.raids.record_target_block(
                 target_coords, blocked_until_ts=blocked_until_ts, reason=reason, is_bash=is_bash, blocked_ts=eff_ts
             )
@@ -122,8 +122,8 @@ class _CombatGatewayMixin(_GatewayCore):
     ) -> list[dict[str, object]]:
         """List structured battle reports ordered newest first."""
         eff_coords = target_coords if target_coords is not None else coords
-        with self._store.session() as session:
-            with self._store.repositories() as repos:
+        with self._read_session() as session:
+            with self._read_repositories() as repos:
                 rows = repos.raids.list_battle_reports(target_coords=eff_coords, limit=limit)
             return serialize_battle_reports_with_fallback(session, rows)
 
@@ -131,7 +131,7 @@ class _CombatGatewayMixin(_GatewayCore):
         """List structured recycle reports (filtering non-recycle fleet notices)."""
         lim = max(1, _safe_int(limit, 200))
         fetch_lim = min(5000, max(lim * 3, lim + 100))
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.messages.list_recycle_reports(coords=coords, limit=fetch_lim)
         out: list[dict[str, object]] = []
         for r in rows:
@@ -152,7 +152,7 @@ class _CombatGatewayMixin(_GatewayCore):
         limit: int = 200,
     ) -> list[dict[str, object]]:
         """List persisted inbox messages ordered newest first."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.messages.list_messages(
                 category=category,
                 exclude_categories=exclude_categories,
@@ -169,7 +169,7 @@ class _CombatGatewayMixin(_GatewayCore):
         limit: int = 500,
     ) -> frozenset[str]:
         """Return server message IDs already persisted with full content so undeleted rows are not re-opened."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             return repos.messages.list_complete_server_msg_ids(folder_type=folder_type, limit=limit)
 
     def record_game_messages(
@@ -202,7 +202,7 @@ class _CombatGatewayMixin(_GatewayCore):
                     parsed_data=m.parsed_data,
                 )
             )
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             persisted, newly_uids = repos.messages.ingest_messages(inputs, ts=ts)
         if persisted:
             self._bump_change()
@@ -210,7 +210,7 @@ class _CombatGatewayMixin(_GatewayCore):
 
     def mark_game_messages_deleted(self, msg_uids: Sequence[str], *, ts: float | None = None) -> int:
         """Mark inbox messages deleted in-game while preserving archive rows."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             cnt = repos.messages.mark_deleted_in_game(msg_uids, ts=ts)
         if cnt > 0:
             self._bump_change()
@@ -218,7 +218,7 @@ class _CombatGatewayMixin(_GatewayCore):
 
     def get_discarded_colony_coords(self) -> set[str]:
         """Return normalized operator-discarded free colony coordinates."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             return set(repos.colonies.get_discarded_coords())
 
     def discard_colony_candidate(
@@ -228,7 +228,7 @@ class _CombatGatewayMixin(_GatewayCore):
         eff_now = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
         norm_c = normalize_coords(str(coords).strip())
         clean_reason = _clean_str(reason or "operator_discard", 160) or "operator_discard"
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             cnt = repos.colonies.discard_candidate(norm_c, reason=clean_reason, ts=eff_now)
         self._bump_change()
         return {
@@ -241,7 +241,7 @@ class _CombatGatewayMixin(_GatewayCore):
 
     def restore_colony_candidate(self, coords: str, *, ts: float | None = None) -> bool:
         """Restore a previously discarded colony candidate coordinate."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             restored = repos.colonies.restore_candidate(coords, ts=ts)
         if restored:
             self._bump_change()
@@ -265,7 +265,7 @@ class _CombatGatewayMixin(_GatewayCore):
         )
         eff_limit = max(1, _safe_int(limit, 200))
         norm_origin = normalize_coords(origin_coords) if origin_coords else ""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_colony_candidates(
                 session,
                 origin_coords=norm_origin,
@@ -316,7 +316,7 @@ class _CombatGatewayMixin(_GatewayCore):
         ts: float | None = None,
     ) -> dict[str, object]:
         """Append one colonization attempt event."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rec = repos.colonies.record_attempt(
                 target_coords=target_coords,
                 event_type=event_type,
@@ -340,13 +340,13 @@ class _CombatGatewayMixin(_GatewayCore):
 
     def get_colony_attempts(self, *, limit: int = 100, target_coords: str | None = None) -> list[dict[str, object]]:
         """List colonization attempts ordered newest first."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.colonies.list_attempts(limit=limit, target_coords=target_coords)
         return [colony_attempt_to_dict(r) for r in rows]
 
     def get_colony_attempts_summary(self) -> dict[str, object]:
         """Return aggregated colonization KPIs and per-coordinate attempt counters."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             summary = query_colony_attempts_summary(session)
         return {
             "total_events": cap_json_int(summary.total_events),
@@ -386,7 +386,7 @@ class _CombatGatewayMixin(_GatewayCore):
         now_ts: float | None = None,
     ) -> dict[str, object]:
         """Return chronological Built / Lost / Settled ship events and per-hull totals."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_ship_ledger(
                 session, own_nickname=own_nickname, owned_ships_by_key=owned_ships_by_key, limit=limit, now_ts=now_ts
             )
