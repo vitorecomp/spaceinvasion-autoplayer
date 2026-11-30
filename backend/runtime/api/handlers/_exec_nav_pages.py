@@ -27,8 +27,10 @@ from backend.runtime.api.handlers._exec_nav_frames import (
     open_navigate_tool_subpage,
     resolve_navigate_action_source,
 )
-from backend.runtime.api.validation import FieldBounds
+from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._advent_state import observe_advent_home_html
 from backend.runtime.bridge._helpers import (
+    ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_TOOL_SUBPAGES,
     BRIDGE_RUNTIME_ERRORS,
     parse_command_int,
@@ -48,6 +50,7 @@ from backend.runtime.bridge._space_pass import record_space_pass_observed
 from backend.runtime.bridge.specialization import observe_specialization_html
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
+from backend.session.client._event_nav import open_header_bar_action_impl
 from backend.session.executor import ActionExecutor
 
 _DIRECT_URL_FALLBACK_ACTIONS: frozenset[str] = frozenset(
@@ -112,6 +115,17 @@ def _navigate_open_html(client: GameBrowserClient, action: str, params: Navigate
     call_with_optional_priority(client.ensure_in_game, priority="interactive")
     if action in ALLOWED_TOOL_SUBPAGES:
         return open_navigate_tool_subpage(client, action)
+    if action in ALLOWED_HEADER_BAR_ACTIONS:
+        try:
+            return str(
+                call_with_optional_priority(open_header_bar_action_impl, client, action, priority="interactive") or ""
+            )
+        except LookupError as exc:
+            raise ApiRequestError(
+                f"Visible header link for {action!r} was not found.",
+                error_code="header_link_not_found",
+                field="action",
+            ) from exc
     if action == "internalGalaxy" and (gal_int is not None or sys_int is not None):
         return str(
             call_with_optional_priority(client.open_galaxy, galaxy=gal_int, system=sys_int, priority="interactive")
@@ -150,6 +164,7 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
         if not is_server_rate_limit_html(html) and "bitmeup-login" not in low_h and "sip-tab-universe" not in low_h:
             db_info = parse_daily_login_bonus(html)
             bridge.note_daily_login_bonus_seen_locked(present=bool(db_info.get("present", False)), daily_info=db_info)
+            observe_advent_home_html(ctx, html)
             if db_info.get("present"):
                 bridge.refresh_bot_control_status_snapshot()
             return parse_home_metadata(html)[0]

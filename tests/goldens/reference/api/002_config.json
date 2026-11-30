@@ -12,6 +12,7 @@
   "config": {
    "account_end_utc": "",
    "action_batch_interval_seconds": 120,
+   "advent_calendar_auto_open": true,
    "ai_accelerator_payback_enabled": true,
    "ai_adaptive_execution": false,
    "ai_pig_build_value_enabled": true,

@@ -9,6 +9,7 @@
    "active_config": {
     "account_end_utc": "",
     "action_batch_interval_seconds": 120,
+    "advent_calendar_auto_open": true,
     "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
@@ -426,6 +427,7 @@
    "effective_config": {
     "account_end_utc": "",
     "action_batch_interval_seconds": 120,
+    "advent_calendar_auto_open": true,
     "ai_accelerator_payback_enabled": true,
     "ai_adaptive_execution": false,
     "ai_pig_build_value_enabled": true,
@@ -6397,6 +6399,7 @@
   "config": {
    "account_end_utc": "",
    "action_batch_interval_seconds": 120,
+   "advent_calendar_auto_open": true,
    "ai_accelerator_payback_enabled": true,
    "ai_adaptive_execution": false,
    "ai_pig_build_value_enabled": true,
@@ -6805,6 +6808,7 @@
     "spy_report": 1
    },
    "persisted_meta_keys": [
+    "advent_calendar_state",
     "alien_status",
     "bridge_runtime_state",
     "custom_planet_names",
@@ -7270,7 +7274,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 15,
+     "meta": 16,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7278,7 +7282,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 144
+    "hot_total_rows": 145
    },
    "tutorial_history": [
     {
