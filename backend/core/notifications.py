@@ -15,6 +15,7 @@ ACTION_REQUIRED_CATEGORIES: frozenset[str] = frozenset(
     }
 )
 ACTION_ABORTED_DEDUPE_WINDOW_SECONDS: float = 6.0 * 3600.0
+INFO_NOTIFICATION_TTL_SECONDS: float = 24.0 * 3600.0
 
 _SEVERITY_RANKS: dict[str, int] = {
     "info": 0,
@@ -97,6 +98,66 @@ def _parse_details_json(details_json: str | None) -> dict[str, object]:
     except (TypeError, ValueError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def _coerce_details_dict(details: Mapping[str, object] | str | None) -> dict[str, object]:
+    if details is None:
+        return {}
+    if isinstance(details, Mapping):
+        return {str(k): v for k, v in details.items()}
+    if isinstance(details, str):
+        return _parse_details_json(details)
+    return {}
+
+
+def build_notification_resolution(*, who: str, why: str, when: float) -> dict[str, object]:
+    """Build canonical `details.resolution` metadata (`who`, `why`, `when`)."""
+    clean_who = str(who or "bot").strip()[:64] or "bot"
+    clean_why = str(why or "").strip()[:500] or "Resolved"
+    return {
+        "who": clean_who,
+        "why": clean_why,
+        "when": round(float(when), 3),
+    }
+
+
+def merge_notification_resolution(
+    details: Mapping[str, object] | str | None,
+    *,
+    who: str,
+    why: str,
+    when: float,
+) -> dict[str, object]:
+    """Copy `details` and attach structured `resolution` (`who`, `why`, `when`)."""
+    merged = _coerce_details_dict(details)
+    merged["resolution"] = build_notification_resolution(who=who, why=why, when=when)
+    return merged
+
+
+def strip_notification_resolution(details: Mapping[str, object] | str | None) -> dict[str, object]:
+    """Copy `details` with any stored `resolution` key removed."""
+    cleaned = _coerce_details_dict(details)
+    cleaned.pop("resolution", None)
+    return cleaned
+
+
+def extract_notification_resolution(details: Mapping[str, object] | str | None) -> dict[str, object] | None:
+    """Return normalized `details['resolution']` mapping if present, else None."""
+    d_map = _coerce_details_dict(details)
+    raw = d_map.get("resolution")
+    if not isinstance(raw, Mapping):
+        return None
+    who = str(raw.get("who") or "").strip()
+    why = str(raw.get("why") or "").strip()
+    when_raw = raw.get("when")
+    when_f = float(when_raw) if isinstance(when_raw, (int, float)) and not isinstance(when_raw, bool) else None
+    if not who and not why and when_f is None:
+        return None
+    return {
+        "who": who or "bot",
+        "why": why,
+        "when": round(when_f, 3) if when_f is not None else None,
+    }
 
 
 def notification_requires_action(
@@ -200,10 +261,15 @@ def build_action_validation_notification_payload(
 __all__ = [
     "ACTION_ABORTED_DEDUPE_WINDOW_SECONDS",
     "ACTION_REQUIRED_CATEGORIES",
+    "INFO_NOTIFICATION_TTL_SECONDS",
     "build_action_validation_dedupe_key",
     "build_action_validation_notification_payload",
+    "build_notification_resolution",
     "classify_action_abort_reason",
+    "extract_notification_resolution",
     "merge_notification_details_requires_action",
+    "merge_notification_resolution",
     "notification_requires_action",
     "notification_severity_rank",
+    "strip_notification_resolution",
 ]

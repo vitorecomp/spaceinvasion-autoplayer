@@ -376,5 +376,6 @@ def record_action_and_manual_queue(
         )
         ctx.dash_ag_cache_json = None
     if not dry_run:
-        lifecycle.record_action_validation_notification_locked(cmd, res)
+        if not (res.executed and res.validated):
+            lifecycle.record_action_validation_notification_locked(cmd, res)
         lifecycle.persist_runtime_state()

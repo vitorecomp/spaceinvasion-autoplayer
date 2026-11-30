@@ -228,10 +228,7 @@ class ActionExecutionService:
         record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
         fleet_telemetry = (
             build_fleet_launch_telemetry(
-                ctx,
-                state,
-                res,
-                slot_limits={p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets},
+                ctx, state, res, slot_limits={p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets}
             )
             if (res.executed and not dry_run)
             else None
@@ -255,13 +252,12 @@ class ActionExecutionService:
             extra_details=fleet_telemetry,
         )
         if not dry_run:
-            persist_fleet_meta = (
-                res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None
-            ) or (not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until)
-            if res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind):
+            slot_obs = res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None
+            slot_cd = not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until
+            ledger_hit = bool(res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind))
+            if ledger_hit:
                 ctx.invalidate_dashboard_cache()
-                persist_fleet_meta = True
-            if persist_fleet_meta:
+            if slot_obs or slot_cd or ledger_hit:
                 self._lifecycle.persist_runtime_state()
         if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
@@ -383,6 +379,9 @@ class ActionExecutionService:
                 return_home=return_home,
             )
         self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
+        if not dry_run and res.executed and res.validated:
+            eff_reconcile_st = after_state if after_state is not None else res.updated_state
+            self._lifecycle.reconcile_notifications_after_action_locked(cmd, res, state=eff_reconcile_st, source=source)
         mark_snapshot_dirty_for(ctx)
         ctx.snapshot_dirty = True
         with timed_cmd_phase("in_handler_serialize_s"):
