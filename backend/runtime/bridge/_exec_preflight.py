@@ -26,6 +26,7 @@ from backend.core.model import (
 from backend.core.redaction import redact_text
 from backend.parsing import GalaxySlot, parse_galaxy_system_html
 from backend.runtime.bridge import _exec_preflight_cache as _preflight_cache
+from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
@@ -198,6 +199,8 @@ def check_fleet_origin_slots_preflight(
     """Verify planet-switch hold, origin ship, fleet-slot capacity, and open-price/escape guards before dispatch."""
     from backend.runtime.bridge._planet_switch_hold import format_planet_switch_hold_preflight_response
 
+    if planned.kind != "ESCAPE_FLIGHT":
+        ensure_boot_decision_caches_ready(ctx)
     hold_abort = format_planet_switch_hold_preflight_response(
         ctx, cmd, state, planned, serialize_action_fn=serialize_action_fn
     )

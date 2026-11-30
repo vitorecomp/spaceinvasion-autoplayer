@@ -32,10 +32,12 @@ class SnapshotBackedDashboardDict(PreSanitizedJsonDict):
         snapshot: PublishedBridgeSnapshot,
         *,
         on_http_meta: Callable[[Mapping[str, str], Mapping[str, object] | None], None] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> None:
-        super().__init__(payload)
+        super().__init__({**payload, **extra_fields} if extra_fields else payload)
         self._snapshot = snapshot
         self._on_http_meta = on_http_meta
+        self._extra_fields = dict(extra_fields) if extra_fields else None
 
     def encode_http_response_bytes(
         self,
@@ -45,7 +47,11 @@ class SnapshotBackedDashboardDict(PreSanitizedJsonDict):
         """Return pre-serialized UTF-8 JSON bytes for `(ui_assets, instance_meta)` cleanly."""
         if self._on_http_meta is not None:
             self._on_http_meta(ui_assets, instance_meta)
-        return self._snapshot.encode_full_dashboard_bytes(ui_assets, instance_meta)
+        raw = self._snapshot.encode_full_dashboard_bytes(ui_assets, instance_meta)
+        if self._extra_fields and raw.endswith(b"}"):
+            suffix = json.dumps(self._extra_fields, allow_nan=False).encode("utf-8")
+            return raw[:-1] + (b", " if len(raw) > 2 else b"") + suffix[1:]
+        return raw
 
 
 def _sanitize_once(val: object) -> object:
