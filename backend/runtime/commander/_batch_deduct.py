@@ -18,6 +18,7 @@ from backend.core.model import (
     game_state_from_dict,
 )
 from backend.core.raid_ships import parse_raid_fleet_note
+from backend.core.standing_save_priority import extract_standing_save_queue_eta
 from backend.parsing import parse_station_ships_spec
 from backend.planner.heuristics._fleet_slot_limits import FLEET_SLOT_LIMITS_KEY, fleet_slot_limit
 from backend.runtime.commander._types import GameStateCmdLike, PlannedActionCmdLike
@@ -155,14 +156,36 @@ def _alert_sigs(state: GameStateCmdLike) -> tuple[tuple[str, bool, str, str, str
     )
 
 
+def _standing_save_landed_or_cleared(pre_state: GameStateCmdLike, post_state: GameStateCmdLike) -> bool:
+    if not isinstance(pre_state, GameState) or not isinstance(post_state, GameState):
+        return False
+    pre_s16 = {int(p.planet_id): coerce_int((p.ships or {}).get("s16", 0), 0) for p in pre_state.planets}
+    for p in post_state.planets:
+        if coerce_int((p.ships or {}).get("s16", 0), 0) > pre_s16.get(int(p.planet_id), 0):
+            return True
+    pre_sv = any(
+        extract_standing_save_queue_eta(j, state_ts=float(pre_state.timestamp or 0.0))[0]
+        for j in (pre_state.active_queues or ())
+    )
+    if not pre_sv:
+        return False
+    post_sv = any(
+        extract_standing_save_queue_eta(j, state_ts=float(post_state.timestamp or 0.0))[0]
+        for j in (post_state.active_queues or ())
+    )
+    return not post_sv
+
+
 def should_recompute_after_execution(
     ready: PlannedAction,
     pre_state: GameStateCmdLike,
     post_state: GameStateCmdLike,
     res_dict: Mapping[str, object],
 ) -> bool:
-    """Return True only when build/shipyard/research/intel/alert updates require a real `plan` RPC."""
+    """Return True only when build/shipyard/research/intel/alert/s16-arrival updates require a real `plan` RPC."""
     if ready.kind in _RECOMPUTE_AFTER_EXEC_KINDS:
+        return True
+    if _standing_save_landed_or_cleared(pre_state, post_state):
         return True
     pre_alerts = set(_alert_sigs(pre_state))
     post_alerts = set(_alert_sigs(post_state))

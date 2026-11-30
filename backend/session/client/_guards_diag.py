@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 
+from backend.session._browser_driver import is_fatal_driver_error
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._protocols import (
     _EMPTY_PAGEVIEW_MODAL_RE,
@@ -229,7 +230,7 @@ def probe_game_shell(
                 top_src = state.driver.page_source
                 top_shell_html = top_src if isinstance(top_src, str) else ""
             except SELENIUM_NAV_ERRORS as src_exc:
-                if is_renderer_timeout(src_exc):
+                if is_renderer_timeout(src_exc) or is_fatal_driver_error(src_exc, state.driver):
                     raise
                 top_shell_html = ""
             try:

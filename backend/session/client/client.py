@@ -202,9 +202,9 @@ class GameBrowserClient(ClientCompatMixin):
         """Ask Chromium to flush its profile and shut down cleanly via DevTools `Browser.close`."""
         return close_driver_via_cdp(self._state.driver, self._state.driver_lock, _LOGGER)
 
-    def ensure_in_game(self, *, priority: str = "normal") -> None:
+    def ensure_in_game(self, *, priority: str = "normal", force: bool = False) -> None:
         note_requested_page("internalHome", overwrite=False)
-        self._guards.ensure_in_game(priority=priority, refresh_planets_fn=self.read_planets_overview)
+        self._guards.ensure_in_game(priority=priority, force=force, refresh_planets_fn=self.read_planets_overview)
 
     def navigate_menu(self, action: str, *, priority: str = "normal") -> str:
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)

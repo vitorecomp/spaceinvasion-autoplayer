@@ -13,6 +13,10 @@ from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlanetState, QueueJob, ResearchOffer
 from backend.core.research_queue_state import active_research_queue_jobs, is_queue_job_finished
 from backend.core.shipyard_ledger import is_shipyard_queue_job
+from backend.core.standing_save_priority import (
+    preserve_unlanded_standing_save_queues,
+    prune_arrived_standing_save_queues,
+)
 from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, sanitize_json_dict
@@ -221,9 +225,13 @@ def carry_forward_prev_queues_and_metadata(
 
     if prev is not None and not fetched_buildings and prev.active_queues:
         state = _preserve_tail_building_slots(prev, state)
-    return _stamp_and_merge_colony_building_queues(
+    out_st = _stamp_and_merge_colony_building_queues(
         prev, state, fetched_buildings=fetched_buildings, fetched_home=fetched_home
     )
+    if prev is not None and not fetched_home:
+        out_st = preserve_unlanded_standing_save_queues(prev, out_st, now_wall=eff_now)
+        out_st = prune_arrived_standing_save_queues(prev, out_st, now_wall=eff_now)
+    return out_st
 
 
 def _preserve_tail_building_slots(prev: GameState, state: GameState) -> GameState:

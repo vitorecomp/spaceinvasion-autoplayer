@@ -18,7 +18,15 @@ from backend.core.gate_probation import (
 )
 from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlannedAction
-from backend.core.night_save_flush import reconcile_night_standing_save_flush_holds
+from backend.core.night_save_flush import (
+    NIGHT_FLUSH_MAX_WAIT_ROUNDS_AFTER_SEEN,
+    reconcile_night_standing_save_flush_holds,
+)
+from backend.core.standing_save_priority import (
+    collect_due_standing_save_pids,
+    collect_immediate_flush_pids,
+    standing_save_pair_rank,
+)
 from backend.runtime.bridge._boot_probation import get_api_boot_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
@@ -202,7 +210,10 @@ def apply_ctx_probation_and_night_flush_holds(
     )
     wait_rounds = ctx.plan_eval.night_flush_wait_rounds_by_pid
     attempted_pids = ctx.plan_eval.night_flush_attempted_pids
-    return reconcile_night_standing_save_flush_holds(
+    excl_pids = {
+        int(p) for p, rnd in wait_rounds.items() if int(p) > 0 and int(rnd) > NIGHT_FLUSH_MAX_WAIT_ROUNDS_AFTER_SEEN
+    }
+    reconciled = reconcile_night_standing_save_flush_holds(
         state,
         stale_filtered,
         eff_cfg,
@@ -215,6 +226,21 @@ def apply_ctx_probation_and_night_flush_holds(
         attempted_pids=attempted_pids,
         advance_wait_round=advance_flush_wait,
     )
+    excl_pids |= {int(p) for p in attempted_pids if int(p) > 0}
+    due_save_pids = collect_due_standing_save_pids(reconciled)
+    if not due_save_pids:
+        return reconciled
+    flush_pids = collect_immediate_flush_pids(reconciled, due_save_pids=due_save_pids, excluded_pids=excl_pids)
+    return [
+        act
+        for _, act in sorted(
+            enumerate(reconciled),
+            key=lambda pair: (
+                standing_save_pair_rank(pair[1], due_save_pids=due_save_pids, flush_pids=flush_pids),
+                pair[0],
+            ),
+        )
+    ]
 
 
 __all__ = [

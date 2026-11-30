@@ -21,8 +21,15 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 
 from backend.core import catalog
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, is_real_selenium_driver
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    WebElementLike,
+    clear_client_hauptframe_cache,
+    is_real_selenium_driver,
+    should_skip_client_hauptframe_reuse,
+)
 from backend.session.executor._protocols import BrowserClientLike
+from backend.session.limiter import is_server_rate_limit_html
 
 
 class _SupportsExecute(Protocol):
@@ -30,6 +37,7 @@ class _SupportsExecute(Protocol):
 
 
 def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe") -> str | None:
+    clear_client_hauptframe_cache(client)
     try:
         tok = client._mark_frame_navigation(frame_id)
     except AttributeError:
@@ -283,3 +291,42 @@ def resolve_chooser_target_cell(
         return None, True
     except SELENIUM_NAV_ERRORS:
         return None, False
+
+
+def try_reuse_current_hauptframe(
+    client: BrowserClientLike,
+    menu_action: str,
+    *,
+    allow_fake_driver: bool = False,
+) -> str:
+    """Return current `F_Hauptframe` HTML if URL matches `menu_action`, skipping read on known mismatch."""
+    if not allow_fake_driver and not is_real_selenium_driver(client.driver):
+        return ""
+    if should_skip_client_hauptframe_reuse(client, menu_action):
+        return ""
+    try:
+        client._switch_frame("F_Hauptframe")
+        raw_url = client.driver.execute_script("return location.href;")
+        if not isinstance(raw_url, str):
+            return ""
+        cur_url_l = raw_url.lower()
+        if f"action={menu_action}".lower() not in cur_url_l or "internalbuilditem" in cur_url_l:
+            return ""
+        raw_html = client.driver.page_source
+        if not isinstance(raw_html, str) or not raw_html.strip():
+            return ""
+        cur_html_l = raw_html.lower()
+        if (
+            "internalsendfleetfinish" not in cur_html_l
+            and not is_server_rate_limit_html(raw_html)
+            and "bitmeup-login" not in cur_html_l
+        ):
+            if menu_action.lower() == "internalfleet" and (
+                'name="fleet"' not in cur_html_l and "internalsendfleet" not in cur_html_l
+            ):
+                return ""
+            return raw_html
+    except SELENIUM_NAV_ERRORS:
+        clear_client_hauptframe_cache(client)
+        return ""
+    return ""

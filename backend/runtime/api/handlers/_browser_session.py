@@ -39,19 +39,10 @@ from backend.session.client import GameBrowserClient, RateLimitError, is_server_
 
 _LOGGER = logging.getLogger(__name__)
 _READONLY_LIVE_CMDS = frozenset(
-    {
-        "plan",
-        "action_graph",
-        "buildings_eta",
-        "combat_overview",
-        "fleetsave_plan",
-        "page_frames",
-        "menu_refresh",
-        "shop_inspect",
-        "missions_inspect",
-        "inventory_inspect",
-        "home_check",
-    }
+    (
+        "plan action_graph buildings_eta combat_overview fleetsave_plan "
+        "page_frames menu_refresh shop_inspect missions_inspect inventory_inspect home_check"
+    ).split()
 )
 _CMD_CRASH_ERRORS: tuple[type[Exception], ...] = (SpaceInvasionAuthError, *BRIDGE_RUNTIME_ERRORS)
 
@@ -361,7 +352,9 @@ def run_browser_command(
             return run_with_auth_url_capture(ctx, lambda: fn(session), client_getter=lambda: session._client)
 
     try:
-        return run_with_single_fresh_login_recovery(bridge, _run_once)
+        return run_with_single_fresh_login_recovery(
+            bridge, _run_once, retry_fatal_driver=(dry_run or cmd in _READONLY_LIVE_CMDS)
+        )
     except AutomationPausedAbort:
         return sanitize_json_dict(build_paused_abort_response(cmd))
     except RateLimitError as exc:

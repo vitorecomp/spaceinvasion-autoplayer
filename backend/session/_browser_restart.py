@@ -16,7 +16,11 @@ from backend.parsing.models import GameState
 from backend.session._browser_driver import BROWSER_DOM_ERRORS, _resolve_cdp_host, finite_bounded_timeout
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_DEBUG_PORT, is_debug_port_open
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, call_with_optional_priority
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    call_with_optional_priority,
+    invalidate_client_shell_cache,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -168,6 +172,7 @@ def wait_for_browser_restart_reopen(
 
 def verify_client_game_ready(client: object) -> tuple[GameState, str | None]:
     """Confirm game frames (`ensure_in_game`) and non-empty `planets` after browser recovery."""
+    invalidate_client_shell_cache(client)
     ensure_fn = getattr(client, "ensure_in_game", None)
     if callable(ensure_fn):
         call_with_optional_priority(ensure_fn, priority="interactive")

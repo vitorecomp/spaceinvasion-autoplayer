@@ -9,6 +9,11 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.research_queue_state import active_research_queue_jobs
+from backend.core.standing_save_priority import (
+    collect_due_standing_save_pids,
+    collect_immediate_flush_pids,
+    standing_save_pair_rank,
+)
 from backend.planner._save_cargo import attach_save_cargo_reserves
 from backend.planner.eta import attach_action_etas
 from backend.planner.heuristics._common import (
@@ -263,7 +268,18 @@ def merge_manual_queue_actions(
     manual_sigs = {_manual_action_signature(ma) for ma in manual_actions}
     filtered_auto = _filter_auto_actions(planned_actions, manual_sigs, reserved_by_pid, planets_by_id)
     combined_list = list(manual_actions) + filtered_auto
-    ordered = [act for _, act in sorted(enumerate(combined_list), key=_merge_sort_key)]
+    due_save_pids = collect_due_standing_save_pids(combined_list)
+    flush_pids = collect_immediate_flush_pids(combined_list, due_save_pids=due_save_pids)
+    ordered = [
+        act
+        for _, act in sorted(
+            enumerate(combined_list),
+            key=lambda pair: (
+                standing_save_pair_rank(pair[1], due_save_pids=due_save_pids, flush_pids=flush_pids),
+                _merge_sort_key(pair),
+            ),
+        )
+    ]
     if reconcile_metal_production:
         ordered, eta_state = _reconcile_queue_metal_production(state, ordered)
     else:
