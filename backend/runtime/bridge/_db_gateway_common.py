@@ -19,8 +19,18 @@ from backend.db.queries._transmitter_reads import (
     query_executed_transmitter_actions_in_window,
     query_executed_transmitter_bursts_in_window,
 )
-from backend.db.store import DatabaseStore
+from backend.db.store import DatabaseStore, StoreRepositories
 from backend.runtime.bridge._db_gateway_hot import _HotStateGatewayMixin
+from backend.runtime.bridge._db_token_scope import (
+    NON_CACHE_META_KEYS,
+    NON_TELEMETRY_META_KEYS,
+    RAID_TARGET_META_KEYS,
+    XidTrackState,
+    cached_snapshot_xid_state,
+    invalidate_cached_snapshot_xid,
+    reconcile_external_xids,
+    record_own_xid,
+)
 from backend.runtime.bridge._runtime_persist_scope import is_hot_flush_deferred_on_persist
 
 
@@ -119,19 +129,6 @@ def notification_to_dict(rec: NotificationRecord) -> dict[str, object]:
     }
 
 
-_NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
-    {
-        "bridge_runtime_state",
-        "config_hand_set_seed_keys",
-        "custom_planet_names",
-        "economy_focus_loan_waits",
-        "economy_focus_growth_progress",
-        "lock_hold_stats",
-        "urplasma_status",
-    }
-)
-
-
 class _GatewayCore(_HotStateGatewayMixin):
     """Shared gateway store handle, monotonic change counter, and meta JSON helpers."""
 
@@ -140,61 +137,78 @@ class _GatewayCore(_HotStateGatewayMixin):
     _change_lock: threading.Lock
     _change_counter: int
     _telemetry_counter: int
-    _telemetry_last_xid: int | None
-    _telemetry_external_bumps: int
-    _own_non_telemetry_xids: set[int]
-    _telemetry_accounted_xids: set[int]
+    _raid_targets_counter: int
+    _meta_counter: int
+    _telemetry_track: XidTrackState
+    _raid_track: XidTrackState
+    _meta_track: XidTrackState
     _last_slot_history_sig: tuple[float, tuple[str, ...]] | None
     _last_recorded_exec_action_id: int
+    _last_own_planet_coords: frozenset[str] | None = None
 
-    def _bump_change(self, *, telemetry: bool = True) -> None:
+    def _bump_change(
+        self,
+        *,
+        telemetry: bool = True,
+        raid_targets: bool | None = None,
+        meta: bool = False,
+    ) -> None:
+        eff_raid = bool(telemetry) if raid_targets is None else bool(raid_targets)
+        invalidate_cached_snapshot_xid(self._store)
         with self._change_lock:
             self._change_counter += 1
             if telemetry:
                 self._telemetry_counter += 1
+            if eff_raid:
+                self._raid_targets_counter += 1
+            if meta:
+                self._meta_counter += 1
 
-    def _record_own_non_telemetry_xid(self, xid: int | None) -> None:
-        if xid is None:
-            return
+    def _domain_track(self, domain: str) -> XidTrackState:
+        if domain == "telemetry":
+            return self._telemetry_track
+        if domain == "raid_targets":
+            return self._raid_track
+        if domain == "meta":
+            return self._meta_track
+        raise KeyError(domain)
+
+    def _domain_counter_val(self, domain: str) -> int:
+        if domain == "telemetry":
+            return int(self._telemetry_counter)
+        if domain == "raid_targets":
+            return int(self._raid_targets_counter)
+        if domain == "meta":
+            return int(self._meta_counter)
+        raise KeyError(domain)
+
+    def _record_own_xid(self, domain: str, xid: int | None) -> None:
         with self._change_lock:
-            if len(self._own_non_telemetry_xids) >= 256:
-                self._own_non_telemetry_xids.discard(min(self._own_non_telemetry_xids))
-            self._own_non_telemetry_xids.add(xid)
+            record_own_xid(self._domain_track(domain), xid)
+
+    def _record_tx_own_xids(self, repos: StoreRepositories) -> None:
+        xid = self._store.flush_and_current_xact_id(repos)
+        self._record_own_xid("telemetry", xid)
+        self._record_own_xid("raid_targets", xid)
+        self._record_own_xid("meta", xid)
+
+    def _domain_change_token(self, domain: str) -> tuple[int, int, int]:
+        xid_state = cached_snapshot_xid_state(self._store)
+        with self._change_lock:
+            ext_bumps = reconcile_external_xids(self._domain_track(domain), xid_state)
+            return (id(self), self._domain_counter_val(domain), ext_bumps)
 
     def telemetry_change_token(self) -> tuple[int, int, int]:
         """Return a monotonic telemetry change token unaffected by local config/meta-only writes."""
-        cur_xmin, cur_xmax, cur_xips = self._store.snapshot_xid_state()
-        with self._change_lock:
-            last = self._telemetry_last_xid
-            own = self._own_non_telemetry_xids
-            accounted = self._telemetry_accounted_xids
-            if last is None:
-                self._telemetry_last_xid = cur_xmin
-                accounted.clear()
-                if cur_xmax - cur_xmin <= 4096:
-                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
-                else:
-                    self._telemetry_last_xid = cur_xmax
-            elif cur_xmax - last > 4096:
-                self._telemetry_external_bumps += 1
-                self._telemetry_last_xid = cur_xmin
-                accounted.clear()
-                if cur_xmax - cur_xmin <= 4096:
-                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
-            else:
-                unseen = [x for x in range(last, cur_xmax) if x not in cur_xips and x not in own and x not in accounted]
-                if unseen:
-                    self._telemetry_external_bumps += 1
-                    accounted.update(unseen)
-                if cur_xmin > last:
-                    self._telemetry_last_xid = cur_xmin
-            cutoff = self._telemetry_last_xid
-            if cutoff is not None:
-                if accounted:
-                    self._telemetry_accounted_xids = {x for x in accounted if x >= cutoff}
-                if own:
-                    self._own_non_telemetry_xids = {x for x in own if x >= cutoff}
-            return (id(self), self._telemetry_counter, self._telemetry_external_bumps)
+        return self._domain_change_token("telemetry")
+
+    def raid_targets_change_token(self) -> tuple[int, int, int]:
+        """Return a monotonic change token that advances only when raid/intel/colony data changes."""
+        return self._domain_change_token("raid_targets")
+
+    def meta_change_token(self) -> tuple[int, int, int]:
+        """Return a monotonic meta-table change token unaffected by non-meta/checkpoint writes."""
+        return self._domain_change_token("meta")
 
     def load_meta_json(self, key: str) -> object:
         """Load and JSON-decode any `meta` entry (dict, list, scalar), or `None`."""
@@ -217,7 +231,9 @@ class _GatewayCore(_HotStateGatewayMixin):
         ):
             self.flush_pending_state_writes()
         eff_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
-        is_non_telemetry = clean_key in _NON_TELEMETRY_META_KEYS
+        is_telemetry = clean_key not in NON_TELEMETRY_META_KEYS
+        is_raid = clean_key in RAID_TARGET_META_KEYS
+        is_meta = clean_key not in NON_CACHE_META_KEYS
         with self._store.repositories() as repos:
             repos.settings.upsert_meta_json(key, payload, ts=eff_ts)
             if clean_key == "discarded_colony_coords":
@@ -227,9 +243,8 @@ class _GatewayCore(_HotStateGatewayMixin):
                 elif isinstance(payload, (list, tuple, set, frozenset)):
                     coords = [str(k) for k in payload]
                 repos.colonies.sync_discarded_coords(coords, ts=eff_ts)
-            if is_non_telemetry:
-                self._record_own_non_telemetry_xid(self._store.flush_and_current_xact_id(repos))
-        self._bump_change(telemetry=not is_non_telemetry)
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=is_telemetry, raid_targets=is_raid, meta=is_meta)
 
     def get_executed_transmitter_actions_in_window(
         self,

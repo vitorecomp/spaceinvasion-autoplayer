@@ -6,6 +6,12 @@ from collections.abc import Callable, Mapping, Sequence
 import logging
 import time
 
+from backend.core.bounded_poll import (
+    SyncBudgetTimeoutError,
+    bind_poll_deadline,
+    get_active_poll_deadline_remaining,
+    was_active_poll_deadline_triggered,
+)
 from backend.core.model import GameState
 from backend.parsing import InboxMessage, parse_unread_banner_count
 from backend.runtime.bridge._context import BridgeContext
@@ -23,6 +29,7 @@ from backend.runtime.bridge._intel_spio_folders import (
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._message_budget import (
+    MESSAGE_SYNC_MAX_SECONDS,
     OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
     create_message_sync_budget,
     is_overdue_fleet_catchup_active,
@@ -98,18 +105,23 @@ def _sync_primary_folder(
     unread_total: int,
     folder_unread: int,
     allow_inbox_fallback: bool,
-) -> tuple[int, bool, str]:
+) -> tuple[int, bool, str, bool]:
     try:
         html, _reps, f_ing, f_del, f_post = open_and_ingest_folder(fs, norm_ft, expected_unread=folder_unread)
+    except SyncBudgetTimeoutError:
+        _LOGGER.debug("Primary folder sync (%s) stopped at poll deadline", norm_ft, exc_info=True)
+        return 0, False, "", True
     except (RateLimitError, AntiBotChallengeError):
         raise
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to open messages folder %s", norm_ft, exc_info=True)
-        return 0, False, ""
+        return 0, False, "", False
 
+    opened.add(norm_ft)
     total_ing = f_ing
     any_del = f_del
     last_post = f_post if f_del else ""
+    timed_out = False
     if norm_ft != "inbox" or f_ing == 0:
         append_discovered_links(f_post or html, discovered_links)
     if (
@@ -119,24 +131,28 @@ def _sync_primary_folder(
         and unread_total > 0
         and "inbox" not in opened
         and (fs.force or folder_cooldown_elapsed(fs.ctx, "inbox", now_mono=fs.now))
+        and not was_active_poll_deadline_triggered()
         and (fs.budget is None or fs.budget.try_open_folder("inbox"))
     ):
-        opened.add("inbox")
         try:
             inb_html, _ir, inb_ing, inb_del, inb_post = open_and_ingest_folder(
                 fs, "inbox", expected_unread=unread_total
             )
+            opened.add("inbox")
             total_ing += inb_ing
             if inb_del:
                 any_del = True
                 last_post = inb_post or last_post
             if inb_ing == 0:
                 append_discovered_links(inb_post or inb_html, discovered_links)
+        except SyncBudgetTimeoutError:
+            _LOGGER.debug("Fallback inbox sync stopped at poll deadline", exc_info=True)
+            timed_out = True
         except (RateLimitError, AntiBotChallengeError):
             raise
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Fallback inbox sync failed", exc_info=True)
-    return total_ing, any_del, last_post
+    return total_ing, any_del, last_post, timed_out
 
 
 def _sync_due_primary_folders(
@@ -147,7 +163,7 @@ def _sync_due_primary_folders(
     unread_total: int,
     opened: set[str],
     discovered_links: list[tuple[str, int]],
-) -> tuple[int, bool, str]:
+) -> tuple[int, bool, str, bool]:
     accounted_explicit = sum(
         max(0, safe_api_int(v, 0)) for k, v in unread_map.items() if str(k or "").strip().lower() not in ("", "total")
     )
@@ -155,17 +171,23 @@ def _sync_due_primary_folders(
     total_ingested = 0
     any_deleted = False
     last_post_html = ""
+    timed_out = False
     for ftype in due_folders:
-        if fs.ctx.rate_limit_remaining() > 0.0 or (fs.budget is not None and fs.budget.time_expired()):
+        if was_active_poll_deadline_triggered() or (fs.budget is not None and fs.budget.time_expired()):
+            timed_out = True
+            break
+        if fs.ctx.rate_limit_remaining() > 0.0:
             break
         norm_ft = normalize_message_folder(ftype)
         if norm_ft in opened:
             continue
         if fs.budget is not None and not fs.budget.try_open_folder(norm_ft):
+            if fs.budget.time_expired():
+                timed_out = True
+                break
             continue
-        opened.add(norm_ft)
         folder_unread = max(0, safe_api_int(unread_map.get(norm_ft, unread_total if norm_ft == "inbox" else 0), 0))
-        p_ing, p_del, p_post = _sync_primary_folder(
+        p_ing, p_del, p_post, p_timed_out = _sync_primary_folder(
             fs,
             norm_ft,
             opened=opened,
@@ -177,7 +199,10 @@ def _sync_due_primary_folders(
         total_ingested += p_ing
         any_deleted = any_deleted or p_del
         last_post_html = p_post or last_post_html
-    return total_ingested, any_deleted, last_post_html
+        if p_timed_out:
+            timed_out = True
+            break
+    return total_ingested, any_deleted, last_post_html, timed_out
 
 
 def _resolve_sync_folders_for_tick(
@@ -205,6 +230,85 @@ def _resolve_sync_folders_for_tick(
         probation_active=probation_active,
     )
     return False, rubble_goal_open, due_folders, spio_urgent, battle_urgent
+
+
+def _resolve_tick_spio_max_seconds(
+    tick_clock: Callable[[], float], *, force: bool, catchup_fleet: bool
+) -> float | None:
+    if catchup_fleet:
+        return OVERDUE_FLEET_CATCHUP_MAX_SECONDS
+    if force:
+        return None
+    rem_tick = get_active_poll_deadline_remaining(clock_fn=tick_clock)
+    if rem_tick is None:
+        from backend.runtime.bridge._tick_sync_budget import current_tick_sync_budget
+
+        tb = current_tick_sync_budget()
+        rem_tick = tb.remaining_seconds() if tb is not None else None
+    if rem_tick is None:
+        return None
+    return min(MESSAGE_SYNC_MAX_SECONDS, max(0.0, float(rem_tick)))
+
+
+def _run_due_and_secondary_folder_sync(
+    fs: FolderSyncContext,
+    *,
+    due_folders: Sequence[str],
+    unread_map: Mapping[str, int],
+    unread_total: int,
+    opened: set[str],
+    spio_urgent: bool,
+    battle_urgent: bool,
+    rubble_goal_open: bool,
+    catchup_fleet: bool,
+) -> tuple[int, bool, str, bool]:
+    discovered_links: list[tuple[str, int]] = []
+    total_ingested = 0
+    any_deleted = False
+    last_post_html = ""
+    timed_out = False
+    with (
+        bind_bridge_bounded_wait_sink(fs.ctx, command="spio_sync"),
+        bind_poll_deadline(
+            None if fs.budget is None else fs.budget.deadline_mono,
+            clock_fn=None if fs.budget is None else fs.budget.clock_fn,
+            label="spio_sync",
+        ),
+    ):
+        try:
+            total_ingested, any_deleted, last_post_html, p_timed_out = _sync_due_primary_folders(
+                fs,
+                due_folders=due_folders,
+                unread_map=unread_map,
+                unread_total=unread_total,
+                opened=opened,
+                discovered_links=discovered_links,
+            )
+            timed_out = timed_out or p_timed_out
+            if (
+                timed_out
+                or was_active_poll_deadline_triggered()
+                or (fs.budget is not None and fs.budget.time_expired())
+            ):
+                if discovered_links and not catchup_fleet:
+                    timed_out = True
+            elif discovered_links and not catchup_fleet:
+                sec_ing, sec_del, sec_post, s_timed_out = sync_discovered_secondary_folders(
+                    fs,
+                    folder_links=discovered_links,
+                    opened=opened,
+                    spio_urgent=spio_urgent,
+                    battle_urgent=battle_urgent,
+                    rubble_goal_open=rubble_goal_open,
+                )
+                total_ingested += sec_ing
+                any_deleted = any_deleted or sec_del
+                last_post_html = sec_post or last_post_html
+                timed_out = timed_out or s_timed_out
+        except SyncBudgetTimeoutError:
+            timed_out = True
+            _LOGGER.debug("spio_sync stopped cleanly at poll deadline", exc_info=True)
+    return total_ingested, any_deleted, last_post_html, timed_out
 
 
 def sync_spio_if_unread_for_ctx(
@@ -247,7 +351,7 @@ def sync_spio_if_unread_for_ctx(
         force=force,
         spio_urgent=spio_urgent,
         battle_urgent=battle_urgent,
-        max_seconds=OVERDUE_FLEET_CATCHUP_MAX_SECONDS if catchup_fleet else None,
+        max_seconds=_resolve_tick_spio_max_seconds(tick_clock, force=force, catchup_fleet=catchup_fleet),
         clock_fn=tick_clock,
     )
     fs = FolderSyncContext(
@@ -262,34 +366,23 @@ def sync_spio_if_unread_for_ctx(
         budget=budget,
     )
     opened: set[str] = set()
-    discovered_links: list[tuple[str, int]] = []
-    with bind_bridge_bounded_wait_sink(ctx, command="spio_sync"):
-        total_ingested, any_deleted, last_post_html = _sync_due_primary_folders(
-            fs,
-            due_folders=due_folders,
-            unread_map=unread_map,
-            unread_total=unread_total,
-            opened=opened,
-            discovered_links=discovered_links,
-        )
-        if discovered_links and (not catchup_fleet) and (budget is None or not budget.time_expired()):
-            sec_ing, sec_del, sec_post = sync_discovered_secondary_folders(
-                fs,
-                folder_links=discovered_links,
-                opened=opened,
-                spio_urgent=spio_urgent,
-                battle_urgent=battle_urgent,
-                rubble_goal_open=rubble_goal_open,
-            )
-            total_ingested += sec_ing
-            any_deleted = any_deleted or sec_del
-            last_post_html = sec_post or last_post_html
+    total_ingested, any_deleted, last_post_html, timed_out = _run_due_and_secondary_folder_sync(
+        fs,
+        due_folders=due_folders,
+        unread_map=unread_map,
+        unread_total=unread_total,
+        opened=opened,
+        spio_urgent=spio_urgent,
+        battle_urgent=battle_urgent,
+        rubble_goal_open=rubble_goal_open,
+        catchup_fleet=catchup_fleet,
+    )
 
     if any_deleted:
         ctx.last_synced_unread_total = 0
         if last_post_html:
             _ = parse_unread_banner_count(last_post_html)
-    else:
+    elif not timed_out:
         ctx.last_synced_unread_total = max(0, unread_total)
     finalize_pending_battle_sync(ctx, opened_battle=("battle" in opened))
     if on_persist_runtime_state is not None:

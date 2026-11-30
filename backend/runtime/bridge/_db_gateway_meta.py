@@ -70,8 +70,8 @@ class _MetaGatewayMixin(_GatewayCore):
             return
         with self._store.repositories() as repos:
             repos.settings.save_strategy_config(config_payload, ts=ts, source=source)
-            self._record_own_non_telemetry_xid(self._store.flush_and_current_xact_id(repos))
-        self._bump_change(telemetry=False)
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=False, raid_targets=False, meta=True)
 
     def load_strategy_config_snapshot(self) -> dict[str, object] | None:
         """Load persisted strategy config from `strategy_config_store` with `meta` fallback."""

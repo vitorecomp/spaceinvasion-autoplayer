@@ -197,7 +197,9 @@ class IntelRepository:
         norm = sorted({nc for c in coords_list if (nc := normalize_coords(c))})
         if not norm:
             return 0
-        res = self._session.execute(update(SpyTarget).where(SpyTarget.coords.in_(norm)).values(is_own_planet=1))
+        res = self._session.execute(
+            update(SpyTarget).where(SpyTarget.coords.in_(norm), SpyTarget.is_own_planet != 1).values(is_own_planet=1)
+        )
         return affected_rows(res)
 
     def set_target_debris(

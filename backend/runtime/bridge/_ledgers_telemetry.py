@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import copy
 from dataclasses import replace
 import time
+from weakref import WeakKeyDictionary
 
 from backend.core.colony_escape_reserve import COLONY_RESERVE_LEDGER_META_KEY
 from backend.core.config import StrategyConfig
@@ -25,6 +27,7 @@ from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_boun
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._db_token_scope import read_raid_targets_change_token
 from backend.runtime.bridge._escape_fuel_runtime import attach_escape_fuel_raid_stats
 from backend.runtime.bridge._escape_recall import get_ready_escape_recalls, has_pending_escape_recall_confirmation
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
@@ -82,13 +85,6 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
     if ctx.db is None:
         return {}
     get_stats = ctx.db.get_raid_stats
-    if not include_telemetry_summary:
-        raw_rs = (
-            get_stats(include_telemetry_summary=False)
-            if supports_kwarg(get_stats, "include_telemetry_summary")
-            else get_stats()
-        )
-        return dict(raw_rs) if isinstance(raw_rs, Mapping) else {}
     tok = ctx.db_telemetry_changes_token()
     rs_ckey = (tok, get_stats) if tok is not None else None
     now_wall = time.time()
@@ -129,7 +125,17 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
                 stats["blocked_targets"] = fresh_bt
                 ctx.raid_stats_cache = stats
                 ctx.raid_stats_cache_ts = now_wall
-        return dict(stats)
+        out_stats = dict(stats)
+        if not include_telemetry_summary:
+            out_stats["telemetry_summary"] = {}
+        return out_stats
+    if not include_telemetry_summary:
+        raw_rs = (
+            get_stats(include_telemetry_summary=False)
+            if supports_kwarg(get_stats, "include_telemetry_summary")
+            else get_stats()
+        )
+        return dict(raw_rs) if isinstance(raw_rs, Mapping) else {}
     stats_raw = get_stats()
     stats_dict: dict[str, object] = dict(stats_raw) if isinstance(stats_raw, Mapping) else {}
     if rs_ckey is not None:
@@ -152,24 +158,65 @@ def own_planet_coords(ctx: BridgeContext, state: GameState | None = None) -> set
     return coords
 
 
+_COLONY_CAND_CACHE: WeakKeyDictionary[
+    BridgeContext, tuple[tuple[object, ...], tuple[object, ...], tuple[dict[str, object], ...] | None]
+] = WeakKeyDictionary()
+
+
+def _merge_existing_colony_cand(
+    cur_entry: dict[str, object],
+    cand: Mapping[str, object],
+    *,
+    cand_blk: float,
+    cand_rsn: str,
+) -> bool:
+    changed = False
+    uf = cand.get("uninhabited_fields")
+    if uf is not None and cur_entry.get("uninhabited_fields") is None:
+        cur_entry["uninhabited_fields"] = safe_api_int(uf, 0)
+        changed = True
+    for ek in ("colonize_min_fields", "colonize_max_fields", "temperature"):
+        ev = cand.get(ek)
+        if ev is not None and cur_entry.get(ek) is None:
+            cur_entry[ek] = safe_api_int(ev, 0)
+            changed = True
+    if cand_blk > safe_api_float(cur_entry.get("blocked_until_ts", 0.0)):
+        cur_entry["blocked_until_ts"], cur_entry["block_reason"] = cand_blk, cand_rsn
+        changed = True
+    return changed
+
+
 def merge_colony_candidates_if_needed(ctx: BridgeContext, state: GameState, cfg: StrategyConfig) -> GameState:
     """Merge uncolonized galaxy colony candidates into `state.raid_targets` when below `max_planets`."""
-    if ctx.db is None:
-        return state
-    max_p = effective_max_planets(ctx, cfg=cfg)
-    if count_allocated_normal_planets(state) >= max_p:
+    if ctx.db is None or count_allocated_normal_planets(state) >= effective_max_planets(ctx, cfg=cfg):
         return state
     if not (cfg.allow_colonize or cfg.allow_galaxy_scan or _tutorial_colonize_task(state) is not None):
         return state
-    discarded_set = set(ctx.db.get_discarded_colony_coords())
     ap = state.active_planet()
     origin_c = ap.coords if ap is not None else ""
     min_f = max(50, safe_api_int(cfg.min_colony_fields, 300))
+    own_c = own_planet_coords(ctx, state)
+    raid_tok = read_raid_targets_change_token(ctx.db)
+    raw_rt = tuple(state.raid_targets)
+    ckey = (
+        raid_tok,
+        tuple(sorted(own_c)),
+        origin_c,
+        min_f,
+        tuple(sorted(ctx.target_blocks.items())),
+    )
+    if (
+        raid_tok is not None
+        and (hit := _COLONY_CAND_CACHE.get(ctx)) is not None
+        and hit[0] == ckey
+        and hit[1] == raw_rt
+    ):
+        if hit[2] is None:
+            return state
+        return replace(state, raid_targets=tuple(dict(item) for item in hit[2]))
+    discarded_set = set(ctx.db.get_discarded_colony_coords())
     col_cands = ctx.db.get_colony_candidates(
-        origin_coords=origin_c,
-        min_fields_target=min_f,
-        exclude_coords=own_planet_coords(ctx, state),
-        limit=200,
+        origin_coords=origin_c, min_fields_target=min_f, exclude_coords=own_c, limit=200
     )
     by_c: dict[str, dict[str, object]] = {}
     ordered_rt: list[dict[str, object]] = []
@@ -186,7 +233,10 @@ def merge_colony_candidates_if_needed(ctx: BridgeContext, state: GameState, cfg:
             by_c[nc] = d_item
         ordered_rt.append(d_item)
     if not col_cands:
-        return replace(state, raid_targets=tuple(ordered_rt)) if changed_rt else state
+        out_rt = tuple(ordered_rt) if changed_rt else None
+        if raid_tok is not None:
+            _COLONY_CAND_CACHE[ctx] = (ckey, copy.deepcopy(raw_rt), out_rt)
+        return state if out_rt is None else replace(state, raid_targets=tuple(dict(item) for item in out_rt))
     added_any = changed_rt
     for cand in col_cands:
         if not isinstance(cand, Mapping):
@@ -197,23 +247,9 @@ def merge_colony_candidates_if_needed(ctx: BridgeContext, state: GameState, cfg:
         cand_blk = safe_api_float(cand.get("blocked_until_ts", 0.0))
         cand_rsn = str(cand.get("block_reason") or "")
         if nc in ctx.target_blocks and float(ctx.target_blocks[nc][0]) > cand_blk:
-            cand_blk = float(ctx.target_blocks[nc][0])
-            cand_rsn = str(ctx.target_blocks[nc][1])
+            cand_blk, cand_rsn = float(ctx.target_blocks[nc][0]), str(ctx.target_blocks[nc][1])
         if nc in by_c:
-            cur_entry = by_c[nc]
-            uf = cand.get("uninhabited_fields")
-            if uf is not None and cur_entry.get("uninhabited_fields") is None:
-                cur_entry["uninhabited_fields"] = safe_api_int(uf, 0)
-                added_any = True
-            for ek in ("colonize_min_fields", "colonize_max_fields", "temperature"):
-                ev = cand.get(ek)
-                if ev is not None and cur_entry.get(ek) is None:
-                    cur_entry[ek] = safe_api_int(ev, 0)
-                    added_any = True
-            if cand_blk > safe_api_float(cur_entry.get("blocked_until_ts", 0.0)):
-                cur_entry["blocked_until_ts"] = cand_blk
-                cur_entry["block_reason"] = cand_rsn
-                added_any = True
+            added_any = _merge_existing_colony_cand(by_c[nc], cand, cand_blk=cand_blk, cand_rsn=cand_rsn) or added_any
             continue
         free_entry: dict[str, object] = {
             "coords": nc,
@@ -237,7 +273,10 @@ def merge_colony_candidates_if_needed(ctx: BridgeContext, state: GameState, cfg:
         by_c[nc] = free_entry
         ordered_rt.append(free_entry)
         added_any = True
-    return replace(state, raid_targets=tuple(ordered_rt)) if added_any else state
+    out_rt2 = tuple(ordered_rt) if added_any else None
+    if raid_tok is not None:
+        _COLONY_CAND_CACHE[ctx] = (ckey, copy.deepcopy(raw_rt), out_rt2)
+    return state if out_rt2 is None else replace(state, raid_targets=tuple(dict(item) for item in out_rt2))
 
 
 def _attach_starbase_value_weights(
@@ -280,29 +319,24 @@ def _attach_starbase_value_weights(
         base_rs.pop(STARBASE_VALUE_WEIGHTS_META_KEY, None)
 
 
+def _set_or_pop_meta(base_rs: dict[str, object], key: str, val: object) -> None:
+    if val:
+        base_rs[key] = val
+    else:
+        base_rs.pop(key, None)
+
+
 def attach_raid_stats(
     ctx: BridgeContext,
     state: GameState,
     *,
     on_persist_runtime_state: Callable[[], None] | None = None,
 ) -> GameState:
-    """Attach cached raid stats, transmitter status, colony candidates, and enriched active queues onto `state`.
-
-    The fleet slots the game reported travel with the raid stats, so the planner counts slots as the
-    bridge does.
-    """
+    """Attach cached raid stats, transmitter status, colony candidates, and enriched active queues onto `state`."""
     existing_rs = state.raid_stats
     base_rs: dict[str, object] = dict(existing_rs) if isinstance(existing_rs, Mapping) else {}
-    slot_limits = observed_fleet_slot_limits(ctx, state)
-    if slot_limits:
-        base_rs[FLEET_SLOT_LIMITS_KEY] = slot_limits
-    else:
-        base_rs.pop(FLEET_SLOT_LIMITS_KEY, None)
-    slots_filled = observed_fleet_slots_filled_map(ctx, state)
-    if slots_filled:
-        base_rs[FLEET_SLOTS_FILLED_KEY] = slots_filled
-    else:
-        base_rs.pop(FLEET_SLOTS_FILLED_KEY, None)
+    _set_or_pop_meta(base_rs, FLEET_SLOT_LIMITS_KEY, observed_fleet_slot_limits(ctx, state))
+    _set_or_pop_meta(base_rs, FLEET_SLOTS_FILLED_KEY, observed_fleet_slots_filled_map(ctx, state))
     if ctx.db is not None:
         base_rs.update(get_raid_stats_cached(ctx, include_telemetry_summary=True))
         base_rs["transmitter_status"] = get_transmitter_status(ctx)
@@ -342,29 +376,16 @@ def attach_raid_stats(
     )
     if merged_resv:
         base_rs[COLONY_RESERVE_LEDGER_META_KEY] = merged_resv
-    if ctx.hostile_watch_first_rem:
-        base_rs[HOSTILE_WATCH_META_KEY] = dict(ctx.hostile_watch_first_rem)
-    else:
-        base_rs.pop(HOSTILE_WATCH_META_KEY, None)
-    impact_cds = get_hostile_impact_cooldowns(ctx, state)
-    if impact_cds:
-        base_rs[HOSTILE_IMPACT_COOLDOWN_META_KEY] = impact_cds
-    else:
-        base_rs.pop(HOSTILE_IMPACT_COOLDOWN_META_KEY, None)
+    _set_or_pop_meta(
+        base_rs, HOSTILE_WATCH_META_KEY, dict(ctx.hostile_watch_first_rem) if ctx.hostile_watch_first_rem else None
+    )
+    _set_or_pop_meta(base_rs, HOSTILE_IMPACT_COOLDOWN_META_KEY, get_hostile_impact_cooldowns(ctx, state))
     spy_until = get_enemy_spy_watch_until_ts(ctx, state)
-    if spy_until > 0.0:
-        base_rs[ENEMY_SPY_WATCH_UNTIL_META_KEY] = spy_until
-    else:
-        base_rs.pop(ENEMY_SPY_WATCH_UNTIL_META_KEY, None)
-    ready_recalls = get_ready_escape_recalls(ctx, state)
-    if ready_recalls:
-        base_rs[PENDING_ESCAPE_RECALLS_META_KEY] = ready_recalls
-    else:
-        base_rs.pop(PENDING_ESCAPE_RECALLS_META_KEY, None)
-    if has_pending_escape_recall_confirmation(ctx, state):
-        base_rs[ESCAPE_RECALL_CONFIRM_PENDING_META_KEY] = True
-    else:
-        base_rs.pop(ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, None)
+    _set_or_pop_meta(base_rs, ENEMY_SPY_WATCH_UNTIL_META_KEY, spy_until if spy_until > 0.0 else None)
+    _set_or_pop_meta(base_rs, PENDING_ESCAPE_RECALLS_META_KEY, get_ready_escape_recalls(ctx, state))
+    _set_or_pop_meta(
+        base_rs, ESCAPE_RECALL_CONFIRM_PENDING_META_KEY, has_pending_escape_recall_confirmation(ctx, state)
+    )
     _attach_starbase_value_weights(ctx, state, existing_rs, base_rs)
     attach_escape_fuel_raid_stats(ctx, base_rs, now_ts=resolve_bridge_now_wall(ctx, state))
     merge_spy_hygiene_raid_stats(ctx, base_rs)

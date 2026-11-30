@@ -14,7 +14,7 @@ from backend.db.dto.serializers import (
     spy_target_to_dict,
 )
 from backend.db.queries import (
-    query_active_debris_targets_raw,
+    query_active_debris_candidates,
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
     query_inactive_refresh_pages_24h,
@@ -22,6 +22,7 @@ from backend.db.queries import (
     query_recent_spy_launches,
     query_recycle_debris_candidates,
     query_spy_targets,
+    query_spy_targets_by_coords,
     query_stage0_inactive_systems,
     rebuild_hot_tables_sql,
 )
@@ -208,22 +209,27 @@ class _IntelGatewayMixin(_GatewayCore):
         limit: int = 100,
         include_own: bool = False,
     ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
-        """Rank all active debris fields by circular-distance RPH for `origin_coords` before slicing `[:limit]`."""
+        """Rank all active debris fields by circular-distance RPH before hydrating only the top `[:limit]`."""
         lim = max(1, _safe_int(limit, 100))
         with self._read_session() as session:
-            rows = query_active_debris_targets_raw(session, include_own=True, limit=None)
-        lookup = self._build_debris_lookup([r.coords for r in rows if r.coords])
+            cand_rows = query_active_debris_candidates(session, include_own=True)
+        lookup = self._build_debris_lookup([r.coords for r in cand_rows if r.coords])
         kept_cands, stats = select_ranked_debris_indices(
-            rows,
+            cand_rows,
             lookup,
             origin_coords=origin_coords,
             researches=researches,
             limit=lim,
             include_own=include_own,
         )
+        sel_coords = [cand_rows[cand.index].coords for cand in kept_cands]
+        with self._store.session() as session:
+            dtos_by_coords = query_spy_targets_by_coords(session, sel_coords)
         out: list[dict[str, object]] = []
         for cand in kept_cands:
-            rec = rows[cand.index]
+            rec = dtos_by_coords.get(cand_rows[cand.index].coords)
+            if rec is None:
+                continue
             t = spy_target_to_dict(rec)
             if bool(rec.is_own_planet) or cand.is_own:
                 t["is_own_planet"] = True

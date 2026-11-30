@@ -10,6 +10,7 @@ import threading
 import time
 from weakref import WeakKeyDictionary
 
+from backend.core.bounded_poll import bind_poll_deadline
 from backend.core.model import GameState, classify_queue_mission, is_in_flight_fleet_job
 from backend.runtime.bridge._context import BridgeContext
 
@@ -93,7 +94,8 @@ def overdue_fleet_catchup_scope() -> Iterator[None]:
     """Scope one bounded overdue-fleet floor pass after snapshot sync budget elapsed."""
     tok = _OVERDUE_FLEET_CATCHUP.set(True)
     try:
-        yield
+        with bind_poll_deadline(time.monotonic() + OVERDUE_FLEET_CATCHUP_MAX_SECONDS, label="overdue_fleet_catchup"):
+            yield
     finally:
         _OVERDUE_FLEET_CATCHUP.reset(tok)
 
