@@ -45,6 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
+| `inbox_sweep` | Yes | Yes | `InboxSweepParams` | Run one resumable slice across spio, battle, fleet, normal, alliance, and admin folders. |
 | `inventory_activate` | Yes | Yes | `InventoryActivateParams` | Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true). |
 | `inventory_inspect` | Yes | No | `InventoryInspectParams` | Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls). |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
@@ -531,6 +532,14 @@ Reload only internalHome once to check hostile alerts and active queues without 
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
+
+## `inbox_sweep`
+
+Run one resumable slice across spio, battle, fleet, normal, alliance, and admin folders.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `inventory_activate`
 

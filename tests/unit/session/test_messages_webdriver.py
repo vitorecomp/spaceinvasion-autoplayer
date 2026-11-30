@@ -1022,3 +1022,82 @@ def test_partial_delete_honors_deadline_mono_between_clicks() -> None:
     assert ok2 is False
     assert cli2.last_delete_single_clicks == 0
     assert sub2.click_count == 0
+
+
+def test_delete_wait_timeout_unchanged_rows_and_deadline_pace() -> None:
+    """Timeout waiting post-delete with unchanged rows returns False without auth loss; deadline_mono bounds pace()."""
+    from unittest.mock import patch
+
+    from backend.session.auth import SpaceInvasionAuthError
+
+    page_html = (
+        '<html><body><form name="messages">'
+        '<table><tr><td><input type="checkbox" name="check_501" value="1"></td></tr></table>'
+        '<select name="todo"><option value="DELETED">Delete</option></select>'
+        '<input type="submit" value="Proceed">'
+        "</form></body></html>"
+    )
+    drv = _FakeMessageDriver(page_html)
+    cb = _FakeWebElement("input", attrs={"name": "check_501", "type": "checkbox", "value": "1"})
+    sel = _FakeWebElement("select", attrs={"name": "todo"}, options=[("DELETED", "Delete")])
+    sub = _FakeWebElement("input", attrs={"type": "submit", "value": "Proceed"})
+    form = _FakeWebElement("form", attrs={"name": "messages"}, children=[cb, sel, sub])
+    drv.elements = [form, cb, sel, sub]
+    cli = _make_client(drv)
+
+    with patch.object(
+        cli._frames,
+        "wait_frame_ready",
+        side_effect=SpaceInvasionAuthError("Timed out waiting for frame F_Hauptframe (internalMessages)."),
+    ):
+        ok, ret_html = cli.delete_messages_on_current_page(["501"], all_on_page_persisted=False)
+    assert ok is False
+    assert "check_501" in ret_html
+    assert cli.last_deleted_server_msg_ids == ()
+    assert any("unchanged rows" in w for w in cli.last_message_ui_warnings)
+
+    # Genuine portal redirect timeout still raises SpaceInvasionAuthError
+    drv_login = _FakeMessageDriver(page_html)
+    cb_l = _FakeWebElement("input", attrs={"name": "check_501", "type": "checkbox", "value": "1"})
+    sel_l = _FakeWebElement("select", attrs={"name": "todo"}, options=[("DELETED", "Delete")])
+    sub_l = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "value": "Proceed"},
+        on_click=lambda _el: drv_login.set_main_html('<div class="bitmeup-login"><input name="password"></div>'),
+    )
+    form_l = _FakeWebElement("form", attrs={"name": "messages"}, children=[cb_l, sel_l, sub_l])
+    drv_login.elements = [form_l, cb_l, sel_l, sub_l]
+    cli_l = _make_client(drv_login)
+    with patch.object(
+        cli_l._frames,
+        "wait_frame_ready",
+        side_effect=SpaceInvasionAuthError("Timed out waiting for frame F_Hauptframe (internalMessages)."),
+    ):
+        try:
+            cli_l.delete_messages_on_current_page(["501"], all_on_page_persisted=False)
+            raise AssertionError("Expected SpaceInvasionAuthError on portal redirect")
+        except SpaceInvasionAuthError:
+            pass
+
+    # Expired deadline right after checkboxes skips pace() and submit click cleanly (zero sleep/RateLimitError)
+    now_clock = [100.0]
+
+    def _adv_to_deadline(*_a: object, **_kw: object) -> bool:
+        now_clock[0] = 102.0
+        return True
+
+    drv_dl = _FakeMessageDriver(page_html)
+    cb_d = _FakeWebElement("input", attrs={"name": "check_501", "type": "checkbox", "value": "1"})
+    cb_d.click = lambda: (_adv_to_deadline(), cb_d.__dict__.__setitem__("_selected", True))[1]  # type: ignore[method-assign]
+    sel_d = _FakeWebElement("select", attrs={"name": "todo"}, options=[("DELETED", "Delete")])
+    sub_d = _FakeWebElement("input", attrs={"type": "submit", "value": "Proceed"})
+    form_d = _FakeWebElement("form", attrs={"name": "messages"}, children=[cb_d, sel_d, sub_d])
+    drv_dl.elements = [form_d, cb_d, sel_d, sub_d]
+    pace_calls: list[object] = []
+    cli_d = _make_client(drv_dl)
+    cli_d._state.pace = lambda **_kw: pace_calls.append(_kw) or 0.0  # type: ignore[method-assign]
+    ok_d, _ = cli_d.delete_messages_on_current_page(["501"], deadline_mono=101.0, clock_fn=lambda: now_clock[0])
+    assert ok_d is False
+    assert pace_calls == []
+    assert sub_d.click_count == 0
+    assert cli_d.last_deleted_server_msg_ids == ()

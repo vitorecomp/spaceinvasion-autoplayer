@@ -30,8 +30,10 @@ from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
+    clamp_optional_limiter_wait,
     close_driver_via_cdp,
-    safe_bounded_float,
+    format_chrome_attach_error,
+    resolve_default_page_limiter,
     safe_positive_timeout,
 )
 from backend.session.client._shop_claim import ShopFreeClaimResult, claim_free_shop_offer_impl
@@ -54,12 +56,6 @@ from backend.session.limiter import PageViewLimiter
 _LOGGER = logging.getLogger(__name__)
 
 
-def _resolve_default_page_limiter() -> PageViewLimiter:
-    import backend.session.client as client_pkg
-
-    return client_pkg._DEFAULT_PAGE_VIEW_LIMITER
-
-
 class GameBrowserClient(ClientCompatMixin):
     """Read-only / player-like browser client operating inside the 3-iframe game shell."""
 
@@ -74,14 +70,10 @@ class GameBrowserClient(ClientCompatMixin):
         limiter: PageViewLimiter | None = None,
         max_limiter_wait: float | None = None,
     ) -> None:
-        resolved_limiter = page_limiter or limiter or _resolve_default_page_limiter()
+        resolved_limiter = page_limiter or limiter or resolve_default_page_limiter()
         resolved_delay = min_nav_delay if min_nav_delay is not None else resolved_limiter.min_delay_range
         resolved_timeout = safe_positive_timeout(timeout, 20.0, min_val=0.05, max_val=300.0)
-        resolved_max_wait = (
-            None
-            if max_limiter_wait is None
-            else safe_bounded_float(max_limiter_wait, 60.0, min_val=0.0, max_val=3600.0)
-        )
+        resolved_max_wait = clamp_optional_limiter_wait(max_limiter_wait)
         self.page_limiter: PageViewLimiter = resolved_limiter
         self._state = ClientSessionState(
             driver=driver,
@@ -176,10 +168,7 @@ class GameBrowserClient(ClientCompatMixin):
         """Attach to an already-open Chrome session inside the game."""
         if not is_debug_port_open(port, host):
             port_s = fmt_compact_int(port) if (isinstance(port, int) and not isinstance(port, bool)) else safe_key(port)
-            raise SpaceInvasionAuthError(
-                f"No Chrome debug session is listening on {host}:{port_s}. "
-                f"Start Chrome with `python3 login.py --debug-port {port_s} --detach`."
-            )
+            raise SpaceInvasionAuthError(format_chrome_attach_error(port_s, host))
         driver = attach_chrome_driver(port=port, timeout=timeout, host=host)
         return cls(
             driver, detach_on_close=True, timeout=timeout, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
@@ -342,10 +331,17 @@ class GameBrowserClient(ClientCompatMixin):
                 priority=priority,
             )
 
-    def open_messages(self, msg_type: str = "spio", *, priority: str = "interactive") -> str:
+    def open_messages(
+        self,
+        msg_type: str = "spio",
+        *,
+        priority: str = "interactive",
+        start: int | None = None,
+        page_size: int | None = None,
+    ) -> str:
         note_requested_page(f"internalMessages:{msg_type}")
         with page_purpose("messages", rank=RANK_PAGE_KIND):
-            return self._messages.open_messages(msg_type, priority=priority)
+            return self._messages.open_messages(msg_type, priority=priority, start=start, page_size=page_size)
 
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str:
         return self._frames.open_building_detail(building_id, priority=priority)

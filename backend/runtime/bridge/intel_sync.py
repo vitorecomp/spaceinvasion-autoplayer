@@ -16,6 +16,7 @@ from backend.parsing import (
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._inbox_sweep import run_inbox_sweep_slice
 from backend.runtime.bridge._intel_colonies import (
     build_colony_candidates_payload,
     merge_colony_candidates_for_ctx,
@@ -230,6 +231,32 @@ class IntelSyncService:
             clock_fn=clock_fn,
             on_transport_delivery_fn=self._on_transport_delivery_fn,
             on_publish_snapshot=self._on_publish_snapshot,
+        )
+
+    def inbox_sweep_locked(
+        self,
+        client: GameBrowserClient,
+        state: GameState | None,
+        *,
+        dry_run: bool = False,
+        scheduled: bool = False,
+        priority: str = "interactive",
+        clock_fn: Callable[[], float] | None = None,
+        wall_clock_fn: Callable[[], float] | None = None,
+    ) -> dict[str, object]:
+        """Run one bounded (`<= 18s`) resumable slice of `inbox_sweep`."""
+        return run_inbox_sweep_slice(
+            self._ctx,
+            self._state_cache,
+            client,
+            state,
+            dry_run=dry_run,
+            scheduled=scheduled,
+            priority=priority,
+            on_transport_delivery_fn=self._on_transport_delivery_fn,
+            on_publish_snapshot=self._on_publish_snapshot,
+            clock_fn=clock_fn,
+            wall_clock_fn=wall_clock_fn,
         )
 
     def merge_colony_candidates_if_needed(self, state: GameState, cfg: StrategyConfig) -> GameState:

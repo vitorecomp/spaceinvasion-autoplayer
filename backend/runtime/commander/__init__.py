@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.runtime.commander._inbox_sweep import run_post_tick_maintenance
 from backend.runtime.commander._types import (
     CAPTCHA_STOP_MARKERS,
     CONNECTION_REFUSED_MARKERS,
@@ -95,6 +96,7 @@ __all__ = [
     "run_commander_loop",
     "run_commander_main",
     "run_commander_tick",
+    "run_post_tick_maintenance",
     "safe_cmd_int",
     "safe_cmd_opt_int",
     "safe_cmd_str",

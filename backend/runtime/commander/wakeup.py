@@ -97,6 +97,11 @@ def _resolve_galaxy_scan_blocking(
     return raw_blocking and not bool(bot_ctrl.get("p0_escape_flight_ready", False)) and (run_loop or effective_live)
 
 
+def _opt_dict(bot_ctrl: Mapping[str, object], key: str) -> dict[str, object] | None:
+    raw = bot_ctrl.get(key)
+    return {str(k): v for k, v in raw.items()} if isinstance(raw, Mapping) else None
+
+
 def parse_bot_control_snapshot(
     bot_ctrl: Mapping[str, object],
     strategy_cfg: CommanderConfigLike,
@@ -128,24 +133,9 @@ def parse_bot_control_snapshot(
 
     raw_mq = bot_ctrl.get("manual_queue")
     manual_queue = [x for x in raw_mq if isinstance(x, Mapping)] if isinstance(raw_mq, list) else None
-    raw_tm = bot_ctrl.get("transmitter_status")
-    transmitter_status = {str(k): v for k, v in raw_tm.items()} if isinstance(raw_tm, Mapping) else None
-    raw_bu = bot_ctrl.get("building_upgrades")
-    building_upgrades = {str(k): v for k, v in raw_bu.items()} if isinstance(raw_bu, Mapping) else None
-    raw_synth = bot_ctrl.get("synth_status")
-    synth_status = {str(k): v for k, v in raw_synth.items()} if isinstance(raw_synth, Mapping) else None
-    raw_alien = bot_ctrl.get("alien_status")
-    alien_status = {str(k): v for k, v in raw_alien.items()} if isinstance(raw_alien, Mapping) else None
-    raw_merchant = bot_ctrl.get("merchant_status")
-    merchant_status = {str(k): v for k, v in raw_merchant.items()} if isinstance(raw_merchant, Mapping) else None
-    raw_sp = bot_ctrl.get("space_pass_status")
-    space_pass_status = {str(k): v for k, v in raw_sp.items()} if isinstance(raw_sp, Mapping) else None
-    raw_spec = bot_ctrl.get("specialization")
-    specialization_status = {str(k): v for k, v in raw_spec.items()} if isinstance(raw_spec, Mapping) else None
     raw_scfg = bot_ctrl.get("strategy_config")
     strategy_config_raw = raw_scfg if isinstance(raw_scfg, Mapping) else None
-    raw_br = bot_ctrl.get("browser_restart")
-    browser_restart = {str(k): v for k, v in raw_br.items()} if isinstance(raw_br, Mapping) else None
+    browser_restart = _opt_dict(bot_ctrl, "browser_restart")
     br_in_progress = bool(bot_ctrl.get("browser_restart_in_progress", False)) or bool(
         browser_restart is not None and browser_restart.get("in_progress")
     )
@@ -170,19 +160,20 @@ def parse_bot_control_snapshot(
         economy_sync_timestamps=_parse_int_float_map(bot_ctrl.get("economy_sync_timestamps"), positive_only=False),
         fleet_slot_cooldowns=_parse_int_float_map(bot_ctrl.get("fleet_slot_cooldowns"), positive_only=True),
         manual_queue=manual_queue,
-        transmitter_status=transmitter_status,
-        building_upgrades=building_upgrades,
-        synth_status=synth_status,
-        alien_status=alien_status,
-        merchant_status=merchant_status,
-        space_pass_status=space_pass_status,
-        specialization_status=specialization_status,
+        transmitter_status=_opt_dict(bot_ctrl, "transmitter_status"),
+        building_upgrades=_opt_dict(bot_ctrl, "building_upgrades"),
+        synth_status=_opt_dict(bot_ctrl, "synth_status"),
+        alien_status=_opt_dict(bot_ctrl, "alien_status"),
+        merchant_status=_opt_dict(bot_ctrl, "merchant_status"),
+        space_pass_status=_opt_dict(bot_ctrl, "space_pass_status"),
+        specialization_status=_opt_dict(bot_ctrl, "specialization"),
         strategy_config_raw=strategy_config_raw,
         enemy_spy_watch_active=bool(bot_ctrl.get("enemy_spy_watch_active", False)),
         seconds_since_last_valid_home_observation=home_obs_age_s,
         home_observation_known="seconds_since_last_valid_home_observation" in bot_ctrl,
         browser_restart_in_progress=br_in_progress,
         browser_restart=browser_restart,
+        inbox_sweep=_opt_dict(bot_ctrl, "inbox_sweep"),
         last_gate_cleared_ts=cleared_ts,
         seconds_since_gate_cleared=sec_since_clear,
         api_boot_ts=api_boot_ts,

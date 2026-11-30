@@ -30,7 +30,7 @@
   "F_Hauptframe:internalFleet": 5,
   "F_Hauptframe:internalGalaxy": 4,
   "F_Hauptframe:internalHome": 7,
-  "F_Hauptframe:internalMessages": 3,
+  "F_Hauptframe:internalMessages": 4,
   "F_Hauptframe:internalResearch": 3,
   "F_Hauptframe:internalSendFleet": 5,
   "F_Hauptframe:internalShop": 2,
@@ -43,5 +43,5 @@
   "F_Navi:internalMenu": 3,
   "F_planets:internalPlanetsOverview": 15
  },
- "page_views_total": 76
+ "page_views_total": 77
 }

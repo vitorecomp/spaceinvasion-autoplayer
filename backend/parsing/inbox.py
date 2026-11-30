@@ -20,6 +20,7 @@ from backend.parsing._common import (
 from backend.parsing._inbox_classify import (
     detect_inbox_flags,
     extract_message_folder_links,
+    is_confirmed_messages_page_html,
     is_non_recycle_fleet_notice_text,
     should_expand_read_row,
 )
@@ -317,9 +318,13 @@ def inbox_message_requires_detail(msg: InboxMessage, *, folder_type: str = "") -
     """Return True when a parsed inbox row must hold ingestion/deletion until detail arrives."""
     if msg.category == "battle_report":
         return True
+    eff_folder = (folder_type or msg.folder_type or "").strip().lower()
+    row_text = f"{msg.subject} {msg.body_text}".strip()
     if msg.category in ("recycle_report", "colonize_report"):
-        eff_folder = (folder_type or msg.folder_type or "").strip().lower()
-        row_text = f"{msg.subject} {msg.body_text}".strip()
+        return should_expand_read_row(row_text, eff_folder)
+    if (not bool(msg.body_complete)) and (
+        eff_folder in ("normal", "alliance", "admin") or "read=" in (msg.raw_html or "").lower()
+    ):
         return should_expand_read_row(row_text, eff_folder)
     return False
 
@@ -327,6 +332,7 @@ def inbox_message_requires_detail(msg: InboxMessage, *, folder_type: str = "") -
 __all__ = [
     "extract_message_folder_links",
     "inbox_message_requires_detail",
+    "is_confirmed_messages_page_html",
     "is_non_recycle_fleet_notice_text",
     "parse_inbox_messages_html",
     "should_expand_read_row",

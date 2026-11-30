@@ -142,10 +142,13 @@ class FrameNavigator:
         expected_action: str | None = None,
         *,
         nav_token: str | None = None,
+        max_wait_seconds: float | None = None,
     ) -> str:
         wait_budget = safe_positive_timeout(
             self._state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
         )
+        if max_wait_seconds is not None:
+            wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
         recovered_timeout, skip_sleep = [False], [False]
 
         def _step() -> tuple[bool, str | None]:

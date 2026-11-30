@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 import math
 
 from sqlalchemy import Select, case, func, or_, select, update
@@ -179,15 +179,7 @@ class MessagesRepository:
         )
         return tuple(msg_to_dto(r) for r in rows if not FRACTION_ONLY_RE.fullmatch(r.body_text.strip()))
 
-    def list_complete_server_msg_ids(
-        self,
-        *,
-        folder_type: str | None = None,
-        limit: int = 500,
-    ) -> frozenset[str]:
-        """Return server_msg_ids whose full body/report is already stored in PostgreSQL."""
-        lim = clamp_limit(limit, 500, max_limit=2000)
-        f_low = sanitize_text(folder_type or "", 32).strip().lower()
+    def _collect_complete_report_ids(self, *, f_low: str, lim: int, clean_sids: Sequence[str] = ()) -> set[str]:
         ids: set[str] = set()
 
         def _collect(stmt: Select[str]) -> None:
@@ -196,35 +188,27 @@ class MessagesRepository:
                 if s:
                     ids.add(s)
 
-        gm_stmt = select(GameMessage.server_msg_id).where(GameMessage.server_msg_id != "")
-        if f_low and f_low != "inbox":
-            gm_stmt = gm_stmt.where(GameMessage.folder_type == f_low)
-        gm_stmt = gm_stmt.where(
-            or_(
-                GameMessage.deleted_in_game == 1,
-                GameMessage.category.in_(("fleet_return", "fleet_transport")),
-                GameMessage.body_text.contains("[detail_missing:"),
-                (
-                    ~GameMessage.category.in_(("battle_report", "recycle_report", "colonize_report"))
-                    & (func.length(GameMessage.body_text) >= 120)
-                ),
-                (
-                    (GameMessage.category == "colonize_report")
-                    & (GameMessage.raw_html.contains("si-expanded-body") | (func.length(GameMessage.body_text) >= 120))
-                ),
-            )
-        )
-        _collect(gm_stmt.order_by(GameMessage.ingested_ts.desc(), GameMessage.id.desc()).limit(lim))
-
         if f_low in ("", "spio", "inbox"):
-            _collect(
+            st = (
                 select(SpyReportRecord.server_msg_id)
+                .outerjoin(
+                    GameMessage,
+                    (GameMessage.server_msg_id == SpyReportRecord.server_msg_id) & (GameMessage.folder_type == "spio"),
+                )
                 .where(SpyReportRecord.server_msg_id != "")
-                .order_by(SpyReportRecord.ts.desc(), SpyReportRecord.id.desc())
-                .limit(lim)
             )
+            st = (
+                st.where(SpyReportRecord.server_msg_id.in_(clean_sids))
+                if clean_sids
+                else st.order_by(
+                    func.coalesce(GameMessage.deleted_in_game, 0).asc(),
+                    SpyReportRecord.ts.desc(),
+                    SpyReportRecord.id.desc(),
+                ).limit(lim)
+            )
+            _collect(st)
         if f_low in ("", "battle", "inbox"):
-            _collect(
+            st = (
                 select(BattleReport.server_msg_id)
                 .outerjoin(GameMessage, GameMessage.msg_uid == BattleReport.msg_uid)
                 .where(BattleReport.server_msg_id != "")
@@ -239,12 +223,19 @@ class MessagesRepository:
                         GameMessage.deleted_in_game == 1,
                     )
                 )
-                .order_by(BattleReport.ts.desc(), BattleReport.id.desc())
-                .limit(lim)
             )
+            st = (
+                st.where(BattleReport.server_msg_id.in_(clean_sids))
+                if clean_sids
+                else st.order_by(
+                    func.coalesce(GameMessage.deleted_in_game, 0).asc(), BattleReport.ts.desc(), BattleReport.id.desc()
+                ).limit(lim)
+            )
+            _collect(st)
         if f_low in ("", "fleet", "inbox"):
-            _collect(
+            st = (
                 select(RecycleReport.server_msg_id)
+                .outerjoin(GameMessage, GameMessage.msg_uid == RecycleReport.msg_uid)
                 .where(RecycleReport.server_msg_id != "")
                 .where(
                     or_(
@@ -256,9 +247,79 @@ class MessagesRepository:
                         func.length(RecycleReport.raw_text) >= 120,
                     )
                 )
-                .order_by(RecycleReport.ts.desc(), RecycleReport.id.desc())
-                .limit(lim)
             )
+            st = (
+                st.where(RecycleReport.server_msg_id.in_(clean_sids))
+                if clean_sids
+                else st.order_by(
+                    func.coalesce(GameMessage.deleted_in_game, 0).asc(),
+                    RecycleReport.ts.desc(),
+                    RecycleReport.id.desc(),
+                ).limit(lim)
+            )
+            _collect(st)
+        return ids
+
+    def list_existing_msg_uids(self, msg_uids: Collection[str]) -> frozenset[str]:
+        """Return the subset of `msg_uids` currently persisted in `game_messages`."""
+        clean = [sanitize_text(u, 120).strip() for u in msg_uids if sanitize_text(u, 120).strip()]
+        if not clean:
+            return frozenset()
+        found: set[str] = set()
+        for off in range(0, len(clean), 500):
+            rows = self._session.execute(
+                select(GameMessage.msg_uid).where(GameMessage.msg_uid.in_(clean[off : off + 500]))
+            ).scalars()
+            found.update(str(v or "").strip() for v in rows if str(v or "").strip())
+        return frozenset(found)
+
+    def list_complete_server_msg_ids(
+        self,
+        *,
+        folder_type: str | None = None,
+        limit: int = 2000,
+        server_msg_ids: Collection[str] | None = None,
+    ) -> frozenset[str]:
+        """Return server_msg_ids whose full body/report is already stored, prioritizing undeleted rows."""
+        lim = clamp_limit(limit, 2000, max_limit=5000)
+        f_low = sanitize_text(folder_type or "", 32).strip().lower()
+        clean_sids = (
+            [sanitize_text(s, 64).strip() for s in server_msg_ids if sanitize_text(s, 64).strip()]
+            if server_msg_ids is not None
+            else []
+        )
+        if server_msg_ids is not None and not clean_sids:
+            return frozenset()
+        gm_stmt = select(GameMessage.server_msg_id).where(GameMessage.server_msg_id != "")
+        if f_low and f_low != "inbox":
+            gm_stmt = gm_stmt.where(GameMessage.folder_type == f_low)
+        if clean_sids:
+            gm_stmt = gm_stmt.where(GameMessage.server_msg_id.in_(clean_sids))
+        gm_stmt = gm_stmt.where(
+            or_(
+                GameMessage.deleted_in_game == 1,
+                GameMessage.category.in_(("fleet_return", "fleet_transport")),
+                GameMessage.body_text.contains("[detail_missing:"),
+                (
+                    ~GameMessage.category.in_(("battle_report", "recycle_report", "colonize_report"))
+                    & (func.length(GameMessage.body_text) >= 120)
+                ),
+                (
+                    GameMessage.folder_type.in_(("normal", "alliance", "admin"))
+                    & (GameMessage.raw_html.contains("si-expanded-body") | ~GameMessage.raw_html.contains("read="))
+                ),
+                (
+                    (GameMessage.category == "colonize_report")
+                    & (GameMessage.raw_html.contains("si-expanded-body") | (func.length(GameMessage.body_text) >= 120))
+                ),
+            )
+        )
+        if not clean_sids:
+            gm_stmt = gm_stmt.order_by(
+                GameMessage.deleted_in_game.asc(), GameMessage.ingested_ts.desc(), GameMessage.id.desc()
+            ).limit(lim)
+        ids = {str(v or "").strip() for v in self._session.execute(gm_stmt).scalars().all() if str(v or "").strip()}
+        ids.update(self._collect_complete_report_ids(f_low=f_low, lim=lim, clean_sids=clean_sids))
         return frozenset(ids)
 
     def list_recycle_reports(

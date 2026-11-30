@@ -50,6 +50,8 @@ class StrategyConfigData:
     allow_synth_nodes: bool = field(default=False, metadata=OPT)
     space_pass_status_enabled: bool = field(default=True, metadata=OPT)
     space_pass_auto_claim: bool = field(default=True, metadata=OPT)
+    inbox_sweep_hour_utc: int = field(default=15, metadata=OPT)
+    inbox_sweep_delete_personal: bool = field(default=False, metadata=OPT)
     merchant_auto: bool = field(default=False, metadata=OPT)
     merchant_pig_floor: int = field(default=500_000, metadata=OPT)
     merchant_min_trade: int = field(default=3_000_000, metadata=OPT)
