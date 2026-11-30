@@ -275,7 +275,7 @@ def cmd_home_check(bridge: BrowserBridgeFacade, _params: HomeCheckParams) -> dic
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         ctx = bridge.ctx
-        with command_context("home_check"):
+        with command_context("home_check", overwrite=False):
             client = session.get_client()
             call_with_optional_priority(client.ensure_in_game, priority="normal")
             ret_html = str(call_with_optional_priority(client.navigate_menu, "internalHome", priority="normal") or "")
