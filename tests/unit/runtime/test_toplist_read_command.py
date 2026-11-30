@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 import time
@@ -81,16 +81,29 @@ class _MockToplistClient:
         return self.html_by_pt.get("1", "")
 
 
-def _make_bridge(tmp_path: Path, pg_dsn: str, client_factory: object) -> GameApiBridge:
-    cfg_path = tmp_path / "cfg.json"
-    cfg_path.write_text('{"planner_mode": "priority", "operator_quiet_hours_utc": "00:00-23:59"}', encoding="utf-8")
-    bridge = GameApiBridge(
-        config_path=cfg_path,
-        db_path=pg_dsn,
-        log_dir=None,
-        ensure_session_fn=lambda: None,
-        client_factory=client_factory,
+def _make_bridge(
+    tmp_path: Path,
+    pg_dsn: str,
+    client_factory: object,
+    *,
+    quiet_hours_utc: str = "00:00-23:59",
+    boot_wall_ts: float | None = None,
+    cfg_name: str = "cfg.json",
+) -> GameApiBridge:
+    cfg_path = tmp_path / cfg_name
+    cfg_path.write_text(
+        f'{{"planner_mode": "priority", "operator_quiet_hours_utc": "{quiet_hours_utc}"}}',
+        encoding="utf-8",
     )
+    boot_ctx = mock.patch("time.time", return_value=boot_wall_ts) if boot_wall_ts is not None else nullcontext()
+    with boot_ctx:
+        bridge = GameApiBridge(
+            config_path=cfg_path,
+            db_path=pg_dsn,
+            log_dir=None,
+            ensure_session_fn=lambda: None,
+            client_factory=client_factory,
+        )
     bridge.ctx.boot_monotonic = time.monotonic() - 10_000.0
     bridge.ctx.bot_control["paused"] = False
     return bridge
@@ -345,19 +358,16 @@ def test_toplist_read_out_of_range_clamped_to_page_zero_stores_actual_place(pg_d
     def _factory(_port: int):
         yield client
 
-    cfg_path = tmp_path / "cfg_oob.json"
-    cfg_path.write_text('{"planner_mode": "priority", "operator_quiet_hours_utc": ""}', encoding="utf-8")
-    bridge = GameApiBridge(
-        config_path=cfg_path,
-        db_path=pg_dsn,
-        log_dir=None,
-        ensure_session_fn=lambda: None,
-        client_factory=_factory,
-    )
-    bridge.ctx.boot_monotonic = time.monotonic() - 10_000.0
-    bridge.ctx.bot_control["paused"] = False
-    lock = _TrackingLock()
     day_ts = datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    bridge = _make_bridge(
+        tmp_path,
+        pg_dsn,
+        _factory,
+        quiet_hours_utc="",
+        boot_wall_ts=day_ts - 10_000.0,
+        cfg_name="cfg_oob.json",
+    )
+    lock = _TrackingLock()
     try:
         with mock.patch("time.time", return_value=day_ts):
             res = registry.dispatch(
@@ -426,19 +436,16 @@ def test_rank_watch_daily_coverage_independent_of_manual_reads_and_retries_missi
     def _factory(_port: int):
         yield client
 
-    cfg_path = tmp_path / "cfg_cov.json"
-    cfg_path.write_text('{"planner_mode": "priority", "operator_quiet_hours_utc": ""}', encoding="utf-8")
-    bridge = GameApiBridge(
-        config_path=cfg_path,
-        db_path=pg_dsn,
-        log_dir=None,
-        ensure_session_fn=lambda: None,
-        client_factory=_factory,
-    )
-    bridge.ctx.boot_monotonic = time.monotonic() - 10_000.0
-    bridge.ctx.bot_control["paused"] = False
-    lock = _TrackingLock()
     day_ts = datetime(2026, 11, 30, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    bridge = _make_bridge(
+        tmp_path,
+        pg_dsn,
+        _factory,
+        quiet_hours_utc="",
+        boot_wall_ts=day_ts - 10_000.0,
+        cfg_name="cfg_cov.json",
+    )
+    lock = _TrackingLock()
     state_215 = GameState(
         universe_id=1,
         user_id=2,
@@ -475,15 +482,14 @@ def test_rank_watch_daily_coverage_independent_of_manual_reads_and_retries_missi
 
         # Simulate process restart: cooldown blocks immediate retry; after cooldown only missing page 200 retries.
         bridge.close()
-        bridge = GameApiBridge(
-            config_path=cfg_path,
-            db_path=pg_dsn,
-            log_dir=None,
-            ensure_session_fn=lambda: None,
-            client_factory=_factory,
+        bridge = _make_bridge(
+            tmp_path,
+            pg_dsn,
+            _factory,
+            quiet_hours_utc="",
+            boot_wall_ts=day_ts - 10_000.0,
+            cfg_name="cfg_cov.json",
         )
-        bridge.ctx.boot_monotonic = time.monotonic() - 10_000.0
-        bridge.ctx.bot_control["paused"] = False
 
         due_cool, rsn_cool, _ = is_rank_watch_sync_due(bridge.ctx, state_215, now_ts=day_ts + 180.0)
         assert due_cool is False
@@ -549,22 +555,18 @@ def test_rank_watch_daily_attempt_cap_and_cooldown_prevent_retry_loop(pg_dsn: st
         yield client
 
     client = _PermanentFailClient()
-    cfg_path = tmp_path / "cfg_cap.json"
-    cfg_path.write_text('{"planner_mode": "priority", "operator_quiet_hours_utc": ""}', encoding="utf-8")
+    day1_ts = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc).timestamp()
 
     def _new_bridge() -> GameApiBridge:
-        br = GameApiBridge(
-            config_path=cfg_path,
-            db_path=pg_dsn,
-            log_dir=None,
-            ensure_session_fn=lambda: None,
-            client_factory=_factory,
+        return _make_bridge(
+            tmp_path,
+            pg_dsn,
+            _factory,
+            quiet_hours_utc="",
+            boot_wall_ts=day1_ts - 10_000.0,
+            cfg_name="cfg_cap.json",
         )
-        br.ctx.boot_monotonic = time.monotonic() - 10_000.0
-        br.ctx.bot_control["paused"] = False
-        return br
 
-    day1_ts = datetime(2026, 11, 30, 8, 0, 0, tzinfo=timezone.utc).timestamp()
     state_215 = GameState(
         universe_id=1,
         user_id=2,
