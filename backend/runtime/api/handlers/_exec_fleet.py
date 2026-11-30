@@ -28,6 +28,7 @@ from backend.runtime.api.handlers._exec_fleet_colonize import (
 from backend.runtime.api.handlers._exec_fleet_helpers import (
     AbandonColonyParams,
     aborted_action_response,
+    apply_command_provenance,
     check_target_protection_cooldown,
     cmd_abandon_colony,
     lookup_target_slot_and_row,
@@ -35,7 +36,7 @@ from backend.runtime.api.handlers._exec_fleet_helpers import (
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._exec_preflight_hygiene import check_hostile_preflight_abort_msg
-from backend.runtime.bridge._helpers import bounded_api_str, parse_command_int, safe_api_int
+from backend.runtime.bridge._helpers import parse_command_int, safe_api_int
 from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 
 
@@ -46,6 +47,9 @@ class SpyParams:
     target_coords: object = None
     quantity: object = 1
     planet_id: object = None
+    reason: object = None
+    priority: object = None
+    manual_queue_id: object = None
     dry_run: bool = False
     refresh: bool = False
 
@@ -58,6 +62,8 @@ class RecycleParams:
     quantity: object = None
     planet_id: object = None
     reason: object = None
+    priority: object = None
+    manual_queue_id: object = None
     dry_run: bool = False
     refresh: bool = False
 
@@ -205,16 +211,22 @@ def _cmd_spy(bridge: BrowserBridgeFacade, params: SpyParams) -> dict[str, object
                 planned=planned_own,
                 state=state,
             )
-        planned = PlannedAction(
-            priority="P2",
-            kind="SPY",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_id=10,
-            target_level=qty,
-            target_name=norm_target,
-            reason="API spy command",
-            executable_now=True,
+        planned = apply_command_provenance(
+            PlannedAction(
+                priority="P2",
+                kind="SPY",
+                planet_id=planet.planet_id,
+                planet_coords=planet.coords,
+                target_id=10,
+                target_level=qty,
+                target_name=norm_target,
+                reason="API spy command",
+                executable_now=True,
+            ),
+            cmd="spy",
+            reason=params.reason,
+            priority=params.priority,
+            manual_queue_id=params.manual_queue_id,
         )
         if not params.dry_run:
             abort_resp, planned = _validate_live_spy_target(bridge, state, planet, norm_target, planned)
@@ -246,23 +258,23 @@ def _cmd_recycle(bridge: BrowserBridgeFacade, params: RecycleParams) -> dict[str
         qty = parse_command_int(
             "quantity", default_qty if params.quantity is None else params.quantity, min_val=1, max_val=1_000_000_000
         )
-        if params.reason is not None and not isinstance(params.reason, str):
-            raise ApiRequestError("'recycle' field 'reason' must be a string.")
-        raw_rec_reason = params.reason.strip() if isinstance(params.reason, str) else ""
-        rec_reason = (
-            bounded_api_str(raw_rec_reason, default="API recycle command") if raw_rec_reason else "API recycle command"
-        )
         assert qty is not None
-        planned = PlannedAction(
-            priority="P2",
-            kind="RECYCLE",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_id=11,
-            target_level=qty,
-            target_name=f"Rubble -> {norm_target}",
-            reason=rec_reason,
-            executable_now=True,
+        planned = apply_command_provenance(
+            PlannedAction(
+                priority="P2",
+                kind="RECYCLE",
+                planet_id=planet.planet_id,
+                planet_coords=planet.coords,
+                target_id=11,
+                target_level=qty,
+                target_name=f"Rubble -> {norm_target}",
+                reason="API recycle command",
+                executable_now=True,
+            ),
+            cmd="recycle",
+            reason=params.reason,
+            priority=params.priority,
+            manual_queue_id=params.manual_queue_id,
         )
         return bridge.execute_and_summarize_browser(
             "recycle", session.exec_client(planned), state, planned, dry_run=params.dry_run

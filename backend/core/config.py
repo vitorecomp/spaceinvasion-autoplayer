@@ -166,6 +166,7 @@ class StrategyConfig:
     harvest_floor_r_hi_share: float = 0.0
     flight_page_cost_enabled: bool = True
     recycle_hit_price_enabled: bool = True
+    open_price_night_pricing: bool = False
     event_calendar_enabled: bool = True
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True

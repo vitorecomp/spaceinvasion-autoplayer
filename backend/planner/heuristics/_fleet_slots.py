@@ -15,6 +15,7 @@ from backend.core.event_rules import is_rubble_event_action
 from backend.core.hostile_alerts import escape_hold_target_label
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.model import GameState, PlanetState
+from backend.core.open_price import has_open_price_hold_marker
 from backend.core.raid_slots import is_large_raid, is_priority_raid_slot_action
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
@@ -244,7 +245,7 @@ def _gate_transfer_tier(
         )
         if can_go:
             dispatch_by_pid[pid] = dispatch_by_pid.get(pid, 0) + 1
-        if allow_tr:
+        if allow_tr and not has_open_price_hold_marker(act.reason):
             count_by_planet[pid] = count_by_planet.get(pid, 0) + 1
         gated.append(replace(act, executable_now=can_go, reason=rsn))
     return gated, {

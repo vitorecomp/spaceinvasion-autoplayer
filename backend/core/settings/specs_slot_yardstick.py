@@ -113,6 +113,21 @@ SLOT_YARDSTICK_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="open_price_night_pricing",
+        title="Open-Price Night Tiering (23:00–06:00 UTC)",
+        group="combat",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: false · boolean",
+        summary="Enable higher 23:00–06:00 UTC open-price thresholds (default false keeps day pricing at night).",
+        mechanics_help=(
+            "When disabled (default), open-price gating evaluates all scheduled ATTACK, RECYCLE, SPY, TRANSPORT, "
+            "and STATION opens against the measured daytime price at all hours so night plans match daytime rules. "
+            "When enabled, opens inside 23:00–06:00 UTC use the measured night stop duration and night hazard rate."
+        ),
+    ),
+    SettingSpec(
         key="event_calendar_enabled",
         title="Weekly Event Calendar Dispatch",
         group="combat",

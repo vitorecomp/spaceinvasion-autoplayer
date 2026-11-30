@@ -181,6 +181,7 @@ def _oracle_launchable(scored: Mapping[str, object]) -> dict[str, object]:
         and float(cand.hold_page_cost) <= 0.0  # type: ignore[attr-defined]
         and float(cand.hold_recycle_floor) <= 0.0  # type: ignore[attr-defined]
         and cand.hold_hub_slot_cost is None  # type: ignore[attr-defined]
+        and not cand.hold_open_price  # type: ignore[attr-defined]
     }
 
 
@@ -272,7 +273,12 @@ def _oracle_plan_raid_pairs(
                     cand
                     if has_fleet
                     else replace(
-                        cand, hold_page_cost=0.0, hold_fuel_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None
+                        cand,  # type: ignore[type-var]
+                        hold_page_cost=0.0,
+                        hold_fuel_cost=0.0,
+                        hold_recycle_floor=0.0,
+                        hold_hub_slot_cost=None,
+                        hold_open_price="",
                     )
                 )
         return scored
@@ -332,7 +338,8 @@ def _oracle_plan_raid_pairs(
                     int(opt.hold_cargo_floor) > 0  # type: ignore[attr-defined]
                     or float(opt.hold_page_cost) > 0.0  # type: ignore[attr-defined]
                     or float(opt.hold_recycle_floor) > 0.0  # type: ignore[attr-defined]
-                    or opt.hold_hub_slot_cost is not None,  # type: ignore[attr-defined]
+                    or opt.hold_hub_slot_cost is not None  # type: ignore[attr-defined]
+                    or bool(opt.hold_open_price),  # type: ignore[attr-defined]
                     _oracle_rank(opt, target, tutorial_fight=tut_fight),
                 ),
             )
@@ -341,6 +348,7 @@ def _oracle_plan_raid_pairs(
                 and float(best.hold_page_cost) <= 0.0  # type: ignore[attr-defined]
                 and float(best.hold_recycle_floor) <= 0.0  # type: ignore[attr-defined]
                 and best.hold_hub_slot_cost is None  # type: ignore[attr-defined]
+                and not best.hold_open_price  # type: ignore[attr-defined]
             )
             if has_fleet and passes:
                 if _oracle_has_docked(docked[best.planet.planet_id], best.ships):  # type: ignore[attr-defined]
