@@ -10,7 +10,6 @@ import unittest
 
 import pytest
 
-from backend.planner.eta import estimate_planet_hourly_economy
 from backend.core import catalog as game_data
 from backend.core.config import StrategyConfig
 from backend.core.model import (
@@ -19,12 +18,17 @@ from backend.core.model import (
     FleetAlert,
     GameState,
     PlanetState,
+    PlannedAction,
+    QueueJob,
     ResearchOffer,
     Resources,
     TutorialStatus,
     TutorialTask,
     UnitOffer,
 )
+from backend.planner import ai as ai_mod
+from backend.planner import config_optimizer as co_mod
+from backend.planner.eta import estimate_planet_hourly_economy
 from backend.planner.heuristics import plan_actions
 
 pytestmark = pytest.mark.invariants
@@ -205,3 +209,200 @@ class TestEconomyInvariants(unittest.TestCase):
                     act.executable_now,
                     f"Non-building action {act.kind} without live DOM href must keep executable_now=False",
                 )
+
+    def test_zero_samples_at_usable_cap_yields_zero_fleet_base_steps_anywhere(self) -> None:
+        now_ts = 1_795_976_000.0
+
+        def _col(pid: int, coords: str, b10_lvl: int) -> PlanetState:
+            return PlanetState(
+                planet_id=pid,
+                name=f"Col-{pid}",
+                coords=coords,
+                planet_type="normal",
+                temperature=20,
+                fields_used=120,
+                fields_max=300,
+                resources=Resources(500_000, 500_000, 500_000, 500_000),
+                storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
+                energy=EnergyBalance(produced=10_000, used=2_000),
+                buildings={
+                    "b1": 24,
+                    "b2": 22,
+                    "b3": 24,
+                    "b4": 20,
+                    "b5": 22,
+                    "b7": 12,
+                    "b8": 12 if pid == 12476 else 0,
+                    "b9": 6,
+                    "b10": b10_lvl,
+                    "b11": 12,
+                    "b12": 12,
+                    "b13": 12,
+                    "b14": 12,
+                },
+                building_offers=(
+                    BuildingOffer(
+                        10, "Fleet base", b10_lvl, b10_lvl + 1, Resources(100, 100, 100, 100), True, "", "/b"
+                    ),
+                ),
+            )
+
+        p1, p2, p3 = _col(12476, "02:380:12", 14), _col(12436, "02:378:04", 7), _col(12500, "02:382:04", 4)
+        live_spikes = tuple(
+            QueueJob(
+                category="fleet",
+                name=f"Recycle -> 02:390:{i:02d}",
+                building_id=None,
+                target_level=None,
+                remaining_text="5m",
+                remaining_seconds=300.0,
+                finish_ts=now_ts + 300.0,
+                origin_coords=p3.coords,
+            )
+            for i in range(1, 4)
+        )
+        for label, sat_by_p in (
+            (
+                "400_samples_zero_at_usable_cap",
+                {
+                    "12476": {
+                        "samples": 400,
+                        "sat_samples": 0,
+                        "last_limit": 14,
+                        "last_level": 14,
+                        "marginal_rph": 1e6,
+                    },
+                    "12436": {"samples": 400, "sat_samples": 0, "last_limit": 7, "last_level": 7, "marginal_rph": 1e6},
+                    "12500": {"samples": 400, "sat_samples": 0, "last_limit": 4, "last_level": 4, "marginal_rph": 1e6},
+                },
+            ),
+            ("zero_db_samples", {}),
+        ):
+            sat_root = {
+                "window_hours": 48.0,
+                "marginal_rph": 1_000_000.0,
+                "marginal_basis": "measured_recycle_median",
+                "marginal_hourly": {
+                    "pig_iron": 250_000.0,
+                    "metal": 250_000.0,
+                    "kryptonite": 250_000.0,
+                    "spice": 250_000.0,
+                },
+                "by_planet": sat_by_p,
+            }
+            st = GameState(
+                universe_id=31,
+                user_id=1,
+                nickname="ZeroCapInv",
+                timestamp=now_ts,
+                planets=(p1, p2, p3),
+                active_planet_id=12476,
+                researches={"r1": 12, "r2": 12},
+                speedup_factor=20.0,
+                active_queues=live_spikes,
+                raid_stats={"slot_saturation": sat_root, "fleet_slot_limits": {12476: 14, 12436: 7, 12500: 4}},
+            )
+            # 1) Heuristics: zero b10 actions anywhere.
+            heur_acts = plan_actions(
+                st,
+                config=StrategyConfig(ai_slot_saturation_enabled=True, allow_raids=True),
+                now_ts=now_ts,
+            )
+            self.assertEqual(
+                [a for a in heur_acts if a.kind in ("BUILD", "WAIT_RESOURCES") and a.target_id == 10],
+                [],
+                f"{label}: heuristics emitted unexpected b10 step",
+            )
+            # 2) Config Optimizer (even with misc.b10=15): holds all planets at built b10 levels.
+            co_res = co_mod.run_config_optimizer(
+                st,
+                universe_research_max={"r1": 12, "r2": 12},
+                params={
+                    "misc_building_levels": {
+                        **co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS["misc_building_levels"],
+                        "b10": 15,
+                    },
+                    "ga_population_size": 10,
+                    "ga_generations": 2,
+                    "catalogue_grid_size": 200,
+                },
+            )
+            co_b10 = {
+                int(pr["planet_id"]): next(int(b["target_level"]) for b in pr["buildings"] if b["key"] == "b10")
+                for pr in co_res["planets"]
+            }
+            self.assertEqual(co_b10, {12476: 14, 12436: 7, 12500: 4}, f"{label}: CO raised b10 cleanly")
+            # 3) AI-Planner (Starbase & Merchant, even with stale b10=15 target): zero b10 steps.
+            stale_tgt = {
+                "schema_version": 1,
+                "inputs": {"universe_speedup_factor": 20.0},
+                "planned_research_levels": {"r1": 12, "r2": 12},
+                "planets": [
+                    {
+                        "planet_id": pl.planet_id,
+                        "coords": pl.coords,
+                        "name": pl.name,
+                        "temperature_c": 20,
+                        "fields_max": 300,
+                        "target_levels": {**pl.buildings, "b1": 25, "b10": 15},
+                    }
+                    for pl in (p1, p2, p3)
+                ],
+            }
+            for val_mode in ("starbase", "merchant"):
+                ai_res = ai_mod.run_ai_planner(
+                    st,
+                    stale_tgt,
+                    attack_telemetry={"slot_saturation": sat_root},
+                    params={
+                        "planner_valuation": val_mode,
+                        "payback_window_days": 14.0 if val_mode == "starbase" else 0.0,
+                        "ai_slot_saturation_enabled": True,
+                        "ga_generations": 0,
+                        "pad_generic_colonies": False,
+                        "reward_weeks": 12,
+                    },
+                    starbase_config=StrategyConfig(
+                        planner_valuation=val_mode, payback_window_days=14.0, ai_slot_saturation_enabled=True
+                    ),
+                )
+                self.assertEqual(
+                    [s for s in ai_res["steps"] if s.get("entity_key") == "b10"],
+                    [],
+                    f"{label} ({val_mode}): AI-Planner emitted unexpected b10 step",
+                )
+            # 4) Live Fill: zero b10 fills anywhere even with candidate steps in plan.
+            waiting = [
+                PlannedAction(
+                    priority="P1",
+                    kind="WAIT_RESOURCES",
+                    planet_id=pl.planet_id,
+                    planet_coords=pl.coords,
+                    target_id=5,
+                    target_name="Fusion plant",
+                    target_level=99,
+                    cost=Resources(pig_iron=250_000),
+                    missing=Resources(pig_iron=200_000),
+                    reason="Waiting",
+                    executable_now=False,
+                )
+                for pl in (p1, p2, p3)
+            ]
+            fake_plan = {
+                "meta_parameters": {"patience": 0.75, "ai_slot_saturation_enabled": True},
+                "steps": [
+                    {
+                        "seq": i + 1,
+                        "kind": "BUILD",
+                        "planet_id": pl.planet_id,
+                        "coords": pl.coords,
+                        "entity_key": "b10",
+                        "target_level": pl.building_level(10) + 1,
+                    }
+                    for i, pl in enumerate((p1, p2, p3))
+                ],
+            }
+            fills = ai_mod.plan_live_fill_actions(
+                st, fake_plan, StrategyConfig(allow_multi_planet=True, ai_slot_saturation_enabled=True), waiting
+            )
+            self.assertEqual([f for f in fills if f.target_id == 10], [], f"{label}: Live fill promoted b10")
