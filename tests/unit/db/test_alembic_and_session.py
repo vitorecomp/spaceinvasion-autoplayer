@@ -88,10 +88,10 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
         assert applied.revision == BASELINE_REVISION and applied.event_type == "APPLY"
         assert applied.checksum == compute_revision_checksum(BASELINE_REVISION) and applied.elapsed_ms >= 0.0
 
-        # Upgrade 0001 -> head (0005) and assert exact 1:1 pg_catalog match against si_template + zero drift.
+        # Upgrade 0001 -> head (0006) and assert exact 1:1 pg_catalog match against si_template + zero drift.
         head_res = upgrade_database(db, "head", backup_fn=NO_BACKUP)
-        assert head_res.current_revision == "0005"
-        assert [r.revision for r in head_res.applied_revisions] == ["0002", "0003", "0004", "0005"]
+        assert head_res.current_revision == "0006"
+        assert [r.revision for r in head_res.applied_revisions] == ["0002", "0003", "0004", "0005", "0006"]
         alembic_schema = _introspect_pg_schema(
             fresh_dsn,
             exclude_tables=_EXCLUDED_CATALOG_TABLES,
@@ -110,7 +110,7 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
             events = list(
                 session.execute(select(SchemaMigrationEvent).order_by(SchemaMigrationEvent.id.asc())).scalars().all()
             )
-            assert len(events) == 5
+            assert len(events) == 6
             ev = events[0]
             assert ev.event_type == "APPLY" and ev.from_version == 0 and ev.to_version == 0 and ev.version is None
             assert ev.name == "0001_baseline_schema" and ev.checksum == applied.checksum
@@ -126,7 +126,7 @@ def test_fresh_upgrade_matches_si_template_and_records_audit_and_backup(
             command.downgrade(build_alembic_config(connection=conn), "base")
         assert get_current_revision(db) is None
         re_upgraded = upgrade_database(db, "head", backup_fn=NO_BACKUP)
-        assert re_upgraded.current_revision == "0005"
+        assert re_upgraded.current_revision == "0006"
         assert verify_models_match_migrations(db) == []
 
 
@@ -179,12 +179,12 @@ def test_stamp_baseline_on_migrated_db_zero_table_ddl_and_preserves_rows(
         assert result.current_revision == BASELINE_REVISION
         assert get_current_revision(db) == BASELINE_REVISION
         upgrade_database(db, "head", backup_fn=NO_BACKUP)
-        assert get_current_revision(db) == "0005"
+        assert get_current_revision(db) == "0006"
         assert verify_models_match_migrations(db) == []
 
         with db_uow(db) as session:
             ver: object = session.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-            assert ver == "0005"
+            assert ver == "0006"
 
             sentinel = session.execute(select(MetaEntry).where(MetaEntry.key == "stamp_sentinel")).scalar_one()
             assert sentinel.value == "keep_me"

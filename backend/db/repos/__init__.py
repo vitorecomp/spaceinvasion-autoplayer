@@ -26,6 +26,7 @@ from backend.db.repos.snapshots import (
     StateSnapshotInput,
 )
 from backend.db.repos.telemetry import TelemetryRepository, UniverseResearchMaxInput
+from backend.db.repos.toplist import ToplistEntryInput, ToplistRepository
 
 __all__ = [
     "PLAN_EVAL_SAMPLE_SECONDS",
@@ -51,6 +52,8 @@ __all__ = [
     "SpyTargetUpsertInput",
     "StateSnapshotInput",
     "TelemetryRepository",
+    "ToplistEntryInput",
+    "ToplistRepository",
     "UniverseResearchMaxInput",
     "complete_matching_queue_item",
     "format_notification_code",

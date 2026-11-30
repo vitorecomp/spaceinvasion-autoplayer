@@ -264,3 +264,45 @@ def sync_program_phase_latch(
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.warning("Failed to persist %s to meta", PROGRAM_PHASE_LATCH_META_KEY, exc_info=True)
     return True
+
+
+def run_post_snapshot_panel_syncs(
+    ctx: BridgeContext,
+    client: GameBrowserClient,
+    raw_snap: GameState,
+    *,
+    priority: str,
+) -> None:
+    """Dispatch budgeted normal-priority universe, alien, merchant, teleporter, and rank_watch syncs."""
+    from backend.core.hostile_fast import has_active_hostile_attack
+    from backend.runtime.bridge._alien_status import sync_alien_status_if_due
+    from backend.runtime.bridge._boot_probation import is_boot_probation_active
+    from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
+    from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
+    from backend.runtime.bridge._tick_sync_budget import active_or_new_tick_sync_budget
+    from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
+    from backend.runtime.bridge.rank_watch import sync_rank_watch_if_due
+    from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
+
+    if is_post_gate_fast_resume(ctx):
+        return
+    budget = active_or_new_tick_sync_budget()
+    if has_active_hostile_attack(raw_snap):
+        budget.mark_hostile()
+        return
+    run = budget.run_panel
+    run(ctx, raw_snap, lambda: sync_universe_status_if_due(ctx, client, raw_snap, priority=priority))
+    run(ctx, raw_snap, lambda: sync_alien_status_if_due(ctx, client, raw_snap, priority=priority))
+    if is_post_gate_sync_allowed("merchant"):
+        cap_on = is_boot_probation_active(ctx)
+        run(
+            ctx,
+            raw_snap,
+            lambda: sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority),
+            counts_toward_panel_cap=cap_on,
+        )
+    if is_post_gate_sync_allowed("teleporter") and (
+        not is_boot_probation_active(ctx) or budget.can_run_panel(raw_snap)
+    ):
+        run(ctx, raw_snap, lambda: sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority))
+    run(ctx, raw_snap, lambda: sync_rank_watch_if_due(ctx, client, raw_snap, priority=priority))

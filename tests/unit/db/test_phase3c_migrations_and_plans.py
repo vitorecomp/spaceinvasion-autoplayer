@@ -50,7 +50,7 @@ from tests.unit.db.test_live_backup_stamp import LIVE_BACKUP_ENV_VAR, _restore_d
 from tests.unit.db.test_repos_wave_a import _audit_module_standards
 
 _REPO_ROOT: Path = Path(__file__).resolve().parents[3]
-_HEAD_REVISION: str = "0005"
+_HEAD_REVISION: str = "0006"
 _LARGE_TABLES: frozenset[str] = frozenset(
     {
         "galaxy_slot_history",
@@ -162,7 +162,7 @@ def test_phase3c_upgrade_downgrade_roundtrip_preserves_data_and_zero_drift(
             brin_cnt: object = s.execute(
                 text("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = 'public' AND indexdef ILIKE '%USING brin%'")
             ).scalar_one()
-            assert isinstance(brin_cnt, int) and brin_cnt == 9
+            assert isinstance(brin_cnt, int) and brin_cnt == 10
             ev_names = list(
                 s.execute(select(SchemaMigrationEvent.name).order_by(SchemaMigrationEvent.id.asc())).scalars().all()
             )
@@ -172,6 +172,7 @@ def test_phase3c_upgrade_downgrade_roundtrip_preserves_data_and_zero_drift(
                 "0003_foreign_keys_and_checks",
                 "0004_composite_partial_brin_indexes",
                 "0005_plan_eval_telemetry",
+                "0006_rank_watch_toplist",
             ]
 
         with db.engine.begin() as conn:

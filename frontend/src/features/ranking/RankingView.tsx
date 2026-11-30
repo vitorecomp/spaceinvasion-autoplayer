@@ -9,6 +9,7 @@ import {
 import type { UniverseResearchMaxRow } from "../../types/api";
 import { clampPct, finiteNum, fmtInt } from "../../utils/formatters";
 import { RankingForecastTables } from "./RankingForecastTables";
+import { RankingRankWatchCard } from "./RankingRankWatchCard";
 import { RankingUniverseResearchCard } from "./RankingUniverseResearchCard";
 import { RankTrajectorySvg } from "./RankTrajectorySvg";
 
@@ -271,6 +272,8 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
 
             <RankingForecastTables horizons={horizons} milestones={milestones} />
           </div>
+
+          <RankingRankWatchCard rankWatch={rnk?.rank_watch} />
 
           <RankingUniverseResearchCard
             uniRows={uniRows}

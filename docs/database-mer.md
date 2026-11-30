@@ -8,13 +8,13 @@
 
 | Module | Responsibility |
 |---|---|
-| `backend/db/models/` | Typed SQLAlchemy 2.0 declarative models covering all **42 PostgreSQL tables**, grouped by family (`colonies`, `galaxy`, `intel`, `messages`, `notifications`, `plan_eval`, `planner_runs`, `queue`, `raids`, `settings`, `snapshots`, `telemetry`). All relationships set `lazy="raise_on_sql"`. |
+| `backend/db/models/` | Typed SQLAlchemy 2.0 declarative models covering all **43 PostgreSQL tables**, grouped by family (`colonies`, `galaxy`, `intel`, `messages`, `notifications`, `plan_eval`, `planner_runs`, `queue`, `raids`, `settings`, `snapshots`, `telemetry`). All relationships set `lazy="raise_on_sql"`. |
 | `backend/db/session.py` | Pooled `DatabaseEngine` (`psycopg` 3 driver), `statement_timeout` enforcement, atomic `UnitOfWork` / `db_uow`, and `count_statements` test instrumentation. |
-| `backend/db/repos/` | 12 domain repositories (`ColoniesRepository`, `GalaxyRepository`, `IntelRepository`, `ManualQueueRepository`, `MessagesRepository`, `NotificationsRepository`, `PlanEvalRepository`, `PlannerRunsRepository`, `RaidsRepository`, `SettingsRepository`, `SnapshotsRepository`, `TelemetryRepository`) using batched `INSERT ... ON CONFLICT` upserts and returning immutable DTOs. |
-| `backend/db/queries/` | Set-based SQLAlchemy read queries (`colonies`, `dashboard`, `galaxy`, `intel`, `raids`) pushing aggregation and ranking into PostgreSQL. |
+| `backend/db/repos/` | 13 domain repositories (`ColoniesRepository`, `GalaxyRepository`, `IntelRepository`, `ManualQueueRepository`, `MessagesRepository`, `NotificationsRepository`, `PlanEvalRepository`, `PlannerRunsRepository`, `RaidsRepository`, `SettingsRepository`, `SnapshotsRepository`, `TelemetryRepository`, `ToplistRepository`) using batched `INSERT ... ON CONFLICT` upserts and returning immutable DTOs. |
+| `backend/db/queries/` | Set-based SQLAlchemy read queries (`colonies`, `dashboard`, `galaxy`, `intel`, `raids`, `rank_watch`) pushing aggregation and ranking into PostgreSQL. |
 | `backend/db/dto/` | Immutable dataclass records crossing the `db/` package boundary (ORM entities never leak outside `db/`). |
 | `backend/db/store.py` | `DatabaseStore` composition root wiring `DatabaseEngine`, Alembic `ensure_ready`, repositories, and `summary()` / `verify()`. |
-| `backend/db/migrations/` | Programmatic Alembic runner (`upgrade_database` with mandatory pre-upgrade `pg_dump` backup callback, `stamp_baseline_database`, `verify_models_match_migrations`) and versioned revision scripts (`versions/0001..0005`). |
+| `backend/db/migrations/` | Programmatic Alembic runner (`upgrade_database` with mandatory pre-upgrade `pg_dump` backup callback, `stamp_baseline_database`, `verify_models_match_migrations`) and versioned revision scripts (`versions/0001..0006`). |
 
 ---
 
@@ -42,7 +42,7 @@ erDiagram
 
 ---
 
-## 3. Complete 42-Table Inventory (19 Hot + 23 History)
+## 3. Complete 43-Table Inventory (19 Hot + 24 History)
 
 ### Hot / Materialized State Tables (19 Tables)
 
@@ -68,11 +68,12 @@ erDiagram
 | 18 | `loot_recycle_hourly` | `hour_bucket` | Hourly aggregated stolen combat loot and recycled debris rollups. |
 | 19 | `schema_migrations` | `version` | Legacy migration checksum ledger (preserved append-only alongside `alembic_version`). |
 
-### Append-Only History & Audit Tables (23 Tables)
+### Append-Only History & Audit Tables (24 Tables)
 
 | # | Table | Primary Key | Purpose |
 |---:|---|---|---|
 | 20 | `rank_snapshots` | `id` | Account rank, points, points/hour, and empire spice-value time series. |
+| 20b | `toplist_snapshots` | `id` | Daily UTC snapshots of `internalToplist` leaderboard ranks, names, alliances, and points. |
 | 21 | `planet_snapshots` | `id` | Per-planet resource, building, ship, defense, and research snapshots. |
 | 22 | `state_snapshots` | `id` | Full serialized empire state and plan archive. |
 | 23 | `action_history` | `id` | Audit log of executed and dry-run commander/operator actions. `details_json` holds the action's cost and the plan rule that asked for it (`plan.tag`, `plan.seq`, `plan.reason`). |
@@ -109,6 +110,7 @@ Schema evolution is managed exclusively by **Alembic** (`backend/db/migrations/`
 | `0003` | `0003_foreign_keys_and_checks.py` | Adds 6 verified parent-child foreign keys and 32 `CHECK` constraints on 0/1 flags, status/priority/severity enums, and coordinate bounds (lossless `downgrade()`). |
 | `0004` | `0004_composite_partial_brin_indexes.py` | Adds 24 measured composite, partial (active `spy_targets`, `colony_candidates_hot`, pending `manual_queue`, unread `ui_notifications`, executed `action_history`), and `BRIN` indexes on append-only history tables (`pg_stat_statements` & `EXPLAIN ANALYZE` verified `< 50 ms` with zero large-table `Seq Scan`s). |
 | `0005` | `0005_plan_eval_telemetry.py` | Adds `plan_eval_samples` and `runtime_events` (each with a `BRIN` index on `ts`) and the nullable `action_history.details_json` column. Additive only; see [the measurement page](./ai-strategy-plan/06-measurement-for-the-next-plan.md). |
+| `0006` | `0006_rank_watch_toplist.py` | Adds append-only `toplist_snapshots` archive with `(day_utc, rank)`, `(rank, ts DESC)`, and `BRIN(ts)` indexes for daily leaderboard pace and pass-date tracking. |
 
 ### Statement Performance Monitoring (`pg_stat_statements`)
 

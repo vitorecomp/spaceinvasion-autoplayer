@@ -55,6 +55,7 @@ from backend.core.catalog import (
     spice_equivalent,
 )
 from backend.core.model import GameState, PlanetState
+from backend.core.rank_watch import ToplistSample, compute_rank_watch_payload
 from backend.core.spy_hygiene import (
     ATTACK_ZONES as ATTACK_ZONES,
 )
@@ -247,8 +248,13 @@ def _build_ranking_milestones(
 def build_ranking_evolution(
     state: GameState,
     history: Sequence[Mapping[str, object]] | None = None,
+    *,
+    toplist_rows: Sequence[Mapping[str, object] | ToplistSample] | None = None,
+    rank_watch_samples: Sequence[Mapping[str, object]] | None = None,
+    rank_watch_sync_status: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> dict[str, object]:
-    """Build current rank metrics, Attack Zone progress, forecasts, and observed trend (DB-free)."""
+    """Build current rank metrics, Attack Zone progress, forecasts, observed trend, and rank watch (DB-free)."""
     est = estimate_account_points(state)
     econ = estimate_hourly_economy(state)
     est_pts = safe_big_float(est["estimated_points"])
@@ -262,6 +268,7 @@ def build_ranking_evolution(
     az = attack_zone_for_points(baseline_pts)
     rate_hr = cap_eta_float(safe_finite_float(econ["pts_per_hr_steady"], 0.0))
     newbie_rem = cap_eta_float(max(0.0, NEWBIE_PROTECTION_POINTS - baseline_pts))
+    watch_history = rank_watch_samples if rank_watch_samples is not None else history
 
     return {
         "current": {
@@ -281,6 +288,13 @@ def build_ranking_evolution(
         "horizons": _build_ranking_horizons(baseline_pts, rate_hr),
         "milestones": _build_ranking_milestones(baseline_pts, rate_hr, az),
         "observed_trend": _compute_observed_trend(history),
+        "rank_watch": compute_rank_watch_payload(
+            state,
+            watch_history,
+            toplist_rows,
+            now_ts=now_ts,
+            sync_status=rank_watch_sync_status,
+        ),
     }
 
 

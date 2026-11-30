@@ -33,6 +33,7 @@ _HOT_TABLES: tuple[str, ...] = (
 )
 _HISTORY_TABLES: tuple[str, ...] = (
     "rank_snapshots",
+    "toplist_snapshots",
     "planet_snapshots",
     "state_snapshots",
     "action_history",
@@ -56,7 +57,7 @@ _HISTORY_TABLES: tuple[str, ...] = (
     "plan_eval_samples",
     "runtime_events",
 )
-_ALL_42_TABLES: tuple[str, ...] = (*_HOT_TABLES, *_HISTORY_TABLES)
+_ALL_43_TABLES: tuple[str, ...] = (*_HOT_TABLES, *_HISTORY_TABLES)
 
 _STALE_DOC_TOKENS: tuple[str, ...] = (
     "ga_nn",
@@ -110,8 +111,8 @@ def test_core_docs_have_zero_stale_tokens_and_cover_all_42_tables() -> None:
             assert token not in text, f"Stale token {token!r} found in {path.relative_to(REPO_ROOT)}"
 
     mer_text = (REPO_ROOT / "docs" / "database-mer.md").read_text(encoding="utf-8")
-    assert len(_ALL_42_TABLES) == 42
-    for table_name in _ALL_42_TABLES:
+    assert len(_ALL_43_TABLES) == 43
+    for table_name in _ALL_43_TABLES:
         assert f"`{table_name}`" in mer_text, f"Table {table_name!r} missing from docs/database-mer.md"
 
 

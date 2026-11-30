@@ -160,6 +160,27 @@ class TutorialProgress(Base):
     completed_ts: Mapped[float | None] = mapped_column()
 
 
+class ToplistSnapshot(Base):
+    """Append-only daily server toplist snapshot archive (`internalToplist`)."""
+
+    __tablename__ = "toplist_snapshots"
+    __table_args__ = (
+        Index("idx_toplist_snapshots_day_rank", "day_utc", "rank"),
+        Index("idx_toplist_snapshots_rank_ts", "rank", desc("ts")),
+        Index("idx_toplist_snapshots_ts_brin", "ts", postgresql_using="brin"),
+    )
+
+    id: Mapped[int] = mapped_column(identity_pk(), primary_key=True)
+    ts: Mapped[float] = mapped_column()
+    day_utc: Mapped[str] = mapped_column()
+    point_type: Mapped[str] = mapped_column(server_default=text("'1'"))
+    page_place: Mapped[int] = mapped_column(server_default=text("0"))
+    rank: Mapped[int] = mapped_column()
+    name: Mapped[str] = mapped_column(server_default=text("''"))
+    alliance: Mapped[str] = mapped_column(server_default=text("''"))
+    points: Mapped[int] = mapped_column()
+
+
 __all__ = [
     "EconomyRatesCache",
     "EmpirePlanetHot",
@@ -167,5 +188,6 @@ __all__ = [
     "PlanetSnapshot",
     "RankSnapshot",
     "StateSnapshot",
+    "ToplistSnapshot",
     "TutorialProgress",
 ]

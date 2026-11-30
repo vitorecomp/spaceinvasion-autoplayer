@@ -36,6 +36,7 @@ from backend.session.client._protocols import (
 from backend.session.client._shop_claim import ShopFreeClaimResult, claim_free_shop_offer_impl
 from backend.session.client._state import ClientSessionState
 from backend.session.client._synth_upgrade import SynthUpgradeResult, upgrade_synth_tiers_impl
+from backend.session.client._toplist_nav import open_toplist_page_impl
 from backend.session.client._universe_missions import (
     MISSIONS_WAIT_TIMEOUT_SECONDS,
     MissionCardClickResult,
@@ -207,6 +208,15 @@ class GameBrowserClient(ClientCompatMixin):
 
     def navigate_menu(self, action: str, *, priority: str = "normal") -> str:
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)
+
+    def open_toplist_page(
+        self, place: int = 0, *, point_type: str = "1", player_type: str = "1", priority: str = "normal"
+    ) -> str:
+        """Open `internalToplist` page 1 or paginated `place` view via ordinary navigation."""
+        s, f = self._state, self._frames
+        return open_toplist_page_impl(
+            s, f, place=place, point_type=point_type, player_type=player_type, priority=priority
+        )
 
     def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
         """Click `Missions` tab on `internalUniverse` once and wait for `#uni-quests`."""

@@ -266,11 +266,11 @@ def _seed_roundtrip_rows(session: Session) -> int:
 
 
 def test_orm_metadata_covers_exact_required_tables() -> None:
-    """`Base.metadata` declares exactly the 42 `GAME_REQUIRED_TABLES`."""
+    """`Base.metadata` declares exactly the 43 `GAME_REQUIRED_TABLES`."""
     orm_tables = set(Base.metadata.tables.keys())
     assert orm_tables == set(GAME_REQUIRED_TABLES)
     assert orm_tables == set(HOT_TABLES) | set(HISTORY_TABLES)
-    assert len(orm_tables) == 42
+    assert len(orm_tables) == 43
 
 
 def test_orm_schema_matches_migrated_postgres_catalog_exactly(
@@ -320,8 +320,8 @@ def test_orm_schema_matches_migrated_postgres_catalog_exactly(
     all_indexes = [idx for spec in orm_schema.values() for idx in spec.indexes]
     non_pk = [idx for idx in all_indexes if not idx.is_primary]
     explicit_non_unique = [idx for idx in non_pk if not idx.is_unique]
-    assert len(non_pk) == 75
-    assert len(explicit_non_unique) == 70
+    assert len(non_pk) == 78
+    assert len(explicit_non_unique) == 73
 
 
 def test_models_package_standards_layering_and_lazy_policy() -> None:
