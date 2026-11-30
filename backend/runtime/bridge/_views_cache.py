@@ -25,6 +25,7 @@ from backend.runtime.bridge._helpers_sig import (
     summary_without_elapsed,
     supports_kwarg,
 )
+from backend.runtime.bridge._runtime_stats_flush import track_plan_build_timing
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._views_health import ViewHooks
 from backend.runtime.bridge._views_telemetry import compute_current_hourly_production
@@ -159,17 +160,16 @@ def resolve_cached_plan_for_dashboard(
         else:
             actions, opt_summary = fn(plan_state_in)
     else:
-        actions, opt_summary = (
-            plan_actions(
+        with track_plan_build_timing(ctx, "heuristic"):
+            actions = plan_actions(
                 plan_state_in,
                 config=ctx.strategy_config,
                 now_ts=now_wall,
                 alien_status=get_alien_status(ctx),
                 merchant_status=get_merchant_status(ctx, now_ts=now_wall),
                 space_pass_status=get_space_pass_status(ctx, now_ts=now_wall),
-            ),
-            None,
-        )
+            )
+        opt_summary = None
 
     early_copy = (
         {int(k): dict(v) for k, v in ctx.last_early_transport_needs.items()}

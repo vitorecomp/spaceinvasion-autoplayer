@@ -262,6 +262,7 @@ def test_telemetry_caches_survive_config_meta_writes_and_invalidate_on_telemetry
         )
         bridge.lifecycle.persist_runtime_state()
         db.save_meta_json("lock_hold_stats", {"probe": 1})
+        db.save_meta_json("runtime_stats", {"probe": 1})
 
         assert bridge.ctx.db_telemetry_changes_token() == tok0
         bridge.ledgers.get_raid_stats_cached()

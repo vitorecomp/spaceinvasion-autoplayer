@@ -23,6 +23,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._driver_pool import invalidate_bridge_client, run_with_pooled_driver_retry
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._runtime_stats_flush import record_first_browser_call_for_ctx
 from backend.runtime.bridge._session_loss_breadcrumb import (
     build_session_loss_breadcrumb,
     consume_pending_session_loss_breadcrumb,
@@ -125,6 +126,7 @@ def _perform_fresh_self_login_locked(
         ):
             login_start_m = time.monotonic()
             invalidate_bridge_client(ctx)
+            record_first_browser_call_for_ctx(ctx, command_fallback="ensure_session")
             ctx.ensure_session_fn()
             login_seconds = round(max(0.0, time.monotonic() - login_start_m), 3)
             with ctx.client_factory(ctx.debug_port) as client:
@@ -180,6 +182,7 @@ def _is_browser_currently_in_game(ctx: BridgeContext) -> bool:
         return False
 
     def _probe_once() -> bool:
+        record_first_browser_call_for_ctx(ctx, command_fallback="ensure_session")
         with ctx.client_factory(ctx.debug_port) as client:
             invalidate_client_shell_cache(client)
             client.ensure_in_game()

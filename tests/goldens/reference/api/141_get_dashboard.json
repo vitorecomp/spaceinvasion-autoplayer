@@ -6784,7 +6784,7 @@
     "raid_history": 0,
     "rank_snapshots": 2,
     "recycle_reports": 0,
-    "runtime_events": 4,
+    "runtime_events": 5,
     "schema_migration_events": 6,
     "schema_migrations": 0,
     "spy_reports": 1,
@@ -6812,6 +6812,7 @@
     "lock_hold_stats",
     "merchant_status",
     "program_phase_latched",
+    "runtime_stats",
     "strategy_config",
     "transmitter_state",
     "universe_status",
@@ -7224,14 +7225,14 @@
      "raid_history": 0,
      "rank_snapshots": 2,
      "recycle_reports": 0,
-     "runtime_events": 4,
+     "runtime_events": 5,
      "schema_migration_events": 6,
      "spy_reports": 1,
      "state_snapshots": 1,
      "toplist_snapshots": 0,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 111,
+    "history_total_rows": 112,
     "hot": [
      "meta",
      "latest_state_hot",
@@ -7266,7 +7267,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 14,
+     "meta": 15,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -7274,7 +7275,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 143
+    "hot_total_rows": 144
    },
    "tutorial_history": [
     {
