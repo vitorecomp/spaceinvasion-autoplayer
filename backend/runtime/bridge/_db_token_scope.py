@@ -25,7 +25,7 @@ NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
         "hub_truth_weight_history",
         "latest_game_state",
         "lock_hold_stats",
-        "program_phase_latch",
+        "program_phase_latched",
         "runtime_stats",
         "universe_research_records",
         "urplasma_status",

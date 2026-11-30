@@ -97,7 +97,7 @@ def test_token_scoping_own_xids_and_per_target_raid_stats_parity(pg_dsn: str) ->
         for key, val in (
             ("hub_truth_hold", {"active": False}),
             ("hub_truth_weight_history", {"samples": []}),
-            ("program_phase_latch", True),
+            ("program_phase_latched", True),
             ("universe_research_records", {"u1": {}}),
         ):
             gw.save_meta_json(key, val, ts=1_700_000_000.0)
@@ -609,6 +609,12 @@ def test_incremental_action_window_peak_mks_and_full_history_summary_parity(pg_d
         assert any("action_history.id >" in q for q in sql_texts)
         assert any("planet_snapshots.id >" in q for q in sql_texts)
 
+        # Mutating cached action_history summary must not pollute subsequent query_full_history_summary calls.
+        rs1["telemetry_summary"]["action_history"]["by_kind"]["TRANSPORT"]["total"] = 99999  # type: ignore[index]
+        with store.session() as sess:
+            fresh_hist = query_full_history_summary(sess)
+            assert int(fresh_hist["action_history"]["by_kind"]["TRANSPORT"]["total"]) == 2  # type: ignore[index]
+
         with store.session() as sess:
             sess.add(
                 SpyReportRecord(
@@ -686,11 +692,32 @@ def test_gateway_intel_target_cache_meta_token_and_own_xid_isolation(pg_dsn: str
 
         # Extreme ints (>4300 digits) and NaN values in researches must key cleanly without ValueError.
         debris_huge, _ = gw.get_active_debris_targets_with_stats(
-            origin_coords=("01:150:01",),
+            origin_coords=(c for c in ("01:150:01",)),
             researches={"r1": 10**5000, "r_nan": float("nan")},
             limit=10,
         )
         assert len(debris_huge) == 1
+        assert not debris_huge[0].get("is_own_planet")
+
+        # Generator origin_coords must not be consumed before cache miss loader runs,
+        # and non-finite debris meta strings must coerce to 0 without ValueError/OverflowError.
+        gw.save_meta_json(
+            "galaxy_debris_amounts",
+            {
+                "01:150:05": ["nan", "inf", "-inf", "1e5000"],
+                "01:150:06": ["10", "20", "30", "40"],
+            },
+            ts=now_f + 1.5,
+        )
+        assert gw.get_galaxy_debris_amounts() == {
+            "01:150:06": {"pig_iron": 10, "metal": 20, "kryptonite": 30, "spice": 40, "total": 100}
+        }
+        debris_gen, _ = gw.get_active_debris_targets_with_stats(
+            origin_coords=(c for c in ("01:150:05",)),
+            limit=10,
+            include_own=True,
+        )
+        assert len(debris_gen) == 1 and debris_gen[0]["is_own_planet"] is True
 
         # Writing new intel/combat state invalidates target cache cleanly with no spurious external XID leaks.
         gw.record_spy_report(
@@ -723,5 +750,5 @@ def test_gateway_intel_target_cache_meta_token_and_own_xid_isolation(pg_dsn: str
 
         tok_after_muts = gw.telemetry_change_token()
         assert tok_after_muts[2] == tok_before_muts[2]
-        gw.save_meta_json("program_phase_latch", False, ts=now_f + 9.0)
+        gw.save_meta_json("program_phase_latched", False, ts=now_f + 9.0)
         assert gw.telemetry_change_token() == tok_after_muts

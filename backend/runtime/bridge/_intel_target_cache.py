@@ -37,11 +37,17 @@ def _safe_nonneg_int(val: object) -> int:
     if isinstance(val, int):
         return max(0, val)
     if isinstance(val, float):
-        return max(0, int(val))
+        return max(0, int(val)) if math.isfinite(val) else 0
     if isinstance(val, str):
         try:
-            return max(0, int(float(val.strip())))
-        except ValueError:
+            fval = float(val.strip())
+        except (ValueError, OverflowError):
+            return 0
+        if not math.isfinite(fval):
+            return 0
+        try:
+            return max(0, int(fval))
+        except OverflowError:
             return 0
     return 0
 
@@ -192,8 +198,9 @@ def get_cached_debris_targets(
     loader: Callable[[], tuple[list[dict[str, object]], DebrisSelectionStats]],
 ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
     """Return `get_active_debris_targets_with_stats` cached per `(owner, raid_targets_change_token, args)`."""
+    origins = origin_coords if isinstance(origin_coords, tuple) else tuple(str(c) for c in origin_coords)
     sub_key: tuple[object, ...] = (
-        tuple(str(c) for c in origin_coords),
+        tuple(str(c) for c in origins),
         _research_cache_key(researches),
         int(limit),
         bool(include_own),

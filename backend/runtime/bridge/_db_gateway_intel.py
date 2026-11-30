@@ -185,6 +185,7 @@ class _IntelGatewayMixin(_GatewayCore):
     ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
         """Rank all active debris fields by circular-distance RPH before hydrating only the top `[:limit]`."""
         lim = max(1, _safe_int(limit, 100))
+        origins = tuple(origin_coords)
 
         def _load() -> tuple[list[dict[str, object]], DebrisSelectionStats]:
             with self._read_session() as session:
@@ -193,7 +194,7 @@ class _IntelGatewayMixin(_GatewayCore):
             kept_cands, stats = select_ranked_debris_indices(
                 cand_rows,
                 lookup,
-                origin_coords=origin_coords,
+                origin_coords=origins,
                 researches=researches,
                 limit=lim,
                 include_own=include_own,
@@ -207,7 +208,7 @@ class _IntelGatewayMixin(_GatewayCore):
         return get_cached_debris_targets(
             self,
             self.raid_targets_change_token(),
-            origin_coords=origin_coords,
+            origin_coords=origins,
             researches=researches,
             limit=lim,
             include_own=include_own,
