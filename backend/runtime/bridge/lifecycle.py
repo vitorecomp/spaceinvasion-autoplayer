@@ -17,10 +17,8 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
-from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
-from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
 from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import ack_gate_notifications_locked, record_gate_pause
 from backend.runtime.bridge._lifecycle_hydrate import (
@@ -39,8 +37,7 @@ from backend.runtime.bridge._notif_autoclose import (
 from backend.runtime.bridge._notif_autoclose import (
     reconcile_action_aborted_notifications_locked as _reconcile_aborted_notifs,
 )
-from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
-from backend.runtime.bridge._snapshot_rebuilder import close_snapshot_rebuilder
+from backend.runtime.bridge._shutdown import close_bridge_safely
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
@@ -368,29 +365,17 @@ class BridgeLifecycleService:
             _LOGGER.warning("Failed to record action validation notification", exc_info=True)
             return None
 
-    def close(self) -> None:
-        """Stop background sweep/planner/snapshot workers, flush page counters, and close DB idempotently."""
-        ctx = self._ctx
-        close_snapshot_rebuilder(ctx, join_timeout_s=2.0)
-        close_planner_workers(ctx, join_timeout_s=10.0)
-        if self._stop_sweep_fn is not None:
-            self._stop_sweep_fn()
-        from backend.runtime.bridge._lock_hold_meter import browser_lock_context, flush_lock_hold_stats
-
-        flush_lock_hold_stats(ctx, force=True)
-        with browser_lock_context("lifecycle_close"), ctx.lock:
-            if not ctx.db_closed:
-                if ctx.db is not None and (
-                    ctx.page_limiter.total_views() > 0
-                    or ctx.last_state is not None
-                    or ctx.last_snapshot_at > 0.0
-                    or has_post_gate_deferred_syncs(ctx)
-                    or has_persisted_hostile_lifecycle_state(ctx)
-                ):
-                    try:
-                        self.persist_runtime_state()
-                    except BRIDGE_RUNTIME_ERRORS:
-                        _LOGGER.debug("Failed to flush runtime state on bridge close", exc_info=True)
-                ctx.db_closed = True
-                if ctx.db is not None:
-                    ctx.db.close()
+    def close(
+        self,
+        *,
+        browser_drain_timeout_s: float | None = None,
+        persist_lock_timeout_s: float | None = None,
+    ) -> None:
+        """Stop background workers, drain one in-flight browser command, flush state boundedly, and close DB."""
+        close_bridge_safely(
+            self._ctx,
+            persist_fn=self.persist_runtime_state,
+            stop_sweep_fn=self._stop_sweep_fn,
+            browser_drain_timeout_s=browser_drain_timeout_s,
+            persist_lock_timeout_s=persist_lock_timeout_s,
+        )

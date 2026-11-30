@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 from typing import Protocol
 
+from backend.core.redaction import format_clean_error
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
@@ -203,3 +204,12 @@ def resolve_asset_file(ui_dir: Path, path: str) -> tuple[Path | None, int, str]:
     if not cand_path.is_file():
         return None, HTTPStatus.NOT_FOUND, str(redact_api_payload(f"Missing UI asset {rel_asset}"))
     return cand_path, HTTPStatus.OK, ASSET_CONTENT_TYPES.get(cand_path.suffix.lower(), "application/octet-stream")
+
+
+def build_shutting_down_response(exc: BaseException) -> dict[str, object]:
+    """Build a 503 JSON payload when a request is rejected during graceful reload shutdown."""
+    return {
+        "ok": False,
+        "shutting_down": True,
+        "error": format_clean_error(redact_api_payload(exc), max_chars=512),
+    }

@@ -28,7 +28,8 @@ from backend.runtime.bridge._planner_jobs_lifecycle import (
 from backend.runtime.cli_support import terminate_child
 
 DEFAULT_PLANNER_CHILD_MEM_MB = 1536
-_CANCEL_COOPERATIVE_GRACE_S = 1.5
+_CANCEL_COOPERATIVE_GRACE_S = 0.6
+_CANCEL_TERMINATE_GRACE_S = 0.5
 _MAX_STDERR_TAIL_BYTES = 2048
 _SINGLE_THREAD_BLAS_ENV: tuple[tuple[str, str], ...] = (
     ("OMP_NUM_THREADS", "1"),
@@ -268,7 +269,10 @@ def _cleanup_proc_resources(
         except OSError:
             pass
     if proc.poll() is None:
-        terminate_child(proc)
+        if ctx.planner_closed:
+            terminate_child(proc, grace_seconds=_CANCEL_TERMINATE_GRACE_S)
+        else:
+            terminate_child(proc)
     return proc.wait()
 
 
