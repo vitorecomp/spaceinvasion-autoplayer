@@ -33,6 +33,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     record_runtime_event,
 )
 from backend.runtime.bridge._lifecycle_gates import clear_gate_resuming, mark_gate_resuming
+from backend.runtime.bridge._planet_switch_hold import reset_planet_switch_hold_baseline
 from backend.runtime.bridge._resume_safe import (
     activate_stale_resume_on_event,
     complete_stale_resume_observe_tick,
@@ -141,6 +142,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
                         mark_gate_resuming(bridge.ctx)
                     if was_paused or was_gated:
                         activate_stale_resume_on_event(bridge.ctx, trigger="bot_resumed")
+                        reset_planet_switch_hold_baseline(bridge.ctx, clear_blocked_hold=True)
                     bridge.lifecycle.ack_captcha_notifications_locked()
                     bridge.lifecycle.ack_login_notifications_locked()
                     clear_fresh_login_attempt_latch(bridge.ctx)

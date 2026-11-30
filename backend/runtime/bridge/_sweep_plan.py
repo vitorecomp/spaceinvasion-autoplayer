@@ -52,6 +52,7 @@ class SweepBatchPlan:
     pure_arrows: bool = False
     is_chunked_cycle: bool = False
     is_manual_run: bool = False
+    max_total_pages: int | None = None
 
 
 @dataclass
@@ -59,6 +60,7 @@ class SweepRunCounters:
     """Mutable progress counters accumulated across a live galaxy sweep."""
 
     pages_scanned: int = 0
+    total_pages_loaded: int = 0
     players_found: int = 0
     colonies_found: int = 0
     debris_found: int = 0
@@ -227,6 +229,10 @@ def _prepare_explicit_mode_batch(
     )
     cur_gal, cur_sys = targets[0] if targets else (owned_gals[0], 1)
     known_keys, scan_gal_set = _scan_scope_sets(ctx, summary, owned_gals)
+    max_total_pages: int | None = None
+    if eff_mode == "inactive_stage0" and isinstance(plan_d, Mapping):
+        raw_rem = max(0, safe_api_int(plan_d.get("remaining_daily_budget"), 0))
+        max_total_pages = min(raw_rem, max(0, int(pages))) if pages is not None else raw_rem
     return SweepBatchPlan(
         sweep_targets=targets,
         contiguous_tail=None,
@@ -247,6 +253,7 @@ def _prepare_explicit_mode_batch(
         pure_arrows=pure_arrows,
         is_chunked_cycle=bool(pages is None and eff_mode in ("home", "universe")),
         is_manual_run=bool(is_manual),
+        max_total_pages=max_total_pages,
     )
 
 

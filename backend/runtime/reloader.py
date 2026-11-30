@@ -12,7 +12,7 @@ import time
 from typing import Mapping, Optional, Sequence
 
 from backend.core.env import get_env, get_process_env
-from backend.runtime.cli_support import terminate_child
+from backend.runtime.cli_support import terminate_child, terminate_child_with_status
 
 _terminate_child = terminate_child
 
@@ -170,6 +170,25 @@ def snapshot_mtimes(paths: Sequence[Path]) -> dict[str, int]:
     return mtimes
 
 
+def _stop_supervised_child(
+    label: str,
+    proc: subprocess.Popen[bytes],
+    *,
+    grace_seconds: float | None,
+) -> None:
+    """Stop `proc` with bounded grace, logging clean exit vs SIGKILL escalation."""
+    if _terminate_child is not terminate_child:
+        _terminate_child(proc)
+        return
+    pid = proc.pid
+    killed, elapsed_s = terminate_child_with_status(proc, grace_seconds=grace_seconds)
+    if killed:
+        sys.stdout.write(f"[{label}] child pid={pid} killed by SIGKILL after {elapsed_s:.2f}s grace\n")
+    else:
+        sys.stdout.write(f"[{label}] child pid={pid} closed cleanly in {elapsed_s:.2f}s\n")
+    sys.stdout.flush()
+
+
 def watch_and_run(
     *,
     label: str,
@@ -177,6 +196,7 @@ def watch_and_run(
     watch_paths: Sequence[Path],
     poll_interval: float = 0.6,
     debounce_seconds: float = 0.25,
+    grace_seconds: float | None = None,
 ) -> int:
     """Run `cmd` as a supervised child process, restarting on watched file edits."""
     env = get_process_env()
@@ -217,7 +237,7 @@ def watch_and_run(
                         names += f", +{len(changed) - 4} more"
                     sys.stdout.write(f"[{label}] code change detected ({names}) -> hot-reloading...\n")
                     sys.stdout.flush()
-                    _terminate_child(proc)
+                    _stop_supervised_child(label, proc, grace_seconds=grace_seconds)
                     proc = subprocess.Popen(list(cmd), env=env)
                     sys.stdout.write(f"[{label}] restarted (pid={proc.pid})\n")
                     sys.stdout.flush()
@@ -238,11 +258,11 @@ def watch_and_run(
                 return rc
     except KeyboardInterrupt:
         if proc is not None:
-            _terminate_child(proc)
+            _stop_supervised_child(label, proc, grace_seconds=grace_seconds)
         return 0
     finally:
         if proc is not None and proc.poll() is None:
-            _terminate_child(proc)
+            _stop_supervised_child(label, proc, grace_seconds=grace_seconds)
         if is_main and prev_sigterm is not None:
             signal.signal(signal.SIGTERM, prev_sigterm)
 

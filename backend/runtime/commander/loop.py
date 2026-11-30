@@ -166,7 +166,7 @@ def _execute_and_summarize_tick(
         merchant_status=snapshot.merchant_status,
         space_pass_status=snapshot.space_pass_status,
         specialization_status=snapshot.specialization_status,
-        skip_economy_sync=fast_recovery or snapshot.stale_resume_observe_only,
+        skip_economy_sync=fast_recovery or snapshot.stale_resume_observe_only or snapshot.planet_switch_hold_active,
         stale_resume_observe_only=snapshot.stale_resume_observe_only,
         stale_resume_awaiting_fresh_plan=snapshot.stale_resume_awaiting_fresh_plan,
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,

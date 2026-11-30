@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 import json
 import math
 import threading
 import time
+from typing import Protocol
 
 from backend.core.catalog import cap_json_int
 from backend.core.catalog.json_sanitize import safe_key
@@ -19,6 +20,8 @@ from backend.db.queries._transmitter_reads import (
     query_executed_transmitter_bursts_in_window,
 )
 from backend.db.store import DatabaseStore
+from backend.runtime.bridge._db_gateway_hot import _HotStateGatewayMixin
+from backend.runtime.bridge._runtime_persist_scope import is_hot_flush_deferred_on_persist
 
 
 def _safe_float(raw: object, default: float = 0.0) -> float:
@@ -116,21 +119,87 @@ def notification_to_dict(rec: NotificationRecord) -> dict[str, object]:
     }
 
 
-class _GatewayCore:
+_NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
+    {
+        "bridge_runtime_state",
+        "config_hand_set_seed_keys",
+        "custom_planet_names",
+        "economy_focus_loan_waits",
+        "economy_focus_growth_progress",
+        "lock_hold_stats",
+        "urplasma_status",
+    }
+)
+
+
+class _GatewayCore(_HotStateGatewayMixin):
     """Shared gateway store handle, monotonic change counter, and meta JSON helpers."""
 
     _store: DatabaseStore
     _postgres_url: str
     _change_lock: threading.Lock
     _change_counter: int
+    _telemetry_counter: int
+    _telemetry_last_xid: int | None
+    _telemetry_external_bumps: int
+    _own_non_telemetry_xids: set[int]
+    _telemetry_accounted_xids: set[int]
     _last_slot_history_sig: tuple[float, tuple[str, ...]] | None
+    _last_recorded_exec_action_id: int
 
-    def _bump_change(self) -> None:
+    def _bump_change(self, *, telemetry: bool = True) -> None:
         with self._change_lock:
             self._change_counter += 1
+            if telemetry:
+                self._telemetry_counter += 1
+
+    def _record_own_non_telemetry_xid(self, xid: int | None) -> None:
+        if xid is None:
+            return
+        with self._change_lock:
+            if len(self._own_non_telemetry_xids) >= 256:
+                self._own_non_telemetry_xids.discard(min(self._own_non_telemetry_xids))
+            self._own_non_telemetry_xids.add(xid)
+
+    def telemetry_change_token(self) -> tuple[int, int, int]:
+        """Return a monotonic telemetry change token unaffected by local config/meta-only writes."""
+        cur_xmin, cur_xmax, cur_xips = self._store.snapshot_xid_state()
+        with self._change_lock:
+            last = self._telemetry_last_xid
+            own = self._own_non_telemetry_xids
+            accounted = self._telemetry_accounted_xids
+            if last is None:
+                self._telemetry_last_xid = cur_xmin
+                accounted.clear()
+                if cur_xmax - cur_xmin <= 4096:
+                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
+                else:
+                    self._telemetry_last_xid = cur_xmax
+            elif cur_xmax - last > 4096:
+                self._telemetry_external_bumps += 1
+                self._telemetry_last_xid = cur_xmin
+                accounted.clear()
+                if cur_xmax - cur_xmin <= 4096:
+                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
+            else:
+                unseen = [x for x in range(last, cur_xmax) if x not in cur_xips and x not in own and x not in accounted]
+                if unseen:
+                    self._telemetry_external_bumps += 1
+                    accounted.update(unseen)
+                if cur_xmin > last:
+                    self._telemetry_last_xid = cur_xmin
+            cutoff = self._telemetry_last_xid
+            if cutoff is not None:
+                if accounted:
+                    self._telemetry_accounted_xids = {x for x in accounted if x >= cutoff}
+                if own:
+                    self._own_non_telemetry_xids = {x for x in own if x >= cutoff}
+            return (id(self), self._telemetry_counter, self._telemetry_external_bumps)
 
     def load_meta_json(self, key: str) -> object:
         """Load and JSON-decode any `meta` entry (dict, list, scalar), or `None`."""
+        if str(key).strip() == "latest_game_state":
+            self.flush_pending_state_writes()
         with self._store.repositories() as repos:
             rec = repos.settings.get_meta(key)
         if rec is None or not rec.value:
@@ -142,17 +211,25 @@ class _GatewayCore:
 
     def save_meta_json(self, key: str, payload: object, *, ts: float | None = None) -> None:
         """Persist redacted JSON into `meta` (syncing discarded colony flags when applicable)."""
+        clean_key = str(key).strip()
+        if clean_key in ("discarded_colony_coords", "latest_game_state") or (
+            clean_key == "bridge_runtime_state" and not is_hot_flush_deferred_on_persist()
+        ):
+            self.flush_pending_state_writes()
         eff_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
+        is_non_telemetry = clean_key in _NON_TELEMETRY_META_KEYS
         with self._store.repositories() as repos:
             repos.settings.upsert_meta_json(key, payload, ts=eff_ts)
-            if str(key).strip() == "discarded_colony_coords":
+            if clean_key == "discarded_colony_coords":
                 coords: list[str] = []
                 if isinstance(payload, Mapping):
                     coords = [str(k) for k in payload]
                 elif isinstance(payload, (list, tuple, set, frozenset)):
                     coords = [str(k) for k in payload]
                 repos.colonies.sync_discarded_coords(coords, ts=eff_ts)
-        self._bump_change()
+            if is_non_telemetry:
+                self._record_own_non_telemetry_xid(self._store.flush_and_current_xact_id(repos))
+        self._bump_change(telemetry=not is_non_telemetry)
 
     def get_executed_transmitter_actions_in_window(
         self,
@@ -175,6 +252,111 @@ class _GatewayCore:
             return query_executed_transmitter_bursts_in_window(session, since_ts=since_ts, until_ts=until_ts)
 
 
+class _ActionRowProto(Protocol):
+    @property
+    def id(self) -> int: ...
+
+    @property
+    def executed(self) -> bool: ...
+
+    @property
+    def dry_run(self) -> bool: ...
+
+
+class _TelemetryHwmRepoProto(Protocol):
+    def list_recent_actions(self, *, limit: int = 25) -> Sequence[_ActionRowProto]: ...
+
+    def record_tutorial_progress(
+        self,
+        *,
+        step: int,
+        total_steps: int,
+        tasks: Sequence[Mapping[str, object]],
+        reward_text: str,
+        can_complete: bool,
+        ts: float,
+    ) -> object: ...
+
+    def complete_open_tutorial_steps(self, *, ts: float) -> object: ...
+
+
+class _TutorialTaskProto(Protocol):
+    @property
+    def description(self) -> str: ...
+
+    @property
+    def category(self) -> str: ...
+
+    @property
+    def current(self) -> int: ...
+
+    @property
+    def target(self) -> int: ...
+
+    @property
+    def completed(self) -> bool: ...
+
+
+class _TutorialProto(Protocol):
+    @property
+    def step(self) -> int: ...
+
+    @property
+    def total_steps(self) -> int: ...
+
+    @property
+    def tasks(self) -> Sequence[_TutorialTaskProto]: ...
+
+    @property
+    def reward_text(self) -> str: ...
+
+    @property
+    def can_complete(self) -> bool: ...
+
+
+def sync_snapshot_tutorial_progress(
+    telemetry: _TelemetryHwmRepoProto,
+    tutorial: _TutorialProto | None,
+    now_ts: float,
+) -> None:
+    """Persist tutorial task state or complete open tutorial steps within the snapshot TX."""
+    if tutorial is None:
+        telemetry.complete_open_tutorial_steps(ts=now_ts)
+        return
+    tasks_payload = [
+        {
+            "description": t.description,
+            "category": t.category,
+            "current": cap_json_int(_safe_int(t.current, 0)),
+            "target": cap_json_int(_safe_int(t.target, 0)),
+            "completed": bool(t.completed),
+        }
+        for t in tutorial.tasks
+    ]
+    telemetry.record_tutorial_progress(
+        step=int(tutorial.step),
+        total_steps=int(tutorial.total_steps),
+        tasks=tasks_payload,
+        reward_text=str(tutorial.reward_text),
+        can_complete=bool(tutorial.can_complete),
+        ts=now_ts,
+    )
+
+
+def attach_escape_snapshot_hwm(
+    telemetry: _TelemetryHwmRepoProto,
+    latest_meta: dict[str, object],
+    recorded_exec_action_id: int,
+    now_ts: float,
+) -> None:
+    """Embed `escape_snapshot_hwm` inside `latest_meta` atomically before persisting `latest_game_state`."""
+    recent = telemetry.list_recent_actions(limit=10)
+    db_exec_id = max((int(r.id) for r in recent if r.executed and not r.dry_run), default=0)
+    hwm_id = max(int(recorded_exec_action_id) if recorded_exec_action_id > 0 else 0, db_exec_id)
+    if hwm_id > 0:
+        latest_meta["escape_snapshot_hwm"] = {"action_id": hwm_id, "ts": now_ts}
+
+
 __all__ = [
     "_GatewayCore",
     "_clean_str",
@@ -182,6 +364,8 @@ __all__ = [
     "_loads_list",
     "_safe_float",
     "_safe_int",
+    "attach_escape_snapshot_hwm",
     "notification_to_dict",
     "server_day_key",
+    "sync_snapshot_tutorial_progress",
 ]

@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import time
 
+from backend.combat.raid_risk import is_raid_risk_reason
 from backend.combat.specs import BASE_ACTIVE_ATTACKS_24H, spacia_attack_limit_for_specs
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
@@ -13,7 +14,7 @@ from backend.core.spy_hygiene import (
     check_hostile_target_precheck,
     check_spy_probe_hygiene,
 )
-from backend.core.target_blocks import is_cant_be_attacked_reason, is_target_cant_attack_blocked
+from backend.core.target_blocks import is_attack_zone_reason, is_cant_be_attacked_reason, is_target_cant_attack_blocked
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._exec_preflight_cache import (
     extract_target_coords,
@@ -22,6 +23,7 @@ from backend.runtime.bridge._exec_preflight_cache import (
 from backend.runtime.bridge._exec_preflight_hostile import lookup_cached_target_expectation
 from backend.runtime.bridge._exec_preflight_slots import get_live_spy_launch_map
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.runtime.bridge._raid_risk import resolve_effective_target_block
 
 
 def _resolve_target_meta(
@@ -148,14 +150,10 @@ def _check_block_or_bash_abort_msg(
 ) -> str | None:
     row = target_row or {}
     slot = eff_slot if eff_slot is not None else row
-    blocked_until = safe_api_float(row.get("blocked_until_ts", 0.0))
-    block_reason = str(row.get("block_reason") or "")
+    blocked_until, block_reason = resolve_effective_target_block(
+        ctx, kind=kind, norm_target=norm_target, target_row=target_row
+    )
     last_blocked_ts = safe_api_float(row.get("last_blocked_ts", 0.0))
-    if norm_target in ctx.target_blocks:
-        mem_until, mem_reason = ctx.target_blocks[norm_target]
-        if float(mem_until) >= blocked_until or is_cant_be_attacked_reason(mem_reason):
-            blocked_until = max(blocked_until, float(mem_until))
-            block_reason = str(mem_reason or block_reason)
     eff_scan_ts = max(safe_api_float(row.get("last_scanned_ts", 0.0)), safe_api_float(slot.get("last_scanned_ts", 0.0)))
     ignore_cant_attack = kind == "SPY" and is_free_target and is_cant_be_attacked_reason(block_reason)
     if not ignore_cant_attack and is_target_cant_attack_blocked(
@@ -168,12 +166,16 @@ def _check_block_or_bash_abort_msg(
         is_spacia=slot.get("is_spacia", is_spacia),
         now_ts=now_ts,
     ):
+        if is_raid_risk_reason(block_reason):
+            return f"Aborted before internalFleet: target {norm_target} held by raid risk ({block_reason})."
         if is_cant_be_attacked_reason(block_reason):
             return (
                 f"Aborted before internalFleet: target {norm_target} is blocked ('can't be attacked'; protected) "
                 "until a newer galaxy scan shows an attackable owner."
             )
         rem_cd = max(0.0, blocked_until - now_ts)
+        if is_attack_zone_reason(block_reason):
+            return f"Aborted before internalFleet: target {norm_target} outside attack zone ({rem_cd:.0f}s cooldown remaining)."
         if "bash" in block_reason.lower():
             return f"Aborted before internalFleet: target {norm_target} is bashed ({rem_cd:.0f}s cooldown remaining)."
         return f"Aborted before internalFleet: target {norm_target} is protected on cooldown ({rem_cd:.0f}s remaining)."

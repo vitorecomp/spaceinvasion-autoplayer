@@ -17,10 +17,8 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
-from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, redact_api_payload
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
-from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
 from backend.runtime.bridge._hostile_watch import hydrate_hostile_watch_payload
 from backend.runtime.bridge._lifecycle_gates import ack_gate_notifications_locked, record_gate_pause
 from backend.runtime.bridge._lifecycle_hydrate import (
@@ -39,8 +37,9 @@ from backend.runtime.bridge._notif_autoclose import (
 from backend.runtime.bridge._notif_autoclose import (
     reconcile_action_aborted_notifications_locked as _reconcile_aborted_notifs,
 )
-from backend.runtime.bridge._planner_jobs_lifecycle import close_planner_workers
-from backend.runtime.bridge._snapshot_rebuilder import close_snapshot_rebuilder
+from backend.runtime.bridge._p0_deferred_persist import defer_or_flush_runtime_persist, reconcile_post_crash_hydrate
+from backend.runtime.bridge._planet_switch_hold import should_suppress_planet_mismatch_validation_notif
+from backend.runtime.bridge._shutdown import close_bridge_safely
 from backend.runtime.bridge._speed_bonus_alarm import sync_speed_bonus_alarm_for_db
 from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.operator_alerts import notify_speed_bonus_state
@@ -124,7 +123,7 @@ class BridgeLifecycleService:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
-        persisted_gs = db.load_latest_game_state()
+        persisted_gs, eff_rt_map = reconcile_post_crash_hydrate(ctx, db.load_latest_game_state(), rt_map)
         has_gs = isinstance(persisted_gs, GameState)
         if isinstance(persisted_gs, GameState):
             ctx.last_state = (
@@ -136,7 +135,7 @@ class BridgeLifecycleService:
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
         hydrate_boot_and_limiter_payload(
             ctx,
-            rt_map,
+            eff_rt_map,
             now_wall=now_wall,
             now_mono=now_mono,
             has_persisted_state=has_gs,
@@ -157,15 +156,18 @@ class BridgeLifecycleService:
 
     def persist_runtime_state(self) -> None:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""
-        ctx = self._ctx
-        db = ctx.db
-        if db is None or is_universe_mismatch_blocked(ctx):
+        ctx, db = self._ctx, self._ctx.db
+        if (
+            db is None
+            or is_universe_mismatch_blocked(ctx)
+            or defer_or_flush_runtime_persist(ctx, self.persist_runtime_state)
+        ):
             return
-        now_wall = time.time()
-        now_mono = time.monotonic()
-        if self._prune_ledgers_fn is not None:
-            self._prune_ledgers_fn(now_wall)
-        payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
+        now_wall, now_mono = time.time(), time.monotonic()
+        with ctx.state_lock:
+            if self._prune_ledgers_fn is not None:
+                self._prune_ledgers_fn(now_wall)
+            payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
         db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:
@@ -295,6 +297,8 @@ class BridgeLifecycleService:
         )
         if sb_err is not None:
             return sb_err
+        if should_suppress_planet_mismatch_validation_notif(res):
+            return None
         if res.action.kind == "MERCHANT_TRADE" and should_skip_merchant_validation_notif(
             get_merchant_status(self._ctx), res, now_ts=time.time()
         ):
@@ -368,29 +372,17 @@ class BridgeLifecycleService:
             _LOGGER.warning("Failed to record action validation notification", exc_info=True)
             return None
 
-    def close(self) -> None:
-        """Stop background sweep/planner/snapshot workers, flush page counters, and close DB idempotently."""
-        ctx = self._ctx
-        close_snapshot_rebuilder(ctx, join_timeout_s=2.0)
-        close_planner_workers(ctx, join_timeout_s=10.0)
-        if self._stop_sweep_fn is not None:
-            self._stop_sweep_fn()
-        from backend.runtime.bridge._lock_hold_meter import browser_lock_context, flush_lock_hold_stats
-
-        flush_lock_hold_stats(ctx, force=True)
-        with browser_lock_context("lifecycle_close"), ctx.lock:
-            if not ctx.db_closed:
-                if ctx.db is not None and (
-                    ctx.page_limiter.total_views() > 0
-                    or ctx.last_state is not None
-                    or ctx.last_snapshot_at > 0.0
-                    or has_post_gate_deferred_syncs(ctx)
-                    or has_persisted_hostile_lifecycle_state(ctx)
-                ):
-                    try:
-                        self.persist_runtime_state()
-                    except BRIDGE_RUNTIME_ERRORS:
-                        _LOGGER.debug("Failed to flush runtime state on bridge close", exc_info=True)
-                ctx.db_closed = True
-                if ctx.db is not None:
-                    ctx.db.close()
+    def close(
+        self,
+        *,
+        browser_drain_timeout_s: float | None = None,
+        persist_lock_timeout_s: float | None = None,
+    ) -> None:
+        """Stop background workers, drain one in-flight browser command, flush state boundedly, and close DB."""
+        close_bridge_safely(
+            self._ctx,
+            persist_fn=self.persist_runtime_state,
+            stop_sweep_fn=self._stop_sweep_fn,
+            browser_drain_timeout_s=browser_drain_timeout_s,
+            persist_lock_timeout_s=persist_lock_timeout_s,
+        )

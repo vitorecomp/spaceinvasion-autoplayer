@@ -297,6 +297,8 @@ class TestTier1R1(unittest.TestCase):
             self.assertEqual(plan_ai.get("planner_mode"), "ai_planner")
             self.assertGreater(len(plan_ai["actions"]), 0)
 
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash = h.get_dashboard(refresh=0)
             self.assertEqual(dash["config"]["planner_mode"], "ai_planner")
             self.assertGreater(len(dash["plan"]), 0)

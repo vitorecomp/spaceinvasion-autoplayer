@@ -225,6 +225,8 @@ class TestTier4Workflows(unittest.TestCase):
             upd = h.api.send_command({"command": "update_config", "config": {"planner_mode": "ai_planner"}})
             self.assertTrue(upd["ok"])
             self.assertEqual(load_strategy_config(h.config_path).planner_mode, "ai_planner")
+            h.get_dashboard(refresh=0)
+            h.bridge.wait_for_snapshot_rebuild()
             dash_ai = h.get_dashboard(refresh=0)
             self.assertGreater(len(dash_ai["plan"]), 0)
 

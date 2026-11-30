@@ -1540,6 +1540,8 @@ class TestApiAndCommander(unittest.TestCase):
                             self.assertFalse(a["executable_now"])
                             self.assertIn("[Hold: fleet slots busy / returning]", a["reason"])
 
+                    bridge.get_dashboard()
+                    bridge.wait_for_snapshot_rebuild()
                     dash_held = bridge.get_dashboard()
                     dash_esc = next(a for a in dash_held["plan"] if a["kind"] == "ESCAPE_FLIGHT")
                     self.assertTrue(dash_esc["executable_now"])
@@ -3316,6 +3318,8 @@ class TestApiAndCommander(unittest.TestCase):
                 self.assertEqual(bridge.ctx.last_state.planets[1].name, "Colony Beta")
 
                 # 2. Verify /dashboard payload: custom names, expected/delivered flights, building_resource_requests, V014 telemetry
+                bridge.dashboard(refresh=False)
+                bridge.wait_for_snapshot_rebuild()
                 dash = bridge.dashboard(refresh=False)
                 self.assertEqual(dash["custom_planet_names"], {"501": "Capital Prime", "502": "Metal Forge"})
                 p_by_id = {p["planet_id"]: p for p in dash["state"]["planets"]}

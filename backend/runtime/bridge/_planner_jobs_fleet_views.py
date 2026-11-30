@@ -3,29 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict
 import re
 
 from backend.core import catalog as game_data
-from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlanetState, PlannedAction, Resources
-from backend.planner import ai as ai_mod
-from backend.planner.graph import build_fleet_planner_graph, merge_strategy_config_overrides
-from backend.planner.heuristics import plan_fleet_and_attack_actions
+from backend.core.model import GameState, PlanetState
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
-from backend.runtime.bridge._helpers_validation import validate_config_patch
-from backend.runtime.bridge._plan_helpers import check_demolish_energy_safety, extract_ai_resource_targets
+from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._plan_helpers import check_demolish_energy_safety
+from backend.runtime.bridge._planner_jobs_fleet_get import handle_fleet_planner_get as handle_fleet_planner_get
 from backend.runtime.bridge._planner_jobs_state import (
-    get_active_ai_planner,
     get_planner_state,
     list_field_conflicts,
     update_reserved_floor,
 )
-from backend.runtime.bridge._planner_jobs_telemetry import compute_live_attack_telemetry
-from backend.runtime.bridge.ledgers import LedgerTelemetryService
-from backend.runtime.bridge.planet_names import PlanetNameService
 
 
 def _extract_conflict_candidate(
@@ -233,130 +224,4 @@ def handle_resolve_field_conflict(
     return sanitize_json_dict(out_res)
 
 
-def _build_fleet_graph_for_state(
-    ledgers: LedgerTelemetryService,
-    enriched_fp: GameState,
-    effective_fp_cfg: StrategyConfig,
-    active_ai_res: Mapping[str, object] | None,
-    atk_tel: dict[str, object],
-) -> tuple[dict[str, object], dict[str, object], dict[str, object]]:
-    reserved_cost = Resources()
-    priority_resource_need: dict[int, Resources] = {}
-    spare_pct: Mapping[str, float] | float = float(effective_fp_cfg.ai_resource_spare_pct)
-    ai_acts: list[PlannedAction] = []
-    if active_ai_res is not None:
-        meta_p = active_ai_res.get("meta_parameters")
-        raw_sp = meta_p.get("resource_spare_percent") if isinstance(meta_p, Mapping) else None
-        if isinstance(raw_sp, Mapping):
-            spare_pct = {
-                str(k): safe_api_float(v, float(effective_fp_cfg.ai_resource_spare_pct)) for k, v in raw_sp.items()
-            }
-        elif raw_sp is not None:
-            spare_pct = safe_api_float(raw_sp, float(effective_fp_cfg.ai_resource_spare_pct))
-        ai_acts, _ = ai_mod.reconcile_live_ai_actions(enriched_fp, active_ai_res, effective_fp_cfg)
-        reserved_cost, priority_resource_need = extract_ai_resource_targets(
-            ai_acts, state=enriched_fp, plan_result=active_ai_res
-        )
-
-    fp_adaptive_on = bool(effective_fp_cfg.ai_adaptive_execution)
-    fp_transport_demand: dict[str, object] | None = None
-    eff_tel = atk_tel
-    if fp_adaptive_on:
-        eff_tel = ledgers.overlay_realized_loot_locked(eff_tel)
-        raw_td = active_ai_res.get("transport_demand") if active_ai_res is not None else None
-        if isinstance(raw_td, Mapping):
-            fp_transport_demand = dict(raw_td)
-            fp_rt = max(0.25, safe_api_float(fp_transport_demand.get("round_trips_per_hour", 2.5), 2.5))
-            fp_transport_demand["realized_utilization"] = ledgers.recompute_transport_utilization_locked(
-                rt_per_hour=fp_rt
-            )
-            fp_transport_demand["infra_cargo_ordered_last_hour"] = ledgers.get_infra_cargo_ordered_last_hour_locked()
-    spare_budget = ledgers.compute_spare_ship_budget_locked(
-        enriched_fp,
-        spare_pct,
-        attack_telemetry=eff_tel,
-        reserved_cost=reserved_cost,
-        adaptive_execution=fp_adaptive_on,
-        config=effective_fp_cfg,
-    )
-    fleet_actions = plan_fleet_and_attack_actions(
-        enriched_fp,
-        config=effective_fp_cfg,
-        scanned_systems=ledgers.get_scanned_systems(),
-        transmitter_status=ledgers.get_transmitter_status_locked(),
-        building_upgrades=ledgers.get_building_upgrade_status_locked(),
-        synth_status=ledgers.get_synth_status_locked(),
-        alien_status=ledgers.get_alien_status_locked(),
-        existing_plan=ai_acts,
-        priority_resource_need=priority_resource_need,
-        spare_budget=spare_budget,
-        transport_demand=fp_transport_demand,
-    )
-    fleet_actions = ledgers.apply_fleet_slot_cooldowns(fleet_actions, re_sort_priority=True)
-    fleet_actions = ledgers.apply_fleet_slot_holds(
-        enriched_fp, fleet_actions, cfg=effective_fp_cfg, re_sort_priority=True
-    )
-    graph_obj = build_fleet_planner_graph(
-        enriched_fp, fleet_actions, effective_fp_cfg, attack_telemetry=eff_tel, spare_budget=spare_budget
-    )
-    return dict(graph_obj), eff_tel, spare_budget
-
-
-def handle_fleet_planner_get(
-    ctx: BridgeContext,
-    names: PlanetNameService,
-    ledgers: LedgerTelemetryService,
-    payload: Mapping[str, object],
-) -> dict[str, object]:
-    """Assemble the `fleet_planner_get` tactical fleet DAG, slot budgets, and spare-ship allowance."""
-    raw_fp_cfg = payload.get("config")
-    if raw_fp_cfg is not None:
-        if not isinstance(raw_fp_cfg, Mapping):
-            raise ApiRequestError("'fleet_planner_get' field 'config' must be a dictionary.")
-        validate_config_patch(raw_fp_cfg, strict_bools=False)
-
-    with ctx.state_lock:
-        effective_fp_cfg, _ = merge_strategy_config_overrides(ctx.strategy_config, raw_fp_cfg)
-        snap_state = get_planner_state(ctx)
-        custom_names = names.get_custom_planet_names_locked()
-        raw_enriched = (
-            ledgers.merge_colony_candidates_if_needed(ledgers.attach_raid_stats(snap_state), effective_fp_cfg)
-            if snap_state is not None
-            else None
-        )
-        enriched_fp = (
-            names.apply_custom_planet_names_to_state(raw_enriched, custom_names) if raw_enriched is not None else None
-        )
-        atk_tel = compute_live_attack_telemetry(ctx, ledgers, enriched_fp)
-        active_ai = get_active_ai_planner(ctx)
-        raw_ai_res = active_ai.get("result") if isinstance(active_ai, Mapping) else None
-        active_ai_res: Mapping[str, object] | None = raw_ai_res if isinstance(raw_ai_res, Mapping) else None
-
-        if enriched_fp is not None:
-            graph_obj, atk_tel, spare_budget = _build_fleet_graph_for_state(
-                ledgers, enriched_fp, effective_fp_cfg, active_ai_res, atk_tel
-            )
-        else:
-            spare_budget = {
-                "spare_percent": {"pig_iron": 10.0, "metal": 10.0, "kryptonite": 10.0, "spice": 10.0},
-                "available_budget": {"pig_iron": 0.0, "metal": 0.0, "kryptonite": 0.0, "spice": 0.0},
-                "urgent_zero_count_ships": [],
-            }
-            graph_obj = dict(
-                build_fleet_planner_graph(
-                    None, [], effective_fp_cfg, attack_telemetry=atk_tel, spare_budget=spare_budget
-                )
-            )
-
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "fleet_planner_get",
-            "graph": graph_obj,
-            "slot_budgets": graph_obj.get("slot_budgets", []),
-            "attack_telemetry": atk_tel,
-            "spare_budget": spare_budget,
-            "config": asdict(effective_fp_cfg),
-            "custom_planet_names": custom_names,
-        }
-    )
+__all__ = ["handle_fleet_planner_get", "handle_resolve_field_conflict"]

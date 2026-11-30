@@ -7,6 +7,7 @@ from dataclasses import replace
 import time
 
 from bs4 import BeautifulSoup
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, WebDriverException
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
@@ -21,9 +22,19 @@ from backend.session.executor._fleet_errors import (
     extract_mission_forbidden_reason,
     is_unattackable_target_html,
     log_fleet_diag,
+    pick_send_fleet_form_css,
 )
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values
+from backend.session.executor._protocols import BrowserClientLike
 from backend.session.executor._types import ExecutionResult
+
+
+def _action_looks_yellow(action: PlannedAction) -> bool:
+    txt = f"{action.target_name or ''} {action.reason or ''}".lower()
+    if "spacia" in txt:
+        return False
+    return "yellow" in txt or "inactive" in txt
+
 
 _MISSION_LABEL_MAP: dict[str, str] = {
     "SPY": "Spy",
@@ -103,17 +114,15 @@ def check_step1_response_blocks(
                 "page_text": " ".join(send_soup.get_text(" ", strip=True).split())[:800],
             },
         )
-        reset_cd = parse_bash_reset_seconds(send_html) if is_step1_prot_err else None
+        cd1 = parse_bash_reset_seconds(send_html) if is_step1_prot_err else None
+        if is_step1_prot_err and cd1 is None:
+            cd1 = cant_be_attacked_block_seconds(step1_err, is_yellow=_action_looks_yellow(action))
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: fleet step 1 rejected by server ({step1_err}).",
-            target_cooldown_seconds=(
-                (reset_cd if reset_cd is not None else cant_be_attacked_block_seconds(step1_err))
-                if is_step1_prot_err
-                else None
-            ),
+            target_cooldown_seconds=cd1,
             target_block_reason=step1_err if is_step1_prot_err else None,
             target_is_bash_block=("bash" in step1_err.lower()),
             validated=False,
@@ -165,18 +174,19 @@ def build_missing_radio_result(
             or (avail_vals and all(v.upper() == "SAVE" for v in avail_vals))
             else ""
         )
-        verb_unavail = "attacked" if mission_kind == "ATTACK" else "spied"
         blk_msg = inline_forb or (
-            f"Target cannot be {verb_unavail} on internalSendFleet "
+            f"Target cannot be {'attacked' if mission_kind == 'ATTACK' else 'spied'} on internalSendFleet "
             f"({mission_kind} mission unavailable; {avail_hint}{uninhab_hint})"
         )
         reset_cd = parse_bash_reset_seconds(send_html)
+        if reset_cd is None:
+            reset_cd = cant_be_attacked_block_seconds(inline_forb, is_yellow=_action_looks_yellow(action))
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: {inline_forb}." if inline_forb else f"Aborted: {blk_msg}.",
-            target_cooldown_seconds=reset_cd if reset_cd is not None else cant_be_attacked_block_seconds(inline_forb),
+            target_cooldown_seconds=reset_cd,
             target_block_reason=blk_msg,
             target_is_bash_block=("bash" in blk_msg.lower()),
             validated=False,
@@ -244,17 +254,15 @@ def check_confirm_response_blocks(
                 "server_err": server_err,
             },
         )
-        reset_cd2 = parse_bash_reset_seconds(confirm_html) if is_prot_err2 else None
+        cd2 = parse_bash_reset_seconds(confirm_html) if is_prot_err2 else None
+        if is_prot_err2 and cd2 is None:
+            cd2 = cant_be_attacked_block_seconds(server_err)
         return ExecutionResult(
             executed=False,
             dry_run=False,
             action=action,
             message=f"Aborted: fleet launch rejected by server ({server_err}).",
-            target_cooldown_seconds=(
-                (reset_cd2 if reset_cd2 is not None else cant_be_attacked_block_seconds(server_err))
-                if is_prot_err2
-                else None
-            ),
+            target_cooldown_seconds=cd2,
             target_block_reason=server_err if is_prot_err2 else None,
             target_is_bash_block=("bash" in server_err.lower()),
             validated=False,
@@ -288,7 +296,6 @@ def build_dispatch_success_result(
     """Attach a synthetic outbound `QueueJob` and return the final fleet-dispatch `ExecutionResult`."""
     ship_desc = ", ".join(f"{catalog.fmt_compact_int(qty)}x {k}" for k, qty in ships_to_send.items())
     if updated_state is not None:
-        norm_orig_c = normalize_coords(coords_s)
         norm_dest_c = f"{t_gal:02d}:{t_sys:03d}:{t_pos:02d}"
         m_lbl = _MISSION_LABEL_MAP.get(mission_kind, mission_kind.title())
         has_cargo = cargo_resources is not None and not cargo_resources.is_zero()
@@ -301,14 +308,12 @@ def build_dispatch_success_result(
             finish_ts=round(time.time() + 1800.0, 3),
             queue_slot=1,
             detail=f"Outbound · {ship_desc}"[:160],
-            origin_coords=norm_orig_c,
+            origin_coords=normalize_coords(coords_s),
             cargo=attach_cargo,
             expected_cargo=attach_cargo,
         )
-        updated_state = replace(
-            updated_state,
-            active_queues=tuple(list(updated_state.active_queues or ()) + [synth_job]),
-        )
+        q_next = tuple(list(updated_state.active_queues or ()) + [synth_job])
+        updated_state = replace(updated_state, active_queues=q_next)
     verb = _MISSION_VERB_MAP.get(mission_kind, "attack")
     obs_avail_ok = slot_status[0] if slot_status is not None else None
     obs_filled_ok = min(slot_status[0], slot_status[1] + 1) if slot_status is not None else None
@@ -322,3 +327,73 @@ def build_dispatch_success_result(
         observed_fleet_slots_available=obs_avail_ok,
         observed_fleet_slots_filled=obs_filled_ok,
     )
+
+
+def log_missing_launch_button(
+    client: BrowserClientLike,
+    *,
+    send_html: str,
+    mission_kind: str,
+    tname_s: str,
+    form_css: str,
+    mission_radio: WebElementLike | None,
+) -> None:
+    """Capture redacted diagnostic form/text details when the Step 2 launch button is missing."""
+    post_click_html = str(client.driver.page_source or send_html or "")
+    post_soup = BeautifulSoup(post_click_html, "html.parser")
+    log_fleet_diag(
+        "launch_button_missing",
+        {
+            "mission_kind": mission_kind,
+            "target": tname_s,
+            "selected_radio_val": str(mission_radio.get_attribute("value") or "") if mission_radio else None,
+            "selected_radio_id": str(mission_radio.get_attribute("id") or "") if mission_radio else None,
+            "selected_radio_name": str(mission_radio.get_attribute("name") or "") if mission_radio else None,
+            "form_css": form_css,
+            "forms_tail": [str(redact_sensitive(str(f)))[-3500:] for f in post_soup.find_all("form")],
+            "page_text": " ".join(post_soup.get_text(" ", strip=True).split())[:1500],
+        },
+    )
+
+
+def map_step2_submit_exception(
+    client: BrowserClientLike,
+    action: PlannedAction,
+    exc: WebDriverException,
+    *,
+    attempt: int,
+    send_html: str,
+    send_soup: BeautifulSoup,
+    form_css: str,
+    launch_css: str,
+    mission_kind: str,
+    tname_s: str,
+    mission_radio: WebElementLike | None,
+    build_launch_css_fn: object,
+) -> tuple[str, BeautifulSoup, str, str, ExecutionResult | None]:
+    """Handle `submit_step2_launch` WebDriver errors; returns `ExecutionResult` when fatal."""
+    if isinstance(exc, StaleElementReferenceException):
+        if attempt == 1:
+            msg = f"Aborted: {mission_kind.title()} mission controls became stale on internalSendFleet."
+            return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)
+        client._switch_frame("F_Hauptframe")
+        refreshed_html = str(client.driver.page_source or "")
+        if refreshed_html.strip():
+            send_html = refreshed_html
+            send_soup = BeautifulSoup(send_html, "html.parser")
+            form_css = pick_send_fleet_form_css(send_soup)
+            launch_css = build_launch_css_fn(form_css) if callable(build_launch_css_fn) else launch_css
+        return send_html, send_soup, form_css, str(launch_css), None
+    if isinstance(exc, NoSuchElementException):
+        log_missing_launch_button(
+            client,
+            send_html=send_html,
+            mission_kind=mission_kind,
+            tname_s=tname_s,
+            form_css=form_css,
+            mission_radio=mission_radio,
+        )
+        msg = f"Aborted: {mission_kind.title()} mission launch button not found on internalSendFleet."
+        return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)
+    msg = f"Aborted: {mission_kind.title()} mission controls not interactable on internalSendFleet ({type(exc).__name__})."
+    return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)

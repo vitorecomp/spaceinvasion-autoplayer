@@ -17,10 +17,12 @@ from backend.db.queries import (
     query_active_debris_targets_raw,
     query_battle_debris_fallbacks,
     query_galaxy_sector_intel_detailed,
+    query_inactive_refresh_pages_24h,
     query_planner_raid_targets,
     query_recent_spy_launches,
     query_recycle_debris_candidates,
     query_spy_targets,
+    query_stage0_inactive_systems,
     rebuild_hot_tables_sql,
 )
 from backend.db.repos import GalaxySlotInput, SpyReportInput
@@ -114,7 +116,7 @@ class _IntelGatewayMixin(_GatewayCore):
 
     def get_spy_targets(self, *, limit: int = 50, include_own: bool = False) -> list[dict[str, object]]:
         """Return prioritized espionage targets enriched with known debris amounts."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_spy_targets(session, limit=limit, include_own=include_own)
         targets = [spy_target_to_dict(r) for r in rows]
         self._enrich_debris(targets)
@@ -127,7 +129,7 @@ class _IntelGatewayMixin(_GatewayCore):
         include_free_colonies: bool = True,
     ) -> list[dict[str, object]]:
         """Return all eligible raid, spy, debris, and colony-slot targets without `limit=100` truncation."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_planner_raid_targets(
                 session,
                 include_light_red=include_light_red,
@@ -139,7 +141,7 @@ class _IntelGatewayMixin(_GatewayCore):
 
     def get_spy_target_by_coords(self, coords: str) -> dict[str, object] | None:
         """Fetch one active non-own espionage target by coordinates."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rec = repos.intel.get_target_by_coords_non_own(coords)
         return spy_target_to_dict(rec) if rec is not None else None
 
@@ -184,7 +186,7 @@ class _IntelGatewayMixin(_GatewayCore):
             msg_date_text=report.msg_date_text,
             raw_text=report.raw_text,
         )
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.intel.record_spy_report(
                 rep_in, points=points, is_inactive=is_inactive, status_color=status_color, ts=ts
             )
@@ -194,7 +196,7 @@ class _IntelGatewayMixin(_GatewayCore):
         self, target_coords: str, has_debris: bool, *, debris_amounts: tuple[int, int, int, int] | None = None
     ) -> None:
         """Set or clear the debris flag on `spy_targets`, `galaxy_slots`, and debris metadata."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.intel.set_target_debris(target_coords, has_debris=has_debris, debris_amounts=debris_amounts)
         self._bump_change()
 
@@ -208,7 +210,7 @@ class _IntelGatewayMixin(_GatewayCore):
     ) -> tuple[list[dict[str, object]], DebrisSelectionStats]:
         """Rank all active debris fields by circular-distance RPH for `origin_coords` before slicing `[:limit]`."""
         lim = max(1, _safe_int(limit, 100))
-        with self._store.session() as session:
+        with self._read_session() as session:
             rows = query_active_debris_targets_raw(session, include_own=True, limit=None)
         lookup = self._build_debris_lookup([r.coords for r in rows if r.coords])
         kept_cands, stats = select_ranked_debris_indices(
@@ -303,7 +305,7 @@ class _IntelGatewayMixin(_GatewayCore):
         limit: int = 500,
     ) -> list[dict[str, object]]:
         """List scanned galaxy slots ordered by `(galaxy, system, position)`."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.galaxy.list_galaxy_slots(galaxy=galaxy, system=system, status_color=status_color, limit=limit)
         return [galaxy_slot_to_dict(r) for r in rows]
 
@@ -322,7 +324,7 @@ class _IntelGatewayMixin(_GatewayCore):
         """Persist scanned galaxy slots, sync `spy_targets` & debris amounts, and refresh hot tables."""
         now_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
         append_hist = self._should_append_slot_history(now_ts, slots)
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             saved = repos.galaxy.record_galaxy_slots(
                 _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
             )
@@ -335,7 +337,7 @@ class _IntelGatewayMixin(_GatewayCore):
         """Persist a full system scan with 1.0s slot-history deduplication."""
         now_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
         append_hist = self._should_append_slot_history(now_ts, slots)
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.galaxy.record_system_scan(
                 galaxy, system, _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
             )
@@ -345,7 +347,7 @@ class _IntelGatewayMixin(_GatewayCore):
         self, *, galaxies: Sequence[int] | None = None, now_ts: float | None = None, max_galaxies: int = 14
     ) -> dict[str, object]:
         """Compute full G1-G14 sector intel, direct raids, and player attack affinity."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_galaxy_sector_intel_detailed(
                 session, galaxies=galaxies, now_ts=now_ts, max_galaxies=max_galaxies
             )
@@ -356,9 +358,33 @@ class _IntelGatewayMixin(_GatewayCore):
         with self._store.session() as session:
             return query_recent_spy_launches(session, now=ref)
 
+    def get_stage0_inactive_systems(self, *, home_galaxy: int) -> list[dict[str, object]]:
+        """Return Stage-0 home-galaxy yellow inactive systems for targeted refresh."""
+        with self._read_session() as session:
+            return query_stage0_inactive_systems(session, home_galaxy=home_galaxy)
+
+    def get_inactive_refresh_pages_24h(
+        self,
+        *,
+        now_ts: float | None = None,
+        purpose: str = "inactive_galaxy_refresh",
+        live_boot_id: str = "",
+        live_by_purpose: Mapping[str, float] | None = None,
+    ) -> int:
+        """Return rolling 24h persisted + live page loads recorded under `purpose`."""
+        ref = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
+        with self._store.session() as session:
+            return query_inactive_refresh_pages_24h(
+                session,
+                now=ref,
+                purpose=purpose,
+                live_boot_id=live_boot_id,
+                live_by_purpose=live_by_purpose,
+            )
+
     def rebuild_hot_tables(self, *, ts: float | None = None) -> dict[str, int]:
         """Rebuild hot/projection tables from append-only history tables."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             counts = rebuild_hot_tables_sql(session, ts=ts)
         self._bump_change()
         return counts

@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import replace
 import time
 
+from backend.core.hostile_fast import is_p0_escape_action
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._after_state_delta import attach_after_state_payload
 from backend.runtime.bridge._alien_status import get_alien_status
@@ -386,9 +387,8 @@ def build_execution_summary(
     if res.action.kind in ("TELEPORTER_INSPECT", "TELEPORTER_JUMP"):
         summary["teleporter"] = get_teleporter_status(ctx)
     if after_state is not None:
-        attach_after_state_payload(
-            summary, ctx, after_state, res.action, attach_raid_stats_fn=hooks.on_attach_raid_stats
-        )
+        raid_fn = None if is_p0_escape_action(res.action) else hooks.on_attach_raid_stats
+        attach_after_state_payload(summary, ctx, after_state, res.action, attach_raid_stats_fn=raid_fn)
     if ctx.db is not None:
         summary["manual_queue"] = sanitize_finite_json(ctx.db.get_manual_queue(status="pending", limit=200))
         if not bot_summary:

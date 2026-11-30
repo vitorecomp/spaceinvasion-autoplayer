@@ -186,6 +186,8 @@ def has_overdue_auto_sweep_locked(
     """Return True when a previously scanned block is >=1.5x the effective `sweep-value` floor old."""
     eff_mode = (sweep_mode or "").strip().lower()
     home_gal = _home_galaxy_for_need(ctx)
+    if eff_mode == "inactive_stage0":
+        return False
     if eff_mode == "home":
         return has_stale_home_systems_locked(ctx, galaxy=home_gal, now_ts=now_ts, overdue_only=True)
     if eff_mode == "strategic":

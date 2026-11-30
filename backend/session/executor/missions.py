@@ -8,6 +8,7 @@ from dataclasses import replace
 from backend.core import catalog
 from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.coords import normalize_coords
+from backend.core.hostile_fast import is_p0_escape_action, p0_escape_fast_scope
 from backend.core.model import PlannedAction, is_raid_colony_action
 from backend.core.raid_ships import parse_raid_fleet_note
 from backend.core.save_cargo import parse_save_reserve_note
@@ -110,19 +111,21 @@ class MissionRunner:
         eff_speed = normalize_speed_pct(speed_pct) if speed_pct is not None else parse_escape_speed_note(act.reason)
         eff_pack = bool(pack_cargo) if pack_cargo is not None else (not is_standing)
         surplus_reserve = parse_save_reserve_note(act.reason) if not eff_pack else None
-        return self._dispatcher.dispatch_fleet_mission(
-            client,
-            state,
-            act,
-            ships_to_send=ships_to_send,
-            mission_kind="ESCAPE",
-            active_planet_confirmed=active_planet_confirmed,
-            dry_run=bool(self._ctx.dry_run),
-            speed_pct=eff_speed,
-            pack_escape_cargo=eff_pack,
-            surplus_reserve=surplus_reserve,
-            all_docked_on_dispatch=all_docked_on_dispatch,
-        )
+        p0_fast = is_p0_escape_action(act) and (not self._ctx.dry_run)
+        with p0_escape_fast_scope(p0_fast):
+            return self._dispatcher.dispatch_fleet_mission(
+                client,
+                state,
+                act,
+                ships_to_send=ships_to_send,
+                mission_kind="ESCAPE",
+                active_planet_confirmed=active_planet_confirmed,
+                dry_run=bool(self._ctx.dry_run),
+                speed_pct=eff_speed,
+                pack_escape_cargo=eff_pack,
+                surplus_reserve=surplus_reserve,
+                all_docked_on_dispatch=all_docked_on_dispatch,
+            )
 
     def execute_attack(
         self,

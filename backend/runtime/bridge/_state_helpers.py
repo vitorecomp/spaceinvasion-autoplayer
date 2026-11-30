@@ -24,8 +24,10 @@ from backend.runtime.bridge._gate_hygiene import (
     plan_post_gate_tick_sync,
 )
 from backend.runtime.bridge._helpers import safe_api_int
+from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
+from backend.runtime.bridge._hot_snapshot_worker import commit_gateway_state_snapshot
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     has_matured_fleet_queue,
@@ -311,9 +313,7 @@ def commit_recorded_state_metadata(
         ctx.last_shipyard_sync_at = now
         ctx.last_shipyard_sync_sig = (pid_sig, b9_lvl, res_sig)
     if ctx.db is not None:
-        ctx.rank_samples = [dict(r) for r in ctx.db.record_state_snapshot(merged) if isinstance(r, Mapping)]
-        ctx.db.record_full_state_snapshot(merged, (), source="bridge", min_interval_seconds=600.0)
-        persist_runtime_fn()
+        commit_gateway_state_snapshot(ctx, ctx.db, merged, persist_runtime_fn=persist_runtime_fn)
     else:
         ctx.rank_samples = [
             dict(r) for r in record_rank_snapshot(ctx.rank_history_path, merged) if isinstance(r, Mapping)
@@ -368,3 +368,25 @@ def resolve_get_state_cache_hit(
         and not has_matured_research_queue(cached_state, now_wall=wall_now)
     )
     return can_hit, safety_lab_pid
+
+
+def notify_snapshot_client_hooks(
+    client: GameBrowserClient,
+    *,
+    bonus_seen: object,
+    bu_seen: object,
+    on_note_daily_bonus: Callable[..., object] | None,
+    on_note_building_upgrades: Callable[[Mapping[str, object] | Mapping[int, dict[str, object]]], None] | None,
+) -> None:
+    """Invoke snapshot daily-bonus and building-upgrade callback hooks from client metadata."""
+    if bonus_seen is not None and on_note_daily_bonus is not None:
+        try:
+            b_info: object = client.last_home_daily_bonus_info
+        except AttributeError:
+            b_info = None
+        if isinstance(b_info, Mapping) and supports_kwarg(on_note_daily_bonus, "daily_info"):
+            on_note_daily_bonus(bonus_seen, daily_info=b_info)
+        else:
+            on_note_daily_bonus(bonus_seen)
+    if isinstance(bu_seen, Mapping) and bu_seen and on_note_building_upgrades is not None:
+        on_note_building_upgrades(bu_seen)

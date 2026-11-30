@@ -7,7 +7,6 @@ from dataclasses import dataclass, replace
 import re
 import time
 
-from backend.combat.raid_fleet import select_raid_fleet
 from backend.combat.simulator import simulate_raid_outcome
 from backend.combat.specs import BASE_ACTIVE_ATTACKS_24H, plunder_percent_for_specs, spacia_attack_limit_for_specs
 from backend.core import catalog as game_data
@@ -15,7 +14,7 @@ from backend.core.colony_escape_reserve import reserved_s3_for_planet
 from backend.core.coords import normalize_coords
 from backend.core.hostile_fast import is_urgent_hostile_escape_command
 from backend.core.model import GameState, PlannedAction, Resources
-from backend.core.raid_ships import format_raid_fleet_note, raid_hulls_docked
+from backend.core.raid_ships import format_raid_fleet_note
 from backend.core.standing_save import (
     STANDING_SAVE_MARKER,
     format_escape_ships_note,
@@ -41,7 +40,10 @@ from backend.runtime.bridge._helpers import (
     parse_command_int,
     safe_api_int,
 )
+from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 from backend.runtime.bridge._lock_hold_meter import note_active_browser_lock_meta
+from backend.runtime.bridge._planet_switch_hold_state import has_pending_manual_p0_escape
+from backend.runtime.bridge._raid_risk import select_safe_raid_fleet_for_dispatch
 
 
 @dataclass(frozen=True)
@@ -264,28 +266,26 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         # The fleet is chosen again from the hulls docked now, so a raid never waits for hulls that left.
         plunder_pct = plunder_percent_for_specs(state.specs)
         report = _target_report(target_row, norm_target, is_spacia)
-        allow_starbases = bool(bridge.ctx.strategy_config.starbases_fly_missions)
         resv_s3 = reserved_s3_for_planet(state, bridge.ctx.strategy_config, planet.planet_id)
-        docked = raid_hulls_docked(planet.ships, allow_starbases=allow_starbases, reserved_s3=resv_s3)
-        fleet = (
-            select_raid_fleet(
-                docked,
-                report,
-                planet.coords,
-                norm_target,
-                researches=state.researches,
-                plunder_percent=plunder_pct,
-                allow_starbases=allow_starbases,
-            )
-            if report is not None
-            else docked
+        slot_color = game_data.safe_key((eff_slot or target_row or {}).get("status_color") or "").strip().lower()
+        fleet_abort, fleet = select_safe_raid_fleet_for_dispatch(
+            bridge.ctx,
+            state=state,
+            planet_coords=planet.coords,
+            planet_ships=planet.ships,
+            reserved_s3=resv_s3,
+            norm_target=norm_target,
+            target_row=target_row,
+            report=report,
+            is_inactive=is_inactive,
+            is_spacia=is_spacia,
+            status_color=slot_color,
+            is_automated=is_commander_automation_request(),
+            plunder_percent=plunder_pct,
         )
-        if docked and not fleet:
-            msg = (
-                f"Aborted: no cargo ship docked on [{planet.coords}]; combat ships stay home from an undefended target."
-            )
+        if fleet_abort is not None:
             return aborted_action_response(
-                bridge, cmd="attack", dry_run=params.dry_run, message=msg, planned=planned, state=state
+                bridge, cmd="attack", dry_run=params.dry_run, message=fleet_abort, planned=planned, state=state
             )
         planned = replace(planned, reason=f"{planned.reason} {format_raid_fleet_note(fleet)}".rstrip())
         sim_abort = _check_attack_combat_safety(
@@ -310,8 +310,9 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         ):
             if val_f is not None and not isinstance(val_f, str):
                 raise ApiRequestError(f"'escape_flight' field '{field_n}' must be a string.")
-        urgent_pre = (not params.dry_run) and is_urgent_hostile_escape_command(
-            bridge.ctx.last_state, pid, reason=params.reason
+        urgent_pre = (not params.dry_run) and (
+            is_urgent_hostile_escape_command(bridge.ctx.last_state, pid, reason=params.reason)
+            or has_pending_manual_p0_escape(bridge.ctx, pid)
         )
         if urgent_pre:
             note_active_browser_lock_meta(bridge.ctx, priority="P0")
@@ -342,8 +343,17 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         if req_speed is not None and "[speed:" not in esc_reason.lower():
             esc_reason = f"{esc_reason} {format_escape_speed_note(req_speed)}".strip()
         is_standing = (not params.pack_cargo) or is_standing_save_reason(esc_reason)
+        has_explicit_reason = isinstance(params.reason, str) and bool(params.reason.strip())
+        urgent_exec = (not params.dry_run) and (
+            (
+                has_explicit_reason
+                and not is_standing
+                and is_urgent_hostile_escape_command(state, planet.planet_id, reason=esc_reason)
+            )
+            or has_pending_manual_p0_escape(bridge.ctx, planet.planet_id)
+        )
         planned = PlannedAction(
-            priority="P1" if is_standing else "P2",
+            priority="P0" if urgent_exec else ("P1" if is_standing else "P2"),
             kind="ESCAPE_FLIGHT",
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
@@ -353,9 +363,6 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
             executable_now=bool(params.dry_run or bridge.ctx.strategy_config.allow_fleetsave),
         )
         live_client = session.get_client() if params.dry_run else session.exec_client(planned)
-        urgent_exec = (not params.dry_run) and is_urgent_hostile_escape_command(
-            state, planet.planet_id, reason=esc_reason
-        )
         if urgent_exec:
             note_active_browser_lock_meta(bridge.ctx, priority="P0")
         return bridge.execute_and_summarize_browser(

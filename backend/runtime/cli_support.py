@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 from backend.core.coercion import fmt_compact_int, safe_key
 from backend.core.env import get_env
@@ -36,20 +37,44 @@ def maybe_reexec_venv(repo_root: Path, *, skip: bool | None = None) -> None:
 
 
 TERMINATE_GRACE_SECONDS: float = 5.0
+API_RELOAD_GRACE_SECONDS: float = 105.0
 
 
-def terminate_child(proc: subprocess.Popen[bytes] | subprocess.Popen[str]) -> None:
-    """Terminate a child process gracefully, escalating to SIGKILL on timeout."""
+def resolve_api_reload_grace_seconds(default: float = API_RELOAD_GRACE_SECONDS) -> float:
+    """Resolve bounded reloader shutdown grace for `game_api` (allowing one <=80s browser action to finish)."""
+    raw = get_env("SPACEINVASION_RELOAD_GRACE_SECONDS", "").strip()
+    if not raw:
+        return max(1.0, min(300.0, float(default)))
+    try:
+        parsed = float(raw)
+    except ValueError:
+        return max(1.0, min(300.0, float(default)))
+    return max(1.0, min(300.0, parsed))
+
+
+def terminate_child_with_status(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    *,
+    grace_seconds: float | None = None,
+) -> tuple[bool, float]:
+    """Terminate a child process gracefully, escalating to SIGKILL on timeout.
+
+    Returns `(killed_by_sigkill, elapsed_seconds)`.
+    """
+    t0 = time.monotonic()
     if proc.poll() is not None:
-        return
-    grace = max(0.05, float(TERMINATE_GRACE_SECONDS))
+        return False, 0.0
+    raw_grace = TERMINATE_GRACE_SECONDS if grace_seconds is None else grace_seconds
+    grace = max(0.05, float(raw_grace))
+    killed = False
     try:
         proc.terminate()
         proc.wait(timeout=grace)
     except subprocess.TimeoutExpired:
+        killed = True
         proc.kill()
         try:
-            proc.wait(timeout=grace)
+            proc.wait(timeout=min(5.0, max(0.5, grace)))
         except (subprocess.TimeoutExpired, OSError):
             pass
     except OSError:
@@ -58,6 +83,16 @@ def terminate_child(proc: subprocess.Popen[bytes] | subprocess.Popen[str]) -> No
                 proc.wait(timeout=0.5)
             except (subprocess.TimeoutExpired, OSError):
                 pass
+    return killed, max(0.0, time.monotonic() - t0)
+
+
+def terminate_child(
+    proc: subprocess.Popen[bytes] | subprocess.Popen[str],
+    *,
+    grace_seconds: float | None = None,
+) -> None:
+    """Terminate a child process gracefully, escalating to SIGKILL on timeout."""
+    terminate_child_with_status(proc, grace_seconds=grace_seconds)
 
 
 def _format_exc_text(

@@ -342,13 +342,35 @@ class DatabaseStore:
 
     def snapshot_xid(self) -> int:
         """Return PostgreSQL `pg_snapshot_xmax(pg_current_snapshot())` for cross-process cache invalidation."""
+        return self.snapshot_xid_state()[1]
+
+    def snapshot_xid_state(self) -> tuple[int, int, frozenset[int]]:
+        """Return PostgreSQL `(xmin, xmax, active_xips)` from `pg_current_snapshot()`."""
         try:
             with self._db_engine.engine.connect() as conn:
-                raw = conn.execute(text("SELECT pg_snapshot_xmax(pg_current_snapshot())::text")).scalar()
+                raw = conn.execute(text("SELECT pg_current_snapshot()::text")).scalar()
                 conn.rollback()
-            return int(str(raw)) if raw is not None else 0
+            parts = str(raw or "").split(":")
+            if len(parts) < 2:
+                return 0, 0, frozenset()
+            xip_raw = parts[2] if len(parts) > 2 else ""
+            return int(parts[0]), int(parts[1]), frozenset(int(tok) for tok in xip_raw.split(",") if tok)
         except (SQLAlchemyError, ValueError, TypeError):
-            return 0
+            return 0, 0, frozenset()
+
+    @staticmethod
+    def current_xact_id(session: Session) -> int | None:
+        """Return the active write transaction's 64-bit PostgreSQL `xid8`, or `None` if unassigned."""
+        try:
+            raw = session.execute(text("SELECT pg_current_xact_id_if_assigned()::text")).scalar()
+            return int(str(raw)) if raw is not None else None
+        except (SQLAlchemyError, ValueError, TypeError):
+            return None
+
+    def flush_and_current_xact_id(self, repos: StoreRepositories) -> int | None:
+        """Flush pending ORM statements in `repos` and return the transaction's 64-bit PostgreSQL `xid8`."""
+        repos.session.flush()
+        return self.current_xact_id(repos.session)
 
     def close(self) -> None:
         """Dispose pooled SQLAlchemy connections."""
@@ -366,4 +388,8 @@ class DatabaseStore:
         self.close()
 
 
-__all__ = ["DatabaseStore", "StoreRepositories"]
+DbSession = Session
+
+DB_RUNTIME_ERRORS: tuple[type[Exception], ...] = (SQLAlchemyError, OSError, RuntimeError, ValueError, TypeError)
+
+__all__ = ["DB_RUNTIME_ERRORS", "DatabaseStore", "DbSession", "StoreRepositories"]

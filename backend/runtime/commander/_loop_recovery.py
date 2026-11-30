@@ -25,6 +25,7 @@ from backend.runtime.commander.errors import (
     is_captcha_error,
     is_connection_refused_error,
     is_galaxy_scan_busy_error,
+    maybe_run_hold_hostile_home_check,
     recover_alive_api_timeout,
     safe_cmd_str,
     wait_for_api_reconnect,
@@ -108,6 +109,20 @@ def evaluate_control_gates(
             fmt_compact_int(rt_state.tick),
         )
         return True, max(2.0, min(4.0, eff_min_interval_s))
+    if snapshot.planet_switch_hold_active and not snapshot.p0_escape_flight_ready:
+        if not rt_state.planet_switch_hold_logged:
+            logger.info(
+                "[CMD tick %s] Planet switch hold active (%s, %.0fs remaining); deferring actions (P0 escape exempt).",
+                fmt_compact_int(rt_state.tick),
+                snapshot.planet_switch_hold_kind or "hold",
+                snapshot.planet_switch_hold_remaining_seconds,
+            )
+            rt_state.planet_switch_hold_logged = True
+        rem = max(2.0, min(15.0, snapshot.planet_switch_hold_remaining_seconds, eff_min_interval_s))
+        return True, rem
+    if rt_state.planet_switch_hold_logged and not snapshot.planet_switch_hold_active:
+        logger.info("[CMD] Planet switch hold ended; resuming regular actions.")
+        rt_state.planet_switch_hold_logged = False
     if rt_state.captcha_alert_logged and not snapshot.paused:
         logger.info("[CMD] CAPTCHA gate cleared and automation resumed.")
         rt_state.captcha_alert_logged = False
@@ -232,7 +247,21 @@ def poll_control_and_resolve_config(
             snapshot, rt_state, run_loop=run_loop, eff_min_interval_s=eff_min_interval_s, logger=logger
         )
         if paused_via_ui:
-            return snapshot, strategy_cfg, effective_live, True, gate_sleep
+            saw_attack, watch_sleep = maybe_run_hold_hostile_home_check(
+                api, snapshot, rt_state, run_loop=run_loop, monotonic_fn=monotonic_fn, logger=logger
+            )
+            if saw_attack:
+                bot_ctrl = fetch_bot_control(api, run_loop=run_loop, sleep_fn=sleep_fn, monotonic_fn=monotonic_fn)
+                snapshot = parse_bot_control_snapshot(
+                    bot_ctrl, strategy_cfg, run_loop=run_loop, effective_live=effective_live
+                )
+                paused_via_ui, gate_sleep = evaluate_control_gates(
+                    snapshot, rt_state, run_loop=run_loop, eff_min_interval_s=eff_min_interval_s, logger=logger
+                )
+            elif watch_sleep is not None and gate_sleep is not None:
+                gate_sleep = min(gate_sleep, watch_sleep)
+            if paused_via_ui:
+                return snapshot, strategy_cfg, effective_live, True, gate_sleep
         if snapshot.mode_override in ("live", "dry-run"):
             effective_live = snapshot.mode_override == "live"
         if opts.config is None and snapshot.strategy_config_raw is not None:

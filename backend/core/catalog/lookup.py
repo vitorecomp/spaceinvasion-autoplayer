@@ -110,30 +110,39 @@ def resolve_ship_slug(key_or_slug: str) -> str | None:
 
 def resolve_unit(category: str | None, identifier: object) -> dict[str, Any] | None:
     """Look up a unit dict by slug, numeric building ID, `'b1'`/`'r1'`/`'s1'` key, or display name."""
-    if identifier is None or isinstance(identifier, bool):
-        return None
-    raw: object = identifier
-    if isinstance(raw, os.PathLike):
-        try:
-            raw = os.fspath(raw)
-        except (TypeError, ValueError, RuntimeError, OSError):
-            return None
-        if raw is None or isinstance(raw, bool):
-            return None
-    if isinstance(raw, int):
-        b_info = BUILDING_BY_ID.get(raw)
-        if b_info is not None and category in (None, "buildings"):
-            return b_info
-        return None
-    if isinstance(raw, (bytes, bytearray)):
-        key = bytes(raw).decode("utf-8", errors="replace").strip()
-    elif isinstance(raw, str):
-        key = raw.strip()
+    if type(identifier) is str:
+        hit = _UNIT_ALIAS_INDEX.get(identifier)
+        if hit is not None and not (identifier.isascii() and identifier.isdigit()):
+            found_cat, slug = hit
+            return (
+                None if (category is not None and found_cat != category) else _CATALOG_BY_CATEGORY[found_cat].get(slug)
+            )
+        key = identifier.strip()
     else:
-        try:
-            key = str(raw).strip()
-        except (TypeError, ValueError, RuntimeError, RecursionError):
+        if identifier is None or isinstance(identifier, bool):
             return None
+        raw: object = identifier
+        if isinstance(raw, os.PathLike):
+            try:
+                raw = os.fspath(raw)
+            except (TypeError, ValueError, RuntimeError, OSError):
+                return None
+            if raw is None or isinstance(raw, bool):
+                return None
+        if isinstance(raw, int):
+            b_info = BUILDING_BY_ID.get(raw)
+            if b_info is not None and category in (None, "buildings"):
+                return b_info
+            return None
+        if isinstance(raw, (bytes, bytearray)):
+            key = bytes(raw).decode("utf-8", errors="replace").strip()
+        elif isinstance(raw, str):
+            key = raw.strip()
+        else:
+            try:
+                key = str(raw).strip()
+            except (TypeError, ValueError, RuntimeError, RecursionError):
+                return None
     if key.isascii() and key.isdigit() and len(key) <= 12:
         b_info = BUILDING_BY_ID.get(int(key))
         if b_info is not None and category in (None, "buildings"):

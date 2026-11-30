@@ -15,6 +15,7 @@ from backend.db.queries._furnace_queries import (
     query_last_throttle_timestamps,
 )
 from backend.db.queries._hub_event_inflows import query_hub_event_inflows_hourly
+from backend.db.queries._page_cost import query_inactive_refresh_pages_24h
 from backend.db.queries._spy_hygiene import (
     query_raids_24h_count,
     query_recent_spy_launches,
@@ -60,6 +61,7 @@ from backend.db.queries.gateway_reads import (
     query_recycle_debris_candidates,
     query_spy_fleet_opens_since,
     query_spy_research_observations,
+    query_state_snapshot_stamp,
 )
 from backend.db.queries.hub_ledger import (
     HubCargoFlightEvent,
@@ -79,7 +81,12 @@ from backend.db.queries.intel import (
     query_spy_budget_24h,
     query_spy_targets,
 )
-from backend.db.queries.raid_risk import TargetRaidRisk, query_target_raid_risks
+from backend.db.queries.raid_risk import (
+    TargetRaidRisk,
+    query_stage0_inactive_systems,
+    query_target_raid_risks,
+    query_target_spy_intel_flags,
+)
 from backend.db.queries.raids import query_bash_window, query_raid_stats
 from backend.db.queries.rank_watch import query_rank_watch_own_window, query_toplist_watch_rows
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
@@ -148,6 +155,7 @@ __all__ = [
     "query_hub_event_inflows_hourly",
     "query_hub_ledger",
     "query_hub_ship_inflow_hourly",
+    "query_inactive_refresh_pages_24h",
     "query_last_throttle_events",
     "query_last_throttle_timestamps",
     "query_latest_assistant_pack_claim_info",
@@ -174,7 +182,10 @@ __all__ = [
     "query_spy_hygiene_state",
     "query_spy_research_observations",
     "query_spy_targets",
+    "query_stage0_inactive_systems",
+    "query_state_snapshot_stamp",
     "query_target_raid_risks",
+    "query_target_spy_intel_flags",
     "query_toplist_watch_rows",
     "rebuild_hot_tables_sql",
     "repair_spy_targets_sql",

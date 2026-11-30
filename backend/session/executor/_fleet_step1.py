@@ -4,50 +4,42 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
-from dataclasses import dataclass, replace
-import re
+from dataclasses import replace
 
-from bs4 import BeautifulSoup, Tag
-from selenium.common.exceptions import (
-    ElementNotInteractableException,
-    NoSuchElementException,
-    StaleElementReferenceException,
-    WebDriverException,
-)
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
+from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
+from backend.session.client._protocols import WebElementLike
 from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value
 from backend.session.executor._escape_fuel_ops import (
     refresh_step1_live_ships,
     resolve_live_escape_ships,
     sync_eff_ships_out,
 )
-from backend.session.executor._planet_state import record_observed_planet
+from backend.session.executor._fleet_p0_fast import run_step1_fast_phase
+from backend.session.executor._fleet_step1_dom import (
+    Step1Dom,
+    field_needs_scoping,
+    map_step1_submit_exception,
+    parse_step1_dom,
+    scoped_field_css,
+)
+from backend.session.executor._planet_overlay import build_mismatch_abort_result, build_missing_ships_abort
+from backend.session.executor._planet_state import confirmed_planet_mismatch_id, record_observed_planet
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
-from backend.session.executor._types import ExecutionResult, call_with_interactive_priority
+from backend.session.executor._types import ExecutionResult
 
 type NavigateAndSelectFn = Callable[..., str | tuple[str, bool, str]]
 type SelectPlanetFn = Callable[..., tuple[bool, str | None]]
 type BuildUpdatedStateFn = Callable[..., GameState | None]
-
-_SAFE_DOM_ID_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-
-
-@dataclass(frozen=True)
-class Step1Dom:
-    """Parsed `internalFleet` Step 1 DOM structure and form-scoping selectors."""
-
-    fleet_soup: BeautifulSoup
-    step1_form_soup: Tag | None
-    step1_form_css: str
-    soup_input_names: set[str]
-    step1_submit_css: str
+_field_needs_scoping = field_needs_scoping
+_scoped_field_css = scoped_field_css
 
 
 def normalize_nav_html(nav_result: str | tuple[str, bool, str] | None) -> str:
@@ -58,83 +50,39 @@ def normalize_nav_html(nav_result: str | tuple[str, bool, str] | None) -> str:
 
 
 def confirmed_mismatch_pid(ctx: ExecutorContext, target_planet_id: int) -> int | None:
-    """Return the confirmed active planet ID when it differs from `target_planet_id`, else `None`."""
-    return ctx.observed_active_planet_id if ctx.confirmed_planet_mismatch(target_planet_id) else None
+    """Return the confirmed active planet ID when it differs from `target_planet_id` or foreign-hand detected."""
+    return confirmed_planet_mismatch_id(ctx, target_planet_id)
 
 
-def mismatch_abort_result(action: PlannedAction, mismatch_pid: int) -> ExecutionResult:
+def mismatch_abort_result(
+    action: PlannedAction,
+    mismatch_pid: int,
+    *,
+    ctx: ExecutorContext | None = None,
+) -> ExecutionResult:
     """Build the canonical abort result when active origin planet differs from `action.planet_id`."""
+    if ctx is not None:
+        return build_mismatch_abort_result(ctx, action, mismatch_pid, fleet_origin=True)
+    msg = f"Aborted: active planet is {mismatch_pid}, not requested origin {catalog.fmt_compact_int(action.planet_id)}."
     return ExecutionResult(
         executed=False,
         dry_run=False,
         action=action,
-        message=(
-            f"Aborted: active planet is {mismatch_pid}, "
-            f"not requested origin {catalog.fmt_compact_int(action.planet_id)}."
-        ),
+        message=msg,
         observed_active_planet_id=mismatch_pid,
         observed_active_planet_confirmed=True,
     )
 
 
 def pace_and_mark_nav(ctx: ExecutorContext, client: BrowserClientLike) -> str | None:
-    """Acquire interactive limiter pacing, stamp a pre-navigation frame token, and apply action jitter."""
+    """Acquire interactive limiter pacing, stamp pre-nav token, and apply non-P0 jitter."""
     ctx.pace_action(client)
     nav_token = mark_frame_nav(client)
-    low, high = ctx.action_delay_range
-    if high > 0:
-        ctx.sleeper(ctx.rng(low, high))
+    if not is_p0_escape_fast_active():
+        low, high = ctx.action_delay_range
+        if high > 0:
+            ctx.sleeper(ctx.rng(low, high))
     return nav_token
-
-
-def parse_step1_dom(raw_fhtml: str) -> Step1Dom:
-    """Locate the Step 1 `internalFleet` form, its CSS scope, input names, and submit selector."""
-    f_soup = BeautifulSoup(raw_fhtml or "", "html.parser")
-    s_form = f_soup.select_one('form[action*="internalSendFleet"]')
-    n_form = f_soup.select_one('form[name="fleet"]')
-    st1_soup = s_form or n_form
-    if st1_soup is None:
-        for cand_f in f_soup.find_all("form"):
-            if all(cand_f.select_one(f'[name="{fn}"]') is not None for fn in ("gal", "sun", "pla")):
-                st1_soup = cand_f
-                break
-    st1_css = ""
-    if s_form is not None:
-        st1_css = 'form[action*="internalSendFleet"]'
-    elif n_form is not None:
-        st1_css = 'form[name="fleet"]'
-    elif st1_soup is not None:
-        fid = str(st1_soup.get("id") or "").strip()
-        faction = str(st1_soup.get("action") or "").strip()
-        if fid and _SAFE_DOM_ID_RE.fullmatch(fid):
-            st1_css = f"form#{fid}"
-        elif faction:
-            st1_css = f'form[action="{faction.replace(chr(34), chr(92) + chr(34))}"]'
-    sc_soup = st1_soup if st1_soup is not None else f_soup
-    in_names = {str(inp.get("name") or "") for inp in sc_soup.find_all("input") if inp.get("name")}
-    sub_css = (
-        f'{st1_css} input[type="submit"], {st1_css} button[type="submit"]'
-        if st1_css
-        else 'form[name="fleet"] input[type="submit"], form[name="fleet"] button[type="submit"]'
-    )
-    return Step1Dom(f_soup, st1_soup, st1_css, in_names, sub_css)
-
-
-def _field_needs_scoping(dom: Step1Dom, fname: str) -> bool:
-    if not dom.step1_form_css or dom.step1_form_soup is None:
-        return False
-    esc_fn = fname.replace("\\", "\\\\").replace('"', '\\"')
-    sel = f'[name="{esc_fn}"]'
-    all_matches = dom.fleet_soup.select(sel)
-    if len(all_matches) > 1:
-        return True
-    return bool(all_matches and len(dom.step1_form_soup.select(sel)) != len(all_matches))
-
-
-def _scoped_field_css(dom: Step1Dom, fname: str) -> str:
-    esc_fn = fname.replace('"', '\\"')
-    inp_css = f'{dom.step1_form_css} input[name="{esc_fn}"]'
-    return inp_css if dom.fleet_soup.select_one(inp_css) is not None else f'{dom.step1_form_css} [name="{esc_fn}"]'
 
 
 def _find_step1_field(client: BrowserClientLike, dom: Step1Dom, fname: str) -> WebElementLike:
@@ -217,59 +165,31 @@ def ensure_fleet_origin_planet(
     did_force_reconfirm = not active_planet_confirmed
     fleet_html = normalize_nav_html(
         navigate_and_select_fn(
-            client, state, "internalFleet", action.planet_id, active_planet_confirmed=active_planet_confirmed
+            client,
+            state,
+            "internalFleet",
+            action.planet_id,
+            active_planet_confirmed=active_planet_confirmed,
         )
     )
-    if len(state.planets) > 1:
+    if len(state.planets) > 1 and ctx.last_planet_mismatch_case is None:
         obs_pid = _record_observed_from_fleet_html(ctx, state, fleet_html)
         if obs_pid is not None and obs_pid != action.planet_id and not did_force_reconfirm:
             did_force_reconfirm = True
             fleet_html = normalize_nav_html(
-                navigate_and_select_fn(client, state, "internalFleet", action.planet_id, active_planet_confirmed=False)
+                navigate_and_select_fn(
+                    client,
+                    state,
+                    "internalFleet",
+                    action.planet_id,
+                    active_planet_confirmed=False,
+                )
             )
             _record_observed_from_fleet_html(ctx, state, fleet_html)
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
     if mismatch_pid is not None:
-        return fleet_html, did_force_reconfirm, mismatch_abort_result(action, mismatch_pid)
+        return fleet_html, did_force_reconfirm, mismatch_abort_result(action, mismatch_pid, ctx=ctx)
     return fleet_html, did_force_reconfirm, None
-
-
-def _build_missing_ships_abort(
-    client: BrowserClientLike,
-    state: GameState,
-    action: PlannedAction,
-    *,
-    coords_s: str,
-    slot_status: tuple[int, int] | None,
-    build_updated_state_fn: BuildUpdatedStateFn,
-) -> ExecutionResult:
-    obs_avail = slot_status[0] if slot_status is not None else None
-    obs_filled = slot_status[1] if slot_status is not None else None
-    if slot_status is not None and slot_status[1] >= slot_status[0]:
-        return ExecutionResult(
-            executed=False,
-            dry_run=False,
-            action=action,
-            message=(
-                f"Aborted: Fleet bases full ({slot_status[1]}/{slot_status[0]} filled on [{coords_s}]) "
-                "— no ship input fields found on internalFleet."
-            ),
-            observed_fleet_slots_available=obs_avail,
-            observed_fleet_slots_filled=obs_filled,
-        )
-    refreshed_abort_state: GameState | None = None
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        ov_abort = call_with_interactive_priority(client.read_planets_overview, refresh=True)
-        refreshed_abort_state = build_updated_state_fn(client, state, action, ov_abort, is_fleet=True)
-    return ExecutionResult(
-        executed=False,
-        dry_run=False,
-        action=action,
-        message="Aborted: no ship input fields found on internalFleet.",
-        updated_state=refreshed_abort_state,
-        observed_fleet_slots_available=obs_avail,
-        observed_fleet_slots_filled=obs_filled,
-    )
 
 
 def _handle_missing_step1_ships(
@@ -286,19 +206,84 @@ def _handle_missing_step1_ships(
     build_updated_state_fn: BuildUpdatedStateFn,
 ) -> tuple[Step1Dom | None, tuple[int, int] | None, bool, ExecutionResult | None]:
     slots_full = slot_status is not None and slot_status[1] >= slot_status[0]
-    if not slots_full and not did_force_reconfirm and len(state.planets) > 1 and attempt == 0:
+    if (
+        not slots_full
+        and not did_force_reconfirm
+        and ctx.last_planet_mismatch_case is None
+        and len(state.planets) > 1
+        and attempt == 0
+    ):
         re_html = normalize_nav_html(
-            navigate_and_select_fn(client, state, "internalFleet", action.planet_id, active_planet_confirmed=False)
+            navigate_and_select_fn(
+                client,
+                state,
+                "internalFleet",
+                action.planet_id,
+                active_planet_confirmed=False,
+            )
         )
         mismatch_retry = confirmed_mismatch_pid(ctx, action.planet_id)
         if mismatch_retry is not None:
-            return None, slot_status, True, mismatch_abort_result(action, mismatch_retry)
+            return None, slot_status, True, mismatch_abort_result(action, mismatch_retry, ctx=ctx)
         client._switch_frame("F_Hauptframe")
         return parse_step1_dom(re_html), parse_internal_fleet_slot_status(re_html), True, None
-    abort = _build_missing_ships_abort(
+    abort = build_missing_ships_abort(
         client, state, action, coords_s=coords_s, slot_status=slot_status, build_updated_state_fn=build_updated_state_fn
     )
     return None, slot_status, did_force_reconfirm, abort
+
+
+def _populate_step1_attempt(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    state: GameState,
+    action: PlannedAction,
+    *,
+    dom: Step1Dom,
+    cur_ships: dict[str, int],
+    attempt: int,
+    did_force_reconfirm: bool,
+    slot_status: tuple[int, int] | None,
+    t_gal: int,
+    t_sys: int,
+    t_pos: int,
+    is_asteroid: bool,
+    mission_kind: str,
+    coords_s: str,
+    navigate_and_select_fn: NavigateAndSelectFn,
+    build_updated_state_fn: BuildUpdatedStateFn,
+    all_docked_on_dispatch: bool,
+    eff_ships_out: dict[str, int] | None,
+) -> tuple[bool, Step1Dom, dict[str, int], tuple[int, int] | None, bool, ExecutionResult | None]:
+    if not _fill_step1_ships(client, dom, cur_ships):
+        new_dom, slot_status, did_force_reconfirm, abort = _handle_missing_step1_ships(
+            ctx,
+            client,
+            state,
+            action,
+            attempt=attempt,
+            did_force_reconfirm=did_force_reconfirm,
+            slot_status=slot_status,
+            coords_s=coords_s,
+            navigate_and_select_fn=navigate_and_select_fn,
+            build_updated_state_fn=build_updated_state_fn,
+        )
+        if abort is not None:
+            if mission_kind == "ESCAPE" and cur_ships:
+                abort = replace(abort, details={**(abort.details or {}), "ships": dict(cur_ships)})
+            return False, dom, cur_ships, slot_status, did_force_reconfirm, abort
+        if new_dom is not None:
+            cur_ships = refresh_step1_live_ships(
+                str(client.driver.page_source or ""),
+                cur_ships,
+                all_docked_on_dispatch=all_docked_on_dispatch,
+                eff_ships_out=eff_ships_out,
+            )
+            return True, new_dom, cur_ships, slot_status, did_force_reconfirm, None
+    _fill_step1_target_controls(
+        client, dom, t_gal=t_gal, t_sys=t_sys, t_pos=t_pos, is_asteroid=is_asteroid, mission_kind=mission_kind
+    )
+    return False, dom, cur_ships, slot_status, did_force_reconfirm, None
 
 
 def submit_step1_form(
@@ -334,66 +319,66 @@ def submit_step1_form(
     dom = parse_step1_dom(fleet_html)
     client._switch_frame("F_Hauptframe")
     nav_token1: str | None = None
-    paced1 = False
+    paced1, use_fast_p0, did_fallback = False, (is_p0_escape_fast_active() and mission_kind == "ESCAPE"), False
 
     for attempt in range(2):
         try:
-            if not _fill_step1_ships(client, dom, cur_ships):
-                new_dom, slot_status, did_force_reconfirm, abort = _handle_missing_step1_ships(
-                    ctx,
-                    client,
-                    state,
-                    action,
-                    attempt=attempt,
-                    did_force_reconfirm=did_force_reconfirm,
-                    slot_status=slot_status,
-                    coords_s=coords_s,
-                    navigate_and_select_fn=navigate_and_select_fn,
-                    build_updated_state_fn=build_updated_state_fn,
-                )
-                if abort is not None:
-                    if mission_kind == "ESCAPE" and cur_ships:
-                        abort = replace(abort, details={**(abort.details or {}), "ships": dict(cur_ships)})
-                    return None, slot_status, abort
-                if new_dom is not None:
-                    dom = new_dom
-                    cur_ships = refresh_step1_live_ships(
-                        str(client.driver.page_source or ""),
-                        cur_ships,
+            with p0_escape_fast_scope(False) if did_fallback else contextlib.nullcontext():
+                fast_ok = False
+                if use_fast_p0:
+                    fast_ok, dom, cur_ships, f_abort = run_step1_fast_phase(
+                        ctx,
+                        client,
+                        action,
+                        dom=dom,
+                        cur_ships=cur_ships,
+                        t_gal=t_gal,
+                        t_sys=t_sys,
+                        t_pos=t_pos,
+                        is_asteroid=is_asteroid,
                         all_docked_on_dispatch=all_docked_on_dispatch,
                         eff_ships_out=eff_ships_out,
                     )
-                    continue
-            _fill_step1_target_controls(
-                client,
-                dom,
-                t_gal=t_gal,
-                t_sys=t_sys,
-                t_pos=t_pos,
-                is_asteroid=is_asteroid,
-                mission_kind=mission_kind,
-            )
-            cont_btn = client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
-            if not paced1:
-                nav_token1 = pace_and_mark_nav(ctx, client)
-                paced1 = True
-            safe_click(client, cont_btn)
-            return nav_token1, slot_status, None
-        except StaleElementReferenceException:
-            if attempt == 1:
-                return (
-                    None,
-                    slot_status,
-                    ExecutionResult(False, False, action, "Aborted: internalFleet form controls became stale."),
-                )
-            client._switch_frame("F_Hauptframe")
-        except NoSuchElementException:
-            return (
-                None,
-                slot_status,
-                ExecutionResult(False, False, action, "Aborted: internalFleet target or submit controls not found."),
-            )
-        except (ElementNotInteractableException, WebDriverException) as exc:
-            msg = f"Aborted: internalFleet form controls not interactable ({type(exc).__name__})."
-            return None, slot_status, ExecutionResult(False, False, action, msg)
+                    if f_abort is not None:
+                        return None, slot_status, f_abort
+                    if not fast_ok:
+                        use_fast_p0, did_fallback = False, True
+                if not fast_ok:
+                    should_retry, dom, cur_ships, slot_status, did_force_reconfirm, step_abort = (
+                        _populate_step1_attempt(
+                            ctx,
+                            client,
+                            state,
+                            action,
+                            dom=dom,
+                            cur_ships=cur_ships,
+                            attempt=attempt,
+                            did_force_reconfirm=did_force_reconfirm,
+                            slot_status=slot_status,
+                            t_gal=t_gal,
+                            t_sys=t_sys,
+                            t_pos=t_pos,
+                            is_asteroid=is_asteroid,
+                            mission_kind=mission_kind,
+                            coords_s=coords_s,
+                            navigate_and_select_fn=navigate_and_select_fn,
+                            build_updated_state_fn=build_updated_state_fn,
+                            all_docked_on_dispatch=all_docked_on_dispatch,
+                            eff_ships_out=eff_ships_out,
+                        )
+                    )
+                    if step_abort is not None:
+                        return None, slot_status, step_abort
+                    if should_retry:
+                        continue
+                cont_btn = client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
+                if not paced1:
+                    nav_token1 = pace_and_mark_nav(ctx, client)
+                    paced1 = True
+                safe_click(client, cont_btn)
+                return nav_token1, slot_status, None
+        except WebDriverException as exc:
+            err_res = map_step1_submit_exception(client, action, exc, attempt=attempt)
+            if err_res is not None:
+                return None, slot_status, err_res
     return nav_token1, slot_status, None

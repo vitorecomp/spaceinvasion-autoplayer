@@ -22,6 +22,9 @@ from backend.combat._scanner_modes import (
     resolve_home_galaxy as resolve_home_galaxy,
 )
 from backend.combat._scanner_modes import (
+    select_stage0_inactive_refresh_sectors as select_stage0_inactive_refresh_sectors,
+)
+from backend.combat._scanner_modes import (
     select_strategic_spacia_sectors as select_strategic_spacia_sectors,
 )
 from backend.combat._scanner_modes import (

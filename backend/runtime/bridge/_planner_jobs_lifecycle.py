@@ -273,7 +273,7 @@ def unregister_planner_proc_cancel(ctx: BridgeContext, job_id: str) -> None:
         ctx.planner_proc_cancels.pop(job_id, None)
 
 
-def close_planner_workers(ctx: BridgeContext, *, join_timeout_s: float = 10.0) -> None:
+def close_planner_workers(ctx: BridgeContext, *, join_timeout_s: float = 1.5) -> None:
     """Signal planner workers and spawned child processes to abort and join before DB close."""
     cur = threading.current_thread()
     deadline = time.monotonic() + max(0.0, float(join_timeout_s))

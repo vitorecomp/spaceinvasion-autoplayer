@@ -24,6 +24,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
     resolve_seconds_since_last_valid_home_observation,
 )
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
+from backend.runtime.bridge._planet_switch_hold import build_bot_control_planet_switch_fields
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, has_merchant_mem_status
@@ -39,6 +40,14 @@ _EPHEMERAL_BOT_CONTROL_KEYS: tuple[str, ...] = (
     "login_blocked",
     "login_message",
     "universe_mismatch_blocked",
+)
+_EPHEMERAL_PLANET_SWITCH_KEYS: tuple[str, ...] = (
+    "planet_switch_hold",
+    "planet_switch_blocked",
+    "planet_switch_hold_until_ts",
+    "planet_switch_hold_until_utc_hhmm",
+    "planet_switch_hold_remaining_seconds",
+    "planet_switch_hold_message",
 )
 
 _META_LOCK = threading.Lock()
@@ -220,6 +229,7 @@ def _build_live_overlay(
         "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
         "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
         **build_bot_control_probation_fields(ctx, mem_only=True),
+        **build_bot_control_planet_switch_fields(ctx),
         "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),
         "fleet_slot_cooldowns": _fleet_slot_cooldowns(ctx),
         "economy_sync_timestamps": dict(ctx.economy_sync_timestamps),
@@ -268,6 +278,9 @@ def assemble_bot_status_fast(
         for ek in _EPHEMERAL_BOT_CONTROL_KEYS:
             if ek not in bot_ctrl_snap:
                 merged.pop(ek, None)
+        for pk in _EPHEMERAL_PLANET_SWITCH_KEYS:
+            if pk not in clean_overlay:
+                merged.pop(pk, None)
         if not is_busy:
             merged.pop("busy", None)
         merged.update(clean_overlay)

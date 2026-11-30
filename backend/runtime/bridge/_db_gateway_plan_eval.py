@@ -188,7 +188,7 @@ class _PlanEvalGatewayMixin(_GatewayCore):
 
     def get_hub_ship_inflow(self, *, hub_planet_id: int, since_ts: float, until_ts: float) -> HubShipInflowSeries:
         """Return the hub's hourly realized net-for-ships inflow series (in-flight cargo counted as stock)."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_hub_ship_inflow_hourly(
                 session, since_ts=since_ts, until_ts=until_ts, bucket_seconds=3600, hub_planet_id=hub_planet_id
             )
@@ -202,7 +202,7 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         windows: Sequence[EventIncomeWindow],
     ) -> dict[int, list[dict[str, object]]]:
         """Return per-hour hub event-class inflow components keyed by bucket end for `value-plan`."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_hub_event_inflows_hourly(
                 session,
                 hub_planet_id=hub_planet_id,
@@ -216,7 +216,7 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         self, *, since_ts: float, until_ts: float, half_life_hours: float = 72.0, speedup_factor: float = 1.0
     ) -> FurnaceDutySummary:
         """Return capacity-weighted EWMA realized Blast furnace duty across normal planets."""
-        with self._store.session() as session:
+        with self._read_session() as session:
             return query_realized_furnace_duty(
                 session,
                 since_ts=since_ts,

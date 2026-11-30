@@ -194,7 +194,14 @@ def check_fleet_origin_slots_preflight(
     *,
     serialize_action_fn: SerializeActionFn,
 ) -> dict[str, object] | None:
-    """Verify origin ship & fleet-slot capacity (plus starbase escape slot guard) before dispatch."""
+    """Verify planet-switch hold, origin ship, and fleet-slot capacity before dispatch."""
+    from backend.runtime.bridge._planet_switch_hold import format_planet_switch_hold_preflight_response
+
+    hold_abort = format_planet_switch_hold_preflight_response(
+        ctx, cmd, state, planned, serialize_action_fn=serialize_action_fn
+    )
+    if hold_abort is not None:
+        return hold_abort
     err = _check_fleet_origin_slots_abort_msg(ctx, cmd, state, planned)
     if err is None:
         return None
@@ -236,9 +243,9 @@ def check_hostile_live_galaxy_preflight(
         return build_abort_response(ctx, cmd, planned, state, hyg_err, serialize_action_fn=serialize_action_fn)
     if "free slot" in tname.lower() or "free slot" in reason.lower():
         return None
-    if cmd in ("attack", "spy") and not exp_spacia:
+    if not is_automated and not exp_spacia:
         return None
-    if planned.kind == "ATTACK" and not exp_spacia and cmd != "attack":
+    if planned.kind == "ATTACK" and not exp_spacia and is_automated:
         vp_abort = _check_yellow_attack_view_price_abort_msg(ctx, state, planned, norm_target, now_ts=now_ts)
         if vp_abort is not None:
             return build_abort_response(ctx, cmd, planned, state, vp_abort, serialize_action_fn=serialize_action_fn)
@@ -289,6 +296,7 @@ def check_hostile_live_galaxy_preflight(
         expected_spacia=exp_spacia,
         expected_owner=exp_owner,
         was_known_occupied=known_occ,
+        is_automated=is_automated,
     )
     if abort_msg is not None:
         ctx.dash_ag_cache_json = None
