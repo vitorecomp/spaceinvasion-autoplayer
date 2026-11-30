@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import copy
 import time
 
 from sqlalchemy import func, select
@@ -118,12 +119,14 @@ def query_full_history_summary(
         )
         p_count, planet_summary = summarize_planet_snapshots(session)
         rk_count, srv_pts_delta, est_delta, latest_pph, pph_delta, rank_summary = summarize_rank_snapshots(session)
-        act_total, act_exec, act_sr, action_summary = cached_table_call(
-            _FULL_HIST_ACTIONS_CACHE,
-            session,
-            ActionHistory.id,
-            ActionHistory.ts,
-            lambda: summarize_actions(session),
+        act_total, act_exec, act_sr, action_summary = copy.deepcopy(
+            cached_table_call(
+                _FULL_HIST_ACTIONS_CACHE,
+                session,
+                ActionHistory.id,
+                ActionHistory.ts,
+                lambda: summarize_actions(session),
+            )
         )
     pts_delta = float(srv_pts_delta) if srv_pts_delta != 0 else est_delta
     return {
