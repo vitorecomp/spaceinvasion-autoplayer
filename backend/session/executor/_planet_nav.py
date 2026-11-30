@@ -15,6 +15,7 @@ from selenium.common.exceptions import (
 from backend.core import catalog
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import note_requested_page
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.models import GameState
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -110,6 +111,17 @@ def _await_confirm_switch(
     return None, updated_html
 
 
+def _prepare_planet_switch_nav(
+    ctx: ExecutorContext, client: BrowserClientLike, *, paced: bool
+) -> tuple[bool, str | None]:
+    if not paced:
+        begin_page_load("planet_switch")
+        pace_client_action(ctx, client, priority="interactive")
+        paced = True
+    record_observed_planet(ctx, None, confirmed=False)
+    return paced, mark_frame_nav(client)
+
+
 def _try_chooser_attempt(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -122,13 +134,10 @@ def _try_chooser_attempt(
     cell, chooser_stale = resolve_chooser_target_cell(client, target_re, target_pid=pid)
     if cell is None:
         return ("retry" if chooser_stale else "skip"), paced, None
-    if not paced:
-        pace_client_action(ctx, client, priority="interactive")
-        paced = True
-    record_observed_planet(ctx, None, confirmed=False)
-    nav_token = mark_frame_nav(client)
+    paced, nav_token = _prepare_planet_switch_nav(ctx, client, paced=paced)
     try:
-        click_visible_element(client, cell)
+        with page_nav_trigger_scope("planet_switch", clock_fn=ctx.clock):
+            click_visible_element(client, cell)
     except StaleElementReferenceException:
         return "retry", paced, None
     except SELENIUM_NAV_ERRORS:
@@ -149,10 +158,8 @@ def _trigger_option_with_fallback(
     switched, stale_during_switch = _trigger_option_switch(client, select_el, scan_val, scan_opt)
     if not switched and not stale_during_switch and scan_opt is None and matched_in_html:
         live_scan = scan_planet_options(select_el, target_re, target_value)
-        if live_scan.chosen_opt is not None:
-            switched, stale_during_switch = _trigger_option_switch(
-                client, select_el, live_scan.chosen_val, live_scan.chosen_opt
-            )
+        if (opt := live_scan.chosen_opt) is not None:
+            switched, stale_during_switch = _trigger_option_switch(client, select_el, live_scan.chosen_val, opt)
     return switched, stale_during_switch
 
 
@@ -231,14 +238,11 @@ def select_planet_if_needed_impl(
         if not has_opt and dom_selected_pid == pid:
             return (True, _current_page_or(client, updated_html)) if attempt > 0 else (False, None)
 
-        if not paced:
-            pace_client_action(ctx, client, priority="interactive")
-            paced = True
-        record_observed_planet(ctx, None, confirmed=False)
-        nav_token = mark_frame_nav(client)
-        switched, stale_during_switch = _trigger_option_with_fallback(
-            client, select_el, scan.chosen_val, scan.chosen_opt, scan.matched_in_html, target_re, target_value
-        )
+        paced, nav_token = _prepare_planet_switch_nav(ctx, client, paced=paced)
+        with page_nav_trigger_scope("planet_switch", clock_fn=ctx.clock):
+            switched, stale_during_switch = _trigger_option_with_fallback(
+                client, select_el, scan.chosen_val, scan.chosen_opt, scan.matched_in_html, target_re, target_value
+            )
         if switched:
             ok, updated_html = _await_confirm_switch(ctx, client, pid, nav_token)
             if ok is True:
@@ -288,12 +292,8 @@ def _navigate_fleet_planet(
         note_requested_page("internalFleet")
     else:
         need_switch = len(state.planets) > 1 and (state.active_planet_id != planet_id or not active_planet_confirmed)
-        if (
-            ctx.fleet_direct_planet_open
-            and need_switch
-            and supports_direct_dom_selectors(client.driver)
-            and isinstance(client, SupportsDirectFleetOpen)
-        ):
+        use_direct = ctx.fleet_direct_planet_open and need_switch and supports_direct_dom_selectors(client.driver)
+        if use_direct and isinstance(client, SupportsDirectFleetOpen):
             record_observed_planet(ctx, None, confirmed=False)
             fleet_res = call_with_interactive_priority(client.open_internal_fleet, planet_id)
         else:

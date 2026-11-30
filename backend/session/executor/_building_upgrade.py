@@ -14,6 +14,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.core.redaction import redact_text
 from backend.parsing.models import GameState
 from backend.parsing.pages import (
@@ -352,9 +353,11 @@ class BuildingUpgradeOps:
             )
 
         _ensure_upgrade_tab_visible(client, anchor)
+        begin_page_load("internalEconomy")
         self._ctx.pace_action(client, cost=1, priority="interactive")
         nav_token = mark_frame_nav(client, "F_Hauptframe")
-        _click_upgrade_anchor(client, anchor)
+        with page_nav_trigger_scope("internalEconomy", clock_fn=self._ctx.clock):
+            _click_upgrade_anchor(client, anchor)
 
         dialog_ok, dialog_err = _handle_confirm_dialog(client, bid)
         if not dialog_ok:

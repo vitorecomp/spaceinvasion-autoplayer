@@ -13,8 +13,9 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load
 from backend.parsing.models import GameState
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_nav import navigate_and_select_planet_impl, select_planet_if_needed_impl
 from backend.session.executor._planet_overlay import build_mismatch_abort_result
 from backend.session.executor._planet_state import (
@@ -159,6 +160,11 @@ class PlanetSelector:
         act = as_planned_action(action)
         tname_s = safe_str(act.target_name)
         html = initial_html
+        click_kind = (
+            "internalResearch"
+            if act.kind == "RESEARCH"
+            else ("internalBuildings" if act.kind in ("BUILD", "DEMOLISH") else "F_Hauptframe")
+        )
         for attempt in range(2):
             if not is_ready_fn(html):
                 return None, ExecutionResult(
@@ -170,10 +176,11 @@ class PlanetSelector:
             try:
                 client._switch_frame("F_Hauptframe")
                 btn = client.driver.find_element(By.CSS_SELECTOR, selector)
+                begin_page_load(click_kind)
                 pace_client_action(self._ctx, client, priority="interactive")
                 nav_token = mark_frame_nav(client)
                 sleep_action_delay(self._ctx)
-                safe_click(client, btn)
+                timed_nav_safe_click(client, btn, page_kind=click_kind, clock_fn=self._ctx.clock)
                 after_html = client._wait_frame_ready("F_Hauptframe", nav_token=nav_token)
                 self._ctx.executed_timestamps.append(self._ctx.clock())
                 return after_html, None

@@ -18,6 +18,7 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 from backend.core.bounded_poll import run_bounded_poll
+from backend.core.page_timing import begin_page_load
 from backend.core.redaction import redact_text
 from backend.parsing.pages import ABORT_HREF_PREFIX
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
@@ -40,7 +41,7 @@ from backend.session.executor._cancel_research_layer import (
     has_top_show_confirm,
     inspect_abort_layer,
 )
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_state import (
     extract_selected_planet_id,
     pace_client_action,
@@ -159,10 +160,11 @@ def switch_to_research_planet(
         for anchor in client.driver.find_elements(By.CSS_SELECTOR, 'a[href*="newPlanet="]'):
             if not target_re.search(str(anchor.get_attribute("href") or "")):
                 continue
+            begin_page_load("internalResearch")
             pace_client_action(ctx, client, priority="interactive")
             nav_token = mark_frame_nav(client)
             sleep_action_delay(ctx)
-            safe_click(client, anchor)
+            timed_nav_safe_click(client, anchor, page_kind="internalResearch", clock_fn=ctx.clock)
             new_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalResearch", nav_token=nav_token)
             obs_pid = extract_selected_planet_id(new_html or "", "internalResearch")
             record_observed_planet(ctx, obs_pid if obs_pid is not None else target_pid, confirmed=True)
@@ -205,7 +207,7 @@ def _click_layer_confirm_button(
     pace_client_action(ctx, client, priority="interactive")
     sleep_action_delay(ctx)
     try:
-        safe_click(client, btn)
+        timed_nav_safe_click(client, btn, page_kind="internalResearch", clock_fn=ctx.clock)
     except UnexpectedAlertPresentException:
         accepted, alert_txt = _try_accept_js_confirm(client)
         if accepted:
@@ -347,11 +349,12 @@ def click_and_confirm_cancel_anchor(ctx: ExecutorContext, client: BrowserClientL
     cancel_el, anchor_err = _find_live_cancel_anchor(client)
     if anchor_err is not None or cancel_el is None:
         return CancelClickOutcome(error=anchor_err or "Aborted: cancel anchor missing.")
+    begin_page_load("internalResearch")
     pace_client_action(ctx, client, priority="interactive")
     nav_token = mark_frame_nav(client)
     sleep_action_delay(ctx)
     try:
-        safe_click(client, cancel_el)
+        timed_nav_safe_click(client, cancel_el, page_kind="internalResearch", clock_fn=ctx.clock)
     except UnexpectedAlertPresentException:
         pass
     except SECURITY_ERRORS:

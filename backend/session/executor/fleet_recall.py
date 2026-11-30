@@ -19,7 +19,7 @@ from backend.parsing._common import parse_hms_seconds
 from backend.parsing.fleet_actions import FleetActionRow, match_fleet_action_row, parse_internal_fleet_actions
 from backend.parsing.models import GameState
 from backend.session.client._protocols import WebElementLike
-from backend.session.executor._dom import safe_click
+from backend.session.executor._dom import timed_nav_safe_click
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
 from backend.session.executor._protocols import (
     BrowserClientLike,
@@ -222,8 +222,8 @@ def _click_and_confirm_recall(
     eff_rem_s: float | None,
 ) -> ExecutionResult:
     try:
-        nav_token = pace_and_mark_nav(ctx, client)
-        safe_click(client, submit_btn)
+        nav_token = pace_and_mark_nav(ctx, client, page_kind="internalFleet")
+        timed_nav_safe_click(client, submit_btn, page_kind="internalFleet", clock_fn=ctx.clock)
         after_html = str(client._wait_frame_ready("F_Hauptframe", nav_token=nav_token) or "")
     except (
         StaleElementReferenceException,

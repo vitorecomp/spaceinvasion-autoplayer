@@ -9,6 +9,7 @@ import time
 
 from selenium.webdriver.common.by import By
 
+from backend.core.page_timing import begin_page_load, dom_ipc_scope, page_nav_trigger_scope
 from backend.parsing.inbox import is_confirmed_messages_page_html
 from backend.session.auth import (
     AntiBotChallengeError,
@@ -18,7 +19,7 @@ from backend.session.auth import (
 )
 from backend.session.client import _messages_delete_dom as _del_dom
 from backend.session.client._messages_dom import click_with_scroll_retry, first_visible_element
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike, client_monotonic
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.limiter import RateLimitError
@@ -325,7 +326,7 @@ def delete_messages_webdriver(
     driver = state.driver
     current_html = ""
     prefer_top = False
-    with state.driver_lock:
+    with state.driver_lock, dom_ipc_scope():
         try:
             frames.switch_frame("F_Hauptframe")
             current_html = str(driver.page_source or "")
@@ -360,17 +361,21 @@ def delete_messages_webdriver(
         except SELENIUM_NAV_ERRORS as exc:
             return (False, current_html, (f"messages: delete setup failed ({type(exc).__name__})",))
 
+    begin_page_load("internalMessages")
     if not state.pace_within_deadline(priority=priority, deadline_mono=deadline_mono, now_fn=now_fn):
         state.last_deleted_server_msg_ids = ()
         return (False, current_html, ())
     nav_token = frames.mark_frame_navigation("F_Hauptframe")
     with state.driver_lock:
         frames.switch_frame("F_Hauptframe")
-        ok_sub, sub_warn = click_with_scroll_retry(
-            driver,
-            lambda: _del_dom.find_visible_submit(_del_dom.find_messages_form(driver) or driver, prefer_top=prefer_top),
-            label="messages:delete_submit",
-        )
+        with page_nav_trigger_scope("internalMessages", clock_fn=client_monotonic):
+            ok_sub, sub_warn = click_with_scroll_retry(
+                driver,
+                lambda: _del_dom.find_visible_submit(
+                    _del_dom.find_messages_form(driver) or driver, prefer_top=prefer_top
+                ),
+                label="messages:delete_submit",
+            )
         if not ok_sub:
             state.last_deleted_server_msg_ids = ()
             return (False, current_html, (sub_warn,))
