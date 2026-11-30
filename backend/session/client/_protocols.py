@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
+from functools import wraps
 import inspect
 import logging
 import math
 import re
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
+from weakref import WeakSet
 
 if TYPE_CHECKING:
     from backend.session.limiter import PageViewLimiter
@@ -24,6 +26,8 @@ from selenium.common.exceptions import (
     UnexpectedAlertPresentException,
     WebDriverException,
 )
+
+from backend.core.page_timing import dom_ipc_scope
 
 ARROW_NAV_MAX_DISTANCE: int = 5
 _SID_TOKEN_RE: re.Pattern[str] = re.compile(r"^[A-Za-z0-9._-]{1,256}$")
@@ -205,9 +209,54 @@ def client_find_and_switch_game_tab(driver: object) -> bool:
     return bool(client_pkg.find_and_switch_game_tab(driver))
 
 
+@runtime_checkable
+class _MutableExecuteProto(Protocol):
+    execute: Callable[..., object]
+
+
+@runtime_checkable
+class _HasCommandExecutorProto(Protocol):
+    command_executor: object
+
+
+_WRAPPED_IPC_EXECUTORS: WeakSet[object] = WeakSet()
+
+
 def is_real_selenium_driver(driver: object) -> bool:
     """Return True only for genuine Selenium WebDriver instances (not test fakes)."""
     return type(driver).__module__.startswith("selenium")
+
+
+def attach_driver_ipc_timing(driver: object) -> None:
+    """Wrap real Selenium `command_executor.execute` once so IPC round-trips record into `(c)`."""
+    if not is_real_selenium_driver(driver) or type(driver).__module__.startswith("unittest.mock"):
+        return
+    if not isinstance(driver, _HasCommandExecutorProto):
+        return
+    executor = driver.command_executor
+    if executor is None or type(executor).__module__.startswith("unittest.mock"):
+        return
+    if not isinstance(executor, _MutableExecuteProto):
+        return
+    try:
+        if executor in _WRAPPED_IPC_EXECUTORS:
+            return
+    except TypeError:
+        return
+    orig_exec = executor.execute
+    if not callable(orig_exec):
+        return
+
+    @wraps(orig_exec)
+    def _timed_execute(*args: object, **kwargs: object) -> object:
+        with dom_ipc_scope():
+            return orig_exec(*args, **kwargs)
+
+    try:
+        executor.execute = _timed_execute
+        _WRAPPED_IPC_EXECUTORS.add(executor)
+    except (AttributeError, TypeError):
+        return
 
 
 def supports_direct_dom_selectors(driver: object) -> bool:

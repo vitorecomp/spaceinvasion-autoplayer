@@ -12,6 +12,7 @@ from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction, normalize_planet_type
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope, timed_deliberate_sleep
 from backend.core.planet_switch_hold import MISMATCH_CASE_SWITCH_FAILED
 from backend.parsing._header import (
     apply_action_page_offers_and_queues,
@@ -118,7 +119,7 @@ def sleep_action_delay(ctx: ExecutorContext) -> None:
         return
     low, high = ctx.action_delay_range
     if high > 0:
-        ctx.sleeper(ctx.rng(low, high))
+        timed_deliberate_sleep(ctx.sleeper, ctx.rng(low, high), clock_fn=ctx.clock)
 
 
 def homeworld_planet_id_from_state(state: GameState) -> int | None:
@@ -198,9 +199,11 @@ def navigate_settings_with_fallback(client: BrowserClientLike) -> str:
             sid_q = str(cast(HasInternalUrlBuilder, client)._resolve_sid_query() or "")
             q_str = "action=internalSettings" + (f"&{sid_q}" if sid_q else "")
             tgt_url = cast(HasInternalUrlBuilder, client)._build_internal_url(q_str)
+            begin_page_load("internalSettings")
             tok = client._mark_frame_navigation("F_Hauptframe")
             client._switch_frame("F_Hauptframe")
-            client.driver.execute_script("location.href = arguments[0];", tgt_url)
+            with page_nav_trigger_scope("internalSettings"):
+                client.driver.execute_script("location.href = arguments[0];", tgt_url)
             html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSettings", nav_token=tok)
         except AttributeError:
             raise nav_exc from None

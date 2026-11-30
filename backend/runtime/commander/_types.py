@@ -342,6 +342,7 @@ class BotControlSnapshot:
     planet_switch_hold_kind: str = ""
     planet_switch_hold_remaining_seconds: float = 0.0
     p0_escape_flight_ready: bool = False
+    hostile_alert_active: bool = False
 
 
 @dataclass
@@ -356,6 +357,8 @@ class LoopRuntimeState:
     planet_switch_hold_logged: bool = False
     last_hold_home_check_at: float = 0.0
     fast_recovery_after_timeout: bool = False
+    last_inbox_sweep_tick: int = -999
+    last_inbox_sweep_at: float = 0.0
 
 
 @dataclass(frozen=True)

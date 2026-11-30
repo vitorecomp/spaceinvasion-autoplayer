@@ -14,6 +14,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats, page_timing_scope
 from backend.runtime.bridge._sweep_completion import (
     apply_mode_sweep_completion_updates,
     record_sweep_action_log,
@@ -271,23 +272,26 @@ def _execute_sweep_pages(
         if batch.sweep_mode == "inactive_stage0"
         else nullcontext()
     )
-    with purpose_ctx:
-        return run_sweep_pages_loop(
-            ctx,
-            intel_sync,
-            lifecycle,
-            batch,
-            counters,
-            delay_range=delay_range,
-            priority=priority,
-            is_manual=is_manual,
-            enforce_scan_toggle=enforce_scan_toggle,
-            sweep_views_fn=sweep_views_fn,
-            has_p0_escape_fn=has_p0_escape_fn,
-            has_p0_p1_ready_fn=has_p0_p1_ready_fn,
-            on_publish_snapshot=on_publish_snapshot,
-            record_state_fn=state_cache.record_state,
-        )
+    try:
+        with purpose_ctx, page_timing_scope(ctx):
+            return run_sweep_pages_loop(
+                ctx,
+                intel_sync,
+                lifecycle,
+                batch,
+                counters,
+                delay_range=delay_range,
+                priority=priority,
+                is_manual=is_manual,
+                enforce_scan_toggle=enforce_scan_toggle,
+                sweep_views_fn=sweep_views_fn,
+                has_p0_escape_fn=has_p0_escape_fn,
+                has_p0_p1_ready_fn=has_p0_p1_ready_fn,
+                on_publish_snapshot=on_publish_snapshot,
+                record_state_fn=state_cache.record_state,
+            )
+    finally:
+        flush_runtime_stats(ctx)
 
 
 def run_galaxy_sweep_workflow(

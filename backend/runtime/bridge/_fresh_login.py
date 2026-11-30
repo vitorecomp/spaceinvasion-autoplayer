@@ -12,7 +12,7 @@ from backend.core.browser_restart import RESULT_FAILED as RESULT_FAILED
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
 from backend.core.redaction import redact_text
-from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome
+from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome, ensure_verified_game_session
 from backend.runtime.bridge._browser_restart_state import (
     _RestartLifecycle,
     record_fresh_recovery_failure,
@@ -35,7 +35,6 @@ from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_
 from backend.session._browser_restart import (
     read_browser_container_boot_id,
     restart_sentinel_paths,
-    verify_client_game_ready,
 )
 from backend.session.auth import (
     AntiBotChallengeError,
@@ -124,13 +123,10 @@ def _perform_fresh_self_login_locked(
             expect_login_form_scope(),
             capture_browser_login_outcome() as login_meta,
         ):
-            login_start_m = time.monotonic()
             invalidate_bridge_client(ctx)
             record_first_browser_call_for_ctx(ctx, command_fallback="ensure_session")
-            ctx.ensure_session_fn()
-            login_seconds = round(max(0.0, time.monotonic() - login_start_m), 3)
-            with ctx.client_factory(ctx.debug_port) as client:
-                snap, cur_url = verify_client_game_ready(client)
+            snap, cur_url, eff_login_s = ensure_verified_game_session(ctx, fresh_login=True)
+            login_seconds = eff_login_s if eff_login_s is not None else 0.0
             verify_or_stamp_live_universe(ctx, snap)
             if cur_url:
                 ctx.last_url = cur_url

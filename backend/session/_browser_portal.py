@@ -262,11 +262,27 @@ def _execute_browser_login_flow(
         and "spaceinvasion.bitmeup.com" in current_url
         and (in_game_now or is_portal_now)
     )
-    if not reused_live_page:
-        driver.get(landing_url)
-        already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate)
-    else:
+    if reused_live_page:
         already_logged_in = True
+    else:
+        reused_login_form = False
+        on_landing_host = (
+            was_already_open
+            and "spaceinvasion.bitmeup.com" in current_url
+            and "indexgame.es" not in current_url
+            and "indexinternal.es" not in current_url
+        )
+        if on_landing_host:
+            _handle_antibot_or_raise(driver, cfg, eff_wait_gate)
+            if (
+                _element_if_visible(driver, By.ID, "bitmeup.login.email") is not None
+                and _element_if_visible(driver, By.ID, "bitmeup.login.password") is not None
+            ):
+                reused_login_form = True
+                already_logged_in = False
+        if not reused_login_form:
+            driver.get(landing_url)
+            already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate)
 
     if not already_logged_in:
         _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate)

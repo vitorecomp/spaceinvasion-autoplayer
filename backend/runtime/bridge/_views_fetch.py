@@ -18,6 +18,7 @@ from backend.runtime.bridge._gate_hygiene import (
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats, page_timing_scope
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -71,9 +72,10 @@ def fetch_live_dashboard_snapshot_locked(
                     return snap_read, obs_a, obs_h, cur_u
 
             try:
-                snap, obs_active, obs_home, cur_u = run_with_pooled_driver_retry(
-                    ctx, _read_browser_once, retry_enabled=True
-                )
+                with page_timing_scope(ctx):
+                    snap, obs_active, obs_home, cur_u = run_with_pooled_driver_retry(
+                        ctx, _read_browser_once, retry_enabled=True
+                    )
             except RateLimitError as exc:
                 ctx.record_server_rate_limit(exc)
                 in_game = port_open
@@ -100,4 +102,6 @@ def fetch_live_dashboard_snapshot_locked(
                     lifecycle.persist_runtime_state()
                 ctx.last_url = str(cur_u) if cur_u else None
                 current_url, in_game = cur_u, True
+            finally:
+                flush_runtime_stats(ctx)
     return port_open, in_game, current_url, sweep_blocking

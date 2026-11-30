@@ -27,10 +27,12 @@ from backend.core.spy_hygiene import (
 )
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
+from backend.planner.heuristics._fleet_open_price_fast import _OpenPriceFastContext
 from backend.planner.heuristics._fleet_raid_rules import (
     is_stage0_enabled,
     is_stage0_yellow_target,
 )
+from backend.planner.heuristics._fleet_respy_fast import _RespyFastTables, best_respy_rph_fast
 from backend.planner.heuristics._types import PlannedAction
 
 if TYPE_CHECKING:
@@ -61,6 +63,9 @@ class _SpyContextMeta:
     page_cost_enabled: bool = True
     page_price_res: float = 0.0
     home_galaxy: int = 1
+    fast_tables: _RespyFastTables | None = None
+    open_price_ctx: _OpenPriceFastContext | None = None
+    recent_spy_launches: Mapping[str, float] | None = None
 
 
 def _respy_competes_with_harvest(
@@ -93,6 +98,92 @@ def _respy_competes_with_harvest(
     )
 
 
+def _eval_respy_origin_slow(
+    orig_coords: str,
+    avail_ships: Mapping[str, int],
+    slot: _TargetSlot,
+    report: CombatReport,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+    *,
+    stage0_yellow: bool,
+    allow_sb: bool,
+    capped: bool,
+    eff_threshold: float,
+) -> float | None:
+    norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
+    cand_pool = {"s3": max(0, _safe_strategy_int(avail_ships.get("s3", 0), 0))} if stage0_yellow else avail_ships
+    ships = select_raid_fleet(
+        cand_pool,
+        report,
+        orig_coords,
+        norm_coords,
+        researches=ctx.state.researches,
+        plunder_percent=meta.plunder_pct,
+        allow_starbases=False if stage0_yellow else allow_sb,
+    )
+    if not ships:
+        return None
+    out_s = estimate_fleet_flight_seconds(
+        orig_coords, norm_coords, ships, researches=ctx.state.researches, round_trip=False
+    )
+    if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
+        return None
+    rec = score_raid_target(
+        orig_coords,
+        slot,
+        report,
+        ships,
+        attacker_researches=ctx.state.researches,
+        bash_tracker=ctx.bash_tracker,
+        safety_margin=meta.safety_margin,
+        min_loot_spice_eq=meta.min_loot,
+        allow_pvp_in_az=cfg.allow_pvp_in_az,
+        timestamp=ctx.ref_now,
+        plunder_percent=meta.plunder_pct,
+    )
+    if rec is None or not rec.combat.safe_to_attack:
+        return None
+    if (
+        capped
+        and too_small_for_capped_target(ships, report, meta.capped_floor, plunder_percent=meta.plunder_pct)
+        and ctx.bash_tracker.attacks_last_24h(norm_coords, timestamp=ctx.ref_now) > 0
+    ):
+        return None
+    total_res = max(0, int(rec.total_plunder_resources))
+    if total_res <= 0:
+        loot = rec.combat.expected_loot
+        total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
+    fuel_spice = estimate_escape_fuel_spice(
+        ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
+    )
+    if (
+        should_hold_attack_candidate(
+            expected_loot=total_res,
+            page_threshold=eff_threshold,
+            view_price_res=meta.view_price_res,
+            is_spacia=is_spacia,
+            status_color=status_color,
+            fuel_cost=float(fuel_spice),
+        )
+        > 0.0
+    ):
+        return None
+    rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)
+    rph = estimate_resource_per_hour(total_res, rt_s)
+    if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
+        return None
+    if (
+        not stage0_yellow
+        and meta.recycle_floor_48h > 0.0
+        and rph < meta.recycle_floor_48h - 1e-6
+        and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
+    ):
+        return None
+    return rph
+
+
 def _best_respy_rph_for_report(
     slot: _TargetSlot,
     report: CombatReport,
@@ -100,6 +191,10 @@ def _best_respy_rph_for_report(
     ctx: _FleetContext,
     meta: _SpyContextMeta,
 ) -> float | None:
+    if meta.fast_tables is not None:
+        return best_respy_rph_fast(
+            slot, report, cfg, ctx, meta, meta.fast_tables, respy_competes_fn=_respy_competes_with_harvest
+        )
     norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
     stage0_enabled = is_stage0_enabled(cfg) and not ctx.tutorial_fight_pending
     stage0_yellow = is_stage0_yellow_target(
@@ -110,87 +205,37 @@ def _best_respy_rph_for_report(
         home_galaxy=meta.home_galaxy,
         tutorial_fight_pending=ctx.tutorial_fight_pending,
     )
-    if stage0_enabled and not is_spacia and status_color == "yellow":
-        if not stage0_yellow or report.fleet or report.defense:
-            return None
+    if (
+        stage0_enabled
+        and not is_spacia
+        and status_color == "yellow"
+        and (not stage0_yellow or report.fleet or report.defense)
+    ):
+        return None
     allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
-    capped = is_spacia or (status_color != "yellow")
+    capped = is_spacia or status_color != "yellow"
+    eff_threshold = (
+        meta.page_cost_threshold
+        if meta.page_cost_threshold > 0.0
+        else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
+    )
     best_rph: float | None = None
     for orig_coords, avail_ships in meta.attack_origins:
-        cand_pool = {"s3": max(0, _safe_strategy_int(avail_ships.get("s3", 0), 0))} if stage0_yellow else avail_ships
-        ships = select_raid_fleet(
-            cand_pool,
-            report,
+        rph = _eval_respy_origin_slow(
             orig_coords,
-            norm_coords,
-            researches=ctx.state.researches,
-            plunder_percent=meta.plunder_pct,
-            allow_starbases=False if stage0_yellow else allow_sb,
-        )
-        if not ships:
-            continue
-        out_s = estimate_fleet_flight_seconds(
-            orig_coords, norm_coords, ships, researches=ctx.state.researches, round_trip=False
-        )
-        if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
-            continue
-        rec = score_raid_target(
-            orig_coords,
+            avail_ships,
             slot,
             report,
-            ships,
-            attacker_researches=ctx.state.researches,
-            bash_tracker=ctx.bash_tracker,
-            safety_margin=meta.safety_margin,
-            min_loot_spice_eq=meta.min_loot,
-            allow_pvp_in_az=cfg.allow_pvp_in_az,
-            timestamp=ctx.ref_now,
-            plunder_percent=meta.plunder_pct,
+            cfg,
+            ctx,
+            meta,
+            stage0_yellow=stage0_yellow,
+            allow_sb=allow_sb,
+            capped=capped,
+            eff_threshold=eff_threshold,
         )
-        if rec is None or not rec.combat.safe_to_attack:
-            continue
-        if (
-            capped
-            and too_small_for_capped_target(ships, report, meta.capped_floor, plunder_percent=meta.plunder_pct)
-            and ctx.bash_tracker.attacks_last_24h(norm_coords, timestamp=ctx.ref_now) > 0
-        ):
-            continue
-        total_res = max(0, int(rec.total_plunder_resources))
-        if total_res <= 0:
-            loot = rec.combat.expected_loot
-            total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
-        fuel_spice = estimate_escape_fuel_spice(
-            ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
-        )
-        eff_threshold = (
-            meta.page_cost_threshold
-            if meta.page_cost_threshold > 0.0
-            else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
-        )
-        if (
-            should_hold_attack_candidate(
-                expected_loot=total_res,
-                page_threshold=eff_threshold,
-                view_price_res=meta.view_price_res,
-                is_spacia=is_spacia,
-                status_color=status_color,
-                fuel_cost=float(fuel_spice),
-            )
-            > 0.0
-        ):
-            continue
-        rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)
-        rph = estimate_resource_per_hour(total_res, rt_s)
-        if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
-            continue
-        if (
-            not stage0_yellow
-            and meta.recycle_floor_48h > 0.0
-            and rph < meta.recycle_floor_48h - 1e-6
-            and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
-        ):
-            continue
-        best_rph = rph if best_rph is None else max(best_rph, rph)
+        if rph is not None:
+            best_rph = rph if best_rph is None else max(best_rph, rph)
     return best_rph
 
 
@@ -282,15 +327,16 @@ def is_occupied_spy_blocked_by_hygiene(
     is_spacia: bool,
     status_color: str,
     ctx: _FleetContext,
+    recent_launches: Mapping[str, float] | None = None,
 ) -> bool:
     """Return True if an occupied target should not emit a `SPY` action due to hygiene or eligibility rules."""
-    recent_launches = extract_recent_spy_launch_map(ctx.stats_sources)
+    eff_recent = recent_launches if recent_launches is not None else extract_recent_spy_launch_map(ctx.stats_sources)
     if (
         check_spy_probe_hygiene(
             coords=norm_coords,
             in_flight=(norm_coords in ctx.in_flight_spy_coords),
             last_spied_ts=spied_ts,
-            last_spy_launch_ts=recent_launches.get(norm_coords, 0.0),
+            last_spy_launch_ts=eff_recent.get(norm_coords, 0.0),
             now_ts=ctx.ref_now,
         )
         is not None

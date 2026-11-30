@@ -16,6 +16,7 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.core.redaction import redact_text
 from backend.parsing.alien import extract_visible_main_text
 from backend.session.client._protocols import WebElementLike
@@ -232,10 +233,12 @@ def _run_matched_explore_target(
     if sel_err is not None:
         return {"executed": False, "dry_run": False, "page": page, "message": sel_err}
 
+    begin_page_load("internalAlien")
     call_with_interactive_priority(client._pace)
     nav_token = client._mark_frame_navigation("F_Hauptframe")
     client._switch_frame("F_Hauptframe")
-    _dispatch_target_click(client, link_el, form_el, submit_btns)
+    with page_nav_trigger_scope("internalAlien"):
+        _dispatch_target_click(client, link_el, form_el, submit_btns)
 
     aborted_urplasma, confirm_seen, confirm_text = _handle_confirm_if_present(client)
     if aborted_urplasma:

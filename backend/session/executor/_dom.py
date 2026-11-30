@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import contextlib
 from dataclasses import dataclass
 import re
@@ -21,6 +22,7 @@ from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 
 from backend.core import catalog
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebElementLike,
@@ -34,7 +36,9 @@ class _SupportsExecute(Protocol):
     def execute(self, driver_command: str, params: dict[str, object] | None = None) -> object: ...
 
 
-def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe") -> str | None:
+def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe", *, page_kind: str = "") -> str | None:
+    if page_kind:
+        begin_page_load(page_kind)
     clear_client_hauptframe_cache(client)
     try:
         tok = client._mark_frame_navigation(frame_id)
@@ -50,6 +54,18 @@ def safe_click(client: BrowserClientLike, el: WebElementLike) -> None:
         el.click()
     except ElementClickInterceptedException:
         client.driver.execute_script("arguments[0].click();", el)
+
+
+def timed_nav_safe_click(
+    client: BrowserClientLike,
+    el: WebElementLike,
+    *,
+    page_kind: str = "",
+    clock_fn: Callable[[], float] | None = None,
+) -> None:
+    """Click `el` inside `page_nav_trigger_scope` so submit/link latency lands in `(a)`+`(b)`."""
+    with page_nav_trigger_scope(page_kind, clock_fn=clock_fn):
+        safe_click(client, el)
 
 
 def click_visible_element(client: BrowserClientLike, el: WebElementLike) -> None:

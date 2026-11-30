@@ -13,9 +13,10 @@ from selenium.webdriver.common.by import By
 
 from backend.core import catalog
 from backend.core.model import PlannedAction, normalize_planet_type
+from backend.core.page_timing import begin_page_load
 from backend.parsing.models import GameState
 from backend.parsing.pages import parse_building_upgrades, parse_economy_rates
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_state import (
     pace_client_action,
     read_overview_from_action_page,
@@ -95,11 +96,12 @@ def _submit_throttle_select_dom(
             exec_pkg.Select(select_el).select_by_value(str(target_pct))  # type: ignore[arg-type]
             submit_btn = client.driver.find_element(By.CSS_SELECTOR, submit_css)
             if not paced:
+                begin_page_load("internalEconomy")
                 pace_client_action(ctx, client, priority="interactive")
                 nav_token = mark_frame_nav(client)
                 sleep_action_delay(ctx)
                 paced = True
-            safe_click(client, submit_btn)
+            timed_nav_safe_click(client, submit_btn, page_kind="internalEconomy", clock_fn=ctx.clock)
             return nav_token, None
         except StaleElementReferenceException:
             if attempt == 0:

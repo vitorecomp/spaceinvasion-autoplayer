@@ -9,7 +9,7 @@ import threading
 import time
 
 from backend.core.hostile_fast import is_p0_escape_fast_active
-from backend.session.client._protocols import ClientFacadeHooks, WebDriverLike
+from backend.session.client._protocols import ClientFacadeHooks, WebDriverLike, attach_driver_ipc_timing
 from backend.session.limiter import PageViewLimiter, RateLimitError
 
 
@@ -59,6 +59,9 @@ class ClientSessionState:
     last_hauptframe_action: str = ""
     last_hauptframe_mono: float = -1e9
     hooks: ClientFacadeHooks | None = None
+
+    def __post_init__(self) -> None:
+        attach_driver_ipc_timing(self.driver)
 
     def current_limiter_recovery_gen(self) -> int:
         """Return `PageViewLimiter.recovery_generation()` when backed by a live limiter, else `-1`."""

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import logging
 import re
 import secrets
@@ -11,10 +11,10 @@ from urllib.parse import urljoin
 from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
-from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, SyncBudgetTimeoutError, run_bounded_poll
+from backend.core.bounded_poll import SyncBudgetTimeoutError
 from backend.core.coercion import cap_json_int, coerce_int
-from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import note_requested_page
+from backend.core.page_timing import begin_page_load, dom_ipc_scope, nav_wait_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._frames_inspect import (
     PageFramesSnapshot,
@@ -25,18 +25,18 @@ from backend.session.client._frames_inspect import (
 from backend.session.client._frames_p0_fast import (
     FRAME_PROBE_JS,
     HF_SID_JS,
-    frame_html_usable_after_probe,
-    frame_ready_for_wait,
-    raise_frame_wait_timeout,
-    raise_if_frame_sync_budget_low,
     recover_nav_timeout,
-    resolve_wait_poll_interval,
 )
 from backend.session.client._frames_p0_fast import (
     normalize_sid_query as normalize_sid_query,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic, client_sleep, safe_positive_timeout
+from backend.session.client._page_timing_hooks import (
+    extract_probe_nav_timing,
+    resolve_wait_page_kind,
+    run_timed_frame_wait,
+)
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic, client_sleep
 from backend.session.client._state import ClientSessionState
 from backend.session.client.guards import PageGuardChecker
 from backend.session.limiter import RateLimitError
@@ -59,7 +59,7 @@ class FrameNavigator:
         refresh_fn = self._state.hooks.read_planets_overview if self._state.hooks else (lambda **_kw: None)
 
         def _switch() -> None:
-            with self._state.driver_lock:
+            with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
                 self._state.driver.switch_to.frame(self._state.driver.find_element(By.ID, frame_id))
 
@@ -73,11 +73,12 @@ class FrameNavigator:
 
     def mark_frame_navigation(self, frame_id: str) -> str:
         token = secrets.token_hex(6)
-        self.switch_frame(frame_id)
-        try:
-            self._state.driver.execute_script("window.__siNavToken = arguments[0];", token)
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("Setting __siNavToken failed on %s: %s", frame_id, exc)
+        with dom_ipc_scope():
+            self.switch_frame(frame_id)
+            try:
+                self._state.driver.execute_script("window.__siNavToken = arguments[0];", token)
+            except SELENIUM_NAV_ERRORS as exc:
+                _LOGGER.debug("Setting __siNavToken failed on %s: %s", frame_id, exc)
         return token
 
     def recover_renderer_timeout_impl(self) -> None:
@@ -89,7 +90,7 @@ class FrameNavigator:
             return
         self.recover_renderer_timeout_impl()
 
-    def _probe_frame_state(self, frame_id: str) -> tuple[object, str, object]:
+    def _probe_frame_state_with_nav(self, frame_id: str) -> tuple[object, str, object, Mapping[str, object] | None]:
         self.switch_frame(frame_id)
         probe: object = None
         try:
@@ -99,10 +100,14 @@ class FrameNavigator:
                 raise
             probe = None
         if isinstance(probe, dict):
-            return probe.get("ready"), str(probe.get("href") or ""), probe.get("token")
+            return probe.get("ready"), str(probe.get("href") or ""), probe.get("token"), extract_probe_nav_timing(probe)
         ready = self._state.driver.execute_script("return document.readyState;")
         href = str(self._state.driver.execute_script("return location.href;") or "")
-        return ready, href, None
+        return ready, href, None, None
+
+    def _probe_frame_state(self, frame_id: str) -> tuple[object, str, object]:
+        ready, href, token, _nav = self._probe_frame_state_with_nav(frame_id)
+        return ready, href, token
 
     def try_read_landed_frame(
         self,
@@ -139,66 +144,21 @@ class FrameNavigator:
         nav_token: str | None = None,
         max_wait_seconds: float | None = None,
     ) -> str:
-        wait_budget = safe_positive_timeout(
-            self._state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS
-        )
-        if max_wait_seconds is not None:
-            wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
-        recovered_timeout, skip_sleep = [False], [False]
-
-        def _step() -> tuple[bool, str | None]:
-            skip_sleep[0] = False
-            try:
-                ready, href, cur_token = self._probe_frame_state(frame_id)
-                p0_fast = is_p0_escape_fast_active() and frame_id == "F_Hauptframe"
-                is_ready = frame_ready_for_wait(ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast)
-                if is_ready and (nav_token is None or cur_token != nav_token):
-                    html = self._state.driver.page_source or ""
-                    self._guards.check_page_guards(html)
-                    self._guards.check_portal_redirect(
-                        html, context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame."
-                    )
-                    if frame_html_usable_after_probe(
-                        ready,
-                        recovered_timeout=recovered_timeout[0],
-                        p0_fast=p0_fast,
-                        expected_action=expected_action,
-                        href=href,
-                        html=html,
-                    ) and frame_matches_expected_action(expected_action, href, html):
-                        return True, html
-            except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
-                raise
-            except SELENIUM_NAV_ERRORS as wait_exc:
-                if not is_renderer_timeout(wait_exc):
-                    raise
-                raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
-                if recovered_timeout[0]:
-                    raise SpaceInvasionAuthError(
-                        f"Renderer timed out waiting for frame {frame_id} ({expected_action or 'ready'})."
-                    ) from wait_exc
-                recovered_timeout[0] = True
-                self.recover_renderer_timeout()
-                landed = self.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
-                if landed is not None:
-                    return True, landed
-                skip_sleep[0] = True
-            return False, None
-
-        html_out, timed_out = run_bounded_poll(
-            _step,
-            timeout_s=wait_budget,
-            poll_s=resolve_wait_poll_interval(),
-            max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
-            wait_label=f"wait_frame_ready:{frame_id}",
+        return run_timed_frame_wait(
+            self._state,
+            frame_id=frame_id,
+            expected_action=expected_action,
+            nav_token=nav_token,
+            max_wait_seconds=max_wait_seconds,
+            probe_with_nav_fn=self._probe_frame_state_with_nav,
+            frame_matches_fn=frame_matches_expected_action,
+            check_guards_fn=self._guards.check_page_guards,
+            check_portal_redirect_fn=self._guards.check_portal_redirect,
+            recover_timeout_fn=self.recover_renderer_timeout,
+            try_landed_fn=self.try_read_landed_frame,
             clock_fn=client_monotonic,
             sleep_fn=client_sleep,
-            sleep_step_fn=lambda _v: not skip_sleep[0],
-            emit_timeout_event=True,
         )
-        if not timed_out and isinstance(html_out, str):
-            return html_out
-        raise_frame_wait_timeout(frame_id, expected_action)
 
     def _extract_sid_from_hauptframe(self) -> str:
         try:
@@ -222,37 +182,38 @@ class FrameNavigator:
         return self.resolve_sid_query_impl()
 
     def resolve_sid_query_impl(self) -> str:
-        self.switch_frame("F_Navi")
-        try:
-            raw_sid = self._state.driver.execute_script(
-                "return (window.SI_TPL && SI_TPL.menu && SI_TPL.menu.sid) ? SI_TPL.menu.sid : '';"
-            )
-        except SELENIUM_NAV_ERRORS:
-            raw_sid = ""
-        if isinstance(raw_sid, str) and (norm := normalize_sid_query(raw_sid)):
-            return norm
-
-        try:
-            for link in self._state.driver.find_elements(By.CSS_SELECTOR, 'a[href*="sid="]'):
-                match = _SID_QUERY_RE.search(str(link.get_attribute("href") or ""))
-                if match:
-                    return f"sid={match.group(1)}"
-        except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("F_Navi link SID scan failed: %s", exc)
-
-        for idx in range(2):
+        with dom_ipc_scope():
+            self.switch_frame("F_Navi")
             try:
-                raw_url = (
-                    str(self._state.driver.execute_script("return String(location.href || '');") or "")
-                    if idx == 0
-                    else str(self._state.driver.current_url or "")
+                raw_sid = self._state.driver.execute_script(
+                    "return (window.SI_TPL && SI_TPL.menu && SI_TPL.menu.sid) ? SI_TPL.menu.sid : '';"
                 )
-                if match := _SID_QUERY_RE.search(raw_url):
-                    return f"sid={match.group(1)}"
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("%s SID scan failed: %s", "F_Navi location.href" if idx == 0 else "Top URL", exc)
+            except SELENIUM_NAV_ERRORS:
+                raw_sid = ""
+            if isinstance(raw_sid, str) and (norm := normalize_sid_query(raw_sid)):
+                return norm
 
-        return self._extract_sid_from_hauptframe()
+            try:
+                for link in self._state.driver.find_elements(By.CSS_SELECTOR, 'a[href*="sid="]'):
+                    match = _SID_QUERY_RE.search(str(link.get_attribute("href") or ""))
+                    if match:
+                        return f"sid={match.group(1)}"
+            except SELENIUM_NAV_ERRORS as exc:
+                _LOGGER.debug("F_Navi link SID scan failed: %s", exc)
+
+            for idx in range(2):
+                try:
+                    raw_url = (
+                        str(self._state.driver.execute_script("return String(location.href || '');") or "")
+                        if idx == 0
+                        else str(self._state.driver.current_url or "")
+                    )
+                    if match := _SID_QUERY_RE.search(raw_url):
+                        return f"sid={match.group(1)}"
+                except SELENIUM_NAV_ERRORS as exc:
+                    _LOGGER.debug("%s SID scan failed: %s", "F_Navi location.href" if idx == 0 else "Top URL", exc)
+
+            return self._extract_sid_from_hauptframe()
 
     def build_internal_url(self, query: str) -> str:
         if self._state.hooks is not None:
@@ -261,22 +222,23 @@ class FrameNavigator:
 
     def build_internal_url_impl(self, query: str) -> str:
         base_href = ""
-        for frame_id in ("F_Hauptframe", "F_Navi"):
-            try:
-                self.switch_frame(frame_id)
-                href = str(self._state.driver.execute_script("return String(location.href || '');") or "")
-                if href.startswith(("http://", "https://")):
-                    base_href = href
-                    break
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("Base href read failed on %s: %s", frame_id, exc)
-        if not base_href:
-            try:
-                top_url = str(self._state.driver.current_url or "")
-                if top_url.startswith(("http://", "https://")):
-                    base_href = top_url
-            except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("Top URL fallback read failed: %s", exc)
+        with dom_ipc_scope():
+            for frame_id in ("F_Hauptframe", "F_Navi"):
+                try:
+                    self.switch_frame(frame_id)
+                    href = str(self._state.driver.execute_script("return String(location.href || '');") or "")
+                    if href.startswith(("http://", "https://")):
+                        base_href = href
+                        break
+                except SELENIUM_NAV_ERRORS as exc:
+                    _LOGGER.debug("Base href read failed on %s: %s", frame_id, exc)
+            if not base_href:
+                try:
+                    top_url = str(self._state.driver.current_url or "")
+                    if top_url.startswith(("http://", "https://")):
+                        base_href = top_url
+                except SELENIUM_NAV_ERRORS as exc:
+                    _LOGGER.debug("Top URL fallback read failed: %s", exc)
         if not base_href:
             base_href = "https://spaceinvasion.bitmeup.com/indexInternal.es"
         return urljoin(base_href, f"indexInternal.es?{query}")
@@ -299,22 +261,28 @@ class FrameNavigator:
     ) -> str:
         """Navigate `frame_id` to `target_url` via `location.href`, recovering once on renderer timeout."""
         note_requested_page(expected_action or target_url)
+        kind_lbl = resolve_wait_page_kind(expected_action, target_url, frame_id)
         with self._state.track_frame_nav(expected_action or target_url, client_monotonic):
             for attempt in range(2):
+                begin_page_load(kind_lbl)
                 nav_token: str | None = None
                 try:
                     nav_token = self.mark_frame_navigation(frame_id)
-                    self.switch_frame(frame_id)
-                    self._state.driver.execute_script("location.href = arguments[0];", target_url)
+                    with dom_ipc_scope():
+                        self.switch_frame(frame_id)
+                    with page_nav_trigger_scope(kind_lbl, clock_fn=client_monotonic):
+                        self._state.driver.execute_script("location.href = arguments[0];", target_url)
                     return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
-                    landed = recover_nav_timeout(
-                        self, frame_id, expected_action, nav_exc, attempt, nav_token, "loading"
-                    )
-                    if landed is not None:
-                        return landed
+                    with nav_wait_scope(kind_lbl, clock_fn=client_monotonic) as nav_st:
+                        landed = recover_nav_timeout(
+                            self, frame_id, expected_action, nav_exc, attempt, nav_token, "loading"
+                        )
+                        if landed is not None:
+                            nav_st.succeeded = True
+                            return landed
             raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.")
 
     def navigate_menu(
@@ -330,19 +298,24 @@ class FrameNavigator:
             return open_galaxy_fn(priority=priority)
         with self._state.track_frame_nav(action, client_monotonic):
             for attempt in range(2):
+                begin_page_load(action)
                 self._state.pace(priority=priority)
                 nav_token: str | None = None
                 try:
                     nav_token = self.mark_frame_navigation("F_Hauptframe")
                     for click_attempt in range(2):
                         try:
-                            self.switch_frame("F_Navi")
-                            link = find_menu_action_link_impl(self._state.driver, action)
-                            self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
-                            try:
-                                link.click()
-                            except ElementClickInterceptedException:
-                                self._state.driver.execute_script("arguments[0].click();", link)
+                            with dom_ipc_scope():
+                                self.switch_frame("F_Navi")
+                                link = find_menu_action_link_impl(self._state.driver, action)
+                                self._state.driver.execute_script(
+                                    "arguments[0].scrollIntoView({block: 'center'});", link
+                                )
+                            with page_nav_trigger_scope(action, clock_fn=client_monotonic):
+                                try:
+                                    link.click()
+                                except ElementClickInterceptedException:
+                                    self._state.driver.execute_script("arguments[0].click();", link)
                             break
                         except StaleElementReferenceException:
                             if click_attempt >= 1:
@@ -351,35 +324,43 @@ class FrameNavigator:
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
-                    landed = recover_nav_timeout(
-                        self, "F_Hauptframe", action, nav_exc, attempt, nav_token, "navigating to"
-                    )
-                    if landed is not None:
-                        return landed
+                    with nav_wait_scope(action, clock_fn=client_monotonic) as nav_st:
+                        landed = recover_nav_timeout(
+                            self, "F_Hauptframe", action, nav_exc, attempt, nav_token, "navigating to"
+                        )
+                        if landed is not None:
+                            nav_st.succeeded = True
+                            return landed
             raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.")
 
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str:
         """Open `internalDetail&type=building&id=<building_id>` in `F_Hauptframe`."""
         bid = max(1, cap_json_int(coerce_int(building_id, 1)))
         note_requested_page(f"internalDetail:{bid}")
+        begin_page_load("internalDetail")
         self._state.pace(priority=priority)
         sid_query = self.resolve_sid_query()
         if sid_query:
             target_url = self.build_internal_url(f"action=internalDetail&type=building&id={bid}&{sid_query}")
             return self.open_frame_url_with_retry(target_url, expected_action="internalDetail")
         self.navigate_menu("internalBuildings", priority=priority)
+        begin_page_load("internalDetail")
         nav_token = self.mark_frame_navigation("F_Hauptframe")
-        self.switch_frame("F_Hauptframe")
-        link = self._state.driver.find_element(By.CSS_SELECTOR, f'a[href*="action=internalDetail"][href*="id={bid}"]')
-        self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
-        try:
-            link.click()
-        except ElementClickInterceptedException:
-            self._state.driver.execute_script("arguments[0].click();", link)
+        with dom_ipc_scope():
+            self.switch_frame("F_Hauptframe")
+            link = self._state.driver.find_element(
+                By.CSS_SELECTOR, f'a[href*="action=internalDetail"][href*="id={bid}"]'
+            )
+            self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
+        with page_nav_trigger_scope("internalDetail", clock_fn=client_monotonic):
+            try:
+                link.click()
+            except ElementClickInterceptedException:
+                self._state.driver.execute_script("arguments[0].click();", link)
         return self.wait_frame_ready("F_Hauptframe", expected_action="internalDetail", nav_token=nav_token)
 
     def page_source_safe(self) -> str:
-        with self._state.driver_lock:
+        with self._state.driver_lock, dom_ipc_scope():
             html = str(self._state.driver.page_source or "")
         self._guards.check_page_guards(html)
         return html

@@ -15,6 +15,7 @@ from backend.core.escape_fuel import compute_planet_escape_fuel_floor, resolve_e
 from backend.core.hostile_alerts import extract_escape_resource_weights, pack_escape_cargo
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction
+from backend.core.page_timing import timed_deliberate_sleep
 from backend.core.save_cargo import pack_save_surplus_cargo, resources_to_dict
 from backend.parsing import parse_header_resources
 from backend.parsing.models import GameState, PlanetState, Resources
@@ -214,7 +215,7 @@ def fill_escape_step2_cargo(
     if filtered.is_zero():
         return
     if not is_p0_escape_fast_active():
-        ctx.sleeper(0.15)
+        timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
     try:
         cargo_ok, seen_inputs = (
             fill_fn(client, form_css, filtered, send_soup=send_soup)

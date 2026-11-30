@@ -11,6 +11,7 @@ from selenium.common.exceptions import WebDriverException
 from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.core.page_purpose import RANK_ACTION, RANK_PAGE_KIND, page_purpose
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.trade import (
     TRADE_RES_ID_TO_KEY,
     TRADE_RES_LABELS,
@@ -211,12 +212,14 @@ def _execute_live_merchant_trade(
         base_details["fee_detected"] = bool(guard_info.get("fee_detected", True))
         return _abort(action, guard_err or "Aborted by live fee guard.", dry_run=False, details=base_details)
 
+    begin_page_load("internalTrade")
     pace_client_action(ctx, client, priority="interactive")
     nav_token = mark_frame_nav(client)
     sleep_action_delay(ctx)
     live_before_stocks = read_live_trade_stocks_before_submit(client, form, before_page.stocks)
     try:
-        native_click(client, submit_el)
+        with page_nav_trigger_scope("internalTrade", clock_fn=ctx.clock):
+            native_click(client, submit_el)
         after_html = wait_trade_reload_html(client, nav_token=nav_token)
     except SECURITY_ERRORS:
         raise

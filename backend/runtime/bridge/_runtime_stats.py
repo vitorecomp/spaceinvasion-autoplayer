@@ -10,9 +10,13 @@ import time
 from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.page_timing import PageLoadTimingSample
 from backend.runtime._lock_hold_context import normalize_lock_command
 from backend.runtime.bridge._runtime_stats_codec import (
     DRIVER_POOL_COUNTERS as DRIVER_POOL_COUNTERS,
+)
+from backend.runtime.bridge._runtime_stats_codec import (
+    MAX_PAGE_KIND_BUCKETS_PER_DAY as MAX_PAGE_KIND_BUCKETS_PER_DAY,
 )
 from backend.runtime.bridge._runtime_stats_codec import (
     RUNTIME_STATS_EVENT_INTERVAL_SECONDS as RUNTIME_STATS_EVENT_INTERVAL_SECONDS,
@@ -34,12 +38,17 @@ from backend.runtime.bridge._runtime_stats_codec import (
 )
 from backend.runtime.bridge._runtime_stats_codec import (
     accumulate_latency,
+    accumulate_page_load,
     merge_latency_entry,
+    merge_page_load_entry,
     new_latency_entry,
+    new_page_load_entry,
     new_pool_counts,
     normalize_kind_key,
+    normalize_page_kind_key,
     parse_iso_day,
     serialize_latency_section,
+    serialize_page_load_section,
     utc_day_key,
 )
 from backend.runtime.bridge._runtime_stats_codec import (
@@ -91,6 +100,7 @@ class RuntimeStatsTracker:
                 "driver_pool": new_pool_counts(),
                 "first_browser_call": {},
                 "plan_build": {},
+                "page_load": {},
             }
             self._days[day_key] = bucket
         return bucket
@@ -157,6 +167,7 @@ class RuntimeStatsTracker:
                     src_day.get("first_browser_call"), include_samples=keep_samples
                 ),
                 "plan_build": serialize_latency_section(src_day.get("plan_build"), include_samples=keep_samples),
+                "page_load": serialize_page_load_section(src_day.get("page_load"), include_samples=keep_samples),
             }
         return {
             "version": 1,
@@ -181,6 +192,7 @@ class RuntimeStatsTracker:
                 src_day.get("first_browser_call"), include_samples=False, compact=True
             ),
             "plan_build": serialize_latency_section(src_day.get("plan_build"), include_samples=False, compact=True),
+            "page_load": serialize_page_load_section(src_day.get("page_load"), include_samples=False, compact=True),
         }
 
     def hydrate_from_meta(self, raw: object, *, now_wall: float | None = None) -> None:
@@ -218,6 +230,14 @@ class RuntimeStatsTracker:
                             )
                             bucket = dst_sec.setdefault(clean_name, new_latency_entry())
                             merge_latency_entry(bucket, raw_entry)
+                    src_pl = raw_day.get("page_load")
+                    dst_pl = dst_day.setdefault("page_load", {})
+                    if isinstance(src_pl, Mapping) and isinstance(dst_pl, dict):
+                        for raw_pk, raw_pl_entry in src_pl.items():
+                            clean_pk = normalize_page_kind_key(raw_pk)
+                            if clean_pk not in dst_pl and len(dst_pl) >= MAX_PAGE_KIND_BUCKETS_PER_DAY:
+                                clean_pk = "other"
+                            merge_page_load_entry(dst_pl.setdefault(clean_pk, new_page_load_entry()), raw_pl_entry)
             self._prune_days_locked(eff_now)
 
     def sync_driver_pool(self, pool: object | None, *, now_wall: float | None = None) -> bool:
@@ -251,6 +271,21 @@ class RuntimeStatsTracker:
             sec = day_bucket["plan_build"]
             assert isinstance(sec, dict)
             accumulate_latency(sec.setdefault(clean_kind, new_latency_entry()), duration_s)
+            self._dirty = True
+            self._event_dirty = True
+            self._prune_days_locked(eff_now)
+
+    def record_page_load(self, sample: PageLoadTimingSample, *, now_wall: float | None = None) -> None:
+        """Record one per-page-load split timing sample under normalized `page_kind`."""
+        eff_now = float(now_wall) if now_wall is not None else time.time()
+        clean_pk = normalize_page_kind_key(sample.page_kind)
+        with self._lock:
+            day_bucket = self._ensure_day_locked(utc_day_key(eff_now))
+            sec = day_bucket.setdefault("page_load", {})
+            assert isinstance(sec, dict)
+            if clean_pk not in sec and len(sec) >= MAX_PAGE_KIND_BUCKETS_PER_DAY:
+                clean_pk = "other"
+            accumulate_page_load(sec.setdefault(clean_pk, new_page_load_entry()), sample)
             self._dirty = True
             self._event_dirty = True
             self._prune_days_locked(eff_now)

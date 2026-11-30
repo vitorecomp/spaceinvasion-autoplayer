@@ -10,6 +10,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_galaxy_views, note_requested_page
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
@@ -19,6 +20,7 @@ from backend.session.client._galaxy_step import GalaxyStepper
 from backend.session.client._protocols import (
     ARROW_NAV_MAX_DISTANCE,
     SELENIUM_NAV_ERRORS,
+    client_monotonic,
     is_real_selenium_driver,
 )
 from backend.session.client._state import ClientSessionState
@@ -94,15 +96,17 @@ class GalaxyNavigator:
                     )
                 raise
 
+        begin_page_load("internalGalaxy")
         nav_token = self._frames.mark_frame_navigation("F_Hauptframe")
         self._frames.switch_frame("F_Navi")
         gal_a = self._state.driver.find_element(By.CSS_SELECTOR, 'a[onclick*="p_galaxy"]')
         self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", gal_a)
         note_galaxy_views(1)
-        try:
-            gal_a.click()
-        except ElementClickInterceptedException:
-            self._state.driver.execute_script("arguments[0].click();", gal_a)
+        with page_nav_trigger_scope("internalGalaxy", clock_fn=client_monotonic):
+            try:
+                gal_a.click()
+            except ElementClickInterceptedException:
+                self._state.driver.execute_script("arguments[0].click();", gal_a)
         return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalGalaxy", nav_token=nav_token)
 
     def _read_si_2d_meta(self, obs_max_g: int | None) -> tuple[bool, int | None]:
@@ -126,6 +130,7 @@ class GalaxyNavigator:
         priority: str = "interactive",
     ) -> tuple[str, int, int]:
         """Open `internalGalaxy` inside `F_Hauptframe` and return `(html, actual_galaxy, actual_system)`."""
+        begin_page_load("internalGalaxy")
         self._state.pace(priority=priority)
         gal_arg = cap_json_int(max(1, coerce_int(galaxy, 1))) if galaxy is not None else None
         sys_arg = cap_json_int(max(1, coerce_int(system, 1))) if system is not None else None

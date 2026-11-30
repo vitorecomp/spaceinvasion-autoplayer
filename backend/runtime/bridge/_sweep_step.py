@@ -9,6 +9,7 @@ import time
 from backend.combat.scanner import serpentine_coord_at, serpentine_index_of
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.model import GameState, count_allocated_normal_planets
+from backend.core.page_timing import flush_active_page_load
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._fresh_login import fetch_sweep_step_with_guards
@@ -120,6 +121,7 @@ def wait_sweep_pacing(
     priority: str,
 ) -> bool:
     """Sleep for `duration_s` while waking immediately on stop, preemption, pause, or disable."""
+    flush_active_page_load()
     rem = max(0.0, float(duration_s))
     if rem <= 0.0:
         return False
