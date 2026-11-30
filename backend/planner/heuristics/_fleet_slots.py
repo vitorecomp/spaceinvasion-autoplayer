@@ -25,7 +25,7 @@ from backend.planner.heuristics._common import _safe_strategy_int, _safe_strateg
 from backend.planner.heuristics._fleet_context import _FleetContext, _S8PoolEntry
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
 from backend.planner.heuristics._fleet_spy_policy import _spy_demand_planet_ids as _spy_demand_planet_ids
-from backend.planner.heuristics._fleet_targets import _SpySortKey
+from backend.planner.heuristics._fleet_spy_policy import _SpySortKey
 from backend.planner.heuristics._types import PlannedAction
 from backend.planner.heuristics.transport_station import (
     plan_interplanet_stationing,
