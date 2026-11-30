@@ -8,6 +8,7 @@ import time
 
 import requests
 
+from backend.core.coercion import coerce_finite_float
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState, PlannedAction
 from backend.core.research_queue_state import has_matured_research_queue
@@ -84,7 +85,6 @@ def maybe_trigger_scheduled_inbox_sweep(
         or snapshot.login_blocked
         or snapshot.browser_restart_in_progress
         or snapshot.galaxy_scan_blocking
-        or snapshot.enemy_spy_watch_active
         or snapshot.p0_escape_flight_ready
     ):
         return sleep_s
@@ -99,6 +99,10 @@ def maybe_trigger_scheduled_inbox_sweep(
         if isinstance(resp, Mapping):
             if bool(resp.get("resumable")) and sleep_s is not None:
                 return min(float(sleep_s), 15.0)
+            if bool(resp.get("deferred")) and resp.get("reason") == "watch_home_stale" and sleep_s is not None:
+                obs_age = coerce_finite_float(resp.get("seconds_since_last_valid_home_observation"), -1.0)
+                wait_cap = max(3.0, 61.0 - obs_age) if obs_age >= 0.0 else 15.0
+                return min(float(sleep_s), wait_cap)
             if bool(resp.get("completed")):
                 logger.info(
                     "[CMD] Daily inbox_sweep finished: %s pages, +%s stored, %s deleted, %s left",

@@ -20,6 +20,9 @@ INBOX_SWEEP_ALL_FOLDERS: tuple[str, ...] = ("spio", "battle", "fleet", "normal",
 
 INBOX_SWEEP_PRE_WAVE_BLOCK_SECONDS: float = 720.0
 INBOX_SWEEP_SLICE_MAX_SECONDS: float = 18.0
+INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS: float = 30.0
+INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS: float = 50.0
+INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS: float = 15.0
 INBOX_SWEEP_SLICE_MAX_PAGES: int = 8
 INBOX_SWEEP_TARGET_PAGE_SIZE: int = 100
 INBOX_SWEEP_RUN_MAX_PAGES: int = 60
@@ -250,6 +253,20 @@ def build_personal_inbox_notification_spec(
     }
 
 
+def resolve_inbox_sweep_slice_budget_seconds(
+    *,
+    watch_active: bool,
+    obs_age_seconds: float | None,
+) -> float:
+    """Return slice monotonic budget: 18s normal, or <=15s under watch keeping home-obs age under 50s."""
+    if not watch_active:
+        return INBOX_SWEEP_SLICE_MAX_SECONDS
+    if obs_age_seconds is None:
+        return 0.0
+    obs_headroom = max(0.0, INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS - max(0.0, float(obs_age_seconds)))
+    return min(INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS, obs_headroom)
+
+
 __all__ = [
     "INBOX_SWEEP_ACTION_FOLDERS",
     "INBOX_SWEEP_ALL_FOLDERS",
@@ -265,12 +282,16 @@ __all__ = [
     "INBOX_SWEEP_SLICE_MAX_PAGES",
     "INBOX_SWEEP_SLICE_MAX_SECONDS",
     "INBOX_SWEEP_TARGET_PAGE_SIZE",
+    "INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS",
+    "INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS",
+    "INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS",
     "InboxSweepRunState",
     "build_personal_inbox_notification_spec",
     "compute_remaining_sweep_messages",
     "has_hit_daily_sweep_cap",
     "is_in_pre_wave_window",
     "is_scheduled_inbox_sweep_due",
+    "resolve_inbox_sweep_slice_budget_seconds",
     "start_fresh_run",
     "sweep_state_from_dict",
     "sweep_state_to_dict",
