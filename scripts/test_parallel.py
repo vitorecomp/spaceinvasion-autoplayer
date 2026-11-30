@@ -307,6 +307,7 @@ def _run_hermetic_pytest(
 ) -> ShardResult:
     xml_path = out_dir / f"{label}.xml"
     log_path = out_dir / f"{label}.log"
+    xml_path.unlink(missing_ok=True)
     pytest_args = [
         python_exe,
         "-m",
@@ -322,7 +323,7 @@ def _run_hermetic_pytest(
     if marker_expr:
         pytest_args.extend(["-m", marker_expr])
     pytest_args.extend(files)
-    cmd = ["podman", "unshare", "unshare", "-n", "sh", "-c", 'ip link set lo up; exec "$@"', "_", *pytest_args]
+    cmd = ["podman", "unshare", "unshare", "-n", "sh", "-c", 'ip link set lo up && exec "$@"', "_", *pytest_args]
 
     t0 = time.monotonic()
     timed_out = False
@@ -504,7 +505,11 @@ def _report_and_collect_failures(
     seen_fail: set[str] = set()
     any_bad_shard = False
     for r in results:
-        tag = "TIMEOUT" if r.timed_out else ("OK" if r.returncode == 0 and r.xml_error is None else "FAIL")
+        tag = (
+            "TIMEOUT"
+            if r.timed_out
+            else ("OK" if r.returncode == 0 and r.xml_error is None and r.failed == 0 and r.errors == 0 else "FAIL")
+        )
         if r.returncode != 0 or r.timed_out or r.xml_error is not None or r.failed > 0 or r.errors > 0:
             any_bad_shard = True
         _emit(
