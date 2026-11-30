@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
 
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -27,6 +28,7 @@ from backend.db.repos._helpers import (
     parse_coords_gsp,
     round_ts,
     sanitize_text,
+    to_float,
     to_int,
     to_opt_int,
 )
@@ -201,10 +203,168 @@ def rebuild_hot_tables_sql(session: Session, *, ts: float | None = None) -> dict
     }
 
 
+SPY_TARGETS_REPAIR_META_KEY: str = "spy_targets_repair_v1"
+
+
+@dataclass(frozen=True)
+class SpyRepairWatermark:
+    """High-water marks persisted in `meta['spy_targets_repair_v1']` for incremental startup repair."""
+
+    max_spy_report_id: int
+    max_galaxy_scan_ts: float
+    max_target_scan_ts: float
+    max_target_blocked_ts: float
+    target_count: int = 0
+    has_targets: bool = True
+
+
+def read_spy_repair_watermark(session: Session) -> SpyRepairWatermark | None:
+    """Return the persisted `spy_targets_repair_v1` watermark, or `None` if absent/unparseable."""
+    row = session.get(MetaEntry, SPY_TARGETS_REPAIR_META_KEY)
+    if row is None or not str(row.value or "").strip():
+        return None
+    try:
+        raw = json.loads(str(row.value))
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(raw, Mapping):
+        return None
+    return SpyRepairWatermark(
+        max_spy_report_id=to_int(raw.get("sr"), 0),
+        max_galaxy_scan_ts=to_float(raw.get("gs"), 0.0),
+        max_target_scan_ts=to_float(raw.get("st_scan"), 0.0),
+        max_target_blocked_ts=to_float(raw.get("st_blk"), 0.0),
+        target_count=to_int(raw.get("st_cnt"), -1),
+        has_targets=True,
+    )
+
+
+def probe_spy_repair_current(session: Session) -> SpyRepairWatermark:
+    """Measure current high-water marks across `spy_reports`, `galaxy_slots`, and `spy_targets`."""
+    max_sr = to_int(session.execute(select(func.coalesce(func.max(SpyReportRecord.id), 0))).scalar_one(), 0)
+    st_row = session.execute(
+        select(
+            func.count(SpyTarget.coords),
+            func.coalesce(func.max(SpyTarget.last_scanned_ts), 0.0),
+            func.coalesce(func.max(SpyTarget.last_blocked_ts), 0.0),
+        )
+    ).one()
+    target_cnt = to_int(st_row[0], 0)
+    max_st_scan = round(to_float(st_row[1], 0.0), 3)
+    max_st_blk = round(to_float(st_row[2], 0.0), 3)
+    max_gs = round(
+        to_float(session.execute(select(func.coalesce(func.max(GalaxySlot.last_scanned_ts), 0.0))).scalar_one(), 0.0),
+        3,
+    )
+    return SpyRepairWatermark(
+        max_spy_report_id=max_sr,
+        max_galaxy_scan_ts=max_gs,
+        max_target_scan_ts=max_st_scan,
+        max_target_blocked_ts=max_st_blk,
+        target_count=target_cnt,
+        has_targets=target_cnt > 0,
+    )
+
+
+def stamp_spy_repair_watermark(session: Session, wm: SpyRepairWatermark, *, ts: float | None = None) -> None:
+    """Persist `spy_targets_repair_v1` high-water marks atomically in `meta`."""
+    payload = dumps_json(
+        {
+            "sr": int(wm.max_spy_report_id),
+            "gs": round(float(wm.max_galaxy_scan_ts), 3),
+            "st_scan": round(float(wm.max_target_scan_ts), 3),
+            "st_blk": round(float(wm.max_target_blocked_ts), 3),
+            "st_cnt": int(wm.target_count),
+        }
+    )
+    stmt = pg_insert(MetaEntry).values(
+        key=SPY_TARGETS_REPAIR_META_KEY,
+        value=payload,
+        updated_ts=round_ts(ts),
+    )
+    session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[MetaEntry.key],
+            set_={"value": stmt.excluded.value, "updated_ts": stmt.excluded.updated_ts},
+        )
+    )
+
+
+_RECONCILE_STATUSES: tuple[str, ...] = ("free", "blue", "green", "white", "dark_red")
+
+
+def reconcile_spy_targets_from_galaxy_slots(
+    session: Session,
+    *,
+    min_scanned_ts: float = 0.0,
+    min_target_scanned_ts: float = 0.0,
+) -> list[str]:
+    """Reconcile stale `spy_targets` metadata against newer `galaxy_slots` rows."""
+    stmt = (
+        select(
+            SpyTarget.coords,
+            GalaxySlot.owner,
+            GalaxySlot.planet_name,
+            GalaxySlot.status_color,
+            GalaxySlot.is_inactive,
+            GalaxySlot.is_spacia,
+            GalaxySlot.has_debris,
+        )
+        .join(GalaxySlot, GalaxySlot.coords == SpyTarget.coords)
+        .where(
+            SpyTarget.is_own_planet == 0,
+            GalaxySlot.last_scanned_ts >= SpyTarget.last_scanned_ts,
+            GalaxySlot.status_color.in_(_RECONCILE_STATUSES),
+            or_(
+                SpyTarget.status_color != GalaxySlot.status_color,
+                SpyTarget.owner != GalaxySlot.owner,
+                SpyTarget.planet_name != GalaxySlot.planet_name,
+                SpyTarget.is_inactive != GalaxySlot.is_inactive,
+                SpyTarget.is_spacia != GalaxySlot.is_spacia,
+                SpyTarget.has_debris != GalaxySlot.has_debris,
+            ),
+        )
+    )
+    if min_scanned_ts > 0.0 and min_target_scanned_ts > 0.0:
+        stmt = stmt.where(
+            or_(GalaxySlot.last_scanned_ts > min_scanned_ts, SpyTarget.last_scanned_ts > min_target_scanned_ts)
+        )
+    elif min_scanned_ts > 0.0:
+        stmt = stmt.where(GalaxySlot.last_scanned_ts > min_scanned_ts)
+    elif min_target_scanned_ts > 0.0:
+        stmt = stmt.where(SpyTarget.last_scanned_ts > min_target_scanned_ts)
+    rows = session.execute(stmt).all()
+    touched: list[str] = []
+    for r in rows:
+        coords = str(r[0] or "")
+        if not coords:
+            continue
+        session.execute(
+            update(SpyTarget)
+            .where(SpyTarget.coords == coords)
+            .values(
+                owner=str(r[1] or ""),
+                planet_name=str(r[2] or ""),
+                status_color=str(r[3] or "free"),
+                is_inactive=to_int(r[4], 0),
+                is_spacia=to_int(r[5], 0),
+                has_debris=to_int(r[6], 0),
+            )
+        )
+        touched.append(coords)
+    return touched
+
+
 __all__ = [
+    "SPY_TARGETS_REPAIR_META_KEY",
     "GameMessageBackfillUpdate",
     "SpyBackfillUpdate",
+    "SpyRepairWatermark",
     "apply_game_message_backfill",
     "format_backfill_json",
+    "probe_spy_repair_current",
+    "read_spy_repair_watermark",
     "rebuild_hot_tables_sql",
+    "reconcile_spy_targets_from_galaxy_slots",
+    "stamp_spy_repair_watermark",
 ]

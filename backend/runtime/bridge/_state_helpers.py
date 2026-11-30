@@ -13,6 +13,7 @@ from backend.core.research_queue_state import is_research_slot_busy
 from backend.runtime.bridge._boot_probation import is_snapshot_cache_fresh, note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._db_token_scope import read_raid_targets_change_token
 from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
 from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
@@ -145,7 +146,7 @@ def refresh_raid_targets_for_ctx(
         return ctx.raid_targets
     st = state_override if state_override is not None else ctx.last_state
     own_coords = [str(p.coords or "") for p in (st.planets if st is not None else ()) if p.coords]
-    tok = ctx.db_total_changes_token()
+    tok = read_raid_targets_change_token(db)
     allow_pvp = bool(ctx.strategy_config.allow_pvp_in_az)
     res_sig = tuple(sorted((k, safe_api_int(v)) for k, v in (st.researches or {}).items())) if st else ()
     rt_ckey = (
@@ -228,7 +229,11 @@ def merge_economy_rates_for_ctx(ctx: BridgeContext, state: GameState) -> GameSta
     out_state, _ = merge_economy_rates_with_heal(ctx, state)
     if ctx.db is not None:
         refresh_raid_targets_for_ctx(ctx, state_override=state)
-    if ctx.raid_targets and out_state.raid_targets != ctx.raid_targets:
+    if (
+        ctx.raid_targets
+        and out_state.raid_targets is not ctx.raid_targets
+        and out_state.raid_targets != ctx.raid_targets
+    ):
         out_state = replace(out_state, raid_targets=ctx.raid_targets)
     return out_state
 

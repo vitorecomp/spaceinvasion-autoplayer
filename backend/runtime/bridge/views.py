@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 
 from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.model import GameState, PlannedAction
+from backend.runtime.bridge._boot_warmup import run_deferred_boot_warmup
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import sanitize_json_dict
@@ -15,12 +16,18 @@ from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eag
 from backend.runtime.bridge._shutdown import is_shutting_down
 from backend.runtime.bridge._snapshot_rebuilder import (
     current_dirty_seq,
+    enable_auto_rebuild_on_dirty,
     finish_snapshot_publish,
     get_http_meta_hint,
     get_rebuild_coordinator,
     is_snapshot_dirty,
     record_http_meta_hint,
     schedule_background_snapshot_rebuild,
+)
+from backend.runtime.bridge._snapshot_staleness import (
+    arm_ctx_hold_expiry_timer,
+    serve_cached_dashboard_if_ready,
+    serve_dashboard_delta_with_staleness,
 )
 from backend.runtime.bridge._views_assembly import (
     build_busy_dashboard_overlay,
@@ -45,7 +52,6 @@ from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.snapshot import (
     PublishedBridgeSnapshot,
     SnapshotBackedDashboardDict,
-    build_dashboard_delta_response,
 )
 from backend.runtime.bridge.state_cache import StateCacheService
 
@@ -167,8 +173,10 @@ class DashboardViewService:
             rebuild_fn=lambda: self.publish_snapshot(record_cooldown=True),
         )
 
-    def schedule_background_rebuild(self) -> bool:
-        """Trigger coalesced background snapshot rebuild (e.g. deferred boot warm-up)."""
+    def schedule_background_rebuild(self, *, enable_auto: bool = False) -> bool:
+        """Trigger coalesced background snapshot rebuild (and optionally arm dirty auto-rebuilds)."""
+        if enable_auto:
+            enable_auto_rebuild_on_dirty(self._ctx, self._schedule_background_rebuild)
         return self._schedule_background_rebuild()
 
     def record_http_meta_hint(self, ui_assets: Mapping[str, str], instance_meta: Mapping[str, object] | None) -> None:
@@ -185,6 +193,7 @@ class DashboardViewService:
         """Build and publish an immutable snapshot under `coord.build_lock` (never `ctx.state_lock`)."""
         ctx = self._ctx
         flush_p0_deferred_if_eager(ctx)
+        run_deferred_boot_warmup(ctx)
         with get_rebuild_coordinator(ctx).build_lock:
             target_seq = current_dirty_seq(ctx)
             pre_snap = ctx.snapshot_publisher.current()
@@ -233,6 +242,7 @@ class DashboardViewService:
             ctx.snapshot_dirty = not finish_snapshot_publish(
                 ctx, target_seq=target_seq, record_cooldown=record_cooldown
             )
+            arm_ctx_hold_expiry_timer(ctx, on_expiry=self._schedule_background_rebuild)
             return snap
 
     def publish_bot_control_snapshot(self) -> PublishedBridgeSnapshot:
@@ -293,17 +303,11 @@ class DashboardViewService:
 
     def get_bot_control(self) -> dict[str, object]:
         """Serve `/bot_status` lock-free from published snapshot + live in-memory overlay (0 DB reads)."""
-        return serve_bot_status_fast(
-            self._ctx,
-            lambda: build_bot_control_payload_locked(self._ctx, self._hooks),
-        )
+        return serve_bot_status_fast(self._ctx, lambda: build_bot_control_payload_locked(self._ctx, self._hooks))
 
     def _fetch_live_dashboard_snapshot_locked(self) -> tuple[bool, bool, object, bool]:
         return fetch_live_dashboard_snapshot_locked(
-            self._ctx,
-            self._state_cache,
-            self._lifecycle,
-            sweep_blocking=self._is_sweep_blocking(),
+            self._ctx, self._state_cache, self._lifecycle, sweep_blocking=self._is_sweep_blocking()
         )
 
     def _dashboard_busy_fallback(self) -> dict[str, object]:
@@ -328,33 +332,36 @@ class DashboardViewService:
         cold_res["busy"] = True
         return cold_res
 
-    def _wrap_dash(self, snap: PublishedBridgeSnapshot) -> dict[str, object]:
+    def _wrap_dash(self, snap: PublishedBridgeSnapshot, extra: Mapping[str, object] | None = None) -> dict[str, object]:
         if is_http_raw_dashboard():
-            return SnapshotBackedDashboardDict(snap.full_payload, snap, on_http_meta=self.record_http_meta_hint)
-        return snap.clone_full_payload()
+            return SnapshotBackedDashboardDict(
+                snap.full_payload, snap, on_http_meta=self.record_http_meta_hint, extra_fields=extra
+            )
+        base = snap.clone_full_payload()
+        return {**base, **extra} if extra else base
 
     def dashboard(self, *, refresh: bool = False) -> dict[str, object]:
         """Serve cached snapshot on `refresh=False` (rebuilding off-path if dirty); fetch live on `refresh=True`."""
         ctx = self._ctx
         if not refresh:
-            snap = ctx.snapshot_publisher.current()
-            if ctx.lock.locked() or ctx.browser_restart.in_progress:
-                if snap is not None and self._is_snapshot_dirty():
-                    self._schedule_background_rebuild()
-                return self._dashboard_busy_fallback()
-            if snap is not None:
-                if self._is_snapshot_dirty():
-                    self._schedule_background_rebuild()
-                return self._wrap_dash(snap)
-            if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
-                if not is_shutting_down(ctx):
-                    with browser_lock_context("dashboard"):
-                        if ctx.lock.acquire(blocking=False):
-                            try:
-                                if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
-                                    self._fetch_live_dashboard_snapshot_locked()
-                            finally:
-                                ctx.lock.release()
+            cached = serve_cached_dashboard_if_ready(
+                ctx,
+                ctx.snapshot_publisher.current(),
+                is_dirty_fn=self._is_snapshot_dirty,
+                schedule_rebuild_fn=self._schedule_background_rebuild,
+                busy_fallback_fn=self._dashboard_busy_fallback,
+                wrap_clean_fn=self._wrap_dash,
+            )
+            if cached is not None:
+                return cached
+            if (ctx.last_state is None or ctx.last_snapshot_at < 0.0) and not is_shutting_down(ctx):
+                with browser_lock_context("dashboard"):
+                    if ctx.lock.acquire(blocking=False):
+                        try:
+                            if ctx.last_state is None or ctx.last_snapshot_at < 0.0:
+                                self._fetch_live_dashboard_snapshot_locked()
+                        finally:
+                            ctx.lock.release()
             snap = self.publish_snapshot()
             if self._hooks.on_maybe_trigger_ai_drift_replan is not None:
                 self._hooks.on_maybe_trigger_ai_drift_replan()
@@ -380,13 +387,11 @@ class DashboardViewService:
         since_loot_hour: int | None = None,
     ) -> dict[str, object]:
         """Serve Phase 4.3 versioned dashboard delta lock-free from `ctx.snapshot_publisher`."""
-        snap = self._ctx.snapshot_publisher.current()
-        if snap is None:
-            snap = self.publish_snapshot()
-        elif self._is_snapshot_dirty():
-            self._schedule_background_rebuild()
-        return build_dashboard_delta_response(
-            snap,
+        return serve_dashboard_delta_with_staleness(
+            self._ctx,
+            is_dirty_fn=self._is_snapshot_dirty,
+            schedule_rebuild_fn=self._schedule_background_rebuild,
+            publish_fn=self.publish_snapshot,
             client_section_versions=client_section_versions,
             since_minute_bucket=since_minute_bucket,
             since_loot_hour=since_loot_hour,

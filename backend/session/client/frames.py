@@ -11,7 +11,7 @@ from urllib.parse import urljoin
 from selenium.common.exceptions import ElementClickInterceptedException, StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
-from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, SyncBudgetTimeoutError, run_bounded_poll
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import note_requested_page
@@ -27,7 +27,13 @@ from backend.session.client._frames_p0_fast import (
     HF_SID_JS,
     frame_html_usable_after_probe,
     frame_ready_for_wait,
+    raise_frame_wait_timeout,
+    raise_if_frame_sync_budget_low,
+    recover_nav_timeout,
     resolve_wait_poll_interval,
+)
+from backend.session.client._frames_p0_fast import (
+    normalize_sid_query as normalize_sid_query,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic, client_sleep, safe_positive_timeout
@@ -40,17 +46,6 @@ _SID_QUERY_RE: re.Pattern[str] = re.compile(r"\bsid=([0-9a-zA-Z_-]+)")
 _SID_CLEAN_RE: re.Pattern[str] = re.compile(r"(?:sid=)?[0-9a-zA-Z_-]+", re.IGNORECASE)
 _FRAME_PROBE_JS = FRAME_PROBE_JS
 _HF_SID_JS = HF_SID_JS
-
-
-def normalize_sid_query(raw_sid: str) -> str:
-    """Normalize a raw SpaceInvasion session identifier into `sid=<token>` or empty string."""
-    cleaned = str(raw_sid or "").strip().lstrip("?&")
-    if not cleaned:
-        return ""
-    if cleaned.lower().startswith("sid="):
-        token = cleaned[4:].strip()
-        return f"sid={token}" if token else ""
-    return f"sid={cleaned}"
 
 
 class FrameNavigator:
@@ -172,11 +167,12 @@ class FrameNavigator:
                         html=html,
                     ) and frame_matches_expected_action(expected_action, href, html):
                         return True, html
-            except (RateLimitError, SpaceInvasionAuthError):
+            except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                 raise
             except SELENIUM_NAV_ERRORS as wait_exc:
                 if not is_renderer_timeout(wait_exc):
                     raise
+                raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
                 if recovered_timeout[0]:
                     raise SpaceInvasionAuthError(
                         f"Renderer timed out waiting for frame {frame_id} ({expected_action or 'ready'})."
@@ -202,7 +198,7 @@ class FrameNavigator:
         )
         if not timed_out and isinstance(html_out, str):
             return html_out
-        raise SpaceInvasionAuthError(f"Timed out waiting for frame {frame_id} ({expected_action or 'ready'}).")
+        raise_frame_wait_timeout(frame_id, expected_action)
 
     def _extract_sid_from_hauptframe(self) -> str:
         try:
@@ -311,15 +307,12 @@ class FrameNavigator:
                     self.switch_frame(frame_id)
                     self._state.driver.execute_script("location.href = arguments[0];", target_url)
                     return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
-                except (RateLimitError, SpaceInvasionAuthError):
+                except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
-                    if not is_renderer_timeout(nav_exc):
-                        raise
-                    if attempt >= 1:
-                        raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.") from nav_exc
-                    self.recover_renderer_timeout()
-                    landed = self.try_read_landed_frame(frame_id, expected_action, nav_token=nav_token)
+                    landed = recover_nav_timeout(
+                        self, frame_id, expected_action, nav_exc, attempt, nav_token, "loading"
+                    )
                     if landed is not None:
                         return landed
             raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.")
@@ -355,15 +348,12 @@ class FrameNavigator:
                             if click_attempt >= 1:
                                 raise
                     return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
-                except (RateLimitError, SpaceInvasionAuthError):
+                except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
-                    if not is_renderer_timeout(nav_exc):
-                        raise
-                    if attempt >= 1:
-                        raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.") from nav_exc
-                    self.recover_renderer_timeout()
-                    landed = self.try_read_landed_frame("F_Hauptframe", action, nav_token=nav_token)
+                    landed = recover_nav_timeout(
+                        self, "F_Hauptframe", action, nav_exc, attempt, nav_token, "navigating to"
+                    )
                     if landed is not None:
                         return landed
             raise SpaceInvasionAuthError(f"Renderer timed out navigating to {action}.")

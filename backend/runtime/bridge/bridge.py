@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from backend.core.config import StrategyConfig
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.bridge._boot_probation import ensure_boot_probation_initialized
+from backend.runtime.bridge._boot_warmup import run_bridge_boot_hydration
 from backend.runtime.bridge._bridge_wiring import wire_bridge_collaborators
 from backend.runtime.bridge._command_facade import BridgeCommandFacade
 from backend.runtime.bridge._context import BridgeContext, ClientFactory
@@ -52,7 +52,6 @@ from backend.runtime.bridge.plan_assembly import PlanAssemblyService
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
 from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, PublishedBridgeSnapshot
-from backend.runtime.bridge.specialization import check_specialization_env_on_startup
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.bridge.views import DashboardViewService
@@ -157,22 +156,22 @@ class ModularGameApiBridge:
         self._hydrate_and_emit_boot_events(defer_initial_snapshot=defer_initial_snapshot)
 
     def _hydrate_and_emit_boot_events(self, *, defer_initial_snapshot: bool) -> None:
-        self.lifecycle.hydrate_persisted_bridge_state()
-        ensure_boot_probation_initialized(self.ctx)
-        check_specialization_env_on_startup(self.ctx)
-        self.ctx.init_executors()
-        if self.ctx.db is not None:
-            self.state_cache.refresh_raid_targets_locked(limit=100)
-            self.intel_sync.hydrate_colony_attempt_seen()
-            check_and_emit_unclean_shutdown_event(self.ctx)
-            record_boot_event(self.ctx)
-            if activate_stale_resume_on_event(self.ctx, trigger="api_boot"):
-                self.lifecycle.persist_runtime_state()
-                maybe_trigger_stale_ai_replan_at_resume(
-                    self.ctx,
-                    evaluate_gate_fn=self.planner_jobs.evaluate_ai_planner_gate_locked,
-                    start_ai_fn=self.planner_jobs.start_ai_planner_job,
-                )
+        self.lifecycle.hydrate_persisted_bridge_state(defer_noncritical=defer_initial_snapshot)
+        run_bridge_boot_hydration(
+            self.ctx,
+            defer_initial_snapshot=defer_initial_snapshot,
+            refresh_raid_targets_fn=self.state_cache.refresh_raid_targets_locked,
+            hydrate_colony_seen_fn=self.intel_sync.hydrate_colony_attempt_seen,
+            record_boot_event_fn=lambda: record_boot_event(self.ctx),
+            check_unclean_fn=lambda: check_and_emit_unclean_shutdown_event(self.ctx),
+        )
+        if self.ctx.db is not None and activate_stale_resume_on_event(self.ctx, trigger="api_boot"):
+            self.lifecycle.persist_runtime_state()
+            maybe_trigger_stale_ai_replan_at_resume(
+                self.ctx,
+                evaluate_gate_fn=self.planner_jobs.evaluate_ai_planner_gate_locked,
+                start_ai_fn=self.planner_jobs.start_ai_planner_job,
+            )
         if defer_initial_snapshot:
             self.ctx.snapshot_dirty = True
         else:
@@ -243,8 +242,8 @@ class ModularGameApiBridge:
         return begin_bridge_shutdown(self.ctx)
 
     def schedule_initial_snapshot_rebuild(self) -> bool:
-        """Warm the initial dashboard snapshot on the background rebuilder after HTTP bind."""
-        return self.views.schedule_background_rebuild()
+        """Warm deferred boot caches + initial dashboard snapshot and enable background dirty rebuilds."""
+        return self.views.schedule_background_rebuild(enable_auto=True)
 
     def close(
         self, *, browser_drain_timeout_s: float | None = None, persist_lock_timeout_s: float | None = None

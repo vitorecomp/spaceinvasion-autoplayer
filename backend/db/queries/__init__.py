@@ -9,6 +9,11 @@ from backend.db.queries._commander_flow_queries import (
     query_galaxy_scan_count_since,
     query_recent_own_battle_debris_systems,
 )
+from backend.db.queries._debris_reads import (
+    DebrisCandidateRow,
+    query_active_debris_candidates,
+    query_spy_targets_by_coords,
+)
 from backend.db.queries._furnace_queries import (
     query_furnace_toggles_24h,
     query_last_throttle_events,
@@ -92,6 +97,7 @@ from backend.db.queries.raids import query_bash_window, query_raid_stats
 from backend.db.queries.rank_watch import query_rank_watch_own_window, query_toplist_watch_rows
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
 from backend.db.queries.startup_repair import (
+    SPY_TARGETS_REPAIR_META_KEY,
     GameMessageBackfillRow,
     GameMessageBackfillUpdate,
     SpyBackfillUpdate,
@@ -108,8 +114,10 @@ from backend.db.queries.telemetry_summary import (
 from backend.db.queries.universe_stamp import query_newest_snapshot_universe
 
 __all__ = [
+    "SPY_TARGETS_REPAIR_META_KEY",
     "ColonyAttemptCoordSummary",
     "ColonyAttemptsSummary",
+    "DebrisCandidateRow",
     "EVENT_SWEEP_DEFERRED_TICK",
     "FurnaceDutySample",
     "FurnaceDutySummary",
@@ -133,6 +141,7 @@ __all__ = [
     "format_backfill_json",
     "load_game_messages_for_backfill",
     "query_active_blocked_targets",
+    "query_active_debris_candidates",
     "query_active_debris_targets",
     "query_active_debris_targets_raw",
     "query_bash_window",
@@ -184,6 +193,7 @@ __all__ = [
     "query_spy_hygiene_state",
     "query_spy_research_observations",
     "query_spy_targets",
+    "query_spy_targets_by_coords",
     "query_stage0_inactive_systems",
     "query_state_snapshot_stamp",
     "query_target_raid_risks",

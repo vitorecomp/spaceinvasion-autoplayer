@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import errno
 from http import HTTPStatus
 import json
@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 from typing import Protocol
 
+from backend.core.catalog.json_sanitize import PreEncodedJsonDict, PreSanitizedJsonDict
 from backend.core.redaction import format_clean_error
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import (
@@ -19,6 +20,7 @@ from backend.runtime.bridge._helpers import (
     redact_api_payload,
     reject_nonfinite_json,
     safe_limiter_wait,
+    sanitize_finite_json,
 )
 from backend.runtime.bridge.universe_guard import UniverseMismatchError
 from backend.session.auth import AntiBotChallengeError
@@ -204,6 +206,19 @@ def resolve_asset_file(ui_dir: Path, path: str) -> tuple[Path | None, int, str]:
     if not cand_path.is_file():
         return None, HTTPStatus.NOT_FOUND, str(redact_api_payload(f"Missing UI asset {rel_asset}"))
     return cand_path, HTTPStatus.OK, ASSET_CONTENT_TYPES.get(cand_path.suffix.lower(), "application/octet-stream")
+
+
+def encode_json_response_bytes(
+    body: Mapping[str, object],
+    *,
+    sanitize_fn: Callable[[dict[str, object]], object] | None = None,
+) -> bytes:
+    """Serialize a JSON response mapping, reusing pre-encoded UTF-8 bytes when attached."""
+    if isinstance(body, PreEncodedJsonDict) and isinstance(body.encoded_bytes, (bytes, bytearray)):
+        return bytes(body.encoded_bytes)
+    eff_sanitize = sanitize_finite_json if sanitize_fn is None else sanitize_fn
+    clean_body = body if isinstance(body, PreSanitizedJsonDict) else eff_sanitize(dict(body))
+    return json.dumps(clean_body, allow_nan=False).encode("utf-8")
 
 
 def build_shutting_down_response(exc: BaseException) -> dict[str, object]:

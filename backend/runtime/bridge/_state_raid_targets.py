@@ -19,6 +19,28 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._raid_risk import apply_raid_risk_blocks
 
 
+def _load_per_target_raid_stats(ctx: BridgeContext) -> Mapping[str, object]:
+    if ctx.db is None:
+        return {}
+    get_stats = ctx.db.get_raid_stats
+    tok = ctx.db_telemetry_changes_token()
+    if tok is not None and ctx.raid_stats_cache_key == (tok, get_stats) and ctx.raid_stats_cache is not None:
+        stats: object = ctx.raid_stats_cache
+    elif tok is not None:
+        stats = get_stats()
+        if isinstance(stats, Mapping):
+            ctx.raid_stats_cache_key = (tok, get_stats)
+            ctx.raid_stats_cache = dict(stats)
+    else:
+        stats = (
+            get_stats(include_telemetry_summary=False)
+            if supports_kwarg(get_stats, "include_telemetry_summary")
+            else get_stats()
+        )
+    raw_pt = stats.get("per_target") if isinstance(stats, Mapping) else None
+    return raw_pt if isinstance(raw_pt, Mapping) else {}
+
+
 def enrich_raid_target_rows(
     ctx: BridgeContext,
     rows: Sequence[Mapping[str, object]],
@@ -26,18 +48,7 @@ def enrich_raid_target_rows(
     """Attach per-target battle/launch history and in-memory target cooldown blocks onto raid target rows."""
     if not rows:
         return ()
-    per_target: Mapping[str, object] = {}
-    if ctx.db is not None:
-        get_stats = ctx.db.get_raid_stats
-        stats = (
-            get_stats(include_telemetry_summary=False)
-            if supports_kwarg(get_stats, "include_telemetry_summary")
-            else get_stats()
-        )
-        if isinstance(stats, Mapping):
-            raw_pt = stats.get("per_target")
-            if isinstance(raw_pt, Mapping):
-                per_target = raw_pt
+    per_target = _load_per_target_raid_stats(ctx)
 
     enriched: list[dict[str, object]] = []
     for raw in rows:

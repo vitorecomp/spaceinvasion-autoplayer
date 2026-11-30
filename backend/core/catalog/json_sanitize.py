@@ -299,3 +299,9 @@ def sanitize_json_tree(
 
 class PreSanitizedJsonDict(dict[str, Any]):
     """Dictionary whose values are already JSON-safe and redacted for HTTP transmission."""
+
+
+class PreEncodedJsonDict(PreSanitizedJsonDict):
+    """Pre-sanitized dictionary carrying optional pre-encoded UTF-8 JSON bytes."""
+
+    encoded_bytes: bytes | None = None

@@ -2,7 +2,16 @@
 
 from __future__ import annotations
 
+from typing import NoReturn, Protocol
+
+from backend.core.bounded_poll import (
+    SyncBudgetTimeoutError,
+    get_active_poll_deadline_remaining,
+    was_active_poll_deadline_triggered,
+)
 from backend.core.hostile_fast import is_p0_escape_fast_active
+from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._guards_diag import is_renderer_timeout
 
 FRAME_PROBE_JS: str = (
     "return {"
@@ -77,11 +86,75 @@ def resolve_wait_poll_interval() -> float:
     return 0.05 if is_p0_escape_fast_active() else 0.2
 
 
+def raise_if_frame_sync_budget_low(frame_id: str, expected_action: str | None, exc: BaseException) -> None:
+    """Abort a slow renderer wait early when an active tick/message sync budget is expired or nearly out."""
+    if was_active_poll_deadline_triggered() or (
+        (rem_sync := get_active_poll_deadline_remaining()) is not None and rem_sync <= 0.5
+    ):
+        raise SyncBudgetTimeoutError(
+            f"Sync budget expired during renderer timeout on {frame_id} ({expected_action or 'ready'})."
+        ) from exc
+
+
+def raise_frame_wait_timeout(frame_id: str, expected_action: str | None) -> NoReturn:
+    """Raise `SyncBudgetTimeoutError` when bounded by sync budget, otherwise `SpaceInvasionAuthError`."""
+    label = f"{frame_id} ({expected_action or 'ready'})"
+    if was_active_poll_deadline_triggered() or (
+        (rem_sync := get_active_poll_deadline_remaining()) is not None and rem_sync <= 0.0
+    ):
+        raise SyncBudgetTimeoutError(f"Sync budget expired waiting for frame {label}.")
+    raise SpaceInvasionAuthError(f"Timed out waiting for frame {label}.")
+
+
+def normalize_sid_query(raw_sid: str) -> str:
+    """Normalize a raw SpaceInvasion session identifier into `sid=<token>` or empty string."""
+    cleaned = str(raw_sid or "").strip().lstrip("?&")
+    if not cleaned:
+        return ""
+    if cleaned.lower().startswith("sid="):
+        token = cleaned[4:].strip()
+        return f"sid={token}" if token else ""
+    return f"sid={cleaned}"
+
+
+class _NavRetryProto(Protocol):
+    def recover_renderer_timeout(self) -> None: ...
+    def try_read_landed_frame(
+        self, frame_id: str, expected_action: str | None, *, nav_token: str | None = None
+    ) -> str | None: ...
+
+
+def recover_nav_timeout(
+    nav: _NavRetryProto,
+    frame_id: str,
+    action: str,
+    nav_exc: BaseException,
+    attempt: int,
+    nav_token: str | None,
+    verb: str,
+) -> str | None:
+    """Recover once on renderer timeout during navigation or raise auth/sync-budget error on retry exhaustion."""
+    if not is_renderer_timeout(nav_exc):
+        raise nav_exc
+    raise_if_frame_sync_budget_low(frame_id, action, nav_exc)
+    if attempt >= 1:
+        raise SpaceInvasionAuthError(f"Renderer timed out {verb} {action}.") from nav_exc
+    nav.recover_renderer_timeout()
+    landed = nav.try_read_landed_frame(frame_id, action, nav_token=nav_token)
+    if landed is None:
+        raise_if_frame_sync_budget_low(frame_id, action, nav_exc)
+    return landed
+
+
 __all__ = [
     "FRAME_PROBE_JS",
     "HF_SID_JS",
     "frame_html_usable_after_probe",
     "frame_ready_for_wait",
     "is_p0_interactive_dom_usable",
+    "normalize_sid_query",
+    "raise_frame_wait_timeout",
+    "raise_if_frame_sync_budget_low",
+    "recover_nav_timeout",
     "resolve_wait_poll_interval",
 ]

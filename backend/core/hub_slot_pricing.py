@@ -270,6 +270,25 @@ def is_high_value_station(
     return priced_action_rph(act, state=state) >= float(eff) - 1e-6
 
 
+def is_ranked_discovery_spy(act: ActionValueLike) -> bool:
+    """Return True when ready `SPY` is a first-seen raid discovery scout with a positive EV rate."""
+    if str(act.kind or "").strip().upper() != "SPY" or not bool(act.executable_now):
+        return False
+    if "(free slot)" in str(act.target_name or "").strip().lower():
+        return False
+    reason_l = str(act.reason or "").lower()
+    if (
+        not reason_l
+        or "[hold:" in reason_l
+        or "stale" in reason_l
+        or "colony" in reason_l
+        or "verify" in reason_l
+        or "safety" in reason_l
+    ):
+        return False
+    return extract_attack_rph(act) > 0.0
+
+
 def is_high_value_hub_convoy(act: ActionValueLike, *, state: object | None = None) -> bool:
     """Return True when ready `P2 TRANSPORT` is a valued `Hub convoy:` (or carries priced `res/h`)."""
     if str(act.kind or "").strip().upper() != "TRANSPORT" or not bool(act.executable_now):
@@ -316,6 +335,11 @@ def unified_high_value_fleet_rph(
         return p_rph if p_rph > 0.0 else None
     if kind == "TRANSPORT":
         return priced_action_rph(act, state=state) if is_high_value_hub_convoy(act, state=state) else None
+    if kind == "SPY":
+        if not is_ranked_discovery_spy(act):
+            return None
+        p_rph = extract_attack_rph(act)
+        return p_rph if p_rph > 0.0 else None
     if kind == "ATTACK":
         if require_floor_for_attack and (eff_floor is None or eff_floor <= 0.0):
             return None
@@ -381,6 +405,7 @@ __all__ = [
     "is_high_value_station",
     "is_hub_slot_cost_held",
     "is_hub_slot_pricing_active",
+    "is_ranked_discovery_spy",
     "p2_value_sort_key",
     "priced_action_rph",
     "priced_slot_rph",

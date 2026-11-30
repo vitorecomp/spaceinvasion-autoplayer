@@ -27,6 +27,7 @@ from backend.runtime.api.handlers._galaxy_intel_sectors_summary import (
     build_sectors_summary,
     resolve_sector_config,
 )
+from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
 from backend.runtime.bridge._helpers import safe_api_float, sanitize_json_dict
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._sweep_modes import query_strategic_plan_for_ctx, resolve_ctx_home_galaxy
@@ -261,6 +262,7 @@ def build_scanned_sectors_response(
         or preview_all_galaxies is not None
     )
     use_strat_q = has_strat_preview or str(queue_mode or "").strip().lower() == "strategic"
+    ensure_boot_decision_caches_ready(bridge.ctx)
     with bridge.ctx.intel_read_lock:
         origin_coords = _resolve_origin_coords(bridge.ctx.last_state, req_pid)
         orig_gsp = parse_origin_gsp(origin_coords)

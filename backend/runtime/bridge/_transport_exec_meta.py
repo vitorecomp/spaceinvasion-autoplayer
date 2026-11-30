@@ -14,6 +14,7 @@ from backend.core.colony_escape_reserve import (
 )
 from backend.core.model import FLEET_SLOTS_FILLED_KEY, GameState, PlannedAction
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY
+from backend.runtime.bridge._boot_warmup import refresh_state_for_boot_warmup
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_fuel_runtime import attach_escape_fuel_raid_stats
 from backend.runtime.bridge._event_calendar import attach_event_rubble_stats
@@ -139,6 +140,8 @@ def prepare_execution_state(
     attach_fn = hooks.on_attach_raid_stats if hooks is not None else on_attach_raid_stats
     if planned.kind == "ESCAPE_FLIGHT" and attach_fn is not None:
         return attach_fn(state)
+    if planned.kind != "ESCAPE_FLIGHT":
+        state = refresh_state_for_boot_warmup(ctx, state)
     if planned.kind in _RESERVE_ACTION_KINDS:
         return attach_reserve_exec_metadata(
             ctx,
