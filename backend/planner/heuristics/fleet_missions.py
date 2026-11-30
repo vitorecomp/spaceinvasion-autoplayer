@@ -14,6 +14,7 @@ from backend.combat.slot_yardstick import (
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.raid_slots import is_priority_raid_slot_action, keep_slots_for_large_raids
+from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._fleet_assembly import (
     _KEPT_RAIDS_BEYOND_CAP as _KEPT_RAIDS_BEYOND_CAP,
@@ -92,6 +93,7 @@ def _gate_hub_convoys(
     for act_hc in raw_convoys:
         exec_p = ctx.planet_by_id.get(act_hc.planet_id, ctx.pools.origin)
         max_hc = ctx.max_slots_for(exec_p)
+        save_res = ctx.save_res_for(exec_p)
         spy_res = slots.spy_res_for(ctx, exec_p)
         col_res = col_res_by_planet.get(exec_p.planet_id, 0)
         slot_idx = ctx.used_slots_for(exec_p) + tr_dispatch.get(exec_p.planet_id, 0)
@@ -102,13 +104,16 @@ def _gate_hub_convoys(
         if can_hc and slot_idx >= max_hc:
             can_hc = False
             rsn = _append_slot_full_or_escape_hold(rsn, ctx, exec_p, slot_idx)
-        elif can_hc and spy_res > 0 and slot_idx >= max_hc - spy_res:
+        elif can_hc and save_res > 0 and slot_idx >= max_hc - save_res:
+            can_hc = False
+            rsn = append_standing_save_relaunch_hold(rsn, slot_idx, max_hc, save_res)
+        elif can_hc and spy_res > 0 and slot_idx >= max_hc - save_res - spy_res:
             can_hc = False
             if "reserved for spy" not in rsn.lower():
                 rsn += (
                     f" [Hold: Fleet slot reserved for Spy probes ({slot_idx}/{max_hc} in flight, {spy_res} reserved)]"
                 )
-        elif can_hc and col_res > 0 and slot_idx >= max_hc - spy_res - col_res:
+        elif can_hc and col_res > 0 and slot_idx >= max_hc - save_res - spy_res - col_res:
             can_hc = False
             if "reserved for colony" not in rsn.lower():
                 rsn += (
@@ -129,7 +134,7 @@ def _gate_hub_convoys(
                 low_dispatched[exec_p.planet_id] = low_dispatched.get(exec_p.planet_id, 0) + 1
         if allow_tr and act_hc.executable_now:
             cur_res = tr_res_by_planet.get(exec_p.planet_id, 0)
-            tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - spy_res))
+            tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - save_res - spy_res))
         gated.append(replace(act_hc, executable_now=can_hc, reason=rsn))
     return gated
 
@@ -227,7 +232,7 @@ def _finalize_combat_plan(
     return keep_slots_for_large_raids(
         planned,
         {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
-        {p.planet_id: ctx.max_slots_for(p) for p in state.planets},
+        {p.planet_id: max(0, ctx.max_slots_for(p) - ctx.save_res_for(p)) for p in state.planets},
         state=state,
     )
 
