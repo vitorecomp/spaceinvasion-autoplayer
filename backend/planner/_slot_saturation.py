@@ -242,7 +242,7 @@ def resolve_planet_marginal_vec4(
     entry = by_p.get(str(pid)) or (by_p.get(coords) if coords else None)
     p_rph = coerce_finite_float(entry.get("marginal_rph"), 0.0) if isinstance(entry, Mapping) else 0.0
     if base_rph > 0.0:
-        target_rph = p_rph if p_rph > 0.0 else base_rph
+        target_rph = min(p_rph, base_rph) if p_rph > 0.0 else base_rph
         scale = max(0.0, target_rph) / base_rph
         return (base_vec[0] * scale, base_vec[1] * scale, base_vec[2] * scale, base_vec[3] * scale)
     if p_rph > 0.0:
