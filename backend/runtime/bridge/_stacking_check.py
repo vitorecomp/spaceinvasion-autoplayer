@@ -25,6 +25,7 @@ from backend.runtime.bridge._boot_probation import get_api_boot_ts, is_boot_prob
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 
@@ -335,7 +336,12 @@ def sync_stacking_check_if_due(
     now_ts: float | None = None,
 ) -> bool:
     """When an active multi-production has aged >= 60s, read Hub `internalEconomy` once and classify."""
-    if ctx.db is None or ctx.rate_limit_remaining() > 0.0 or has_active_hostile_attack(state):
+    if (
+        ctx.db is None
+        or ctx.rate_limit_remaining() > 0.0
+        or has_active_hostile_attack(state)
+        or is_planet_switch_hold_active(ctx)
+    ):
         return False
     eff_now = round(safe_api_float(now_ts, time.time()) if now_ts is not None else time.time(), 3)
     cur = _load_stacking_state(ctx)

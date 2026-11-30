@@ -14,6 +14,7 @@ from backend.core.page_cost import (
     GateEventRow,
     LootBucketRow,
     PageSample,
+    _pages_by_purpose_in_window,
     compute_page_cost_economics,
     default_page_cost_economics,
 )
@@ -53,6 +54,41 @@ def _extract_page_sample(ts: float, raw_empire: object) -> PageSample | None:
     if not clean:
         return None
     return (float(ts), boot_id, clean)
+
+
+def query_inactive_refresh_pages_24h(
+    session: Session,
+    *,
+    now: float,
+    purpose: str = "inactive_galaxy_refresh",
+    live_boot_id: str = "",
+    live_by_purpose: Mapping[str, float] | None = None,
+) -> int:
+    """Return rolling 24h page loads logged under `purpose` across restarts + live in-memory counters."""
+    eff_now = float(now)
+    win_start = max(0.0, eff_now - 86_400.0)
+    lead_start = max(0.0, win_start - _LEAD_SECONDS)
+    raw_samples = session.execute(
+        select(PlanEvalSample.ts, PlanEvalSample.empire_json)
+        .where(PlanEvalSample.ts >= lead_start, PlanEvalSample.ts <= eff_now + 60.0)
+        .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
+    ).all()
+    samples: list[PageSample] = []
+    for ts_v, emp_raw in raw_samples:
+        ps = _extract_page_sample(to_float(ts_v, 0.0), emp_raw)
+        if ps is not None:
+            samples.append(ps)
+    if live_by_purpose:
+        live_clean: dict[str, float] = {
+            str(k): fv for k, v in live_by_purpose.items() if (fv := to_float(v, 0.0)) > 0.0
+        }
+        if live_clean:
+            samples.append((eff_now, str(live_boot_id or ""), live_clean))
+    if samples and samples[0][0] >= win_start:
+        # Preserve single/first in-window sample counts instead of skipping samples[0] as a pre-window baseline.
+        samples.insert(0, (win_start, "__window_start_baseline__", {}))
+    pages = _pages_by_purpose_in_window(samples, win_start, eff_now + 60.0)
+    return max(0, int(round(pages.get(purpose, 0.0))))
 
 
 def _extract_gate_galaxy_views(raw_details: object) -> int:

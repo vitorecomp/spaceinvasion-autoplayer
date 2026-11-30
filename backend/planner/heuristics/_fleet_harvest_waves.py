@@ -9,7 +9,6 @@ import math
 from backend.combat.harvest_floor import RecycleCostGate
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core.config import StrategyConfig
-from backend.core.hub_slot_pricing import priced_slot_rph
 from backend.core.model import GameState
 from backend.planner.heuristics._fleet_context import _FleetContext
 from backend.planner.heuristics._fleet_harvest_metrics import (
@@ -34,6 +33,7 @@ from backend.planner.heuristics._fleet_harvest_metrics import fragment_hold_for_
 from backend.planner.heuristics._fleet_harvest_metrics import (
     is_same_planet_coords as is_same_planet_coords,
 )
+from backend.planner.heuristics._fleet_raid_prep import hub_pricing_refs_for_ctx, priced_slot_rph_fast
 from backend.planner.heuristics._types import PlannedAction
 
 
@@ -56,6 +56,7 @@ def _select_best_exec_wave(
     docked_s11_by_pid: Mapping[int, int] | None = None,
 ) -> tuple[_RecycleCandidate | None, bool]:
     entry = payload.entry
+    hub_refs = hub_pricing_refs_for_ctx(ctx, state)
     exec_waves: list[tuple[tuple[int, float, int, float, int], _RecycleCandidate]] = []
     for base in payload.candidates:
         t0, t1 = tier_fn(base)
@@ -100,7 +101,7 @@ def _select_best_exec_wave(
         ):
             continue
         same_p = 0 if is_same_planet_coords(dyn.planet, entry.norm_coords) else 1
-        cand_p = priced_slot_rph(dyn.rph, state=state, planet_id=dyn.planet.planet_id, duration_h=dyn.flight_s / 3600.0)
+        cand_p = priced_slot_rph_fast(dyn.rph, dyn.flight_s / 3600.0, hub_refs.get(dyn.planet.planet_id))
         exec_waves.append(((same_p, -cand_p, -dyn.exp_rubble, dyn.flight_s, dyn.planet.planet_id), dyn))
     if not exec_waves:
         return None, False
@@ -129,6 +130,7 @@ def _fallback_held_recycle_wave(
     with_hulls = [c for c in payload.candidates if docked.get(c.planet.planet_id, 0) > 0]
     if not with_hulls:
         return None
+    hub_refs = hub_pricing_refs_for_ctx(ctx, state)
     pick_base = min(
         with_hulls,
         key=lambda c: (
@@ -137,7 +139,7 @@ def _fallback_held_recycle_wave(
             if soft_s11.get(c.planet.planet_id, 0) >= c.qty
             else (1 if soft_s11.get(c.planet.planet_id, 0) > 0 else 2),
             0 if is_same_planet_coords(c.planet, entry.norm_coords) else 1,
-            -priced_slot_rph(c.rph, state=state, planet_id=c.planet.planet_id, duration_h=c.flight_s / 3600.0),
+            -priced_slot_rph_fast(c.rph, c.flight_s / 3600.0, hub_refs.get(c.planet.planet_id)),
             -c.exp_rubble,
             c.planet.planet_id,
         ),
@@ -300,6 +302,7 @@ def pick_best_followup_wave_rph(
     if rem_debris <= 0 or payload.is_event or ctx.tutorial_recycle_pending:
         return None
     need_s11 = max(1, math.ceil(rem_debris / per_rec_cap))
+    hub_refs = hub_pricing_refs_for_ctx(ctx, state)
     best_rph: float | None = None
     for base in payload.candidates:
         if not base.can_exec or base.hold_inflight:
@@ -336,7 +339,7 @@ def pick_best_followup_wave_rph(
             is not None
         ):
             continue
-        c_p = priced_slot_rph(cand.rph, state=state, planet_id=cand.planet.planet_id, duration_h=cand.flight_s / 3600.0)
+        c_p = priced_slot_rph_fast(cand.rph, cand.flight_s / 3600.0, hub_refs.get(cand.planet.planet_id))
         if best_rph is None or c_p > best_rph:
             best_rph = c_p
     return best_rph

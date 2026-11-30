@@ -32,6 +32,11 @@ from backend.runtime.bridge._resume_safe import (
     activate_stale_resume_on_event,
     maybe_trigger_stale_ai_replan_at_resume,
 )
+from backend.runtime.bridge._shutdown import (
+    begin_bridge_shutdown,
+    check_and_emit_unclean_shutdown_event,
+    is_shutting_down,
+)
 from backend.runtime.bridge._snapshot_rebuilder import (
     configure_snapshot_rebuild_interval,
     get_snapshot_rebuild_stats,
@@ -86,6 +91,7 @@ class ModularGameApiBridge:
         executor_max_limiter_wait: float | None = 8.0,
         sessions_dir: Path | None = None,
         registry: CommandRegistry[BrowserBridgeFacade] | None = None,
+        defer_initial_snapshot: bool = False,
     ) -> None:
         self.ctx = BridgeContext(
             debug_port=debug_port,
@@ -148,6 +154,9 @@ class ModularGameApiBridge:
             execution=self.execution,
             views=self.views,
         )
+        self._hydrate_and_emit_boot_events(defer_initial_snapshot=defer_initial_snapshot)
+
+    def _hydrate_and_emit_boot_events(self, *, defer_initial_snapshot: bool) -> None:
         self.lifecycle.hydrate_persisted_bridge_state()
         ensure_boot_probation_initialized(self.ctx)
         check_specialization_env_on_startup(self.ctx)
@@ -155,6 +164,7 @@ class ModularGameApiBridge:
         if self.ctx.db is not None:
             self.state_cache.refresh_raid_targets_locked(limit=100)
             self.intel_sync.hydrate_colony_attempt_seen()
+            check_and_emit_unclean_shutdown_event(self.ctx)
             record_boot_event(self.ctx)
             if activate_stale_resume_on_event(self.ctx, trigger="api_boot"):
                 self.lifecycle.persist_runtime_state()
@@ -163,7 +173,10 @@ class ModularGameApiBridge:
                     evaluate_gate_fn=self.planner_jobs.evaluate_ai_planner_gate_locked,
                     start_ai_fn=self.planner_jobs.start_ai_planner_job,
                 )
-        self.views.publish_snapshot()
+        if defer_initial_snapshot:
+            self.ctx.snapshot_dirty = True
+        else:
+            self.views.publish_snapshot()
 
     @property
     def debug_port(self) -> int:
@@ -225,8 +238,20 @@ class ModularGameApiBridge:
     def _db(self, value: RuntimeDatabaseGateway | None) -> None:
         self.ctx.db = value
 
-    def close(self) -> None:
-        self.lifecycle.close()
+    def begin_shutdown(self) -> bool:
+        """Enter shutdown drain: reject new browser commands & planner jobs and cancel background workers."""
+        return begin_bridge_shutdown(self.ctx)
+
+    def schedule_initial_snapshot_rebuild(self) -> bool:
+        """Warm the initial dashboard snapshot on the background rebuilder after HTTP bind."""
+        return self.views.schedule_background_rebuild()
+
+    def close(
+        self, *, browser_drain_timeout_s: float | None = None, persist_lock_timeout_s: float | None = None
+    ) -> None:
+        self.lifecycle.close(
+            browser_drain_timeout_s=browser_drain_timeout_s, persist_lock_timeout_s=persist_lock_timeout_s
+        )
         wait_for_operator_alerts(self.ctx)
 
     def __enter__(self) -> ModularGameApiBridge:
@@ -258,7 +283,7 @@ class ModularGameApiBridge:
                 ):
                     self.galaxy_sweep.preempt_galaxy_sweep_if_running("Preempted by P0 emergency Escape Flight.")
                 resp = self.registry.dispatch(self._facade, payload, browser_lock=self.ctx.tracked_browser_lock)
-                if cmd_norm in ("plan", "tick_once"):
+                if cmd_norm in ("plan", "tick_once") and not is_shutting_down(self.ctx):
                     self.planner_jobs.maybe_trigger_ai_drift_replan()
                 if spec is not None and spec.needs_browser and isinstance(resp, Mapping):
                     if isinstance(resp, PreSanitizedJsonDict):

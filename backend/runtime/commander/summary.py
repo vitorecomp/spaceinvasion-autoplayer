@@ -12,7 +12,6 @@ from backend.core.coercion import fmt_compact_int
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._executor_plan import (
-    ActionDedupKey,
     action_dedup_key,
     decode_matching_state,
     idle_shipyard_planet_ids,
@@ -277,6 +276,7 @@ def should_stop_batch_for_control(
     res_dict: Mapping[str, object] | None = None,
     on_control_stop: Callable[[str], None] | None = None,
     logger: logging.Logger | None = None,
+    action: object | None = None,
 ) -> bool:
     """Check response stop flags and `/bot_status` pause/gates before continuing a live batch."""
     if stop_early:
@@ -285,7 +285,7 @@ def should_stop_batch_for_control(
         ):
             on_control_stop("paused")
         return True
-    if live and is_automation_paused_or_gated(api, logger=logger):
+    if live and is_automation_paused_or_gated(api, logger=logger, action=action):
         if on_control_stop is not None:
             on_control_stop("paused")
         return True
@@ -390,9 +390,7 @@ def finalize_tick_next_action(
 ) -> PlannedAction | None:
     """Compute the final `next_action` summary after tick execution finishes."""
     next_action = pick_next_action(actions, actual_action, after_live_execution=after_live)
-    skip_keys: set[ActionDedupKey] = (
-        {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
-    )
+    skip_keys = {action_dedup_key(actual_action)} if (not after_live and actual_action is not None) else set()
     idle_pids = idle_shipyard_planet_ids(state) if is_ai_planner else frozenset()
     best_ready = pick_next_ready_action(
         actions, skip_keys, set(), is_ai_planner=is_ai_planner, idle_shipyard_pids=idle_pids, state=state

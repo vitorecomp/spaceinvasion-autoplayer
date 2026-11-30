@@ -110,6 +110,9 @@ describe("EconomyFocusToggle in ScannerHud", () => {
     expect(modal.textContent).toContain("1,570 owned SB");
     expect(modal.textContent).toContain("2027-05-07");
     expect(modal.textContent).toContain("168h");
+    expect(modal.textContent).toContain("Forecast of 29 Nov 2026");
+    expect(modal.textContent).toContain("1.56M / 1,562,134 pts");
+    expect(modal.textContent).not.toContain("2.27M");
 
     // Cancel closes dialog without sending any command.
     fireEvent.click(container.querySelector("#btn-economy-focus-cancel") as HTMLButtonElement);
@@ -126,6 +129,9 @@ describe("EconomyFocusToggle in ScannerHud", () => {
     expect(rankModal.textContent).toContain("-5,406 SB/yr vs Starbases");
     expect(rankModal.textContent).toContain("2027-03-27");
     expect(rankModal.textContent).toContain("2027-03-15");
+    expect(rankModal.textContent).toContain("Forecast of 29 Nov 2026");
+    expect(rankModal.textContent).toContain("1.56M / 1,562,134 pts");
+    expect(rankModal.textContent).not.toContain("2.27M");
     fireEvent.click(container.querySelector("#btn-economy-focus-cancel") as HTMLButtonElement);
     expect(container.querySelector("#economy-focus-confirm-modal")).toBeNull();
   });
@@ -236,5 +242,8 @@ describe("EconomyFocusToggle in ScannerHud", () => {
     expect(modal.textContent).toContain("Clean Endogenous");
     expect(modal.textContent).toContain("1,012 owned SB");
     expect(modal.textContent).toContain("2027-10-13");
+    expect(modal.textContent).toContain("Forecast of 29 Nov 2026");
+    expect(modal.textContent).toContain("1.56M / 1,562,134 pts");
+    expect(modal.textContent).not.toContain("2.27M");
   });
 });

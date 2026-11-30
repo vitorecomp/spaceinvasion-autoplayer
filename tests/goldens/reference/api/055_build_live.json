@@ -1761,6 +1761,7 @@
      "colonize_max_fields": null,
      "colonize_min_fields": null,
      "coords": "03:120:03",
+     "defence_hidden": false,
      "defense": {
       "d1": 2
      },
@@ -1769,6 +1770,7 @@
      "expected_rt_seconds": 3273.26,
      "fleet": {},
      "has_debris": false,
+     "has_known_mines": false,
      "has_spy_intel": true,
      "is_inactive": true,
      "is_spacia": false,

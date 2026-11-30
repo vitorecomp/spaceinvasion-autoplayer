@@ -21,6 +21,7 @@ from backend.core.gate_probation import (
 )
 from backend.core.hostile_alerts import ENEMY_SPY_WATCH_UNTIL_META_KEY, is_enemy_spy_alert
 from backend.core.model import FleetAlert, GameState
+from backend.core.planet_switch_hold import parse_planet_switch_hold_active
 from backend.runtime.commander._escape_retry import (
     FAST_ESCAPE_MIN_SECONDS,
     collect_escape_fuel_shortfall_waits,
@@ -150,6 +151,7 @@ def parse_bot_control_snapshot(
     )
     cleared_ts, sec_since_clear, gate_probation = parse_bot_ctrl_probation_fields(bot_ctrl)
     api_boot_ts, sec_since_boot = parse_bot_ctrl_boot_fields(bot_ctrl)
+    hold_active, hold_kind, hold_rem = parse_planet_switch_hold_active(bot_ctrl)
 
     raw_home_age = safe_finite_float(bot_ctrl.get("seconds_since_last_valid_home_observation"))
     home_obs_age_s = raw_home_age if raw_home_age is not None and raw_home_age >= 0.0 else None
@@ -188,6 +190,10 @@ def parse_bot_control_snapshot(
         gate_probation=gate_probation,
         stale_resume_observe_only=bool(bot_ctrl.get("stale_resume_observe_only", False)),
         stale_resume_awaiting_fresh_plan=bool(bot_ctrl.get("stale_resume_awaiting_fresh_plan", False)),
+        planet_switch_hold_active=hold_active,
+        planet_switch_hold_kind=hold_kind,
+        planet_switch_hold_remaining_seconds=hold_rem,
+        p0_escape_flight_ready=bool(bot_ctrl.get("p0_escape_flight_ready", False)),
     )
 
 
@@ -363,10 +369,7 @@ def _compute_base_wakeup_seconds(
 
     if state is not None:
         collect_queue_waits(
-            state,
-            fuel_shortfall_seen=fuel_shortfall_seen,
-            cand_waits=cand_waits,
-            fast_waits=fast_waits,
+            state, fuel_shortfall_seen=fuel_shortfall_seen, cand_waits=cand_waits, fast_waits=fast_waits
         )
 
     best_cand_eff: float | None = None
@@ -387,13 +390,9 @@ def _compute_base_wakeup_seconds(
 
 
 def resolve_wake_bounds(
-    strategy_cfg: CommanderConfigLike,
-    *,
-    has_cli_interval: bool,
-    cli_interval_s: float,
+    strategy_cfg: CommanderConfigLike, *, has_cli_interval: bool, cli_interval_s: float
 ) -> tuple[float, float]:
     """Compute effective `(min_interval_s, max_idle_s)` from CLI override or resolved `strategy_cfg`."""
     cfg_batch_s = max(5.0, min(86400.0, float(safe_cmd_int(strategy_cfg.action_batch_interval_seconds, 120))))
     eff_min_s = cli_interval_s if has_cli_interval else cfg_batch_s
-    eff_max_s = eff_min_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_s, 900.0)
-    return eff_min_s, eff_max_s
+    return eff_min_s, (eff_min_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_s, 900.0))

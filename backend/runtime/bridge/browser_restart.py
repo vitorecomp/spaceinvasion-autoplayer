@@ -31,6 +31,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._planet_switch_hold import reset_planet_switch_hold_baseline
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
@@ -151,6 +152,7 @@ def _run_locked_restart_sequence(
             fresh_login=fresh_mode,
             monotonic_fn=monotonic_fn,
         )
+        reset_planet_switch_hold_baseline(ctx, clear_blocked_hold=True)
         elapsed_s = max(0.0, monotonic_fn() - start_m)
         end_ts = (attempt_ts + elapsed_s) if now_ts is not None else time.time()
         return record_restart_success(

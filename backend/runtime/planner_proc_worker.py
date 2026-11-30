@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 import json
 import os
 import resource
+import signal
 import sys
 import threading
 from typing import TextIO
@@ -17,6 +18,12 @@ from backend.core.coercion import sanitize_json_tree
 from backend.core.env import PLANNER_PROC_DB_DSN_ENV, pop_env, scrub_configured_webhook
 from backend.core.redaction import redact_sensitive
 from backend.db.dsn import redact_db_url
+from backend.planner.parallel import (
+    PlannerPoolAbortedError,
+    abort_active_planner_pools,
+    install_pdeathsig,
+    reset_planner_pool_abort,
+)
 from backend.runtime._planner_proc_jobs import ChildCancelledError, run_ai_job, run_co_job
 
 _CHILD_RUNTIME_ERRORS: tuple[type[BaseException], ...] = (
@@ -60,8 +67,10 @@ def _watch_cancel_fd(cancel_fd: int, cancel_event: threading.Event) -> None:
     try:
         os.read(cancel_fd, 64)
         cancel_event.set()
+        abort_active_planner_pools()
     except OSError:
         cancel_event.set()
+        abort_active_planner_pools()
     finally:
         try:
             os.close(cancel_fd)
@@ -91,9 +100,17 @@ def _parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
 def main(argv: Sequence[str] | None = None) -> int:
     """Execute one Config Optimizer or AI-Planner child request and write NDJSON events."""
     args = _parse_args(argv)
+    install_pdeathsig(signal.SIGKILL)
+    reset_planner_pool_abort()
     db_dsn = pop_env(PLANNER_PROC_DB_DSN_ENV, "").strip()
     cancel_event = threading.Event()
     write_lock = threading.Lock()
+
+    def _on_sigterm(_signum: int, _frame: object) -> None:
+        cancel_event.set()
+        abort_active_planner_pools()
+
+    signal.signal(signal.SIGTERM, _on_sigterm)
     res_stream = os.fdopen(args.result_fd, "w", encoding="utf-8", buffering=1)
     emit = _make_emitter(res_stream, write_lock)
     cancel_thread = threading.Thread(
@@ -118,7 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError(f"Unsupported planner worker job kind: {kind!r}")
         emit(done)
         return 0
-    except ChildCancelledError as exc:
+    except (ChildCancelledError, PlannerPoolAbortedError) as exc:
         try:
             emit({"type": "cancelled", "error": _redact_error(exc)})
         except OSError:
@@ -131,6 +148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             pass
         return 1
     finally:
+        abort_active_planner_pools()
         try:
             res_stream.close()
         except OSError:
