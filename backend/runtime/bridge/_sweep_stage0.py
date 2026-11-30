@@ -72,6 +72,10 @@ def query_stage0_inactive_refresh_plan_for_ctx(
             stage0_systems = None
         except BRIDGE_RUNTIME_ERRORS:
             stage0_systems = None
+    if raid_targets_override is None:
+        from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
+
+        ensure_boot_decision_caches_ready(ctx)
     raids = (
         raid_targets_override
         if raid_targets_override is not None

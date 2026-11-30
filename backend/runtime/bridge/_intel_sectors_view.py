@@ -244,6 +244,9 @@ def build_scanned_sectors_payload(
     """Build the full `scanned_sectors` command payload under `ctx.intel_read_lock`."""
     eff_inc = bool(galaxy and galaxy > 0) if include_unscanned is None else bool(include_unscanned)
     is_preview = preview_refresh_pct is not None or preview_sweep_pages is not None or preview_all_galaxies is not None
+    from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
+
+    ensure_boot_decision_caches_ready(ctx)
     with ctx.intel_read_lock:
         now_ts = time.time()
         cfg = ctx.strategy_config

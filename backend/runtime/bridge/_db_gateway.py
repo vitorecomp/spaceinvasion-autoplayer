@@ -111,6 +111,7 @@ class RuntimeDatabaseGateway(
                 backup_fn=backup_fn,
                 allow_stamp_existing=allow_stamp_existing,
                 verify_schema=verify_schema,
+                check_db_exists=False,
             )
         return cls(store, postgres_url=dsn, run_startup_maintenance=run_startup_maintenance)
 

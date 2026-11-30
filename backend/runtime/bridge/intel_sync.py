@@ -263,9 +263,9 @@ class IntelSyncService:
         """Merge uninhabited colony candidates into `state.raid_targets` when expansion is enabled."""
         return merge_colony_candidates_for_ctx(self._ctx, state, cfg)
 
-    def hydrate_colony_attempt_seen(self) -> None:
-        """Hydrate seen colony attempt cache from DB."""
-        hydrate_colony_attempt_seen_for_ctx(self._ctx)
+    def hydrate_colony_attempt_seen(self) -> bool:
+        """Hydrate seen colony attempt cache from DB; return False on transient DB failure."""
+        return hydrate_colony_attempt_seen_for_ctx(self._ctx)
 
     def record_new_colonies_locked(self, prev: GameState | None, cur: GameState) -> None:
         """Record newly settled/kept secondary colonies into the colony trial ledger."""
