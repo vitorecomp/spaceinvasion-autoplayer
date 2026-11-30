@@ -2,14 +2,75 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import cast
+from collections.abc import Collection, Mapping, Sequence
+import logging
+from typing import Protocol, cast
+
+import requests
 
 from backend.core.coercion import coerce_int
-from backend.core.model import GameState as ModelGameState
-from backend.core.model import PlannedAction, is_asteroid_planet
+from backend.core.config import StrategyConfig
+from backend.core.gate_probation import apply_tick_gate_probation
+from backend.core.model import GameState, PlannedAction, game_state_from_dict, is_asteroid_planet
+from backend.core.night_save_flush import reconcile_tick_night_flush_holds
+from backend.core.redaction import format_clean_error
+from backend.core.resume_safe_filter import filter_actions_for_stale_resume
 from backend.planner.heuristics import _count_planet_building_queues
-from backend.runtime.commander._types import GameStateCmdLike
+from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
+from backend.runtime.commander.errors import safe_finite_float
+from backend.runtime.commander_client import GameApiError
+
+_LOGGER = logging.getLogger("backend.runtime.commander")
+
+
+class _HomeObsLike(Protocol):
+    def update_from_response(self, res: Mapping[str, object], *, assume_zero_if_absent: bool = False) -> None: ...
+
+
+def apply_home_check_response(state: GameStateCmdLike, home_res: Mapping[str, object]) -> GameStateCmdLike:
+    """Merge refreshed `fleet_alerts`, `active_queues`, and active planet onto `state`."""
+    from dataclasses import replace
+
+    if not isinstance(state, GameState):
+        return state
+    has_alerts = "fleet_alerts" in home_res
+    has_queues = "active_queues" in home_res
+    decoded = game_state_from_dict(
+        {
+            "fleet_alerts": home_res.get("fleet_alerts") if has_alerts else (),
+            "active_queues": home_res.get("active_queues") if has_queues else (),
+        }
+    )
+    next_alerts = decoded.fleet_alerts if has_alerts else state.fleet_alerts
+    next_queues = decoded.active_queues if has_queues else state.active_queues
+    next_pid = state.active_planet_id
+    obs_pid = coerce_int(home_res.get("observed_active_planet_id"), 0)
+    if obs_pid > 0 and any(p.planet_id == obs_pid for p in state.planets):
+        next_pid = obs_pid
+    return replace(state, fleet_alerts=next_alerts, active_queues=next_queues, active_planet_id=next_pid)
+
+
+def run_home_check_refresh(
+    api: CommanderApiLike,
+    state: GameStateCmdLike,
+    home_obs: _HomeObsLike,
+) -> GameStateCmdLike:
+    """Invoke `home_check`, update `home_obs`, and merge returned alerts/queues onto `state`."""
+    try:
+        home_res = api.send_command({"command": "home_check"})
+    except (requests.RequestException, GameApiError) as exc:
+        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(exc))
+        raise
+    if not isinstance(home_res, Mapping) or not bool(home_res.get("ok")):
+        err_msg = (
+            str(home_res.get("error") or "home_check returned an error response.")
+            if isinstance(home_res, Mapping)
+            else "home_check returned an unexpected non-mapping response."
+        )
+        _LOGGER.warning("[CMD] Mid-batch home_check failed: %s", format_clean_error(err_msg))
+        raise GameApiError(err_msg)
+    home_obs.update_from_response(home_res, assume_zero_if_absent=True)
+    return apply_home_check_response(state, home_res)
 
 
 def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence[PlannedAction]) -> bool:
@@ -17,7 +78,7 @@ def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence
     active_p = state.active_planet()
     if active_p is None:
         return False
-    st_legacy = cast(ModelGameState, state)
+    st_legacy = cast(GameState, state)
     b_queued = _count_planet_building_queues(st_legacy, st_legacy.active_planet(), is_active_planet=True)
     is_astro = is_asteroid_planet(active_p.planet_type)
     has_cmd = coerce_int((state.specs or {}).get("construction_commander", 0), 0) > 0
@@ -50,4 +111,49 @@ def should_refresh_buildings_for_wait(state: GameStateCmdLike, actions: Sequence
     return False
 
 
-__all__ = ["should_refresh_buildings_for_wait"]
+def finalize_tick_actions(
+    cur_st: GameStateCmdLike,
+    chosen: list[PlannedAction],
+    *,
+    cfg: StrategyConfig,
+    last_gate_cleared_ts: float | None,
+    api_boot_ts: float | None,
+    eff_now: float,
+    eff_obs_only: bool,
+    eff_await_plan: bool,
+    home_obs_stale: bool,
+    night_flush_wait_rounds_by_pid: dict[int, int] | None,
+    attempted_keys: Collection[tuple[object, ...]] | None,
+) -> list[PlannedAction]:
+    """Apply post-gate probation, stale-resume hold filter, and night standing-save flush holds."""
+    prob_chosen = apply_tick_gate_probation(
+        cur_st,
+        cfg.gate_probation_minutes,
+        chosen,
+        last_gate_cleared_ts=last_gate_cleared_ts,
+        api_boot_ts=api_boot_ts,
+        now_ts=eff_now,
+    )
+    stale_chosen = filter_actions_for_stale_resume(
+        prob_chosen, observe_only=eff_obs_only, awaiting_fresh_plan=eff_await_plan
+    )
+    return reconcile_tick_night_flush_holds(
+        cast(GameState, cur_st),
+        stale_chosen,
+        cfg,
+        last_gate_cleared_ts=last_gate_cleared_ts,
+        api_boot_ts=api_boot_ts,
+        now_ts=eff_now,
+        home_observation_stale=bool(home_obs_stale or eff_obs_only),
+        wait_rounds_by_pid=night_flush_wait_rounds_by_pid,
+        attempted_keys=attempted_keys,
+    )
+
+
+_ = safe_finite_float
+__all__ = [
+    "apply_home_check_response",
+    "finalize_tick_actions",
+    "run_home_check_refresh",
+    "should_refresh_buildings_for_wait",
+]

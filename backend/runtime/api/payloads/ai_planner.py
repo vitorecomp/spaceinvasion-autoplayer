@@ -222,6 +222,42 @@ class AiPlannerStepsPage:
 
 
 @dataclass(frozen=True)
+class AiPlannerGrowthBuildoutPlanet:
+    """Per-planet Growth build-out step counts and Config Optimizer goal status."""
+
+    planet_id: int
+    coords: str
+    name: str
+    plan_steps_done: int
+    plan_steps_total: int
+    has_optimizer_goals: bool
+    optimizer_goals_reached: bool
+    optimizer_buildings_reached: int
+    optimizer_buildings_total: int
+    optimizer_levels_remaining: int
+
+
+@dataclass(frozen=True)
+class AiPlannerGrowthBuildout:
+    """Live Growth build-out progress (`done / total`) and per-planet Config Optimizer goal completion."""
+
+    economy_focus: str
+    plan_economy_focus: str
+    plan_matches_focus: bool
+    growth_steps_done: int
+    growth_steps_total: int
+    growth_steps_remaining: int
+    growth_progress_pct: float
+    buildout_complete: bool
+    plan_steps_completed: int
+    plan_steps_total: int
+    optimizer_goals_reached_count: int
+    optimizer_goals_total_planets: int
+    co_run_id: int | None = field(default=None, metadata=OPT)
+    planets: list[AiPlannerGrowthBuildoutPlanet] = field(default_factory=list, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class AiPlannerGetPayload:
     """Response envelope for `ai_planner_get`."""
 
@@ -239,6 +275,7 @@ class AiPlannerGetPayload:
     transport_matrix: JsonDict | None = field(default=None, metadata=OPT)
     transport_demand: JsonDict | None = field(default=None, metadata=OPT)
     adaptive_status: AiPlannerAdaptiveStatus | None = field(default=None, metadata=OPT)
+    growth_buildout: AiPlannerGrowthBuildout | None = field(default=None, metadata=OPT)
     search: JsonDict | None = field(default=None, metadata=OPT)
     graph: JsonDict | None = field(default=None, metadata=OPT)
     steps_page: AiPlannerStepsPage = field(default_factory=AiPlannerStepsPage, metadata=OPT)

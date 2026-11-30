@@ -10,6 +10,7 @@ from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import ColonyEscapeReservePlan, ColonyReserveEntry
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
@@ -62,7 +63,7 @@ def compute_colony_waiting_cargo_needs(
     rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
     warn_ratio = _resolve_storage_warn_ratio(cfg, None)
     max_wait_s = colony_reserve_max_wait_seconds(
-        payback_window_days=getattr(cfg, "payback_window_days", 14.0),
+        payback_window_days=effective_payback_window_days(cfg, default=14.0),
         valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
         has_end_date=(rem_end_h is not None),
     )

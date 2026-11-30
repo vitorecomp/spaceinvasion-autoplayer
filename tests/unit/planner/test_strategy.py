@@ -2471,18 +2471,49 @@ class TestStrategyPlanner(unittest.TestCase):
         self.assertEqual(throt.target_level, 0)
         self.assertTrue(throt.executable_now)
 
-        # 2. Fleet base (b10) scales at P2 when concurrent flight slots (1 + b10 = 2) are saturated by high-value flights
-        # (Low-value Recycle + Spy alone only triggers when legacy ai_slot_saturation_enabled=False).
+        # 2. Fleet base (b10) scales at P2 only once running slot-saturation telemetry meets the usable cap
+        #    (live queues alone with 0 DB samples never unlock b10 when ai_slot_saturation_enabled=True;
+        #     legacy live-queue behavior still applies when ai_slot_saturation_enabled=False).
         prio_low = plan_actions(st_full, config=cfg, now_ts=4000.0)
         self.assertIsNone(
             next((a for a in prio_low if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)
         )
-        st_high = replace(
+        st_high_no_samples = replace(
             st_full,
             active_queues=(
                 QueueJob("fleet", "Attack [02:380:05]", 1, "00:12:00"),
                 QueueJob("fleet", "Transport [02:381:12]", 1, "00:02:10"),
             ),
+        )
+        self.assertIsNone(
+            next(
+                (
+                    a
+                    for a in plan_actions(st_high_no_samples, config=cfg, now_ts=4000.0)
+                    if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")
+                ),
+                None,
+            )
+        )
+        st_high = replace(
+            st_high_no_samples,
+            raid_stats={
+                "slot_saturation": {
+                    "window_hours": 48.0,
+                    "by_planet": {
+                        "12476": {
+                            "samples": 80,
+                            "min_samples": 60,
+                            "sat_samples": 60,
+                            "last_limit": 2,
+                            "last_level": 1,
+                            "usable_limit": 1,
+                            "mean_flights_48h": 1.0,
+                            "peak_flights_48h": 1,
+                        }
+                    },
+                }
+            },
         )
         prio_acts = plan_actions(st_high, config=cfg, now_ts=4000.0)
         fb_act = next((a for a in prio_acts if a.target_id == 10 and a.kind in ("BUILD", "WAIT_RESOURCES")), None)

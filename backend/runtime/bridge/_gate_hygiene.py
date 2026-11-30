@@ -14,6 +14,7 @@ from weakref import WeakKeyDictionary
 
 from backend.core.redaction import redact_text
 from backend.core.research_queue_state import is_research_slot_busy
+from backend.runtime.bridge import _message_detail_fallback
 from backend.runtime.bridge._boot_probation import serialize_boot_and_limiter_payload
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_page_floor import (
@@ -353,6 +354,7 @@ def build_hygiene_runtime_payload(ctx: BridgeContext, *, now_wall: float, now_mo
     return {
         **serialize_gate_hygiene_state(ctx, now_wall=now_wall),
         **serialize_message_hygiene_state(ctx, now_wall=now_wall, now_mono=now_mono),
+        **_message_detail_fallback.serialize_detail_expand_failures(ctx),
         **serialize_state_freshness(ctx, now_wall=now_wall, now_mono=now_mono),
         **serialize_boot_and_limiter_payload(ctx, now_wall=now_wall, now_mono=now_mono),
     }
@@ -364,6 +366,7 @@ def hydrate_hygiene_runtime_payload(
     """Restore gate, message, and planet-freshness hygiene state from persisted runtime_state."""
     hydrate_gate_hygiene_state(ctx, rt_data, now_wall=now_wall)
     hydrate_message_hygiene_state(ctx, rt_data, now_wall=now_wall, now_mono=now_mono)
+    _message_detail_fallback.hydrate_detail_expand_failures(ctx, rt_data)
     hydrate_state_freshness(ctx, rt_data, now_wall=now_wall, now_mono=now_mono)
 
 

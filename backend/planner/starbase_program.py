@@ -9,6 +9,7 @@ from backend.core.account_end import extract_account_end_utc, resolve_remaining_
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.model import PlannedAction, Resources
 from backend.core.ship_timing import clamp_ship_build_quantity, max_ship_order_quantity_before_end
+from backend.planner._jit_reserve import compute_jit_action_reserve
 from backend.planner._starbase_capacity import (
     STARBASE_CAPACITY_PREFIX,
     STARBASE_STOCK_BACKLOG_DAYS,
@@ -221,6 +222,10 @@ def compute_planet_reserved_cost(
     existing_plan: Sequence[PlannedAction] = (),
     *,
     extra_reserved: object | None = None,
+    state: object | None = None,
+    plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
+    apply_hub_jit: bool = False,
 ) -> Resources:
     """Return cost reserved for `planet`'s next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
     pid = int(planet.planet_id)
@@ -247,10 +252,14 @@ def compute_planet_reserved_cost(
         mult = 1
         if act.kind in ("BUILD", "WAIT_RESOURCES") and not saw_build:
             saw_build = True
+            if apply_hub_jit and not act.executable_now:
+                cost = compute_jit_action_reserve(act, cost=cost, state=state, plan_result=plan_result, now_ts=now_ts)
         elif act.kind == "RESEARCH" and not saw_research:
             if "running" in rsn.lower():
                 continue
             saw_research = True
+            if apply_hub_jit and not act.executable_now:
+                cost = compute_jit_action_reserve(act, cost=cost, state=state, plan_result=plan_result, now_ts=now_ts)
         elif act.kind == "BUILD_SHIP" and str(act.priority or "").strip().upper() == "P1":
             mult = max(1, coerce_int(act.target_level, 1))
         else:
@@ -273,9 +282,20 @@ def compute_hub_reserved_cost(
     existing_plan: Sequence[PlannedAction] = (),
     *,
     extra_reserved: object | None = None,
+    state: object | None = None,
+    plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> Resources:
     """Return cost reserved for the hub's next planned `BUILD`/`WAIT_RESOURCES`, `RESEARCH`, and P1 `BUILD_SHIP` steps."""
-    return compute_planet_reserved_cost(hub, existing_plan, extra_reserved=extra_reserved)
+    return compute_planet_reserved_cost(
+        hub,
+        existing_plan,
+        extra_reserved=extra_reserved,
+        state=state,
+        plan_result=plan_result,
+        now_ts=now_ts,
+        apply_hub_jit=(state is not None or plan_result is not None),
+    )
 
 
 def _fmt_millions(amount: int) -> str:
@@ -378,6 +398,7 @@ def _build_planet_sink_action(
     min_wf: int,
     existing_plan: Sequence[PlannedAction],
     reserved_cost: object | None,
+    plan_result: Mapping[str, object] | None = None,
     now_ts: float | None = None,
 ) -> PlannedAction | None:
     if not cfg_bool(config, "starbase_sink_enabled", True):
@@ -390,7 +411,15 @@ def _build_planet_sink_action(
     cost, offer_ok = _resolve_starbase_ship_offer(planet)
     if cost.is_zero() or not offer_ok:
         return None
-    reserve = compute_planet_reserved_cost(planet, existing_plan, extra_reserved=reserved_cost if is_hub else None)
+    reserve = compute_planet_reserved_cost(
+        planet,
+        existing_plan,
+        extra_reserved=reserved_cost if is_hub else None,
+        state=state,
+        plan_result=plan_result,
+        now_ts=now_ts,
+        apply_hub_jit=is_hub,
+    )
     res = as_resources(planet.resources)
     above = Resources(
         pig_iron=max(0, res.pig_iron - reserve.pig_iron),
@@ -640,6 +669,7 @@ def plan_starbase_program_actions(
     include_gather: bool = False,
     now_ts: float | None = None,
     station_cooldowns: Mapping[int, float] | None = None,
+    plan_result: Mapping[str, object] | None = None,
 ) -> list[PlannedAction]:
     """Emit Imperial starbase program actions: factory/capacity P1, first squadron P1, multi-shipyard sink P2, gather."""
     if not program_unlock_active(state, config):
@@ -698,6 +728,7 @@ def plan_starbase_program_actions(
                 min_wf=min_wf,
                 existing_plan=sink_context,
                 reserved_cost=reserved_cost,
+                plan_result=plan_result,
                 now_ts=now_ts,
             )
             if sink_act is not None:

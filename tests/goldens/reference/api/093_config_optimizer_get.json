@@ -248,6 +248,24 @@
     },
     "planets": [
      {
+      "b10_goal_detail": {
+       "floor_level": 4,
+       "held_below_wanted": false,
+       "hold_reason": "",
+       "mean_flights": 0.0,
+       "min_samples": 60,
+       "payback_days": null,
+       "payback_passes": false,
+       "payback_window_days": 14.0,
+       "peak_flights": 0,
+       "samples": 1,
+       "sat_samples": 0,
+       "sat_share": 0.0,
+       "target_level": 4,
+       "usable_slots": 4,
+       "wanted_level": 4,
+       "window_hours": 48.0
+      },
       "buildings": [
        {
         "building": "Pig iron mine",
@@ -543,6 +561,24 @@
       ]
      },
      {
+      "b10_goal_detail": {
+       "floor_level": 2,
+       "held_below_wanted": false,
+       "hold_reason": "",
+       "mean_flights": 0.0,
+       "min_samples": 60,
+       "payback_days": null,
+       "payback_passes": false,
+       "payback_window_days": 14.0,
+       "peak_flights": 0,
+       "samples": 1,
+       "sat_samples": 0,
+       "sat_share": 0.0,
+       "target_level": 2,
+       "usable_slots": 2,
+       "wanted_level": 2,
+       "window_hours": 48.0
+      },
       "buildings": [
        {
         "building": "Pig iron mine",
@@ -825,6 +861,24 @@
       ]
      },
      {
+      "b10_goal_detail": {
+       "floor_level": 1,
+       "held_below_wanted": false,
+       "hold_reason": "",
+       "mean_flights": 0.0,
+       "min_samples": 60,
+       "payback_days": null,
+       "payback_passes": null,
+       "payback_window_days": null,
+       "peak_flights": 0,
+       "samples": 1,
+       "sat_samples": 0,
+       "sat_share": 0.0,
+       "target_level": 1,
+       "usable_slots": 1,
+       "wanted_level": 1,
+       "window_hours": 48.0
+      },
       "buildings": [
        {
         "building": "Pig iron mine",

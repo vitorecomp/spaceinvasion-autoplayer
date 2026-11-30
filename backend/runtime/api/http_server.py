@@ -37,6 +37,7 @@ from backend.runtime.api._http_helpers import (
     resolve_asset_file,
 )
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge._after_state_delta import bot_compact_state_scope
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     SERVER_BOOT_ID,
@@ -310,12 +311,14 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         body: dict[str, object] = {}
         extra_headers: dict[str, str] | None = None
         bot_summary = (self.headers.get("X-SpaceInvasion-Summary") or "").strip().lower() == "bot"
+        compact_state = (self.headers.get("X-SpaceInvasion-State") or "").strip().lower() == "delta"
         t0 = timing_perf_counter()
         with browser_cmd_timing_scope() as cmd_timing:
             try:
                 payload = read_post_body_json(self.rfile, self.headers.get("Content-Length"))
                 with (
                     bot_command_summary_scope(bot_summary),
+                    bot_compact_state_scope(compact_state),
                     automation_caller_scope(self.headers.get("X-SpaceInvasion-Automation")),
                 ):
                     body = self.bridge.handle_command(payload)

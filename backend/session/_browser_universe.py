@@ -7,6 +7,7 @@ import time
 from typing import Any, Optional, Protocol
 
 from backend.core import catalog as game_data
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.session._browser_driver import (
     BROWSER_DOM_ERRORS,
     By,
@@ -77,8 +78,9 @@ def _handle_antibot_or_raise(
 
 def _extract_portal_universes(driver: Any, wait_seconds: float = 2.5) -> tuple[UniverseOption, ...]:
     """Read portal universes from live `window.SI_TPL.startPortal` JS or HTML."""
-    deadline = time.monotonic() + _finite_bounded_timeout(wait_seconds, default=2.5, min_val=0.0, max_val=60.0)
-    while True:
+    wait_s = _finite_bounded_timeout(wait_seconds, default=2.5, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
+
+    def _step() -> tuple[bool, tuple[UniverseOption, ...]]:
         try:
             js_data = driver.execute_script(
                 "var p = window.SI_TPL && window.SI_TPL.startPortal;"
@@ -87,25 +89,32 @@ def _extract_portal_universes(driver: Any, wait_seconds: float = 2.5) -> tuple[U
             )
         except BROWSER_DOM_ERRORS:
             js_data = None
-
         cur_url = getattr(driver, "current_url", "") or BASE_URL
         raw_instances = js_data.get("instances") if isinstance(js_data, dict) else None
         if isinstance(raw_instances, (list, tuple)) and raw_instances:
             parsed = universes_from_portal_data(
-                game_data.safe_key(js_data.get("sid") or ""),
-                list(raw_instances),
-                cur_url,
+                game_data.safe_key(js_data.get("sid") or ""), list(raw_instances), cur_url
             )
             if parsed:
-                return parsed
-
+                return True, parsed
         parsed_html = extract_universes(getattr(driver, "page_source", "") or "", cur_url)
         if parsed_html:
-            return parsed_html
+            return True, parsed_html
+        if not _is_portal_authenticated(driver):
+            return True, ()
+        return False, ()
 
-        if time.monotonic() >= deadline or not _is_portal_authenticated(driver):
-            return ()
-        time.sleep(0.2)
+    res, _ = run_bounded_poll(
+        _step,
+        timeout_s=wait_s,
+        poll_s=0.2,
+        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+        wait_label="browser_universe.extract_portal_universes",
+        clock_fn=lambda: time.monotonic(),
+        sleep_fn=lambda s: time.sleep(s),
+        emit_timeout_event=True,
+    )
+    return res or ()
 
 
 _CLICK_PORTAL_UNIVERSE_JS = """
@@ -177,34 +186,43 @@ def _wait_for_universe_entry(
     previous_handles: Optional[list[str]] = None,
 ) -> bool:
     """Wait until universe navigation settles on `indexGame.es` (across open tabs)."""
-    deadline = time.monotonic() + _finite_bounded_timeout(config.timeout, default=15.0, min_val=0.05, max_val=15.0)
+    wait_s = _finite_bounded_timeout(config.timeout, default=15.0, min_val=0.05, max_val=15.0)
     prev_set = set(previous_handles or [])
-    while time.monotonic() < deadline:
+
+    def _step() -> tuple[bool, bool]:
         _handle_antibot_or_raise(driver, config, wait_for_manual_gate)
         if find_and_switch_game_tab(driver):
-            return True
-
-        handles = list(getattr(driver, "window_handles", None) or [])
-        for handle in handles:
+            return True, True
+        for handle in list(getattr(driver, "window_handles", None) or []):
             if handle in prev_set:
                 continue
             try:
                 driver.switch_to.window(handle)
                 cur_new = (getattr(driver, "current_url", "") or "").lower()
-                if "indexgame.es" in cur_new or "uni" in cur_new:
-                    if find_and_switch_game_tab(driver) or "action=externallogin" not in cur_new:
-                        return True
+                if ("indexgame.es" in cur_new or "uni" in cur_new) and (
+                    find_and_switch_game_tab(driver) or "action=externallogin" not in cur_new
+                ):
+                    return True, True
             except BROWSER_DOM_ERRORS:
                 continue
-
         cur = (getattr(driver, "current_url", "") or "").lower()
-        if "indexgame.es" in cur or "uni" in cur:
-            if _element_if_visible(driver, By.ID, "F_Hauptframe") is not None:
-                return True
-            if "action=externallogin" not in cur:
-                return True
-        time.sleep(0.2)
-    return False
+        if ("indexgame.es" in cur or "uni" in cur) and (
+            _element_if_visible(driver, By.ID, "F_Hauptframe") is not None or "action=externallogin" not in cur
+        ):
+            return True, True
+        return False, False
+
+    entered, _ = run_bounded_poll(
+        _step,
+        timeout_s=wait_s,
+        poll_s=0.2,
+        max_timeout_s=15.0,
+        wait_label="browser_universe.wait_entry",
+        clock_fn=lambda: time.monotonic(),
+        sleep_fn=lambda s: time.sleep(s),
+        emit_timeout_event=True,
+    )
+    return bool(entered)
 
 
 __all__ = [

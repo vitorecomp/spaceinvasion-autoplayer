@@ -12,6 +12,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webdriver import WebDriver
 from selenium.webdriver.remote.webelement import WebElement
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._messages_plan import MessageExpandTask, extract_opened_read_body
 from backend.session.client._protocols import (
@@ -217,16 +218,22 @@ def read_report_popup(
         if not ok:
             return "", warn
 
-        popup_handle = ""
-        open_deadline = client_monotonic() + min(4.0, max(0.5, state.timeout))
-        while client_monotonic() <= open_deadline:
+        def _find_popup() -> tuple[bool, str]:
             for handle in _list_window_handles(driver):
                 if handle != main_handle and handle not in before_handles:
-                    popup_handle = handle
-                    break
-            if popup_handle:
-                break
-            client_sleep(0.1)
+                    return True, handle
+            return False, ""
+
+        popup_handle, _ = run_bounded_poll(
+            _find_popup,
+            timeout_s=min(4.0, max(0.5, state.timeout)),
+            poll_s=0.1,
+            max_timeout_s=4.0,
+            wait_label="messages.popup_open",
+            clock_fn=client_monotonic,
+            sleep_fn=client_sleep,
+            emit_timeout_event=True,
+        )
         if not popup_handle:
             return "", f"messages:{task.kind}:{task.server_msg_id}: popup did not open"
 
@@ -234,15 +241,25 @@ def read_report_popup(
         popup_warn = ""
         try:
             driver.switch_to.window(popup_handle)
-            ready_deadline = client_monotonic() + min(6.0, max(0.5, state.timeout))
-            while client_monotonic() <= ready_deadline:
+
+            def _read_ready() -> tuple[bool, str]:
                 ready = ""
                 with contextlib.suppress(*SELENIUM_NAV_ERRORS):
                     ready = str(driver.execute_script("return String(document.readyState || '');") or "")
-                popup_html = str(driver.page_source or "")
-                if ready == "complete" and len(popup_html.strip()) >= 40:
-                    break
-                client_sleep(0.1)
+                html_now = str(driver.page_source or "")
+                return (ready == "complete" and len(html_now.strip()) >= 40), html_now
+
+            popup_html_out, _ = run_bounded_poll(
+                _read_ready,
+                timeout_s=min(6.0, max(0.5, state.timeout)),
+                poll_s=0.1,
+                max_timeout_s=6.0,
+                wait_label="messages.popup_ready",
+                clock_fn=client_monotonic,
+                sleep_fn=client_sleep,
+                emit_timeout_event=True,
+            )
+            popup_html = str(popup_html_out or "")
             guards.check_page_guards(popup_html)
         except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
             raise
@@ -303,14 +320,22 @@ def read_battle_hover(
         if cell is not None:
             scroll_into_view(driver, cell)
             hover_element(driver, cell)
-            deadline = client_monotonic() + min(2.5, max(0.6, state.timeout))
-            captured = ""
-            while client_monotonic() <= deadline:
+
+            def _poll_hover() -> tuple[bool, str]:
                 cand = _read_visible_battle_overlay(driver)
-                if cand and cand != prev_overlay:
-                    captured = cand
-                    break
-                client_sleep(0.12)
+                return (True, cand) if (cand and cand != prev_overlay) else (False, "")
+
+            captured_out, _ = run_bounded_poll(
+                _poll_hover,
+                timeout_s=min(2.5, max(0.6, state.timeout)),
+                poll_s=0.12,
+                max_timeout_s=2.5,
+                wait_label="messages.battle_hover",
+                clock_fn=client_monotonic,
+                sleep_fn=client_sleep,
+                emit_timeout_event=True,
+            )
+            captured = str(captured_out or "")
             _move_pointer_off_bsum(driver)
             if captured:
                 guards.check_page_guards(captured)

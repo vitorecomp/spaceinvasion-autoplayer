@@ -7,6 +7,7 @@ import math
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
+from backend.core.economy_focus import hub_lender_withholds_starbase_reserve
 from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
 from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, extract_page_cost_economics
@@ -133,7 +134,9 @@ def compute_hub_lendable_resources(
         if not (act.kind == "RESEARCH" and "running" in _safe_strategy_str(act.reason).lower())
     ]
     resv = list(_collect_p01_reserved_by_planet(filtered_plan).get(hub.planet_id, [0, 0, 0, 0]))
-    _reserve_listed_hub_starbase_orders(hub, cfg, existing_plan, resv, state=state, now_ts=now_ts)
+    withhold_sb = hub_lender_withholds_starbase_reserve(cfg)
+    if withhold_sb:
+        _reserve_listed_hub_starbase_orders(hub, cfg, existing_plan, resv, state=state, now_ts=now_ts)
     if state is not None:
         from backend.planner._urplasma_co import compute_hub_research_reserved_total
 
@@ -142,7 +145,7 @@ def compute_hub_lendable_resources(
         )
         for idx, amt in enumerate(_res_tuple(res_tot)):
             resv[idx] += amt
-    h_vals = _res_tuple(horizon_reserve)
+    h_vals = _res_tuple(horizon_reserve) if withhold_sb else (0, 0, 0, 0)
     cur_vals = _res_tuple(hub.resources)
     sto_vals = _res_tuple(hub.storage)
     pad_floor = resolve_pad_fuel_floor_spice(state, hub, cfg, now_ts=now_ts, fallback_floor=500)
@@ -340,25 +343,19 @@ def summarize_hub_lender(
             for rk in _RESOURCE_KEYS:
                 sent[rk] = max(0, _safe_strategy_int(raw_sent.get(rk), 0))
 
-    lendable = Resources()
-    horizon_reserve = Resources()
-    capacity_need = Resources()
-    inflow_horizon = Resources()
-    reserve_starbases = 0
-    binding_n = 0.0
+    lendable, horizon_reserve, capacity_need, inflow_horizon = Resources(), Resources(), Resources(), Resources()
+    reserve_starbases, binding_n, waiting = 0, 0.0, 0
     reserve_mode = _safe_strategy_str(getattr(cfg, "hub_lender_reserve_mode", "binding")).strip().lower() or "binding"
     reserve_basis = "disabled" if not enabled else "unqualified"
-    waiting = 0
     hub, qualified = is_hub_lender_qualified(state, cfg)
     if state is not None and hub is not None and qualified:
-        snap = compute_hub_reserve_snapshot(state, hub, cfg, existing_plan=actions, now_ts=now_ts)
-        reserve_starbases = snap.cap_n
-        horizon_reserve = snap.reserve
-        capacity_need = snap.capacity_need
-        inflow_horizon = snap.inflow_lo
-        binding_n = snap.binding_n
-        reserve_basis = snap.basis
-        reserve_mode = snap.reserve_mode
+        if hub_lender_withholds_starbase_reserve(cfg):
+            snap = compute_hub_reserve_snapshot(state, hub, cfg, existing_plan=actions, now_ts=now_ts)
+            reserve_starbases, horizon_reserve, capacity_need = snap.cap_n, snap.reserve, snap.capacity_need
+            inflow_horizon, binding_n = snap.inflow_lo, snap.binding_n
+            reserve_basis, reserve_mode = snap.basis, snap.reserve_mode
+        else:
+            reserve_basis = "growth (lender first)"
         lendable = compute_hub_lendable_resources(
             hub, cfg, existing_plan=actions, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
         )

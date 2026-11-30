@@ -14,6 +14,7 @@ from backend.core.coords import flight_time_factor as _flight_time_factor
 from backend.core.model import normalize_planet_type
 from backend.planner.ai._problem_queues import DEFAULT_FALLBACK_TIME_FACTOR, estimate_interplanet_transport_seconds
 from backend.planner.ai._solar_ai import add_solar_ship_steps
+from backend.planner.ai._step_pruning import prune_unreachable_steps
 from backend.planner.ai._types import GameStateLike, PlanetLike, is_valid_coords, resources_tuple
 from backend.planner.config_optimizer import (
     RESOURCE_KEYS,
@@ -184,6 +185,7 @@ def generate_and_validate_steps(
     central_planet: int,
     base_hours: Callable[[str, int], float],
     speedup: float = 1.0,
+    drop_unreachable: bool = True,
 ) -> list[dict[str, object]]:
     """Generate causal build/demolish/research/colonize steps and validate reachability."""
     steps: list[dict[str, object]] = []
@@ -207,7 +209,19 @@ def generate_and_validate_steps(
         base_hours=base_hours,
     )
     add_solar_ship_steps(steps, problem_planets, append_step_fn=_append_step, speedup=speedup)
-    _validate_step_reachability(steps, problem_planets, research_target)
+    if drop_unreachable:
+        rt_mut = research_target if isinstance(research_target, dict) else dict(research_target)
+        steps = prune_unreachable_steps(
+            steps,
+            problem_planets,
+            research_now,
+            rt_mut,
+            in_prog_b_max=in_progress_b_max,
+            in_prog_r_max=in_progress_r_max,
+        )
+        _validate_step_reachability(steps, problem_planets, rt_mut)
+    else:
+        _validate_step_reachability(steps, problem_planets, research_target)
     return steps
 
 

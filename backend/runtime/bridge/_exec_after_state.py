@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, replace
+from dataclasses import replace
 import time
 
 from backend.core.model import GameState, PlannedAction
+from backend.runtime.bridge._after_state_delta import attach_after_state_payload
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._boot_probation import note_snapshot_wall_ts
 from backend.runtime.bridge._context import BridgeContext
@@ -75,14 +76,6 @@ def _extract_valid_observed_planet(res: ExecutionResult) -> tuple[int | None, bo
     return valid_pid, conf_bool
 
 
-def _clear_cached_research_queues(ctx: BridgeContext) -> None:
-    if ctx.last_state is not None and any(q.category == "research" for q in ctx.last_state.active_queues):
-        ctx.last_state = replace(
-            ctx.last_state,
-            active_queues=tuple(q for q in ctx.last_state.active_queues if q.category != "research"),
-        )
-
-
 def _record_with_updated_state(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -114,8 +107,11 @@ def _record_with_updated_state(
         != {p.planet_id: p.building_level(8) for p in state.planets}
     ):
         state_to_record = replace(state_to_record, research_offers=())
-    if res.executed and res.action.kind == "CANCEL_RESEARCH":
-        _clear_cached_research_queues(ctx)
+    if res.executed and res.action.kind == "CANCEL_RESEARCH" and ctx.last_state is not None:
+        if any(q.category == "research" for q in ctx.last_state.active_queues):
+            ctx.last_state = replace(
+                ctx.last_state, active_queues=tuple(q for q in ctx.last_state.active_queues if q.category != "research")
+            )
     after_state = state_cache.record_state(
         state_to_record,
         fetched_buildings=(res.action.kind in ("BUILD", "DEMOLISH_BUILDING")),
@@ -213,8 +209,11 @@ def _reread_snapshot_after_exec(
     ):
         snap = replace(snap, research_offers=())
         ctx.last_research_sync_sig = None
-    if res.executed and res.action.kind == "CANCEL_RESEARCH":
-        _clear_cached_research_queues(ctx)
+    if res.executed and res.action.kind == "CANCEL_RESEARCH" and ctx.last_state is not None:
+        if any(q.category == "research" for q in ctx.last_state.active_queues):
+            ctx.last_state = replace(
+                ctx.last_state, active_queues=tuple(q for q in ctx.last_state.active_queues if q.category != "research")
+            )
     try:
         obs_home = bool(client.last_snapshot_observed_home)
     except AttributeError:
@@ -387,8 +386,9 @@ def build_execution_summary(
     if res.action.kind in ("TELEPORTER_INSPECT", "TELEPORTER_JUMP"):
         summary["teleporter"] = get_teleporter_status(ctx)
     if after_state is not None:
-        enriched = hooks.on_attach_raid_stats(after_state) if hooks.on_attach_raid_stats is not None else after_state
-        summary["state"] = sanitize_finite_json(asdict(enriched))
+        attach_after_state_payload(
+            summary, ctx, after_state, res.action, attach_raid_stats_fn=hooks.on_attach_raid_stats
+        )
     if ctx.db is not None:
         summary["manual_queue"] = sanitize_finite_json(ctx.db.get_manual_queue(status="pending", limit=200))
         if not bot_summary:

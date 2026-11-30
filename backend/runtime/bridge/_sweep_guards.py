@@ -21,6 +21,7 @@ from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_g
 from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
+from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._sweep_format import (
     check_sweep_view_price_deferral,
     sweep_debris_backlog_status_for_ctx,
@@ -230,7 +231,7 @@ def check_sweep_start_preconditions_impl(
     check_blocked_fn: Callable[[], tuple[bool, str, bool]],
 ) -> dict[str, object] | None:
     """Return early skip payload if CAPTCHA, P0 escape, post-gate hold, quiet hours, or work blocks sweep."""
-    with ctx.lock:
+    with browser_lock_context("galaxy_sweep_check"), ctx.lock:
         if ctx.bot_control.get("captcha_blocked"):
             return sweep_skip_payload(
                 dry_run,

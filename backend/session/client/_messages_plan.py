@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.parsing._common import attr_str, tag_text
 from backend.parsing._inbox_classify import detect_inbox_flags
+from backend.parsing._inbox_classify import should_expand_read_row as _should_expand_read_row
 from backend.parsing._msg_dom import INNER_MESSAGE_BODY_RE, extract_element_msg_id, is_msg_toolbar_node
 
 SPIO_CALL_RE = re.compile(r"showSpionageReport\s*\(\s*['\"]?(\d{1,20})['\"]?", re.IGNORECASE | re.ASCII)
@@ -33,26 +34,25 @@ class MessageExpandTask:
     fallback_selector: str = ""
 
 
-def _should_expand_read_row(row_text: str, folder_type: str) -> bool:
-    low = row_text.lower()
-    f_low = (folder_type or "").strip().lower()
-    _is_spy, _is_counter_spy, is_battle, is_recycle, is_fleet_station, is_fleet_return = detect_inbox_flags(
-        low=low,
-        subj_low=low,
-        body_for_parse=row_text,
-        subject=row_text,
-        f_low=f_low,
-        norm_coords="",
-        exclude_coords=frozenset(),
-        has_battle_attr=False,
-    )
-    if is_fleet_return or is_fleet_station:
-        return False
-    if any(tok in low for tok in ("transport", "delivered", "geliefert", "liefert")):
-        return False
-    if f_low == "fleet":
-        return is_recycle or is_battle or any(tok in low for tok in ("coloniz", "kolonisier"))
-    return True
+def _expand_task_priority(task: MessageExpandTask, tr: Tag, *, folder_type: str) -> int:
+    if task.kind in ("battle_hover", "battle_popup"):
+        return 0
+    if task.kind == "read_link":
+        row_txt = tag_text(tr)
+        _is_spy, _is_cs, is_battle, _is_rec, _is_stat, _is_ret = detect_inbox_flags(
+            low=row_txt.lower(),
+            subj_low=row_txt.lower(),
+            body_for_parse=row_txt,
+            subject=row_txt,
+            f_low=(folder_type or "").strip().lower(),
+            norm_coords="",
+            exclude_coords=frozenset(),
+            has_battle_attr=False,
+        )
+        return 1 if is_battle else 3
+    if task.kind == "spio_popup":
+        return 2
+    return 4
 
 
 def _extract_row_task(tr: Tag, *, folder_type: str, known_ids: Collection[str]) -> MessageExpandTask | None:
@@ -134,13 +134,13 @@ def plan_message_expansions(
     known_server_msg_ids: Collection[str] = (),
     max_reads: int = 12,
 ) -> list[MessageExpandTask]:
-    """Identify unpersisted visible message rows to read without touching already-stored IDs."""
+    """Identify unpersisted visible message rows to read, prioritizing battle reports first."""
     soup = BeautifulSoup(list_html or "", "html.parser")
     scope = soup.select_one('form[name="messages"]') or soup
     known_set = {str(x).strip() for x in known_server_msg_ids if str(x).strip()}
-    tasks: list[MessageExpandTask] = []
+    prioritized: list[tuple[int, int, MessageExpandTask]] = []
     seen: set[tuple[str, str]] = set()
-    for tr in scope.find_all("tr"):
+    for seq_idx, tr in enumerate(scope.find_all("tr")):
         if not isinstance(tr, Tag):
             continue
         task = _extract_row_task(tr, folder_type=folder_type, known_ids=known_set)
@@ -150,10 +150,9 @@ def plan_message_expansions(
         if key in seen:
             continue
         seen.add(key)
-        tasks.append(task)
-        if len(tasks) >= max(1, max_reads):
-            break
-    return tasks
+        prioritized.append((_expand_task_priority(task, tr, folder_type=folder_type), seq_idx, task))
+    prioritized.sort(key=lambda item: (item[0], item[1]))
+    return [item[2] for item in prioritized[: max(1, max_reads)]]
 
 
 def extract_opened_read_body(page_html: str) -> str:

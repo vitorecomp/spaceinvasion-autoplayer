@@ -234,7 +234,7 @@ const MISC_BUILDING_DETAIL: Record<string, { defaultVal: number; desc: string }>
   },
   b10: {
     defaultVal: 1,
-    desc: "Fixed minimum Fleet base (b10) level per planet (1 = 2 fleet slots, preserving colony-ship opening). When AI slot saturation is active, unsaturated colonies are capped at their built/reserved floor and saturated planets advance at most +1 level.",
+    desc: "Minimum Fleet base (b10) goal per planet (1 = 2 fleet slots). When AI slot saturation is active, unsaturated colonies hold at built/reserved floors and saturated planets advance +1 only when share * marginal slot yield passes payback; the planet row shows the hold reason.",
   },
   b11: {
     defaultVal: 0,

@@ -259,8 +259,22 @@ def _make_stage2_hub_state(
         "attack_marginal_rph": 14_000.0,
         "attack_marginal_hourly": {"pig_iron": 1_400.0, "metal": 4_900.0, "kryptonite": 5_600.0, "spice": 2_100.0},
         "by_planet": {
-            "12476": {"peak_hi_p01_48h": 15, "samples": 20, "last_limit": 15, "marginal_rph": 6_858_917.0},
-            "12477": {"peak_hi_p01_48h": 4, "samples": 20, "last_limit": 13, "marginal_rph": 100_000.0},
+            "12476": {
+                "peak_hi_p01_48h": 15,
+                "samples": 100,
+                "sat_samples": 40,
+                "last_limit": 15,
+                "usable_limit": 14,
+                "marginal_rph": 221_108.0,
+            },
+            "12477": {
+                "peak_hi_p01_48h": 4,
+                "samples": 100,
+                "sat_samples": 0,
+                "last_limit": 13,
+                "usable_limit": 12,
+                "marginal_rph": 100_000.0,
+            },
         },
     }
     rs: dict[str, object] = {"slot_saturation": sat_payload}

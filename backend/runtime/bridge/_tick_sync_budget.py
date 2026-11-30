@@ -157,12 +157,23 @@ def run_post_state_record_syncs(
     include_buildings: bool,
     need_research: bool,
     need_shipyard: bool,
+    fetched_home: bool = False,
+    consume_fast_resume_flag: bool = False,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
     post_gate_permit: PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
     """Run unread-spio & space-pass syncs within tick lock budget, skipping completely during hostile attacks."""
+    from backend.runtime.bridge._resume_safe import apply_post_record_home_resume
+
+    apply_post_record_home_resume(
+        ctx,
+        fetched_home=fetched_home,
+        fast_resume=fast_resume,
+        consume_fast=consume_fast_resume_flag,
+        persist_runtime_fn=persist_runtime_fn,
+    )
     if fast_resume:
         return merged
     budget = active_or_new_tick_sync_budget()
@@ -175,12 +186,9 @@ def run_post_state_record_syncs(
     from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
 
-    if (
-        sync_spio_fn is not None
-        and budget.run_messages(ctx, merged, lambda: sync_spio_fn(client, merged, "normal")) > 0
-    ):
-        merged = record_state_fn(
-            merged,
+    def _record_after_spio(st: GameState) -> GameState:
+        return record_state_fn(
+            st,
             fetched_buildings=include_buildings,
             fetched_research=need_research,
             fetched_shipyard=need_shipyard,
@@ -188,30 +196,25 @@ def run_post_state_record_syncs(
             observed_active_planet=False,
             update_snapshot_ts=False,
         )
-    elif (
-        sync_spio_fn is not None
-        and (not budget.message_sync_ran)
-        and (not budget.hostile_abort)
-        and (not include_buildings)
-        and (not has_active_hostile_attack(merged))
-        and ctx.rate_limit_remaining() <= 0.0
-        and is_overdue_fleet_sync_due(ctx, merged)
-    ):
-        views_before = _safe_total_views(ctx)
-        with overdue_fleet_catchup_scope():
-            catchup_ingested = int(sync_spio_fn(client, merged, "normal") or 0)
-        if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
-            budget.message_sync_ran = True
-        if catchup_ingested > 0:
-            merged = record_state_fn(
-                merged,
-                fetched_buildings=include_buildings,
-                fetched_research=need_research,
-                fetched_shipyard=need_shipyard,
-                fetched_home=False,
-                observed_active_planet=False,
-                update_snapshot_ts=False,
-            )
+
+    if sync_spio_fn is not None:
+        if budget.run_messages(ctx, merged, lambda: sync_spio_fn(client, merged, "normal")) > 0:
+            merged = _record_after_spio(merged)
+        elif (
+            not budget.message_sync_ran
+            and not budget.hostile_abort
+            and not include_buildings
+            and not has_active_hostile_attack(merged)
+            and ctx.rate_limit_remaining() <= 0.0
+            and is_overdue_fleet_sync_due(ctx, merged)
+        ):
+            views_before = _safe_total_views(ctx)
+            with overdue_fleet_catchup_scope():
+                catchup_ingested = int(sync_spio_fn(client, merged, "normal") or 0)
+            if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
+                budget.message_sync_ran = True
+            if catchup_ingested > 0:
+                merged = _record_after_spio(merged)
 
     if is_post_gate_sync_allowed("space_pass"):
         budget.run_panel(
@@ -248,6 +251,7 @@ def record_live_snapshot_and_post_syncs(
 ) -> GameState:
     """Record live snapshot using actual fetch flags and run budgeted post-record syncs."""
     from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
+    from backend.runtime.bridge._resume_safe import should_consume_post_gate_fast_resume
 
     obs_active, obs_home = read_client_snapshot_flags(client)
     act_b, act_r, act_s = read_client_snapshot_fetch_flags(
@@ -256,13 +260,15 @@ def record_live_snapshot_and_post_syncs(
         requested_research=requested_research,
         requested_shipyard=requested_shipyard,
     )
+    fetched_home = bool(include_home and obs_home)
+    consume_fast = should_consume_post_gate_fast_resume(ctx, fetched_home=fetched_home, fast_resume=fast_resume)
     with timed_state_phase("record_state_s"):
         merged = record_state_fn(
             raw_snap,
             fetched_buildings=act_b,
             fetched_research=act_r,
             fetched_shipyard=act_s,
-            fetched_home=bool(include_home and obs_home),
+            fetched_home=fetched_home,
             observed_active_planet=obs_active,
         )
     with timed_state_phase("post_syncs_s"):
@@ -274,6 +280,8 @@ def record_live_snapshot_and_post_syncs(
             include_buildings=act_b,
             need_research=act_r,
             need_shipyard=act_s,
+            fetched_home=fetched_home,
+            consume_fast_resume_flag=consume_fast,
             sync_spio_fn=sync_spio_fn,
             record_state_fn=record_state_fn,
             post_gate_permit=permit,
@@ -290,9 +298,7 @@ def current_tick_sync_budget() -> TickSyncBudget | None:
 
 
 def active_or_new_tick_sync_budget(
-    *,
-    max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK,
-    max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK,
+    *, max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK, max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK
 ) -> TickSyncBudget:
     """Return the active tick budget or a fresh standalone instance when called outside a scope."""
     existing = _ACTIVE_TICK_BUDGET.get()
@@ -313,11 +319,7 @@ def tick_sync_budget_scope(
     if budget is None and existing is not None:
         yield existing
         return
-    eff = (
-        budget
-        if budget is not None
-        else TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
-    )
+    eff = budget or TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
     tok = _ACTIVE_TICK_BUDGET.set(eff)
     try:
         yield eff

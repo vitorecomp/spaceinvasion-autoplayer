@@ -25,6 +25,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
 )
 from backend.runtime.bridge._lifecycle_gates import hydrate_gate_resume_state
+from backend.runtime.bridge._resume_safe import hydrate_resume_safe_payload
 from backend.runtime.bridge.operator_alerts import hydrate_operator_alerts_state
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, load_or_adopt_universe_stamp
 
@@ -142,6 +143,7 @@ def hydrate_timers_and_slots(
     ctx.last_spy_dispatched_at = _wall_to_mono("spy_dispatched_at_wall")
     hydrate_hygiene_runtime_payload(ctx, rt, now_wall=now_wall, now_mono=now_mono)
     hydrate_browser_restart_state(ctx, rt)
+    hydrate_resume_safe_payload(ctx, rt, now_wall=now_wall)
 
 
 def hydrate_transport_and_spend_ledgers(ctx: BridgeContext, rt: Mapping[str, object]) -> None:
@@ -325,6 +327,9 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
 
     load_or_adopt_universe_stamp(ctx, db)
     hydrate_operator_alerts_state(ctx, db)
+    from backend.runtime.bridge._lock_hold_meter import hydrate_lock_hold_stats
+
+    hydrate_lock_hold_stats(ctx, db)
 
 
 def _record_env_seed_warnings(

@@ -10,6 +10,7 @@ from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coords
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import hub_lender_withholds_starbase_reserve
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.eta import compute_action_eta
@@ -220,8 +221,12 @@ def _collect_sorted_lender_candidates(
         )
         if cand is not None:
             candidates.append(cand)
+    rs = getattr(state, "raid_stats", None)
+    raw_starved = rs.get("economy_focus_starved_pid") if isinstance(rs, Mapping) else None
+    starved_pid = int(raw_starved) if isinstance(raw_starved, int) and not isinstance(raw_starved, bool) else 0
     candidates.sort(
         key=lambda c: (
+            0 if (starved_pid > 0 and c.dest.planet_id == starved_pid) else 1,
             0 if c.is_capacity else 1,
             c.payback_days if c.payback_days is not None else float("inf"),
             -(c.saved_hours / max(1, c.cargo_tot)),
@@ -310,8 +315,10 @@ def plan_hub_lender_loans(
     raid_s3_reserve: int = 0,
 ) -> tuple[list[PlannedAction], set[int]]:
     """Plan prioritized `P1 TRANSPORT` hub loans and deduct used cargo/hulls from `pools`."""
-    reserve_s16, horizon_reserve = compute_hub_horizon_reserve(
-        state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts
+    reserve_s16, horizon_reserve = (
+        compute_hub_horizon_reserve(state, hub, cfg, existing_plan=existing_plan, now_ts=now_ts)
+        if hub_lender_withholds_starbase_reserve(cfg)
+        else (0, Resources())
     )
     lendable = compute_hub_lendable_resources(
         hub,
