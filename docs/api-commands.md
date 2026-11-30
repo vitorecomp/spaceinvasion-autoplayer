@@ -91,6 +91,7 @@ Generated automatically from `CommandRegistry`.
 | `teleporter_jump` | Yes | Yes | `TeleporterJumpParams` | Dry-run or execute one Teleporter fleet jump between two portals (dry_run defaults to true). |
 | `throttle_building` | Yes | Yes | `ThrottleBuildingParams` | Adjust a mine or power plant production percentage (0..100 in steps of 10). |
 | `tick_once` | Yes | Yes | `TickOnceParams` | Refresh live state and execute the highest-priority ready action once. |
+| `toplist_read` | Yes | No | `ToplistReadParams` | Read internalToplist via GET (point_type 1/2/3/4/6, place offset, <=4 page views, dry_run defaults to true) and store rows in toplist_snapshots. |
 | `transport` | Yes | Yes | `TransportParams` | Transport resources between own planets. |
 | `universe_research_max` | No | No | `UniverseResearchMaxParams` | Return universe-wide max research levels. |
 | `unlock_transmitter_multi` | No | Yes | `UnlockTransmitterMultiParams` | Clear the x5/x10 Interdimensional Transmitter safety lock after operator inspection. |
@@ -1009,6 +1010,16 @@ Refresh live state and execute the highest-priority ready action once.
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `dry_run` | `bool` | No | `False` | — |
+
+## `toplist_read`
+
+Read internalToplist via GET (point_type 1/2/3/4/6, place offset, <=4 page views, dry_run defaults to true) and store rows in toplist_snapshots.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `point_type` | `str | int` | No | `'1'` | choices=1/2/3/4/6 |
+| `place` | `int` | No | `0` | min=0, max=100000 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `transport`
 

@@ -207,3 +207,110 @@ def test_e2e_rank_watch_guards_two_page_views_purpose_and_ranking_payload() -> N
         assert by_rk[214]["gain_per_day"] == 1_000.0
         # Gap = 587,000 - 585,000 = 2,000; net = 4,000/d -> 0.5d -> 2026-11-30
         assert by_rk[214]["pass_date"] == "2026-11-30"
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_e2e_toplist_read_operator_command_categories_and_guards() -> None:
+    """E2E ``toplist_read`` uses ordinary GET navigation, honors guards & <=4 views, and stores ``point_type``."""
+    PAGE_LEDGER.reset()
+    base_ts = datetime(2026, 11, 29, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    clock = FakeClock(base_ts - 1_200.0)
+    building_p0 = [
+        {"rank": rk, "name": f"Builder{rk}", "alliance": "BLD", "points": 900_000 - rk * 500} for rk in range(1, 101)
+    ]
+    research_p100 = [
+        {"rank": rk, "name": f"Scholar{rk}", "alliance": "RES", "points": 400_000 - rk * 200} for rk in range(101, 201)
+    ]
+    server = FakeSpaceInvasionServer(
+        clock=clock,
+        toplist_pages=_make_toplist_pages(day_offset_pts=0),
+        toplist_pages_by_type={
+            "1": _make_toplist_pages(day_offset_pts=0),
+            "3": {0: building_p0},
+            "4": {100: research_p100},
+        },
+        account_points=580_000,
+        account_rank=215,
+    )
+    harness = E2ETestHarness(server=server, clock=clock, config=StrategyConfig(gate_probation_minutes=15))
+    try:
+        with harness as h:
+            clock.advance(1_200.0)
+            assert h.bridge is not None
+
+            # 1) Dry-run returns preview without browser hits or DB writes.
+            views_before_dry = len(server.page_view_log)
+            dry_resp = requests.post(
+                f"{h.base_url}/command",
+                json={"command": "toplist_read", "point_type": 3, "place": 0},
+                timeout=15,
+            )
+            assert dry_resp.status_code == 200
+            dry_body = dry_resp.json()
+            assert dry_body["dry_run"] is True
+            assert dry_body["executed"] is False
+            assert dry_body["allowed"] is True
+            assert dry_body["point_type"] == "3"
+            assert dry_body["point_type_label"] == "Building"
+            assert dry_body["place"] == 0
+            assert dry_body["page_views_used"] == 0
+            assert dry_body["stored_rows"] == 0
+            assert len(server.page_view_log) == views_before_dry
+
+            # 2) Live execution (Building, place=0) uses GET with pointType=3&place=0, <=4 page views, stores point_type="3".
+            views_before_bld = len(server.page_view_log)
+            live_bld = requests.post(
+                f"{h.base_url}/command",
+                json={"command": "toplist_read", "point_type": 3, "place": 0, "dry_run": False},
+                timeout=15,
+            )
+            assert live_bld.status_code == 200
+            bld_body = live_bld.json()
+            assert bld_body["executed"] is True
+            assert bld_body["point_type"] == "3"
+            assert bld_body["stored_rows"] == 100
+            assert 1 <= int(bld_body["page_views_used"]) <= 4
+            assert bld_body["entries"][0]["name"] == "Builder1"
+            bld_urls = [str(v.get("url") or "") for v in server.page_view_log[views_before_bld:]]
+            assert any("pointType=3" in u and "place=0" in u for u in bld_urls)
+
+            # 3) Live execution (Research, place=100) uses GET with pointType=4&place=100 on the same UTC day.
+            views_before_res = len(server.page_view_log)
+            live_res = requests.post(
+                f"{h.base_url}/command",
+                json={"command": "toplist_read", "point_type": "4", "place": 100, "dry_run": False},
+                timeout=15,
+            )
+            assert live_res.status_code == 200
+            res_body = live_res.json()
+            assert res_body["point_type"] == "4"
+            assert res_body["actual_place"] == 100
+            assert res_body["stored_rows"] == 100
+            assert 1 <= int(res_body["page_views_used"]) <= 4
+            assert res_body["entries"][0]["rank"] == 101
+            assert res_body["entries"][0]["name"] == "Scholar101"
+            res_urls = [str(v.get("url") or "") for v in server.page_view_log[views_before_res:]]
+            assert any("pointType=4" in u and "place=100" in u for u in res_urls)
+
+            # Daily Total watch remains completely independent and still sees zero Total rows for today yet.
+            assert h.bridge.ctx.db is not None
+            assert h.bridge.ctx.db.get_toplist_latest_day_utc(point_type="1") == ""
+            assert h.bridge.ctx.db.get_toplist_latest_day_utc(point_type="3") == "2026-11-29"
+            assert h.bridge.ctx.db.get_toplist_latest_day_utc(point_type="4") == "2026-11-29"
+            bld_samples = h.bridge.ctx.db.get_toplist_watch_samples(point_type="3", window_days=5, now_ts=clock.time())
+            assert len(bld_samples) == 100
+            assert bld_samples[0].name == "Builder1"
+
+            # 4) Probation guard blocks live call with HTTP 400/409 and zero page views.
+            h.bridge.ctx.db.record_runtime_event("gate_cleared", source="test", ts=clock.time() - 60.0)
+            views_before_prob = len(server.page_view_log)
+            prob_resp = requests.post(
+                f"{h.base_url}/command",
+                json={"command": "toplist_read", "point_type": 2, "place": 0, "dry_run": False},
+                timeout=15,
+            )
+            assert prob_resp.status_code == 400
+            assert "probation" in str(prob_resp.json().get("error") or "").lower()
+            assert len(server.page_view_log) == views_before_prob
+    finally:
+        PAGE_LEDGER.reset()

@@ -210,13 +210,18 @@ class GameBrowserClient(ClientCompatMixin):
         return self._frames.navigate_menu(action, priority=priority, open_galaxy_fn=self.open_galaxy)
 
     def open_toplist_page(
-        self, place: int = 0, *, point_type: str = "1", player_type: str = "1", priority: str = "normal"
+        self,
+        place: int = 0,
+        *,
+        point_type: str = "1",
+        player_type: str = "1",
+        priority: str = "normal",
+        force_get: bool = False,
     ) -> str:
-        """Open `internalToplist` page 1 or paginated `place` view via ordinary navigation."""
-        s, f = self._state, self._frames
-        return open_toplist_page_impl(
-            s, f, place=place, point_type=point_type, player_type=player_type, priority=priority
-        )
+        """Open `internalToplist` via menu click (`place=0, pointType=1`) or ordinary GET URL navigation."""
+        args = (self._state, self._frames)
+        kw = {"place": place, "point_type": point_type, "player_type": player_type, "priority": priority}
+        return open_toplist_page_impl(*args, **kw, force_get=force_get)  # type: ignore[arg-type]
 
     def open_universe_missions_tab(self, *, timeout_seconds: float = MISSIONS_WAIT_TIMEOUT_SECONDS) -> str:
         """Click `Missions` tab on `internalUniverse` once and wait for `#uni-quests`."""
