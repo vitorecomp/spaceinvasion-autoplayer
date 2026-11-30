@@ -21,6 +21,7 @@ from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import ai as ai_mod
+from backend.planner._boost_prep_plan import is_boost_prep_action
 from backend.planner._jit_reserve import compute_jit_action_reserve, resolve_early_need_jit_reserve
 from backend.planner.heuristics import (
     AI_ALIEN_FLEET_TAG,
@@ -44,9 +45,9 @@ _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 
 
 def _is_target_resource_action(act: PlannedAction) -> bool:
-    if act.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH"):
-        return True
-    return act.kind == "BUILD_SHIP" and act.priority == "P1"
+    if is_boost_prep_action(act):
+        return False
+    return act.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH") or (act.kind == "BUILD_SHIP" and act.priority == "P1")
 
 
 def _scaled_action_cost(act: PlannedAction) -> Resources:
