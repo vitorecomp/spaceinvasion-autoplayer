@@ -34,9 +34,9 @@ from backend.core.standing_save import (
     format_escape_speed_note,
     pick_nearest_own_save_target,
 )
+from backend.core.standing_save_slots import STANDING_SAVE_MAX_SLOTS_PER_PLANET
 from backend.planner.eta import estimate_planet_hourly_economy
 
-STANDING_SAVE_MAX_SLOTS_PER_PLANET: int = 2
 STANDING_SAVE_MERGE_WINDOW_SECONDS: float = 600.0
 
 

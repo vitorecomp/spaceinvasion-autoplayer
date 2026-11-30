@@ -15,6 +15,11 @@ from backend.core.hostile_alerts import (
 from backend.core.model import GameState, PlannedAction
 from backend.core.spy_hygiene import SPY_PENDING_HORIZON_SECONDS
 from backend.core.standing_save import allow_escape_last_slot, is_standing_save_action
+from backend.core.standing_save_slots import (
+    format_standing_save_relaunch_abort_msg,
+    resolve_standing_save_bridge_now_ts,
+    standing_save_relaunch_reserved_slots,
+)
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import is_commander_automation_request
@@ -110,13 +115,25 @@ def check_origin_ships_and_slots(
         return None
     phys_sl = max_fleet_slots_for_planet(ctx, origin)
     col_res = max(0, safe_api_int(ctx.strategy_config.colony_escape_reserved_slots, 1))
-    max_sl = phys_sl if use_phys else effective_non_escape_slots(phys_sl, origin, state=state, colony_reserved=col_res)
+    non_esc_sl = effective_non_escape_slots(phys_sl, origin, state=state, colony_reserved=col_res)
+    max_sl = phys_sl if use_phys else non_esc_sl
     used_sl = effective_used_fleet_slots(ctx, state, origin)
     if used_sl >= max_sl:
         if used_sl < phys_sl and max_sl < phys_sl:
             lbl = escape_hold_target_label(origin, state=state, physical_slots=phys_sl)
             return f"Aborted: fleet slot reserved for {lbl} on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
         return f"Aborted: no free fleet slot on [{origin.coords}] ({used_sl}/{phys_sl} in flight)."
+    if not use_phys and not is_standing_save_action(planned):
+        save_res = standing_save_relaunch_reserved_slots(
+            state,
+            origin,
+            ctx.strategy_config,
+            now_ts=resolve_standing_save_bridge_now_ts(state),
+            physical_slots=phys_sl,
+            colony_reserved=col_res,
+        )
+        if save_res > 0 and used_sl >= max(0, non_esc_sl - save_res):
+            return format_standing_save_relaunch_abort_msg(origin.coords, used_sl, phys_sl)
     return None
 
 
@@ -136,7 +153,18 @@ def check_fleet_origin_slots_abort_msg(
     origin = next((p for p in (state.planets or ()) if p.planet_id == planned.planet_id), None) or state.active_planet()
     phys_o = max_fleet_slots_for_planet(ctx, origin)
     col_res = max(0, safe_api_int(cfg.colony_escape_reserved_slots, 1))
-    has_res = escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o, colony_reserved=col_res) > 0
+    save_res = standing_save_relaunch_reserved_slots(
+        state,
+        origin,
+        cfg,
+        now_ts=resolve_standing_save_bridge_now_ts(state),
+        physical_slots=phys_o,
+        colony_reserved=col_res,
+    )
+    has_res = (
+        escape_reserved_slots_for_planet(origin, state=state, physical_slots=phys_o, colony_reserved=col_res) > 0
+        or save_res > 0
+    )
     starbase_other = (
         (planned.kind in ("SPY", "ATTACK") and (has_res or is_automated))
         or (planned.kind in ("RECYCLE", "ALIEN_ATTACK") and has_res)

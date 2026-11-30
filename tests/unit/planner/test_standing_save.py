@@ -35,6 +35,10 @@ from backend.core.standing_save import (
     parse_escape_speed_note,
     pick_nearest_own_save_target,
 )
+from backend.core.standing_save_slots import (
+    STANDING_SAVE_RELAUNCH_HOLD_MARKER,
+    standing_save_relaunch_reserved_slots,
+)
 from backend.parsing import parse_home_metadata
 from backend.planner._spy_safety_research import (
     max_spy_level_under_100d_cap,
@@ -47,6 +51,7 @@ from backend.planner._starbase_gather import plan_starbase_gather_actions
 from backend.planner.ai.live_reconcile import reconcile_live_ai_actions
 from backend.planner.heuristics import plan_actions
 from backend.planner.heuristics._end_date import is_action_blocked_by_end_date
+from backend.planner.plan_eval import build_plan_eval_sample
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._exec_postprocess import ExecutionHooks, apply_fleet_and_target_block_effects
@@ -1041,5 +1046,296 @@ def test_colony_escape_slot_reserve_holds_all_missions_allows_p0_and_zero_fallba
                 is None
             )
             assert effective_non_escape_slots(14, hub, state=st_no_sb, colony_reserved=0) == 13
+        finally:
+            bridge.close()
+
+
+@pytest.mark.parametrize("shift_seconds", [0.0, _YEAR_SECONDS, -_YEAR_SECONDS])
+def test_standing_save_relaunch_holds_non_escape_slot_across_planner_bridge_and_preflight(
+    shift_seconds: float,
+) -> None:
+    now_ts = datetime(2026, 11, 29, 18, 25, 0, tzinfo=timezone.utc).timestamp() + shift_seconds
+    hub_away = _planet(
+        12476, "Hub", "02:380:12", b8=12, b9=13, b10=14, ships={"s3": 60, "s10": 10, "s11": 25}, spice=500_000
+    )
+    hub_docked = replace(hub_away, ships={"s16": 6, "s3": 60, "s10": 10, "s11": 25})
+    col = _planet(12472, "Col", "02:380:08", b8=0, b9=1, b10=6, ships={"s3": 10})
+    other_11 = tuple(
+        QueueJob(category="fleet", name=f"Attack -> 02:381:{i:02d}", remaining_seconds=900.0, origin_coords="02:380:12")
+        for i in range(1, 12)
+    )
+    cfg = StrategyConfig(
+        allow_fleetsave=True,
+        allow_multi_planet=True,
+        allow_raids=True,
+        allow_transport=True,
+        allow_galaxy_scan=True,
+        starbase_standing_save_enabled=True,
+        starbase_save_round_trip_hours=8.0,
+    )
+
+    # 1. >15m out with 0 docked s16: relaunch slot is NOT held (12/14 permits raid/transport/recycle/spy in slot 13).
+    ret_20m = QueueJob(
+        category="fleet",
+        name="Save -> [02:380:08]",
+        detail="Returning · 6x Imperial starbase",
+        origin_coords="02:380:12",
+        finish_ts=now_ts + 1_200.0,
+        remaining_seconds=1_200.0,
+    )
+    st_20m = replace(
+        _state((hub_away, col), active_planet_id=12476, active_queues=(*other_11, ret_20m), timestamp=now_ts),
+        raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 6}},
+    )
+    assert standing_save_relaunch_reserved_slots(st_20m, hub_away, cfg, now_ts=now_ts, physical_slots=14) == 0
+
+    # 2. <=15m (840s) before return: slot 13 held across bridge & preflight while 20m was free.
+    ret_14m = QueueJob(
+        category="fleet",
+        name="Escape flight ↩ [02:380:08]",
+        detail="Returning · 6x Imperial starbase",
+        origin_coords="02:380:12",
+        finish_ts=now_ts + 840.0,
+        remaining_seconds=840.0,
+    )
+    st_14m = replace(st_20m, active_queues=(*other_11, ret_14m))
+    assert standing_save_relaunch_reserved_slots(st_14m, hub_away, cfg, now_ts=now_ts, physical_slots=14) == 1
+
+    # 3. 2/2 standing saves already out (>15m) + newly built s16 docked: slot 13 NOT held yet until <=15m out!
+    two_far_saves = (
+        QueueJob(
+            category="fleet",
+            name="Save -> [02:380:08]",
+            detail="Outbound · 6x Imperial starbase",
+            origin_coords="02:380:12",
+            finish_ts=now_ts - 5_000.0,
+            return_finish_ts=now_ts + 15_000.0,
+        ),
+        QueueJob(
+            category="fleet",
+            name="Save -> [02:380:08]",
+            detail="Outbound · 90x Imperial starbase",
+            origin_coords="02:380:12",
+            finish_ts=now_ts - 4_000.0,
+            return_finish_ts=now_ts + 16_000.0,
+        ),
+    )
+    st_2of2_far = replace(
+        _state(
+            (hub_docked, col), active_planet_id=12476, active_queues=(*other_11[:10], *two_far_saves), timestamp=now_ts
+        ),
+        raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 6}},
+    )
+    assert standing_save_relaunch_reserved_slots(st_2of2_far, hub_docked, cfg, now_ts=now_ts, physical_slots=14) == 0
+
+    # 4. Docked 6x s16 waiting on save (NTF-0197 shape, 12/14 busy): non-save missions hold, standing save & P0 pass!
+    flights_12 = (
+        *other_11,
+        QueueJob(category="fleet", name="Attack -> 02:381:12", remaining_seconds=900.0, origin_coords="02:380:12"),
+    )
+    st_docked_12 = replace(
+        _state((hub_docked, col), active_planet_id=12476, active_queues=flights_12, timestamp=now_ts),
+        raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 6}},
+    )
+    assert standing_save_relaunch_reserved_slots(st_docked_12, hub_docked, cfg, now_ts=now_ts, physical_slots=14) == 1
+
+    # 5. Once relaunch departs (docked=0, save returning >15m), slot 13 opens again.
+    st_relaunched_12 = replace(
+        _state((hub_away, col), active_planet_id=12476, active_queues=(*other_11, two_far_saves[0]), timestamp=now_ts),
+        raid_stats={"fleet_slot_limits": {"12476": 14, "12472": 6}},
+    )
+    assert standing_save_relaunch_reserved_slots(st_relaunched_12, hub_away, cfg, now_ts=now_ts, physical_slots=14) == 0
+
+    samples = [
+        PlannedAction("P2", "ATTACK", 12476, "02:380:12", target_name="02:381:30", reason="Raid", executable_now=True),
+        PlannedAction(
+            "P2",
+            "ATTACK",
+            12476,
+            "02:380:12",
+            target_name="02:381:31",
+            reason="[Large raid] 20x s3 (500,000 res/h)",
+            executable_now=True,
+        ),
+        PlannedAction(
+            "P2",
+            "RECYCLE",
+            12476,
+            "02:380:12",
+            target_name="Rubble -> 02:381:32",
+            reason="Harvest",
+            executable_now=True,
+        ),
+        PlannedAction(
+            "P1",
+            "TRANSPORT",
+            12476,
+            "02:380:12",
+            target_id=12472,
+            target_name="Transport -> 02:380:08",
+            reason="Loan",
+            executable_now=True,
+        ),
+        PlannedAction(
+            "P2",
+            "STATION",
+            12476,
+            "02:380:12",
+            target_id=12472,
+            target_name="Station -> 02:380:08",
+            reason="Redeploy",
+            executable_now=True,
+        ),
+        PlannedAction("P1", "SPY", 12476, "02:380:12", target_name="Spy 02:381:33", reason="Scan", executable_now=True),
+        PlannedAction(
+            "P1",
+            "ESCAPE_FLIGHT",
+            12476,
+            "02:380:12",
+            target_id=12472,
+            target_name="Save -> 02:380:08 [6x s16 @ 100%]",
+            reason=f"Standing starbase save: 6x Imperial starbase {STANDING_SAVE_MARKER} [Ships: 6x s16]",
+            executable_now=True,
+        ),
+    ]
+
+    harness = get_shared_pg_harness()
+    dsn = harness.create_database(prefix="sb_relaunch_hold", from_template=True)
+    with tempfile.TemporaryDirectory(prefix="si_relaunch_") as td:
+        bridge = GameApiBridge(debug_port=0, db_path=dsn, log_dir=Path(td))
+        try:
+            bridge.ctx.strategy_config = cfg
+            bridge.ctx.observed_fleet_slot_base_offset = 0
+            bridge.ctx.observed_fleet_slots_by_pid = {12476: (14, 14), 12472: (6, 6)}
+
+            # At 20m out (0 docked): non-save missions are permitted in slot 13.
+            held_20m = apply_fleet_slot_holds(bridge.ctx, st_20m, samples[:-1], cfg=cfg)
+            assert any(a.executable_now for a in held_20m if a.kind != "ESCAPE_FLIGHT")
+
+            # At 14m before return (0 docked, EVEN WITHOUT standing_save action emitted yet!): ALL non-save held!
+            held_14m = apply_fleet_slot_holds(bridge.ctx, st_14m, samples[:-1], cfg=cfg)
+            for act in held_14m:
+                assert act.executable_now is False
+                assert STANDING_SAVE_RELAUNCH_HOLD_MARKER in act.reason.lower()
+                cmd = act.kind.lower()
+                abort = check_fleet_origin_slots_preflight(
+                    bridge.ctx,
+                    cmd,
+                    st_14m,
+                    replace(act, executable_now=True),
+                    serialize_action_fn=lambda a, _s=None: {},
+                )
+                assert (
+                    abort is not None and STANDING_SAVE_RELAUNCH_HOLD_MARKER in str(abort.get("message") or "").lower()
+                )
+
+            # While 6x s16 sit docked at 12/14: all non-save held (both bridge & preflight), standing save PASSES!
+            held_docked = apply_fleet_slot_holds(bridge.ctx, st_docked_12, samples, cfg=cfg)
+            assert [a.executable_now for a in held_docked] == [False, False, False, False, False, False, True]
+            eval_sample = build_plan_eval_sample(
+                st_docked_12, held_docked, fleet_slot_limits={12476: 14, 12472: 6}, config=cfg, now_ts=now_ts
+            )
+            by_kind = eval_sample["empire"]["fleet_actions"]["by_kind"]
+            for kind_k in ("ATTACK", "RECYCLE", "TRANSPORT", "STATION", "SPY"):
+                assert STANDING_SAVE_RELAUNCH_HOLD_MARKER in (by_kind[kind_k].get("holds") or {})
+
+            # Full planner verification at 12/14 with rich targets + transport/harvest/spy demand:
+            st_plan_14m = replace(
+                st_14m,
+                planets=(replace(hub_away, resources=Resources(40_000_000, 40_000_000, 40_000_000, 500_000)), col),
+                raid_targets=(
+                    {
+                        "coords": "02:381:50",
+                        "owner": "InactiveA",
+                        "planet_name": "ScoutA",
+                        "status_color": "yellow",
+                        "last_scanned_ts": now_ts - 60.0,
+                    },
+                    {
+                        "coords": "02:381:51",
+                        "owner": "InactiveB",
+                        "planet_name": "LootB",
+                        "status_color": "yellow",
+                        "last_scanned_ts": now_ts - 60.0,
+                        "last_spied_ts": now_ts - 60.0,
+                        "has_spy_intel": True,
+                        "resources": {"pig_iron": 500_000, "metal": 500_000, "kryptonite": 500_000, "spice": 100_000},
+                        "fleet": {},
+                        "defense": {},
+                    },
+                    {
+                        "coords": "02:381:52",
+                        "has_debris": True,
+                        "debris": {"pig_iron": 500_000, "metal": 500_000, "kryptonite": 500_000, "spice": 0},
+                    },
+                ),
+            )
+            planned_14m = plan_actions(st_plan_14m, config=cfg, now_ts=now_ts)
+            hub_ready_14m = [
+                a
+                for a in planned_14m
+                if a.planet_id == 12476
+                and a.kind in ("ATTACK", "RECYCLE", "TRANSPORT", "STATION", "COLONIZE", "SPY")
+                and a.executable_now
+            ]
+            assert hub_ready_14m == []
+            held_14m_plan = [
+                a
+                for a in planned_14m
+                if a.planet_id == 12476
+                and not a.executable_now
+                and STANDING_SAVE_RELAUNCH_HOLD_MARKER in a.reason.lower()
+            ]
+            assert any(a.kind == "ATTACK" for a in held_14m_plan)
+            assert any(a.kind == "RECYCLE" for a in held_14m_plan)
+            assert any(a.kind == "SPY" for a in held_14m_plan)
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "escape_flight", st_docked_12, samples[-1], serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
+
+            # Once relaunched into slot 13 (>15m, docked=0): at 12/14 slot 13 is free again!
+            held_rel = apply_fleet_slot_holds(bridge.ctx, st_relaunched_12, samples[:-1], cfg=cfg)
+            assert any(a.executable_now for a in held_rel)
+
+            # Permanent P0 escape slot invariant at 13/14: standing save STILL blocked, P0 escape STILL runs!
+            st_docked_13 = replace(
+                st_docked_12,
+                active_queues=(
+                    *flights_12,
+                    samples_q := QueueJob(
+                        category="fleet", name="Attack -> 02:381:13", remaining_seconds=900.0, origin_coords="02:380:12"
+                    ),
+                ),
+            )
+            del samples_q
+            p0_esc = PlannedAction(
+                "P0",
+                "ESCAPE_FLIGHT",
+                12476,
+                "02:380:12",
+                target_id=12472,
+                target_name="Save -> 02:380:08",
+                reason="Attack",
+                executable_now=True,
+            )
+            held_13 = apply_fleet_slot_holds(bridge.ctx, st_docked_13, [samples[-1], p0_esc], cfg=cfg)
+            assert [a.executable_now for a in held_13] == [False, True]
+            assert "reserved for starbase escape" in held_13[0].reason.lower()
+            abort_save_13 = check_fleet_origin_slots_preflight(
+                bridge.ctx, "escape_flight", st_docked_13, samples[-1], serialize_action_fn=lambda a, _s=None: {}
+            )
+            assert (
+                abort_save_13 is not None
+                and "reserved for starbase escape" in str(abort_save_13.get("message") or "").lower()
+            )
+            assert (
+                check_fleet_origin_slots_preflight(
+                    bridge.ctx, "escape_flight", st_docked_13, p0_esc, serialize_action_fn=lambda a, _s=None: {}
+                )
+                is None
+            )
         finally:
             bridge.close()
