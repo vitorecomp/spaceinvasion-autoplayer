@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 import logging
+import time
 
 import requests
 
@@ -31,6 +32,7 @@ from backend.runtime.commander._executor_hostile import (
     select_batch_candidate_with_home_refresh,
 )
 from backend.runtime.commander._executor_plan import ActionDedupKey
+from backend.runtime.commander._standing_save_wakeup import state_timestamp_or_zero
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import enter_automation_scope, is_galaxy_scan_busy_error, safe_cmd_str
 from backend.runtime.commander.payloads import action_to_command_payload
@@ -86,6 +88,10 @@ class _BatchRunState:
     home_obs: ApiHomeObservationState
     on_control_stop: Callable[[str], None] | None = None
     allow_pre_first_action_home_check: bool = False
+    baseline_ts: float = 0.0
+    baseline_mono: float = 0.0
+    eta_checked: dict[tuple[int, int], tuple[float, bool]] = field(default_factory=dict)
+    night_flush_attempted_pids: set[int] | None = None
     built_planets: set[int] = field(default_factory=set)
     ordered_shipyards: set[int] = field(default_factory=set)
     escape_attempts: dict[int, tuple[ActionDedupKey, int, int, int, bool]] = field(default_factory=dict)
@@ -144,11 +150,16 @@ def _apply_batch_outcome(
         bs.stopped_early = True
         return False
     is_probe_done = ready.kind == "ALIEN_PROBE" and bool(res_dict.get("validated"))
+    from backend.runtime.commander._standing_save_wakeup import record_s16_flush_attempt_if_applicable
+
+    flush_attempted = record_s16_flush_attempt_if_applicable(ready, bs.night_flush_attempted_pids)
     if not res_dict.get("executed") and not is_probe_done:
         bs.failed_attempts += 1
         bs.state, bs.actions = handle_failed_execution(
             ready, res_dict, bs.state, bs.actions, bs.cur_mq, bs.active_fsc, bs.recompute
         )
+        if flush_attempted:
+            bs.actions = bs.recompute(bs.state, bs.cur_mq)
         bs.dirty_since_recompute = False
         return True
     bs.after_live = True
@@ -215,6 +226,9 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         home_obs=bs.home_obs,
         recompute=bs.recompute,
         allow_pre_first_action_home_check=bs.allow_pre_first_action_home_check,
+        baseline_ts=bs.baseline_ts,
+        baseline_mono=bs.baseline_mono,
+        eta_checked=bs.eta_checked,
     )
     if ready is None or should_stop_batch_for_control(
         api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER
@@ -259,6 +273,7 @@ def execute_tick_batch(
     home_obs: ApiHomeObservationState | None = None,
     on_control_stop: Callable[[str], None] | None = None,
     allow_pre_first_action_home_check: bool = False,
+    night_flush_attempted_pids: set[int] | None = None,
 ) -> BatchResult:
     """Execute one tick's action batch up to limits, controls, and mid-tick home refresh bounds."""
     max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
@@ -287,6 +302,9 @@ def execute_tick_batch(
         home_obs=eff_home_obs,
         on_control_stop=on_control_stop,
         allow_pre_first_action_home_check=allow_pre_first_action_home_check,
+        baseline_ts=state_timestamp_or_zero(state),
+        baseline_mono=time.monotonic(),
+        night_flush_attempted_pids=night_flush_attempted_pids,
     )
     with enter_automation_scope(api):
         while _run_batch_step(api, bs):

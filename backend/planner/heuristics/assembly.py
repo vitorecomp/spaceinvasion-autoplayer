@@ -8,6 +8,7 @@ from dataclasses import replace
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.shipyard_ledger import empire_shipyard_queue_models
+from backend.core.standing_save_priority import apply_fleet_slot_or_priority_resort
 from backend.planner import alien_wave_rules, specialization, teleporter_program
 from backend.planner._urplasma_co import (
     append_starbase_sink_with_research_reserve,
@@ -257,6 +258,7 @@ def _finalize_fleet_and_attack_actions(
         extra_plan=existing_plan,
         now_ts=now_ts,
     )
+    apply_fleet_slot_or_priority_resort(out, key=lambda a: fleet_action_sort_key(a, state=state_for_plan))
     log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
     return out
 
@@ -382,5 +384,6 @@ def plan_actions(
     out = attach_save_cargo_reserves_with_research(
         state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts
     )
+    apply_fleet_slot_or_priority_resort(out, key=lambda a: plan_band_sort_key(a, state=state_for_plan))
     log_raid_origin_telemetry(state_for_plan, out, cfg, now_ts=now_ts)
     return out

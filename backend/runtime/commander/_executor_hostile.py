@@ -304,8 +304,17 @@ def select_batch_candidate_with_home_refresh(
     home_obs: ApiHomeObservationState,
     recompute: Callable[[GameStateCmdLike, Sequence[Mapping[str, object]] | None], list[PlannedAction]],
     allow_pre_first_action_home_check: bool = False,
+    baseline_ts: float = 0.0,
+    baseline_mono: float = 0.0,
+    eta_checked: dict[tuple[int, int], tuple[float, bool]] | None = None,
 ) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None]:
-    """Select next candidate and refresh `internalHome` before 2nd+ actions (or 1st on stale resume) when due."""
+    """Select next candidate; fire 1-page standing-save Hub check or mid-batch `home_check` before non-P0."""
+    from backend.runtime.commander._standing_save_wakeup import (
+        build_refresh_reselect_kw,
+        maybe_refresh_hub_on_standing_save_arrival,
+        reselect_after_mid_batch_refresh,
+    )
+
     reserve_raid = should_reserve_raid(
         only_parallel=only_parallel,
         raid_attempted_in_tick=raid_attempted_in_tick,
@@ -325,41 +334,44 @@ def select_batch_candidate_with_home_refresh(
         streak_max=streak_max,
         reserve_raid=reserve_raid,
     )
-    if (
-        not live
-        or (acted <= 0 and not allow_pre_first_action_home_check)
-        or ready is None
-        or (ready.priority == "P0" and ready.kind == "ESCAPE_FLIGHT")
-    ):
+    if ready is not None and str(ready.priority or "").strip().upper() == "P0":
+        return state, actions, ready
+    shared_kw = build_refresh_reselect_kw(
+        is_ai_planner=is_ai_planner,
+        allow_parallel=allow_parallel,
+        parallel_cap=parallel_cap,
+        build_streak=build_streak,
+        streak_max=streak_max,
+        raid_attempted_in_tick=raid_attempted_in_tick,
+        tier1_before_raid=tier1_before_raid,
+        acted=acted,
+        max_actions=max_actions,
+        recompute=recompute,
+        prepare_urgent_fn=prepare_urgent_tick_actions,
+        should_reserve_raid_fn=should_reserve_raid,
+        select_cand_fn=select_tick_candidate,
+    )
+    res_args = (cfg, active_fsc, cur_mq, attempted_keys, built_planets, ordered_shipyards)
+    if live:
+        did_hub, st_hub = maybe_refresh_hub_on_standing_save_arrival(
+            api,
+            state,
+            cfg,
+            eta_checked=(eta_checked if eta_checked is not None else {}),
+            baseline_ts=baseline_ts,
+            baseline_mono=baseline_mono,
+            is_paused_or_gated_fn=is_automation_paused_or_gated,
+            logger=_LOGGER,
+        )
+        if did_hub:
+            if st_hub is None:
+                return state, actions, None
+            return reselect_after_mid_batch_refresh(st_hub, *res_args, **shared_kw)  # type: ignore[arg-type]
+    if not live or (acted <= 0 and not allow_pre_first_action_home_check) or ready is None:
         return state, actions, ready
     if not is_mid_batch_home_check_due(state, home_obs) or is_automation_paused_or_gated(api):
         return state, actions, ready
     refreshed = run_home_check_refresh(api, state, home_obs)
     if not home_check_changed(state, refreshed):
         return refreshed, actions, ready
-    actions = recompute(refreshed, cur_mq)
-    actions, next_only_parallel = prepare_urgent_tick_actions(
-        refreshed, actions, cfg, active_fsc, cur_mq, attempted_keys, acted=acted, max_actions=max_actions
-    )
-    if next_only_parallel and (not allow_parallel or acted >= parallel_cap):
-        return refreshed, actions, None
-    next_reserve = should_reserve_raid(
-        only_parallel=next_only_parallel,
-        raid_attempted_in_tick=raid_attempted_in_tick,
-        tier1_before_raid=tier1_before_raid,
-        max_actions=max_actions,
-        acted=acted,
-    )
-    next_ready = select_tick_candidate(
-        refreshed,
-        actions,
-        attempted_keys,
-        built_planets,
-        ordered_shipyards,
-        is_ai_planner=is_ai_planner,
-        only_parallel=next_only_parallel,
-        build_streak=build_streak,
-        streak_max=streak_max,
-        reserve_raid=next_reserve,
-    )
-    return refreshed, actions, next_ready
+    return reselect_after_mid_batch_refresh(refreshed, *res_args, **shared_kw)  # type: ignore[arg-type]

@@ -7,9 +7,13 @@ from dataclasses import replace
 
 from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
-from backend.core.hostile_fast import has_docked_hostile_escape_target
+from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
 from backend.core.model import GameState
 from backend.core.research_queue_state import is_research_slot_busy
+from backend.core.standing_save_priority import (
+    has_matured_non_standing_fleet_queue,
+    standing_save_enabled_in_config,
+)
 from backend.runtime.bridge._boot_probation import (
     is_snapshot_cache_fresh,
     note_snapshot_wall_ts,
@@ -26,6 +30,10 @@ from backend.runtime.bridge._gate_hygiene import (
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._hostile_battle_events import has_due_hostile_battle_sync
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
+from backend.runtime.bridge._standing_save_hub_read import (
+    should_run_standing_save_hub_read,
+    standing_save_hub_cache_miss_due,
+)
 from backend.runtime.bridge._state_freshness import (
     PLANET_REFRESH_COOLDOWN_SECONDS,
     has_matured_fleet_queue,
@@ -50,6 +58,8 @@ def resolve_state_read_plan(
     if (not include_buildings) and is_stale_resume_observe_only(ctx, now_mono=now):
         return False, True, False, False, True, PostGateSyncPermit()
     fast_resume = is_post_gate_fast_resume(ctx)
+    if (not fast_resume) and should_run_standing_save_hub_read(ctx, now_mono=now):
+        return False, False, False, False, False, PostGateSyncPermit()
     if fast_resume and can_use_fast_resume_planets_only(ctx):
         return False, False, False, False, True, PostGateSyncPermit()
     eff_home = should_fetch_home_page(ctx, now_mono=now)
@@ -353,6 +363,14 @@ def resolve_get_state_cache_hit(
     if cached_state is None:
         return False, safety_lab_pid
     wall_now = resolve_bridge_now_wall(ctx, cached_state)
+    use_hub_standing = standing_save_enabled_in_config(ctx.strategy_config) and not has_active_hostile_attack(
+        cached_state
+    )
+    matured_fleet = (
+        has_matured_non_standing_fleet_queue(cached_state, now_wall=wall_now)
+        if use_hub_standing
+        else has_matured_fleet_queue(cached_state, now_wall=wall_now)
+    )
     can_hit = (
         is_snapshot_cache_fresh(
             ctx,
@@ -364,7 +382,8 @@ def resolve_get_state_cache_hit(
         and safety_lab_pid is None
         and (home_fresh or cached_state is not ctx.last_recorded_state_obj)
         and not has_due_hostile_battle_sync(ctx)
-        and not has_matured_fleet_queue(cached_state, now_wall=wall_now)
+        and not matured_fleet
+        and not standing_save_hub_cache_miss_due(ctx, cached_state, wall_now=wall_now, now_mono=now)
         and not has_matured_research_queue(cached_state, now_wall=wall_now)
     )
     return can_hit, safety_lab_pid

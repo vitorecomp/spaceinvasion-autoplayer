@@ -191,6 +191,14 @@ class GameStateCmdLike(Protocol):
 
 
 @runtime_checkable
+class TimestampedStateCmdLike(Protocol):
+    """Optional wall/game timestamp property on state objects passed into commander."""
+
+    @property
+    def timestamp(self) -> float: ...
+
+
+@runtime_checkable
 class PlannedActionCmdLike(Protocol):
     """Minimal planned-action contract satisfied by both canonical and legacy ``PlannedAction``."""
 
@@ -378,4 +386,5 @@ __all__ = [
     "ResourcesCmdLike",
     "SESSION_RECOVERY_MARKERS",
     "TickResult",
+    "TimestampedStateCmdLike",
 ]

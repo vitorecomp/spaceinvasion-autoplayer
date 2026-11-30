@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 import re
-import time
 from typing import Protocol, runtime_checkable
 
 from backend.core.action_priority import action_value_tier
@@ -244,6 +243,12 @@ def collect_queue_waits(
     fast_waits: list[tuple[float, str]],
 ) -> None:
     """Populate normal and fast-escape queue completion wakeups from ``state.active_queues``."""
+    from backend.core.standing_save_priority import (
+        STANDING_SAVE_ARRIVAL_WAKEUP_BUFFER_SECONDS,
+        extract_standing_save_queue_eta,
+    )
+    from backend.runtime.commander._standing_save_wakeup import resolve_commander_now_ts, state_timestamp_or_zero
+
     queues = state.active_queues
     b_q_cnt = sum(1 for q in queues if q.category == "building")
     has_open_hostile = isinstance(state, GameState) and any(
@@ -256,10 +261,21 @@ def collect_queue_waits(
         and "return" not in (safe_cmd_str(q.detail).lower() if isinstance(q, QueueJob) else "")
         for q in queues
     )
-    now_wall = time.time()
+    now_wall = resolve_commander_now_ts(state)
+    st_ts = state_timestamp_or_zero(state)
     for q in queues:
         q_cat = safe_cmd_str(q.category).lower()
         if q_cat not in ("fleet", "research") and not (q_cat == "building" and b_q_cnt >= 5):
+            continue
+        is_sv, s16_qty, sv_eta, _, sv_arr_no_fin = (
+            extract_standing_save_queue_eta(q, state_ts=st_ts) if q_cat == "fleet" else (False, 0, None, False, False)
+        )
+        if is_sv and (sv_arr_no_fin or (sv_eta is not None and sv_eta > 0.0)):
+            rem_sv = 0.0 if sv_arr_no_fin or sv_eta is None else max(0.0, sv_eta - now_wall)
+            sv_wait = rem_sv + STANDING_SAVE_ARRIVAL_WAKEUP_BUFFER_SECONDS
+            sv_lbl = f"standing save return arrival (ETA +4s, {s16_qty}x s16)"
+            fast_waits.append((sv_wait, sv_lbl))
+            cand_waits.append((sv_wait, sv_lbl))
             continue
         fin_ts = safe_finite_float(q.finish_ts) if isinstance(q, _FinishTsQueueJob) else None
         if fin_ts is not None and fin_ts > 0.0:

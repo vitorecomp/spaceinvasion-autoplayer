@@ -87,6 +87,7 @@ def _run_wait_and_batch_stage(
             on_telemetry=plan_ctx.on_telemetry,
             attempted_keys_ref=plan_ctx.attempted_keys,
             home_obs=home_obs,
+            night_flush_attempted_pids=plan_ctx.night_flush_attempted_pids,
             on_control_stop=note_stop,
             allow_pre_first_action_home_check=bool(plan_ctx.stale_resume_observe_only or plan_ctx.home_obs_stale),
         )
@@ -132,7 +133,10 @@ def _fetch_and_sync_tick_state(
         home_obs.known = True
         home_obs.age_s = raw_obs_age if isinstance(raw_obs_age, (int, float)) else None
     if live and is_mid_batch_home_check_due(fetched_state, home_obs):
-        fetched_state = run_home_check_refresh(api, fetched_state, home_obs)
+        from backend.runtime.commander._standing_save_wakeup import should_defer_home_check_for_standing_save
+
+        if not should_defer_home_check_for_standing_save(fetched_state, cfg):
+            fetched_state = run_home_check_refresh(api, fetched_state, home_obs)
     home_cd = home_observation_cooldown_seconds(fetched_state, enemy_spy_watch_active=home_obs.enemy_spy_watch_active)
     home_obs_stale = bool(home_obs.known and (home_obs.age_s is None or home_obs.age_s >= home_cd))
     state: GameStateCmdLike = sync_active_planet_economy(

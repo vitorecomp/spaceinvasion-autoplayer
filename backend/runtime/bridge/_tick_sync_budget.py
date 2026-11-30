@@ -23,6 +23,7 @@ from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInP
 from backend.runtime.bridge._lock_timing import timed_state_phase
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
 from backend.runtime.bridge._session_loss_breadcrumb import auth_url_capture_scope, handle_live_state_auth_loss
+from backend.runtime.bridge._standing_save_hub_read import fetch_hub_or_full_snapshot_locked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -189,20 +190,17 @@ def run_post_state_record_syncs(
     from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
 
-    def _record_after_spio(st: GameState) -> GameState:
-        return record_state_fn(
-            st,
-            fetched_buildings=include_buildings,
-            fetched_research=need_research,
-            fetched_shipyard=need_shipyard,
-            fetched_home=False,
-            observed_active_planet=False,
-            update_snapshot_ts=False,
-        )
-
+    spio_rec_kw: dict[str, object] = {
+        "fetched_buildings": include_buildings,
+        "fetched_research": need_research,
+        "fetched_shipyard": need_shipyard,
+        "fetched_home": False,
+        "observed_active_planet": False,
+        "update_snapshot_ts": False,
+    }
     if sync_spio_fn is not None:
         if budget.run_messages(ctx, merged, lambda: sync_spio_fn(client, merged, "normal")) > 0:
-            merged = _record_after_spio(merged)
+            merged = record_state_fn(merged, **spio_rec_kw)
         elif (
             not budget.message_sync_ran
             and not budget.hostile_abort
@@ -217,7 +215,7 @@ def run_post_state_record_syncs(
             if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
                 budget.message_sync_ran = True
             if catchup_ingested > 0:
-                merged = _record_after_spio(merged)
+                merged = record_state_fn(merged, **spio_rec_kw)
 
     if is_post_gate_sync_allowed("space_pass"):
         budget.run_panel(
@@ -349,32 +347,26 @@ def run_live_state_fetch_locked(
     permit = post_gate_permit or PostGateSyncPermit()
     with command_context("get_state", overwrite=False), post_gate_sync_scope(permit), tick_sync_budget_scope():
         try:
-            with ctx.client_factory(ctx.debug_port) as client:
-                with auth_url_capture_scope(ctx, client, clear_on_success=True):
-                    state = read_snapshot_fn(
-                        client,
-                        include_buildings=include_buildings,
-                        include_research=need_research,
-                        include_shipyard=need_shipyard,
-                        include_home=include_home,
-                        return_home=False,
-                        priority="normal",
-                        research_planet_id=research_planet_id,
-                    )
-                    return record_live_snapshot_and_post_syncs(
-                        ctx,
-                        client,
-                        state,
-                        requested_buildings=include_buildings,
-                        requested_research=need_research,
-                        requested_shipyard=need_shipyard,
-                        include_home=include_home,
-                        fast_resume=fast_resume,
-                        permit=permit,
-                        sync_spio_fn=sync_spio_fn,
-                        record_state_fn=record_state_fn,
-                        persist_runtime_fn=persist_runtime_fn,
-                    )
+            with (
+                ctx.client_factory(ctx.debug_port) as client,
+                auth_url_capture_scope(ctx, client, clear_on_success=True),
+            ):
+                return fetch_hub_or_full_snapshot_locked(
+                    ctx,
+                    client,
+                    include_home=include_home,
+                    include_buildings=include_buildings,
+                    need_research=need_research,
+                    need_shipyard=need_shipyard,
+                    fast_resume=fast_resume,
+                    research_planet_id=research_planet_id,
+                    permit=permit,
+                    read_snapshot_fn=read_snapshot_fn,
+                    sync_spio_fn=sync_spio_fn,
+                    record_state_fn=record_state_fn,
+                    persist_runtime_fn=persist_runtime_fn,
+                    record_full_fn=record_live_snapshot_and_post_syncs,
+                )
         except STATE_FETCH_ERRORS as exc:
             handle_live_state_fetch_error(
                 ctx, exc, on_antibot_pause=on_antibot_pause, on_publish_snapshot=on_publish_snapshot
