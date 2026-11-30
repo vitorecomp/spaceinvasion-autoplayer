@@ -2,13 +2,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Hashable, Mapping
 import functools
-import itertools
 import os
 import re
 from typing import TypeVar, overload
 from urllib.parse import parse_qs, urlparse, urlunparse
+
+from backend.core._redaction_cache import (
+    ScrubberFn,
+    make_clean_key_cache,
+    redact_non_str_key,
+    resolve_active_scrubbers,
+)
+from backend.core._redaction_cache import (
+    _clip as _clip,
+)
+from backend.core._redaction_cache import (
+    _safe_text as _safe_text,
+)
+from backend.core._redaction_cache import (
+    register_text_scrubber as register_text_scrubber,
+)
+from backend.core._redaction_cache import (
+    unregister_text_scrubber as unregister_text_scrubber,
+)
 
 _KT = TypeVar("_KT")
 
@@ -16,12 +34,7 @@ SECRET_DICT_KEYS = frozenset("sid password passwd cookie api_key secret authoriz
 _SECRET_STEMS = tuple("password passwd cookie api_key api-key secret authorization sid webhook_url webhook".split())
 _BENIGN_PREFIXES = frozenset("has no non without is allow require enable disable need check use missing empty".split())
 _CONFUSABLES: tuple[str, ...] = ("\u0130", "\u0131", "\u017f", "\u212a")
-_SAFE_ERRS = (TypeError, ValueError, OSError, RuntimeError, AttributeError, LookupError, OverflowError, RecursionError)
-_MAX_KEY_NODES, _MAX_KEY_CHARS, _MAX_TREE_NODES, _MAX_TREE_DEPTH = 256, 4096, 32_768, 64
-
-
-def _clip(text: str, limit: int = _MAX_KEY_CHARS) -> str:
-    return text if len(text) <= limit else text[:limit] + "...[truncated]"
+_MAX_KEY_NODES, _MAX_TREE_NODES, _MAX_TREE_DEPTH = 256, 32_768, 64
 
 
 def is_secret_dict_key(key: object) -> bool:
@@ -165,26 +178,27 @@ _TEXT_RULES = (
     (_SID_RE, "sid", "sid"),
     (_KV_RE, "kv", "kv"),
 )
-_FAST_MARKER_RE = re.compile(r"sid|pass|cookie|api_key|api-key|secret|auth|bearer|webhook")
-_EXTRA_TEXT_SCRUBBERS: list[Callable[[str], str]] = []
 
 
-def register_text_scrubber(scrubber: Callable[[str], str]) -> None:
-    """Register an optional additional text scrubber (idempotent by function identity)."""
-    if scrubber not in _EXTRA_TEXT_SCRUBBERS:
-        _EXTRA_TEXT_SCRUBBERS.append(scrubber)
-
-
-def redact_text(text: str) -> str:
-    """Scrub session tokens, auth headers, webhook URLs, secret KVs, HTML secret inputs, and DSN passwords."""
+def _redact_text_with(text: str, scrubbers: tuple[ScrubberFn, ...]) -> str:
     if not text or len(text) < 5:
         return text
     out = text
-    for scrubber in _EXTRA_TEXT_SCRUBBERS:
+    for scrubber in scrubbers:
         out = scrubber(out)
     low = out.lower()
     has_dsn = "://" in out and "@" in out and "postgres" in low
-    if not has_dsn and _FAST_MARKER_RE.search(low) is None:
+    if not has_dsn and not (
+        "sid" in low
+        or "pass" in low
+        or "cookie" in low
+        or "api_key" in low
+        or "api-key" in low
+        or "secret" in low
+        or "auth" in low
+        or "bearer" in low
+        or "webhook" in low
+    ):
         if out.isascii() or not any(c in out for c in _CONFUSABLES):
             return out
     if has_dsn:
@@ -196,10 +210,41 @@ def redact_text(text: str) -> str:
     return out
 
 
-@functools.lru_cache(maxsize=512)
+def redact_text(text: str) -> str:
+    """Scrub session tokens, auth headers, webhook URLs, secret KVs, HTML secret inputs, and DSN passwords."""
+    if not text or len(text) < 5:
+        return text
+    _, scrubbers = resolve_active_scrubbers()
+    return _redact_text_with(text, scrubbers)
+
+
+_CLEAN_KEY_CACHE = make_clean_key_cache(_redact_text_with, is_secret_dict_key)
+
+
+def _is_clean_api_key_fast(
+    key: str,
+    sig: Hashable | None,
+    scrubbers: tuple[ScrubberFn, ...],
+    clean_set: set[str] | None,
+) -> bool:
+    if clean_set is not None and key in clean_set:
+        return True
+    if not key or len(key) > 64 or not key.isascii():
+        return False
+    if _redact_text_with(key, scrubbers) != key or is_secret_dict_key(key):
+        return False
+    if sig is not None:
+        _CLEAN_KEY_CACHE.record_clean(key, sig)
+    return True
+
+
 def is_clean_api_key(key: str) -> bool:
     """Fast cached check for short ASCII dict keys containing no secret tokens."""
-    return bool(key) and len(key) <= 64 and key.isascii() and redact_text(key) == key and not is_secret_dict_key(key)
+    if not key or len(key) > 64 or not key.isascii():
+        return False
+    sig, scrubbers = resolve_active_scrubbers()
+    clean_set = _CLEAN_KEY_CACHE.get_clean_set(sig) if sig is not None else None
+    return _is_clean_api_key_fast(key, sig, scrubbers, clean_set)
 
 
 def redact_db_url(url_or_path: object) -> str:
@@ -223,113 +268,26 @@ def redact_db_url(url_or_path: object) -> str:
         return _DSN_RE.sub(r"\1***\2", txt)
 
 
-def _safe_text(val: object, default: str, depth: int, seen: set[int], budget: list[int]) -> str:
-    if val is None or isinstance(val, str):
-        return default if val is None else val
-    if isinstance(val, (bytes, bytearray)):
-        return bytes(val).decode("utf-8", errors="replace")
-    if isinstance(val, int) and not isinstance(val, bool):
-        bits = abs(val).bit_length()
-        return f"{'-' if val < 0 else ''}~1e{int(bits * 0.3010299956639812)}" if bits >= 12_000 else str(val)
-    if isinstance(val, os.PathLike):
-        try:
-            raw: object = os.fspath(val)
-        except _SAFE_ERRS:
-            return default
-        return default if isinstance(raw, os.PathLike) else _safe_text(raw, default, depth + 1, seen, budget)
-    if isinstance(val, (BaseException, tuple, list, set, frozenset, Mapping)):
-        vid, d = id(val), depth + 1
-        if vid in seen or depth >= 16 or budget[0] <= 0:
-            if isinstance(val, BaseException):
-                return f"<{type(val).__name__}>"
-            return "(...)" if isinstance(val, tuple) else ("{...}" if isinstance(val, Mapping) else "[...]")
-        budget[0] -= 1
-        seen.add(vid)
-        try:
-            if isinstance(val, BaseException):
-                str_fn = getattr(type(val), "__str__", BaseException.__str__)
-                if str_fn not in (BaseException.__str__, KeyError.__str__):
-                    try:
-                        return _clip(str(val), 16_384)
-                    except _SAFE_ERRS:
-                        pass
-                args = getattr(val, "args", ())
-                if not isinstance(args, (tuple, list)) or not args:
-                    return "" if str_fn is BaseException.__str__ else type(val).__name__
-                if len(args) == 1:
-                    a0 = args[0]
-                    return (
-                        _clip(repr(a0) if isinstance(val, KeyError) else a0, 16_384)
-                        if isinstance(a0, str)
-                        else _clip(_safe_text(a0, f"<{type(a0).__name__}>", d, seen, budget))
-                    )
-                parts = [
-                    repr(a) if isinstance(a, str) else _safe_text(a, f"<{type(a).__name__}>", d, seen, budget)
-                    for a in args[:8]
-                    if budget[0] > 0
-                ] + ([f"...+{len(args) - 8}"] if len(args) > 8 else [])
-                return _clip(f"({', '.join(parts)})")
-            if isinstance(val, Mapping):
-                pairs = [
-                    f"{_safe_text(k, '<key>', d, seen, budget)!r}: {_safe_text(v, '<val>', d, seen, budget)!r}"
-                    for k, v in itertools.islice(val.items(), 32)
-                    if budget[0] > 0
-                ]
-                return _clip("{" + ", ".join(pairs) + "}")
-            items = [
-                _safe_text(el, f"<{type(el).__name__}>", d, seen, budget)
-                for el in itertools.islice(val, 64)
-                if budget[0] > 0
-            ]
-            inner = ", ".join(items)
-            return _clip((f"({inner},)" if len(val) == 1 else f"({inner})") if isinstance(val, tuple) else f"[{inner}]")
-        finally:
-            seen.discard(vid)
-    try:
-        return str(val)
-    except _SAFE_ERRS:
-        return f"<{type(val).__name__}>"
-
-
-def _redact_key(key: object, api: bool, depth: int, seen: set[int], budget: list[int]) -> object:
-    if key is None or isinstance(key, (bool, int, float)):
-        return key
-    if isinstance(key, (str, bytes, bytearray)):
-        return redact_text(key if isinstance(key, str) else bytes(key).decode("utf-8", errors="replace"))
-    err_tok = "<unprintable>" if api else f"<{type(key).__name__}>"
-    if isinstance(key, (tuple, frozenset)):
-        vid = id(key)
-        if vid in seen or depth >= 16 or budget[0] <= 0:
-            return "(...)" if isinstance(key, tuple) else "frozenset({...})"
-        budget[0] -= 1
-        seen.add(vid)
-        try:
-            items: list[object] = []
-            for idx, el in enumerate(key):
-                if idx >= 64 or budget[0] <= 0:
-                    items.append("...")
-                    break
-                items.append(_redact_key(el, api, depth + 1, seen, budget))
-            return tuple(items) if isinstance(key, tuple) else frozenset(items)
-        except TypeError:
-            pass
-        finally:
-            seen.discard(vid)
-    out = redact_text(_safe_text(key, err_tok, depth, seen, budget))
-    return out[:512] if api and isinstance(key, BaseException) and len(out) > 512 else out
-
-
-def _redact_tree(obj: object, api: bool, depth: int, seen: set[int], budget: list[int]) -> object:
+def _redact_tree(
+    obj: object,
+    api: bool,
+    depth: int,
+    seen: set[int],
+    budget: list[int],
+    sig: Hashable | None,
+    scrubbers: tuple[ScrubberFn, ...],
+    clean_set: set[str] | None,
+) -> object:
     if obj is None or isinstance(obj, (bool, int, float)):
         return obj
     if isinstance(obj, str):
-        return obj if (len(obj) < 5 and obj.isascii()) else redact_text(obj)
+        return obj if (len(obj) < 5 and obj.isascii()) else _redact_text_with(obj, scrubbers)
     if not isinstance(obj, (dict, list, tuple)):
         if isinstance(obj, (bytes, bytearray)):
-            return redact_text(bytes(obj).decode("utf-8", errors="replace"))
+            return _redact_text_with(bytes(obj).decode("utf-8", errors="replace"), scrubbers)
         if isinstance(obj, (BaseException, os.PathLike)):
             err_tok = "<unprintable>" if api else f"<{type(obj).__name__}>"
-            out = redact_text(_safe_text(obj, err_tok, 0, set(), [_MAX_KEY_NODES]))
+            out = _redact_text_with(_safe_text(obj, err_tok, 0, set(), [_MAX_KEY_NODES]), scrubbers)
             return out[:2048] if api and isinstance(obj, BaseException) and len(out) > 2048 else out
         if not isinstance(obj, (Mapping, set, frozenset)):
             return obj
@@ -345,22 +303,40 @@ def _redact_tree(obj: object, api: bool, depth: int, seen: set[int], budget: lis
                 if budget[0] <= 0:
                     out_map["[Truncated]"] = "[Truncated]"
                     break
-                if type(k) is str and is_clean_api_key(k):
-                    out_map[k] = _redact_tree(v, api, depth + 1, seen, budget)
+                if type(k) is str and (
+                    (clean_set is not None and k in clean_set) or _is_clean_api_key_fast(k, sig, scrubbers, clean_set)
+                ):
+                    tv = type(v)
+                    if v is None or tv is int or tv is float or tv is bool:
+                        out_map[k] = v
+                    elif tv is str:
+                        out_map[k] = v if (len(v) < 5 and v.isascii()) else _redact_text_with(v, scrubbers)
+                    else:
+                        out_map[k] = _redact_tree(v, api, depth + 1, seen, budget, sig, scrubbers, clean_set)
                     continue
-                ck: object = redact_text(k) if isinstance(k, str) else _redact_key(k, api, 0, set(), [_MAX_KEY_NODES])
+                ck: object = (
+                    _redact_text_with(k, scrubbers)
+                    if isinstance(k, str)
+                    else redact_non_str_key(k, api, 0, set(), [_MAX_KEY_NODES], scrubbers, _redact_text_with)
+                )
                 if isinstance(ck, str) and is_secret_dict_key(ck):
                     empty_b = isinstance(v, (bytes, bytearray)) and not v
                     out_map[ck] = v if (v is None or v == "") else ("" if empty_b else "REDACTED")
                 else:
-                    out_map[ck] = _redact_tree(v, api, depth + 1, seen, budget)
+                    out_map[ck] = _redact_tree(v, api, depth + 1, seen, budget, sig, scrubbers, clean_set)
             return out_map
         out_list: list[object] = []
         for item in obj if isinstance(obj, (list, tuple, set, frozenset)) else ():
             if budget[0] <= 0:
                 out_list.append("[Truncated]")
                 break
-            out_list.append(_redact_tree(item, api, depth + 1, seen, budget))
+            ti = type(item)
+            if item is None or ti is int or ti is float or ti is bool:
+                out_list.append(item)
+            elif ti is str:
+                out_list.append(item if (len(item) < 5 and item.isascii()) else _redact_text_with(item, scrubbers))
+            else:
+                out_list.append(_redact_tree(item, api, depth + 1, seen, budget, sig, scrubbers, clean_set))
         return out_list
     finally:
         seen.discard(vid)
@@ -374,12 +350,16 @@ def redact_sensitive(obj: Mapping[_KT, object]) -> dict[_KT, object]: ...
 def redact_sensitive(obj: object) -> object: ...
 def redact_sensitive(obj: object) -> object:
     """Recursively mask session tokens, credentials, and secret key-value fields."""
-    return _redact_tree(obj, False, 0, set(), [_MAX_TREE_NODES])
+    sig, scrubbers = resolve_active_scrubbers()
+    clean_set = _CLEAN_KEY_CACHE.get_clean_set(sig) if sig is not None else None
+    return _redact_tree(obj, False, 0, set(), [_MAX_TREE_NODES], sig, scrubbers, clean_set)
 
 
 def redact_api_payload(value: object) -> object:
     """Recursively scrub API response payloads using the cached ASCII-clean key fast path."""
-    return _redact_tree(value, True, 0, set(), [_MAX_TREE_NODES])
+    sig, scrubbers = resolve_active_scrubbers()
+    clean_set = _CLEAN_KEY_CACHE.get_clean_set(sig) if sig is not None else None
+    return _redact_tree(value, True, 0, set(), [_MAX_TREE_NODES], sig, scrubbers, clean_set)
 
 
 def strip_webdriver_stacktrace(text: str) -> str:

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
+import hashlib
 import os
+import threading
 from urllib.parse import quote, urlparse
 
 PLANNER_PROC_DB_DSN_ENV: str = "SPACEINVASION_PLANNER_PROC_DB_DSN"
+
+_WEBHOOK_CACHE_LOCK = threading.Lock()
+_WEBHOOK_CACHE: tuple[str, str, tuple[str, ...], Callable[[str], str]] | None = None
 
 
 def _process_environ() -> MutableMapping[str, str]:
@@ -29,11 +34,7 @@ def pop_env(name: str, default: str = "") -> str:
     return _process_environ().pop(name, default)
 
 
-def scrub_configured_webhook(text: str) -> str:
-    """Scrub the configured alert webhook URL (and encoded/host-path forms) from text."""
-    raw_hook = get_env("SPACEINVASION_ALERT_WEBHOOK_URL", "").strip()
-    if not raw_hook:
-        return text
+def _build_webhook_scrub_tokens(raw_hook: str) -> tuple[str, ...]:
     candidates: list[str] = [raw_hook]
     try:
         encoded = quote(raw_hook, safe="")
@@ -48,8 +49,45 @@ def scrub_configured_webhook(text: str) -> str:
                 candidates.append(f"{host_path}?{parsed.query}")
     except ValueError:
         pass
-    out = text
-    for tok in sorted(set(candidates), key=len, reverse=True):
-        if tok in out:
-            out = out.replace(tok, "REDACTED")
-    return out
+    return tuple(sorted(set(candidates), key=len, reverse=True))
+
+
+def _get_active_webhook_entry() -> tuple[str, tuple[str, ...], Callable[[str], str]] | None:
+    """Return `(sha256_digest, tokens, scrubber)` for the single active webhook, dropping rotated/cleared URLs."""
+    global _WEBHOOK_CACHE
+    raw_hook = get_env("SPACEINVASION_ALERT_WEBHOOK_URL", "").strip()
+    if not raw_hook:
+        if _WEBHOOK_CACHE is not None:
+            with _WEBHOOK_CACHE_LOCK:
+                _WEBHOOK_CACHE = None
+        return None
+    cached = _WEBHOOK_CACHE
+    if cached is not None and cached[0] == raw_hook:
+        return cached[1], cached[2], cached[3]
+    digest = hashlib.sha256(raw_hook.encode("utf-8")).hexdigest()
+    tokens = _build_webhook_scrub_tokens(raw_hook)
+
+    def _scrub(text: str) -> str:
+        out = text
+        for tok in tokens:
+            if tok in out:
+                out = out.replace(tok, "REDACTED")
+        return out
+
+    with _WEBHOOK_CACHE_LOCK:
+        _WEBHOOK_CACHE = (raw_hook, digest, tokens, _scrub)
+    return digest, tokens, _scrub
+
+
+def resolve_webhook_scrubber() -> tuple[str, Callable[[str], str] | None]:
+    """Return `(sha256_digest_or_empty, scrubber_or_none)` for the currently configured webhook URL."""
+    entry = _get_active_webhook_entry()
+    return (entry[0], entry[2]) if entry is not None else ("", None)
+
+
+def scrub_configured_webhook(text: str) -> str:
+    """Scrub the configured alert webhook URL (and encoded/host-path forms) from text."""
+    entry = _get_active_webhook_entry()
+    if entry is None:
+        return text
+    return entry[2](text)
