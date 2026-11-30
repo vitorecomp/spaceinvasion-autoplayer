@@ -332,7 +332,7 @@ def plan_ai_blast_furnace_throttles(
     throttle_toggles_24h: Mapping[int, int] | None = None,
 ) -> list[PlannedAction]:
     """Strict binary (`100%` / `0%`) Blast furnace (`b2`) control for active `ai_planner` mode."""
-    _ = (fleet_actions, storage_warn_ratio)
+    _ = storage_warn_ratio
     if not cfg.auto_throttle_blast_furnace or cfg.merchant_mode or (active := state.active_planet()) is None:
         return []
     normal_planets = [p for p in (state.planets or ()) if _norm_planet_type(p) == "normal"]
@@ -377,4 +377,5 @@ def plan_ai_blast_furnace_throttles(
         starbase_pig_weight=sb_val.weights.pig_iron,
         value_weights=value_weights,
         toggles_24h_map=throttle_toggles_24h,
+        fleet_actions=fleet_actions,
     )
