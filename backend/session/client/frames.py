@@ -13,6 +13,7 @@ from selenium.webdriver.common.by import By
 
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.core.coercion import cap_json_int, coerce_int
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import note_requested_page
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._frames_inspect import (
@@ -20,6 +21,13 @@ from backend.session.client._frames_inspect import (
     find_menu_action_link_impl,
     frame_matches_expected_action,
     read_page_frames_impl,
+)
+from backend.session.client._frames_p0_fast import (
+    FRAME_PROBE_JS,
+    HF_SID_JS,
+    frame_html_usable_after_probe,
+    frame_ready_for_wait,
+    resolve_wait_poll_interval,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._protocols import (
@@ -35,24 +43,8 @@ from backend.session.limiter import RateLimitError
 _LOGGER = logging.getLogger(__name__)
 _SID_QUERY_RE: re.Pattern[str] = re.compile(r"\bsid=([0-9a-zA-Z_-]+)")
 _SID_CLEAN_RE: re.Pattern[str] = re.compile(r"(?:sid=)?[0-9a-zA-Z_-]+", re.IGNORECASE)
-
-_FRAME_PROBE_JS: str = (
-    "return {"
-    "ready: String(document.readyState || ''), "
-    "href: String(location.href || ''), "
-    "token: (typeof window.__siNavToken === 'string') ? window.__siNavToken : null"
-    "};"
-)
-
-_HF_SID_JS: str = (
-    "if (window.sid) return String(window.sid);"
-    "if (window.SI_TPL && SI_TPL.galaxyMap && SI_TPL.galaxyMap.sid) return String(SI_TPL.galaxyMap.sid);"
-    "var a = document.querySelector('a[href*=\"sid=\"]');"
-    "if (a && a.href) return String(a.href);"
-    "var oc = document.querySelector('[onclick*=\"sid=\"]');"
-    "if (oc) return String(oc.getAttribute('onclick') || '');"
-    "return '';"
-)
+_FRAME_PROBE_JS = FRAME_PROBE_JS
+_HF_SID_JS = HF_SID_JS
 
 
 def normalize_sid_query(raw_sid: str) -> str:
@@ -161,14 +153,22 @@ class FrameNavigator:
             skip_sleep[0] = False
             try:
                 ready, href, cur_token = self._probe_frame_state(frame_id)
-                is_ready = ready == "complete" or (recovered_timeout[0] and ready == "interactive")
+                p0_fast = is_p0_escape_fast_active() and frame_id == "F_Hauptframe"
+                is_ready = frame_ready_for_wait(ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast)
                 if is_ready and (nav_token is None or cur_token != nav_token):
                     html = self._state.driver.page_source or ""
                     self._guards.check_page_guards(html)
                     self._guards.check_portal_redirect(
                         html, context_msg="Browser redirected to BitMeUp portal/login while waiting for game frame."
                     )
-                    if frame_matches_expected_action(expected_action, href, html):
+                    if frame_html_usable_after_probe(
+                        ready,
+                        recovered_timeout=recovered_timeout[0],
+                        p0_fast=p0_fast,
+                        expected_action=expected_action,
+                        href=href,
+                        html=html,
+                    ) and frame_matches_expected_action(expected_action, href, html):
                         return True, html
             except (RateLimitError, SpaceInvasionAuthError):
                 raise
@@ -190,7 +190,7 @@ class FrameNavigator:
         html_out, timed_out = run_bounded_poll(
             _step,
             timeout_s=wait_budget,
-            poll_s=0.2,
+            poll_s=resolve_wait_poll_interval(),
             max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
             wait_label=f"wait_frame_ready:{frame_id}",
             clock_fn=client_monotonic,

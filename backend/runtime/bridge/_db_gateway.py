@@ -74,6 +74,7 @@ class RuntimeDatabaseGateway(
         self._own_non_telemetry_xids: set[int] = set()
         self._telemetry_accounted_xids: set[int] = set()
         self._last_slot_history_sig: tuple[float, tuple[str, ...]] | None = None
+        self._last_recorded_exec_action_id = 0
         if run_startup_maintenance:
             run_gateway_startup_maintenance(self._store)
 

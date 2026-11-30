@@ -12,6 +12,12 @@ from backend.core.catalog.json_sanitize import PreSanitizedJsonDict, sanitize_js
 from backend.core.page_purpose import command_context
 from backend.runtime._lock_hold_context import browser_lock_context, resolve_command_lock_priority
 from backend.runtime._lock_timing import current_browser_cmd_timing, timed_cmd_phase
+from backend.runtime._p0_deferred_state import (
+    DeferredPersistCtxProto,
+    flush_p0_deferred_if_eager,
+    kick_p0_deferred_persist,
+    p0_deferred_persist_dispatch_scope,
+)
 from backend.runtime.api.validation import (
     ApiRequestError,
     FieldBounds,
@@ -175,7 +181,11 @@ class CommandRegistry(Generic[B]):
         lock_ctx: AbstractContextManager[object] = (
             browser_lock if (needs_browser_now and browser_lock is not None) else nullcontext()
         )
-        last_state = bridge.ctx.last_state if isinstance(bridge, _BridgeWithCtx) else None
+        raw_ctx = bridge.ctx if isinstance(bridge, _BridgeWithCtx) else None
+        bridge_ctx = raw_ctx if isinstance(raw_ctx, DeferredPersistCtxProto) else None
+        if cmd not in ("health", "bot_status") and bridge_ctx is not None:
+            flush_p0_deferred_if_eager(bridge_ctx)
+        last_state = raw_ctx.last_state if raw_ctx is not None else None
         try:
             lock_prio = resolve_command_lock_priority(last_state, cmd, payload)
         except (RuntimeError, ValueError, TypeError, KeyError, LookupError, AttributeError, ArithmeticError):
@@ -185,8 +195,22 @@ class CommandRegistry(Generic[B]):
             if (needs_browser_now and browser_lock is not None)
             else nullcontext()
         )
-        with lock_scope, lock_ctx, marker_scope, command_context(cmd, overwrite=False), timed_cmd_phase("handler_s"):
+        defer_scope: AbstractContextManager[None] = (
+            p0_deferred_persist_dispatch_scope(bridge_ctx)
+            if (needs_browser_now and browser_lock is not None and bridge_ctx is not None)
+            else nullcontext()
+        )
+        with (
+            defer_scope,
+            lock_scope,
+            lock_ctx,
+            marker_scope,
+            command_context(cmd, overwrite=False),
+            timed_cmd_phase("handler_s"),
+        ):
             result = spec.handler(bridge, parsed_params)
+        if bridge_ctx is not None:
+            kick_p0_deferred_persist(bridge_ctx)
 
         with timed_cmd_phase("post_serialize_s"):
             return _shape_dispatch_result(cmd, result)

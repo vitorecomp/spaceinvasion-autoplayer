@@ -8,6 +8,7 @@ import time
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway_synth import build_synth_meta_payload, normalize_synth_status
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
+from backend.session.executor import ActionExecutor
 
 
 def get_synth_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
@@ -168,4 +169,37 @@ def record_synth_execution_outcome(
     )
 
 
-__all__ = ["_SynthLedgerMixin", "get_synth_status", "record_synth_execution_outcome", "record_synth_state"]
+def record_executor_synth_outcome(
+    on_record_synth_state: Callable[..., dict[str, object]] | None,
+    executor: ActionExecutor,
+    *,
+    kind: str,
+    executed: bool,
+    validated: bool,
+    dry_run: bool,
+    validation_error: str | None,
+) -> None:
+    """Safely extract `last_synth_info` from an executor and persist Synth status when relevant."""
+    if kind != "SYNTH_PLACE_NODES":
+        return
+    try:
+        synth_info: object = executor.last_synth_info
+    except AttributeError:
+        synth_info = None
+    record_synth_execution_outcome(
+        on_record_synth_state,
+        synth_info,
+        executed=executed,
+        validated=validated,
+        dry_run=dry_run,
+        validation_error=validation_error,
+    )
+
+
+__all__ = [
+    "_SynthLedgerMixin",
+    "get_synth_status",
+    "record_executor_synth_outcome",
+    "record_synth_execution_outcome",
+    "record_synth_state",
+]
