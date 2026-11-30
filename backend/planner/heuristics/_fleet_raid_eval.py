@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 
 from backend.combat._loot_split import compute_quarter_pass_loot
 from backend.combat.flight import estimate_resource_per_hour
-from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import _RATE_CEILING, _slow_hull_counts_to_test
 from backend.combat.simulator import CombatEstimate, RaidRecommendation
 from backend.core.catalog import cap_json_int
@@ -19,6 +18,7 @@ from backend.core.flight_math import FLIGHT_SECONDS_SCALE
 from backend.core.model import Resources
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
 from backend.planner.heuristics._fleet_context import _FleetContext
+from backend.planner.heuristics._fleet_raid_holds import _AttackCandidate
 from backend.planner.heuristics._fleet_raid_prep import (
     _SQRT_3000,
     _DockedPoolMeta,
@@ -27,8 +27,6 @@ from backend.planner.heuristics._fleet_raid_prep import (
     _TargetFastMeta,
     _weighted_tuple,
 )
-from backend.planner.heuristics._fleet_raid_rules import _RaidRules
-from backend.planner.heuristics._fleet_raid_scoring import _AttackCandidate
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -52,6 +50,7 @@ class _BasePairScore:
     fuel_cost: float
     large: bool
     undefended: bool
+    open_price_hold: str = ""
 
 
 def _best_tier_fleet_fast(
@@ -320,49 +319,6 @@ def select_stage0_s3_fleet_fast(
     return ships, qty * tbl.power["s3"], qty * tbl.stealth["s3"], qty * tbl.cargo["s3"], tbl.sqrt_speed["s3"]
 
 
-def eval_recycle_floor_hold_fast(
-    ctx: _FleetContext,
-    rules: _RaidRules,
-    origin: _OriginFastMeta,
-    target: _TargetFastMeta,
-    base: _BasePairScore,
-    pool: _DockedPoolMeta,
-    *,
-    slots: _SlotReservations | None,
-    harvest_demand: ReadyHarvestDemand | None,
-    raids_taken: int,
-    low_taken: int,
-) -> float:
-    """Return `recycle_floor_48h` hold threshold when a raid competes with ready harvests, else `0.0`."""
-    if (
-        target.stage0_target
-        or ctx.tutorial_fight_pending
-        or target.res_is_zero
-        or rules.recycle_floor_48h <= 0.0
-        or float(base.rph) >= rules.recycle_floor_48h - 1e-6
-    ):
-        return 0.0
-    if slots is not None:
-        free_s = max(0, slots.free_harvest_slots(ctx, origin.planet) - max(0, int(raids_taken)))
-        raw_low = slots.free_low_slots(ctx, origin.planet, dispatched_low=low_taken)
-        is_low = slots.is_low_value_for(origin.planet, kind="ATTACK", priority="P2", rph=base.rph)
-    else:
-        free_s = max(0, origin.max_slots - origin.used_slots - max(0, int(raids_taken)))
-        raw_low = None
-        is_low = False
-    if raid_competes_with_ready_harvest(
-        harvest_demand,
-        planet_id=origin.planet_id,
-        ships=base.ships,
-        free_slots=free_s,
-        free_low_slots=raw_low,
-        is_low_value=is_low,
-        docked_s11=pool.docked_s11,
-    ):
-        return rules.recycle_floor_48h
-    return 0.0
-
-
 def build_attack_candidate_fast(
     origin: _OriginFastMeta,
     base: _BasePairScore,
@@ -373,6 +329,7 @@ def build_attack_candidate_fast(
     hold_fuel_cost: float = 0.0,
     hold_recycle_floor: float = 0.0,
     hold_hub_slot_cost: tuple[float, float] | None = None,
+    hold_open_price: str = "",
     large: bool = False,
     undefended: bool = False,
 ) -> _AttackCandidate:
@@ -395,4 +352,5 @@ def build_attack_candidate_fast(
         weighted_res=base.weighted_res,
         priced_rph=base.eff_priced,
         hold_hub_slot_cost=hold_hub_slot_cost,
+        hold_open_price=hold_open_price,
     )
