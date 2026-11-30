@@ -117,15 +117,16 @@ class TestPageCut2Behavior(unittest.TestCase):
         res_b = ex.execute_action(client, st, act_b, active_planet_confirmed=True)
         self.assertTrue(res_b.executed, res_b.message)
         self.assertEqual(srv.launched_fleets[-1]["origin_planet_id"], 12477)
-        self.assertTrue(any("planet-chooser" in h or "chat_background" in h for h in drv.native_hover_log))
-        self.assertTrue(any("newPlanet=12477" in c for c in drv.native_click_log))
+        delta_b = [v for v in srv.page_view_log[views_before:] if v["frame"] == "F_Hauptframe"]
+        self.assertEqual([v["action"] for v in delta_b], ["internalFleet", "internalSendFleet", "internalSendFleet"])
+        self.assertTrue(any("newPlanet=12477" in v["url"] for v in delta_b if v["action"] == "internalFleet"))
         self.assertEqual(drv.js_click_log, [])
         bld_views = [v for v in srv.page_view_log[views_before:] if v["action"] == "internalBuildings"]
         self.assertEqual(bld_views, [])
         self.assertEqual(ex.drain_fallback_notices(), [])
 
         # Second cross-colony flight back to 12476: F_Hauptframe is already sitting on internalFleet!
-        # Reuses F_Hauptframe directly (no internalBuildings, no extra internalFleet menu click -> 1p switch + step1 + step2 + F_planets).
+        # Reuses F_Hauptframe directly via #planet-chooser (no internalBuildings, no extra internalFleet menu click).
         act_a = PlannedAction(
             priority="P2",
             kind="ATTACK",
@@ -139,6 +140,9 @@ class TestPageCut2Behavior(unittest.TestCase):
         res_a = ex.execute_action(client, res_b.updated_state or st, act_a, active_planet_confirmed=True)
         self.assertTrue(res_a.executed, res_a.message)
         self.assertEqual(srv.launched_fleets[-1]["origin_planet_id"], 12476)
+        self.assertTrue(any("planet-chooser" in h or "chat_background" in h for h in drv.native_hover_log))
+        self.assertTrue(any("newPlanet=12476" in c for c in drv.native_click_log))
+        self.assertEqual(drv.js_click_log, [])
         delta_actions = [v["action"] for v in srv.page_view_log[views_mid:] if v["frame"] == "F_Hauptframe"]
         self.assertEqual(delta_actions, ["internalFleet", "internalSendFleet", "internalSendFleet"])
 
@@ -317,4 +321,7 @@ class TestPageCut2Behavior(unittest.TestCase):
         delta = srv.page_view_log[views_before:]
         self.assertEqual([v for v in delta if v["action"] == "internalGalaxy"], [])
         self.assertEqual([v for v in delta if v["action"] == "internalBuildings"], [])
-        self.assertTrue(any("newPlanet=12477" in c for c in drv.native_click_log))
+        fleet_opens = [v for v in delta if v["action"] == "internalFleet"]
+        self.assertEqual(len(fleet_opens), 1)
+        self.assertIn("newPlanet=12477", fleet_opens[0]["url"])
+        self.assertEqual(drv.js_click_log, [])

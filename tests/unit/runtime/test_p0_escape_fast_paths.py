@@ -251,7 +251,9 @@ def test_p0_batch_js_failure_falls_back_once_and_non_p0_keeps_standard_path() ->
         assert res_p0["executed"] is True
         assert len(srv.launched_fleets) == 1
         assert js_counts == {"__SI_P0_STEP1_FILL__": 1, "__SI_P0_STEP2_FILL__": 1}
-        assert len([u for u in visited_urls if "internalFleet" in u]) == 2
+        fleet_urls = [u for u in visited_urls if "internalFleet" in u]
+        assert len(fleet_urls) == 1
+        assert "newPlanet=102" in fleet_urls[0]
         assert len([u for u in visited_urls if "action=internalSendFleet" in u and "step=launch" not in u]) == 1
         assert 0.25 not in sleeps
         assert 0.15 not in sleeps

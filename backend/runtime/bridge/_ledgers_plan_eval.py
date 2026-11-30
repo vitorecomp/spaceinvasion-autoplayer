@@ -17,7 +17,7 @@ import time
 from backend.core.bounded_poll import EVENT_BOUNDED_WAIT_TIMEOUT, bind_bounded_wait_sink
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction
-from backend.core.page_purpose import PAGE_LEDGER, galaxy_views_snapshot
+from backend.core.page_purpose import PAGE_LEDGER, fleet_views_snapshot, galaxy_views_snapshot
 from backend.core.target_blocks import (
     DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT,
     DISCOVERY_PAUSED_REFUSALS_EVENT,
@@ -209,6 +209,7 @@ def record_plan_eval_sample(
                 **PAGE_LEDGER.snapshot(),
                 "galaxy_stepper_counted": True,
                 "galaxy_views": galaxy_views_snapshot(),
+                "fleet_views": fleet_views_snapshot(),
             }
             game_stats = get_game_stats_for_plan_eval(ctx)
             if game_stats is not None:
