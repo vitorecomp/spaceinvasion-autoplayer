@@ -12,6 +12,7 @@ from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState, game_state_from_dict, normalize_planet_type
 from backend.db import queries as _dbq
+from backend.db.dto import LatestStateHotRecord, StateSnapshotRecord
 from backend.db.dto.serializers import (
     hourly_production_to_dict,
     loot_recycle_window_to_dict,
@@ -132,9 +133,12 @@ class _StateGatewayMixin(_GatewayCore):
         min_interval_seconds: float = 0.0,
     ) -> int:
         """Persist a full `GameState` + action `plan` snapshot into `state_snapshots` and `latest_state_hot`."""
-        now_ts = _safe_float(state.timestamp, 0.0)
-        if now_ts <= 0.0:
-            now_ts = time.time()
+        now_ts = max(0.0, _safe_float(state.timestamp, 0.0)) or time.time()
+        skip_id = self._skip_full_snapshot_if_recent(
+            state, source=source, now_ts=now_ts, min_interval_seconds=min_interval_seconds
+        )
+        if skip_id is not None:
+            return skip_id
         plan_payload: list[object] = [
             asdict(a)
             if (is_dataclass(a) and not isinstance(a, type))
@@ -154,17 +158,26 @@ class _StateGatewayMixin(_GatewayCore):
         )
         with self._store.repositories() as repos:
             row_id = repos.snapshots.record_full_state_snapshot(snap_in, min_interval_seconds=min_interval_seconds)
+            self._note_full_snapshot_result(
+                repos,
+                state,
+                source=source,
+                now_ts=now_ts,
+                row_id=row_id,
+                min_interval_seconds=min_interval_seconds,
+            )
         self._bump_change()
         return row_id
 
-    def get_latest_state_hot(self, *, include_payload: bool = True) -> dict[str, object] | None:
-        """Read latest operational state snapshot from `latest_state_hot` (fallback `state_snapshots`)."""
-        with self._store.repositories() as repos:
-            rec = repos.snapshots.get_latest_state_hot(include_payload=include_payload)
-        if rec is None:
-            return None
+    @staticmethod
+    def _snap_to_dict(
+        rec: LatestStateHotRecord | StateSnapshotRecord,
+        *,
+        row_id: int,
+        include_payload: bool,
+    ) -> dict[str, object]:
         out: dict[str, object] = {
-            "id": game_data.cap_json_int(rec.source_snapshot_id),
+            "id": game_data.cap_json_int(row_id),
             "ts": rec.ts,
             "source": rec.source,
             "universe_id": game_data.cap_json_int(rec.universe_id),
@@ -175,32 +188,22 @@ class _StateGatewayMixin(_GatewayCore):
             "planned_action_count": game_data.cap_json_int(rec.planned_action_count),
         }
         if include_payload:
-            out["state"] = _loads_dict(rec.state_json or "{}")
-            out["plan"] = _loads_list(rec.plan_json or "[]")
+            out.update({"state": _loads_dict(rec.state_json or "{}"), "plan": _loads_list(rec.plan_json or "[]")})
         return out
+
+    def get_latest_state_hot(self, *, include_payload: bool = True) -> dict[str, object] | None:
+        """Read latest operational state snapshot from `latest_state_hot` (fallback `state_snapshots`)."""
+        with self._read_repositories() as repos:
+            rec = repos.snapshots.get_latest_state_hot(include_payload=include_payload)
+        if rec is None:
+            return None
+        return self._snap_to_dict(rec, row_id=rec.source_snapshot_id, include_payload=include_payload)
 
     def get_state_snapshots(self, *, limit: int = 20, include_payload: bool = False) -> list[dict[str, object]]:
         """List recent full state/plan snapshots newest first."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.snapshots.list_state_snapshots(limit=limit, include_payload=include_payload)
-        out: list[dict[str, object]] = []
-        for rec in rows:
-            item: dict[str, object] = {
-                "id": game_data.cap_json_int(rec.id),
-                "ts": rec.ts,
-                "source": rec.source,
-                "universe_id": game_data.cap_json_int(rec.universe_id),
-                "user_id": game_data.cap_json_int(rec.user_id),
-                "nickname": rec.nickname,
-                "active_planet_id": game_data.cap_json_int(rec.active_planet_id),
-                "planet_count": game_data.cap_json_int(rec.planet_count),
-                "planned_action_count": game_data.cap_json_int(rec.planned_action_count),
-            }
-            if include_payload:
-                item["state"] = _loads_dict(rec.state_json or "{}")
-                item["plan"] = _loads_list(rec.plan_json or "[]")
-            out.append(item)
-        return out
+        return [self._snap_to_dict(rec, row_id=rec.id, include_payload=include_payload) for rec in rows]
 
     def get_recent_actions(self, limit: int = 25) -> list[dict[str, object]]:
         """Return recent commander action audit records ordered newest first."""
@@ -210,7 +213,7 @@ class _StateGatewayMixin(_GatewayCore):
 
     def get_tutorial_history(self) -> list[dict[str, object]]:
         """Return persisted tutorial milestone progression ordered by step."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.telemetry.list_tutorial_progress()
         return [tutorial_progress_to_dict(r) for r in rows]
 
@@ -226,7 +229,7 @@ class _StateGatewayMixin(_GatewayCore):
 
     def get_rank_samples(self, *, limit: int = 240) -> list[dict[str, object]]:
         """Return chronological rank history samples (without PII)."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             rows = repos.snapshots.list_rank_history(limit=limit)
         return [rank_sample_to_dict(r) for r in rows]
 
@@ -237,13 +240,13 @@ class _StateGatewayMixin(_GatewayCore):
         if not rates:
             return
         clean = {game_data.safe_key(k): _safe_int(v, 0) for k, v in rates.items()}
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             repos.telemetry.upsert_economy_rates(planet_id, coords, clean, ts=ts)
         self._bump_change()
 
     def get_all_economy_rates(self) -> dict[int, dict[str, int]]:
         """Return `{planet_id: {building_key: pct}}` across all cached planets."""
-        with self._store.repositories() as repos:
+        with self._read_repositories() as repos:
             records = repos.telemetry.get_all_economy_rates()
         return {
             game_data.cap_json_int(pid): {

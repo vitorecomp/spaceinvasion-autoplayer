@@ -20,6 +20,8 @@ from backend.db.queries._transmitter_reads import (
     query_executed_transmitter_bursts_in_window,
 )
 from backend.db.store import DatabaseStore
+from backend.runtime.bridge._db_gateway_hot import _HotStateGatewayMixin
+from backend.runtime.bridge._runtime_persist_scope import is_hot_flush_deferred_on_persist
 
 
 def _safe_float(raw: object, default: float = 0.0) -> float:
@@ -130,7 +132,7 @@ _NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
 )
 
 
-class _GatewayCore:
+class _GatewayCore(_HotStateGatewayMixin):
     """Shared gateway store handle, monotonic change counter, and meta JSON helpers."""
 
     _store: DatabaseStore
@@ -196,6 +198,8 @@ class _GatewayCore:
 
     def load_meta_json(self, key: str) -> object:
         """Load and JSON-decode any `meta` entry (dict, list, scalar), or `None`."""
+        if str(key).strip() == "latest_game_state":
+            self.flush_pending_state_writes()
         with self._store.repositories() as repos:
             rec = repos.settings.get_meta(key)
         if rec is None or not rec.value:
@@ -207,8 +211,12 @@ class _GatewayCore:
 
     def save_meta_json(self, key: str, payload: object, *, ts: float | None = None) -> None:
         """Persist redacted JSON into `meta` (syncing discarded colony flags when applicable)."""
-        eff_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
         clean_key = str(key).strip()
+        if clean_key in ("discarded_colony_coords", "latest_game_state") or (
+            clean_key == "bridge_runtime_state" and not is_hot_flush_deferred_on_persist()
+        ):
+            self.flush_pending_state_writes()
+        eff_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
         is_non_telemetry = clean_key in _NON_TELEMETRY_META_KEYS
         with self._store.repositories() as repos:
             repos.settings.upsert_meta_json(key, payload, ts=eff_ts)
