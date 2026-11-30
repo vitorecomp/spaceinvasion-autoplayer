@@ -1316,3 +1316,279 @@ def test_inbox_sweep_holds_page_on_click_cap_and_unexpanded_personal_rows(tmp_pa
         assert len(db_after) == 1 and int(db_after[0]["deleted_in_game"]) == 1
     finally:
         br3.close()
+
+
+def test_inbox_sweep_under_never_ending_watch_freshness_budget_and_alert_yield(tmp_path: Path) -> None:
+    """Under an unending SPY watch: gate start on <30s home obs, cap slice to <=15s (<50s obs), yield on open alert, and still finish across slices."""
+    import logging
+
+    from backend.core.inbox_sweep import (
+        INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS,
+        resolve_inbox_sweep_slice_budget_seconds,
+    )
+    from backend.runtime.commander import BotControlSnapshot, run_post_tick_maintenance
+
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=False, obs_age_seconds=None) == 18.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=None) == 0.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=10.0) == 15.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=40.0) == 10.0
+    assert INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS == 15.0
+
+    clock = {"mono": 500.0, "wall": _BASE_TS}
+    watch_state = lambda: _sample_state(ts=clock["wall"])  # noqa: E731
+    spy_trigger_alert = lambda: FleetAlert(  # noqa: E731
+        mission="SPY",
+        summary="Enemy spy",
+        target_coords="02:380:12",
+        remaining_seconds=120,
+        arrival_ts=clock["wall"] + 120.0,
+        hostile=False,
+    )
+    p_rows: dict[str, list[dict[str, object]]] = {
+        "spio": [],
+        "battle": [
+            {
+                "sid": "8101",
+                "subject": "Combat [02:380:09]",
+                "body": "Attacker Lost: 0 Looted Pig iron 10.000",
+                "needs_read": True,
+            },
+        ],
+        "fleet": [
+            {"sid": "8201", "subject": "Transport returned", "body": "Delivered Pig iron 50.000", "needs_read": True},
+        ],
+        "normal": [
+            {"sid": "8301", "sender": "Ally", "subject": "Hi", "body": "All set", "needs_read": True},
+        ],
+        "alliance": [],
+        "admin": [],
+    }
+    opens: list[str] = []
+    deletes: list[list[str]] = []
+    inject_open_alert_on_open = [False]
+
+    class _WatchClient:
+        driver = None
+        last_expand_fetch_count = 0
+        last_delete_single_clicks = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+        last_message_ui_warnings: tuple[str, ...] = ()
+
+        def ensure_in_game(self, **_kw: object) -> None:
+            return None
+
+        def open_messages(self, msg_type: str = "", **_kw: object) -> str:
+            folder = msg_type or "inbox"
+            opens.append(folder)
+            clock["mono"] += 4.5
+            clock["wall"] += 4.5
+            if inject_open_alert_on_open[0] and folder == "battle":
+                br_ref[0].ctx.bot_control["hostile_alert_active"] = True
+            counts = {f: (len(p_rows[f]), len(p_rows[f])) for f in p_rows}
+            return _render_folder_html(folder=folder, rows=list(p_rows.get(folder, [])), counts=counts)
+
+        def expand_collapsed_messages_on_page(self, *, folder_type: str = "", **_kw: object) -> str | None:
+            rows = p_rows.get(folder_type, [])
+            changed = 0
+            for r in rows:
+                if r.get("needs_read") and not r.get("expanded"):
+                    r["expanded"] = True
+                    changed += 1
+            self.last_expand_fetch_count = changed
+            if not changed:
+                return None
+            clock["mono"] += 2.0
+            clock["wall"] += 2.0
+            counts = {f: (len(p_rows[f]), len(p_rows[f])) for f in p_rows}
+            return _render_folder_html(folder=folder_type, rows=list(rows), counts=counts)
+
+        def delete_messages_on_current_page(
+            self,
+            server_msg_ids: Sequence[str] = (),
+            *,
+            all_on_page_persisted: bool = False,
+            **_kw: object,
+        ) -> tuple[bool, str]:
+            cur_folder = opens[-1] if opens else "inbox"
+            cur_rows = p_rows.get(cur_folder, [])
+            page_ids = {str(r["sid"]) for r in cur_rows}
+            chosen = page_ids if all_on_page_persisted else (set(str(s) for s in server_msg_ids) & page_ids)
+            deletes.append(sorted(chosen))
+            self.last_deleted_server_msg_ids = tuple(sorted(chosen))
+            clock["mono"] += 4.5
+            clock["wall"] += 4.5
+            p_rows[cur_folder] = [r for r in cur_rows if str(r["sid"]) not in chosen]
+            counts = {f: (len(p_rows[f]), len(p_rows[f])) for f in p_rows}
+            return True, _render_folder_html(folder=cur_folder, rows=list(p_rows[cur_folder]), counts=counts)
+
+    cli = _WatchClient()
+    br = _make_bridge(tmp_path / "watch", cli)
+    br_ref = [br]
+    try:
+        # Arm the 2h enemy SPY watch via bridge state recording, then reset last_home_check_ts to test missing/stale gate!
+        br.state_cache.record_state(
+            _sample_state(ts=clock["wall"], fleet_alerts=(spy_trigger_alert(),)),
+            fetched_home=True,
+        )
+        br.ctx.last_home_check_ts = None
+
+        # 1) Never-observed or >=30s home observation defers both dry_run and live under watch with 0 page opens!
+        assert (
+            br.intel_sync.inbox_sweep_locked(cli, watch_state(), dry_run=True, wall_clock_fn=lambda: clock["wall"])[  # type: ignore[arg-type]
+                "reason"
+            ]
+            == "watch_home_stale"
+        )
+        br.ctx.last_home_check_ts = clock["wall"] - 30.0
+        st_defer = br.intel_sync.inbox_sweep_locked(
+            cli,
+            watch_state(),
+            dry_run=True,
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert st_defer["deferred"] is True and st_defer["reason"] == "watch_home_stale"
+        assert st_defer["seconds_since_last_valid_home_observation"] == 30.0
+        assert opens == []
+
+        # 2) Open hostile alert STILL blocks unconditionally even when home obs is 2s fresh!
+        br.ctx.last_home_check_ts = clock["wall"] - 2.0
+        open_att_state = _sample_state(
+            ts=clock["wall"],
+            fleet_alerts=(
+                FleetAlert(
+                    mission="ATTACK",
+                    summary="Incoming attack",
+                    target_coords="02:380:12",
+                    remaining_seconds=600,
+                    arrival_ts=clock["wall"] + 600.0,
+                    hostile=True,
+                ),
+            ),
+        )
+        assert (
+            br.intel_sync.inbox_sweep_locked(cli, open_att_state, dry_run=True, wall_clock_fn=lambda: clock["wall"])[  # type: ignore[arg-type]
+                "reason"
+            ]
+            == "hostile_alert"
+        )
+
+        # 3) Dry run succeeds when home obs < 30s, stays bounded by <=15s watch cap & yields immediately on open alert!
+        dry_ok = br.intel_sync.inbox_sweep_locked(
+            cli,
+            watch_state(),
+            dry_run=True,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert dry_ok["ok"] is True and dry_ok["dry_run"] is True
+        assert dry_ok["pages"] == 3  # fleet + battle + normal (1 page per non-empty folder, <15s)
+        assert (clock["wall"] - br.ctx.last_home_check_ts) < 50.0
+        assert deletes == []
+
+        # Dry run also yields immediately if an alert opens mid-dry-run!
+        br.ctx.last_home_check_ts = clock["wall"] - 2.0
+        opens.clear()
+        inject_open_alert_on_open[0] = True
+        dry_yield = br.intel_sync.inbox_sweep_locked(
+            cli,
+            watch_state(),
+            dry_run=True,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert dry_yield["yield_reason"] == "hostile_alert"
+        assert opens == ["fleet", "battle"]
+        br.ctx.bot_control["hostile_alert_active"] = False
+        inject_open_alert_on_open[0] = False
+
+        # 4) Live sweep under unending watch: yields immediately when an alert opens mid-slice before delete!
+        br.ctx.last_home_check_ts = clock["wall"] - 2.0
+        inject_open_alert_on_open[0] = True
+        res_alert = br.intel_sync.inbox_sweep_locked(
+            cli,
+            watch_state(),
+            dry_run=False,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert res_alert["ok"] is True and res_alert["reason"] == "hostile_alert" and res_alert["resumable"] is True
+        assert deletes == []
+        br.ctx.bot_control["hostile_alert_active"] = False
+        inject_open_alert_on_open[0] = False
+
+        # 5) Unending watch + Commander post-tick loop: watch stays True forever, home checks refresh at <=57-61s cadence,
+        # and the sweep completes ALL folders across slices with home observation age staying < 50s on every slice!
+        class _LoopApi:
+            def health(self) -> dict[str, object]:
+                return {"ok": True}
+
+            def get_bot_control(self) -> dict[str, object]:
+                return {}
+
+            def get_state(self, *, include_buildings: bool = True) -> GameState:
+                return watch_state()
+
+            def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+                assert payload == {"command": "inbox_sweep", "dry_run": False}
+                return br.intel_sync.inbox_sweep_locked(
+                    cli,
+                    watch_state(),
+                    dry_run=False,
+                    clock_fn=lambda: clock["mono"],
+                    wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+                )
+
+            def close(self) -> None:
+                return None
+
+        log = logging.getLogger("test.inbox_sweep.watch")
+        completed_resp = False
+        for tick in range(15):
+            # Re-arm watch & simulate watch's periodic home check refreshing every ~55-61s whenever obs_age >= 55s
+            if (clock["wall"] - float(br.ctx.last_home_check_ts or 0.0)) >= 55.0:
+                br.state_cache.record_state(
+                    _sample_state(ts=clock["wall"], fleet_alerts=(spy_trigger_alert(),)),
+                    fetched_home=True,
+                )
+                br.ctx.last_home_check_ts = clock["wall"]
+            snap = BotControlSnapshot(
+                enemy_spy_watch_active=True,
+                seconds_since_last_valid_home_observation=clock["wall"] - float(br.ctx.last_home_check_ts or 0.0),
+                home_observation_known=True,
+                inbox_sweep={"enabled": True, "due": not completed_resp},
+            )
+            sleep_out = run_post_tick_maintenance(
+                _LoopApi(),
+                snapshot=snap,
+                state=watch_state(),
+                actual_action=None,
+                actual_result=None,
+                next_action=None,
+                outcomes=[],
+                sleep_s=57.0,
+                eff_min_interval_s=30.0,
+                run_loop=True,
+                effective_live=True,
+                probation_active=False,
+                logger=log,
+            )
+            # Observation age at end of every slice NEVER reaches 50s!
+            obs_end = clock["wall"] - float(br.ctx.last_home_check_ts or 0.0)
+            assert obs_end < 50.0, f"tick {tick} pushed obs age to {obs_end}"
+            assert sleep_out is not None and sleep_out <= 57.0
+            if not p_rows["battle"] and not p_rows["fleet"]:
+                assert br.ctx.db is not None
+                if br.ctx.db.get_runtime_events(kinds=(INBOX_SWEEP_EVENT_KIND,)):
+                    completed_resp = True
+                    break
+            clock["mono"] += float(sleep_out)
+            clock["wall"] += float(sleep_out)
+
+        assert completed_resp is True
+        assert p_rows["battle"] == [] and p_rows["fleet"] == []
+        assert br.ctx.db is not None
+        assert len(br.ctx.db.get_game_messages(folder_type="normal", limit=10)) == 1
+        events = br.ctx.db.get_runtime_events(kinds=(INBOX_SWEEP_EVENT_KIND,))
+        assert len(events) == 1
+    finally:
+        br.close()

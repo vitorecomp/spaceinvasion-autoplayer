@@ -19,6 +19,7 @@ from backend.core.inbox_sweep import (
     sweep_state_from_dict,
     sweep_state_to_dict,
 )
+from backend.core.model import GameState
 from backend.parsing import (
     InboxMessage,
     InboxPagerInfo,
@@ -31,6 +32,10 @@ from backend.parsing.inbox import is_confirmed_messages_page_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._hostile_lifecycle import (
+    resolve_bridge_now_wall,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._intel_messages import is_real_client_method
 from backend.runtime.bridge._intel_messages_ops import delete_persisted_messages_on_page
 from backend.runtime.bridge._intel_messages_window import (
@@ -193,6 +198,7 @@ def recheck_and_delete_page(
     priority: str,
     slice_budget: MessageSyncBudget,
     pager: InboxPagerInfo,
+    should_yield_fn: Callable[[], bool] | None = None,
 ) -> tuple[bool, int]:
     """Re-read the active folder page, delete confirmed stored rows, and confirm absence."""
     recheck_html, re_cnt = open_folder_page(client, folder, start=run_state.current_start, priority=priority)
@@ -213,7 +219,11 @@ def recheck_and_delete_page(
         )
         return True, re_cnt
 
-    if slice_budget.time_expired() or ctx.rate_limit_remaining() > 0.0:
+    if (
+        slice_budget.time_expired()
+        or ctx.rate_limit_remaining() > 0.0
+        or (should_yield_fn is not None and should_yield_fn())
+    ):
         return False, re_cnt
 
     del_ok, post_del_html = delete_persisted_messages_on_page(
@@ -251,6 +261,30 @@ def recheck_and_delete_page(
     return True, re_cnt
 
 
+def build_sweep_defer_payload(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    dry_run: bool,
+    reason: str,
+    now_ts: float,
+) -> dict[str, object]:
+    """Build sanitized deferred `inbox_sweep` response, including watch obs age when stale."""
+    payload: dict[str, object] = {
+        "ok": True,
+        "command": "inbox_sweep",
+        "dry_run": bool(dry_run),
+        "deferred": True,
+        "reason": reason,
+    }
+    if reason == "watch_home_stale":
+        eff_now = resolve_bridge_now_wall(ctx, state if state is not None else ctx.last_state, now_ts)
+        payload["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(
+            ctx, now_ts=eff_now
+        )
+    return sanitize_json_dict(payload)
+
+
 def run_dry_sweep(
     ctx: BridgeContext,
     client: GameBrowserClient,
@@ -258,6 +292,8 @@ def run_dry_sweep(
     own_coords: set[str],
     priority: str,
     mono_fn: Callable[[], float],
+    slice_max_seconds: float = INBOX_SWEEP_SLICE_MAX_SECONDS,
+    mid_check_fn: Callable[[], str | None] | None = None,
 ) -> dict[str, object]:
     """Read-only `inbox_sweep` inspection returning sanitized pager HTML and page-size options."""
     sync_session_main_window_handle(ctx, client)
@@ -266,7 +302,7 @@ def run_dry_sweep(
     would_store = 0
     would_delete = 0
     pages_opened = 0
-    deadline = mono_fn() + INBOX_SWEEP_SLICE_MAX_SECONDS
+    deadline = mono_fn() + max(0.0, float(slice_max_seconds))
 
     def _inspect(folder: str) -> None:
         nonlocal would_store, would_delete, pages_opened
@@ -286,34 +322,43 @@ def run_dry_sweep(
                 1 for m in msgs if bool(m.body_complete) or (bool(m.server_msg_id) and m.server_msg_id in known)
             )
 
+    yield_reason: str | None = None
     _inspect("fleet")
     for ft in INBOX_SWEEP_ALL_FOLDERS:
-        if ft == "fleet" or mono_fn() >= deadline or pages_opened >= INBOX_SWEEP_SLICE_MAX_PAGES:
+        if ft == "fleet":
             continue
+        if mid_check_fn is not None and (yr := mid_check_fn()) is not None:
+            yield_reason = yr
+            break
+        if mono_fn() >= deadline or pages_opened >= INBOX_SWEEP_SLICE_MAX_PAGES:
+            yield_reason = "slice_budget"
+            break
         if folder_counts.get(ft, {}).get("total", 0) > 0:
             _inspect(ft)
 
     fleet_p = pagers.get("fleet", {})
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "inbox_sweep",
-            "dry_run": True,
-            "pages": pages_opened,
-            "folder_counts": folder_counts,
-            "pager_html": redact_api_payload(fleet_p.get("pager_html", "")),
-            "page_size_options": fleet_p.get("page_size_options", []),
-            "selected_page_size": fleet_p.get("selected_page_size", 0),
-            "pager_offsets": fleet_p.get("pager_offsets", []),
-            "pagers": redact_api_payload(pagers),
-            "would_store": would_store,
-            "would_delete": would_delete,
-        }
-    )
+    payload: dict[str, object] = {
+        "ok": True,
+        "command": "inbox_sweep",
+        "dry_run": True,
+        "pages": pages_opened,
+        "folder_counts": folder_counts,
+        "pager_html": redact_api_payload(fleet_p.get("pager_html", "")),
+        "page_size_options": fleet_p.get("page_size_options", []),
+        "selected_page_size": fleet_p.get("selected_page_size", 0),
+        "pager_offsets": fleet_p.get("pager_offsets", []),
+        "pagers": redact_api_payload(pagers),
+        "would_store": would_store,
+        "would_delete": would_delete,
+    }
+    if yield_reason is not None:
+        payload["yield_reason"] = yield_reason
+    return sanitize_json_dict(payload)
 
 
 __all__ = [
     "advance_folder_cursor",
+    "build_sweep_defer_payload",
     "get_inbox_sweep_status",
     "load_inbox_sweep_state",
     "open_folder_page",
