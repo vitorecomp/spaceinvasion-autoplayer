@@ -16,15 +16,20 @@ from backend.core.flight_math import FLIGHT_SECONDS_SCALE
 from backend.core.hub_slot_pricing import HUB_DUAL_STANDING_SAVE_PROB, HUB_SLOT_CONGESTION_PROB
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
+from backend.planner.heuristics._fleet_open_price import resolve_attack_open_price_hold
 from backend.planner.heuristics._fleet_raid_eval import (
     _BasePairScore,
     build_attack_candidate_fast,
     build_raid_recommendation_fast,
     estimate_fuel_fast,
-    eval_recycle_floor_hold_fast,
     fleet_stats_fast,
     select_cargo_fleet_fast,
     select_stage0_s3_fleet_fast,
+)
+from backend.planner.heuristics._fleet_raid_holds import (
+    _AttackCandidate,
+    _AttackWorkPayload,
+    eval_recycle_floor_hold,
 )
 from backend.planner.heuristics._fleet_raid_prep import (
     _DockedPoolMeta,
@@ -35,7 +40,6 @@ from backend.planner.heuristics._fleet_raid_prep import (
     _weighted_tuple,
 )
 from backend.planner.heuristics._fleet_raid_rules import _RaidRules
-from backend.planner.heuristics._fleet_raid_scoring import _AttackCandidate, _AttackWorkPayload
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -126,6 +130,11 @@ def _assemble_base_pair(
         if not capped_held and not ctx.tutorial_fight_pending and not target.res_is_zero
         else (0.0, 0.0)
     )
+    open_price_hold = (
+        ""
+        if capped_held or page_hold > 0.0 or ctx.tutorial_fight_pending or target.res_is_zero
+        else (resolve_attack_open_price_hold(ctx.state, ctx, origin.planet, rec, ships) or "")
+    )
     hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
     can_exec = bool(cfg.allow_raids and ctx.pools.has_attack_fleet and not origin.hold_tut and not hold_esc)
     hub_low = bool(
@@ -153,6 +162,7 @@ def _assemble_base_pair(
         fuel_cost=fuel_cost,
         large=large,
         undefended=bool(target.undefended_base and def_power <= 0.0),
+        open_price_hold=open_price_hold,
     )
 
 
@@ -320,15 +330,17 @@ class _RaidPlanCache:
             return None
         if base.capped_held:
             return build_attack_candidate_fast(origin, base, hold_cargo_floor=self.rules.capped_floor)
-        rec_hold = eval_recycle_floor_hold_fast(
+        rec_hold = eval_recycle_floor_hold(
             ctx,
             self.rules,
-            origin,
-            target,
-            base,
-            pool,
+            origin.planet,
+            stage0_target=target.stage0_target,
+            res_is_zero=target.res_is_zero,
+            rph=base.rph,
+            ships=base.ships,
             slots=slots,
             harvest_demand=harvest_demand,
+            docked_s11=pool.docked_s11,
             raids_taken=raids_taken,
             low_taken=low_taken,
         )
@@ -340,6 +352,8 @@ class _RaidPlanCache:
                 hold_fuel_cost=base.fuel_cost if base.page_hold > 0.0 else 0.0,
                 hold_recycle_floor=rec_hold,
             )
+        if base.open_price_hold:
+            return build_attack_candidate_fast(origin, base, hold_open_price=base.open_price_hold)
         if (
             not target.stage0_target
             and not ctx.tutorial_fight_pending

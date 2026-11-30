@@ -11,6 +11,7 @@ from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, Resources, is_in_flight_fleet_job
+from backend.core.open_price import RESEARCH_SUPPLY_TAG
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled
 from backend.planner.heuristics._common import (
@@ -235,7 +236,12 @@ def _compute_colony_demand(
         act_urg = 0 if act.priority == "P1" else 1
         if act_urg < urgency:
             urgency = act_urg
-            need_label = _safe_strategy_str(act.target_name) or act.kind
+            raw_lbl = _safe_strategy_str(act.target_name) or act.kind
+            need_label = (
+                f"{RESEARCH_SUPPLY_TAG} {raw_lbl}"
+                if (act.kind == "RESEARCH" and RESEARCH_SUPPLY_TAG.lower() not in raw_lbl.lower())
+                else raw_lbl
+            )
         need_vals[0] = max(need_vals[0], max(0, _safe_strategy_int(act.missing.pig_iron, 0)))
         need_vals[1] = max(need_vals[1], max(0, _safe_strategy_int(act.missing.metal, 0)))
         need_vals[2] = max(need_vals[2], max(0, _safe_strategy_int(act.missing.kryptonite, 0)))
@@ -258,16 +264,10 @@ def _compute_colony_demand(
             else (base_lbl or "AI-Planner target upgrade")
         )
 
-    total_on_dest = (
-        max(0, dest.resources.pig_iron)
-        + max(0, dest.resources.metal)
-        + max(0, dest.resources.kryptonite)
-        + max(0, dest.resources.spice)
-    )
+    total_on_dest = sum(_res_vec(dest.resources))
     if (dest.fields_used <= 15 or dest.building_level(1) < 8) and total_on_dest < 20_000:
         starter = (15_000, 10_000, 6_000, 1_000)
-        cur_r = (dest.resources.pig_iron, dest.resources.metal, dest.resources.kryptonite, dest.resources.spice)
-        sto_r = (dest.storage.pig_iron, dest.storage.metal, dest.storage.kryptonite, dest.storage.spice)
+        cur_r, sto_r = _res_vec(dest.resources), _res_vec(dest.storage)
         for idx_r in range(4):
             cap_r = int(sto_r[idx_r] * 0.70) if sto_r[idx_r] > 0 else starter[idx_r]
             boot_gap = max(0, min(starter[idx_r], cap_r) - max(0, cur_r[idx_r]))
@@ -282,12 +282,7 @@ def _compute_colony_demand(
         urgency=urgency,
         need_by_sec=need_by_sec,
         dest=dest,
-        need_res=Resources(
-            pig_iron=need_vals[0],
-            metal=need_vals[1],
-            kryptonite=need_vals[2],
-            spice=need_vals[3],
-        ),
+        need_res=Resources(*need_vals),
         need_label=need_label or "colony supply",
         cap_ratio=cap_ratio,
     )
