@@ -20,6 +20,14 @@ from backend.runtime.bridge.bridge import GameApiBridge
 
 REPO_ROOT_DIR = Path(__file__).resolve().parents[3]
 _PLANNER_PROC_DB_DSN_ENV = "SPACEINVASION_PLANNER_PROC_DB_DSN"
+_SMALL_CO_PARAMS: dict[str, object] = {
+    "horizon_years": None,
+    "catalogue_grid_size": 32,
+    "catalogue_priority_steps": 1,
+    "hill_climb_step_sizes": [1],
+    "ga_population_size": 4,
+    "ga_generations": 2,
+}
 
 
 def _make_empire_state(num_planets: int = 4) -> GameState:
@@ -153,7 +161,7 @@ def test_co_and_ai_run_in_spawned_children_and_persist_via_postgres(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": True,
-                "params": {"catalogue_grid_size": 250, "ga_population_size": 8, "ga_generations": 5},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
@@ -203,8 +211,9 @@ def test_co_and_ai_run_in_spawned_children_and_persist_via_postgres(
 
 
 def test_plan_responds_quickly_while_child_runs_cpu_bound_planner(
-    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object]
+    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    started_file, release_file = _install_child_hold_seam(tmp_path, monkeypatch, mode="cpu")
     bridge = _make_bridge(tmp_path, pg_dsn, num_planets=12)
     try:
         resp = bridge.handle_command(
@@ -213,13 +222,14 @@ def test_plan_responds_quickly_while_child_runs_cpu_bound_planner(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": False,
-                "params": {"catalogue_grid_size": 6000, "ga_population_size": 60, "ga_generations": 35},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
         spawned_q: queue.Queue[subprocess.Popen[bytes]] = tracked_popen["spawned_q"]  # type: ignore[assignment]
         proc = spawned_q.get(timeout=15.0)
         assert proc.pid != os.getpid()
+        _wait_for_child_started(started_file, expected_pid=proc.pid, timeout_s=15.0)
 
         # Verify concurrent `plan` calls answer quickly while the child holds 100% CPU in its own GIL.
         latencies: list[float] = []
@@ -232,15 +242,19 @@ def test_plan_responds_quickly_while_child_runs_cpu_bound_planner(
             latencies.append(dt)
             if proc.poll() is None:
                 concurrent_checks += 1
-        assert concurrent_checks >= 1
+        assert concurrent_checks == 3
         assert max(latencies) < 1.0
+        release_file.write_text("release\n", encoding="utf-8")
+        _join_active_planner_threads(bridge, timeout_s=15.0)
     finally:
+        release_file.write_text("release\n", encoding="utf-8")
         bridge.close()
 
 
 def test_bridge_close_cancels_terminates_and_reaps_child_before_db_close(
-    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object]
+    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    started_file, _release_file = _install_child_hold_seam(tmp_path, monkeypatch, mode="sleep")
     bridge = _make_bridge(tmp_path, pg_dsn, num_planets=12)
     spawned_q: queue.Queue[subprocess.Popen[bytes]] = tracked_popen["spawned_q"]  # type: ignore[assignment]
     resp = bridge.handle_command(
@@ -250,12 +264,13 @@ def test_bridge_close_cancels_terminates_and_reaps_child_before_db_close(
             "refresh": False,
             "auto_replan_ai": False,
             "trigger_source": "auto_handoff",
-            "params": {"catalogue_grid_size": 10000, "ga_population_size": 80, "ga_generations": 40},
+            "params": dict(_SMALL_CO_PARAMS),
         }
     )
     assert resp["ok"] is True
     proc = spawned_q.get(timeout=15.0)
     assert proc.pid != os.getpid()
+    _wait_for_child_started(started_file, expected_pid=proc.pid, timeout_s=15.0)
 
     t0 = time.monotonic()
     bridge.close()
@@ -277,8 +292,9 @@ def test_bridge_close_cancels_terminates_and_reaps_child_before_db_close(
 
 
 def test_crashed_child_process_reports_clean_failure_and_backoff(
-    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object]
+    tmp_path: Path, pg_dsn: str, tracked_popen: dict[str, object], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    started_file, _release_file = _install_child_hold_seam(tmp_path, monkeypatch, mode="sleep")
     bridge = _make_bridge(tmp_path, pg_dsn, num_planets=10)
     try:
         spawned_q: queue.Queue[subprocess.Popen[bytes]] = tracked_popen["spawned_q"]  # type: ignore[assignment]
@@ -289,11 +305,12 @@ def test_crashed_child_process_reports_clean_failure_and_backoff(
                 "refresh": False,
                 "auto_replan_ai": False,
                 "trigger_source": "auto_handoff",
-                "params": {"catalogue_grid_size": 8000, "ga_population_size": 60, "ga_generations": 30},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
         proc = spawned_q.get(timeout=15.0)
+        _wait_for_child_started(started_file, expected_pid=proc.pid, timeout_s=15.0)
         os.kill(proc.pid, signal.SIGKILL)
         _join_active_planner_threads(bridge, timeout_s=15.0)
 
@@ -304,6 +321,11 @@ def test_crashed_child_process_reports_clean_failure_and_backoff(
         assert "postgres://" not in str(last_job["error"]).lower()
         assert int(bridge.ctx.auto_handoff_consecutive_failures) == 1
 
+        # Clear hold seam before recovery run so the second child runs to completion cleanly.
+        monkeypatch.delenv("SI_TEST_CHILD_STARTED_FILE", raising=False)
+        monkeypatch.delenv("SI_TEST_CHILD_RELEASE_FILE", raising=False)
+        monkeypatch.delenv("SI_TEST_CHILD_HOLD_MODE", raising=False)
+
         # Bridge stays healthy after child crash.
         recovery = bridge.handle_command(
             {
@@ -312,7 +334,7 @@ def test_crashed_child_process_reports_clean_failure_and_backoff(
                 "refresh": False,
                 "auto_replan_ai": False,
                 "trigger_source": "auto_handoff",
-                "params": {"catalogue_grid_size": 150, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert recovery["ok"] is True
@@ -352,7 +374,7 @@ def test_child_memory_bound_is_applied_and_tight_limit_fails_cleanly(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": False,
-                "params": {"catalogue_grid_size": 150, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
@@ -410,7 +432,7 @@ def test_ai_bootstrap_and_memory_fallback_run_in_spawned_child(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": False,
-                "params": {"catalogue_grid_size": 120, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert co_resp["ok"] is True
@@ -432,6 +454,9 @@ _CAPTURE_PATH = os.environ.get("SI_TEST_DSN_CAPTURE", "")
 _TARGET_DSN = os.environ.get("SI_TEST_FAKE_DSN", "")
 _REAL_DSN = os.environ.get("SI_TEST_REAL_DSN", "")
 _ENV_KEY = os.environ.get("SI_TEST_DSN_ENV_KEY", "")
+_STARTED_PATH = os.environ.get("SI_TEST_CHILD_STARTED_FILE", "")
+_RELEASE_PATH = os.environ.get("SI_TEST_CHILD_RELEASE_FILE", "")
+_HOLD_MODE = os.environ.get("SI_TEST_CHILD_HOLD_MODE", "")
 
 
 def _record(event):
@@ -465,7 +490,62 @@ def _wrapped_from_dsn(cls, dsn, *args, **kwargs):
 
 
 DatabaseStore.from_dsn = _wrapped_from_dsn
+
+if _STARTED_PATH:
+    import importlib as _importlib
+    import time as _time
+
+    _importlib.import_module("backend.planner.heuristics")
+    import backend.planner.config_optimizer as _co_mod
+
+    _orig_run_co = _co_mod.run_config_optimizer
+
+    def _wrapped_run_co(*args, **kwargs):
+        tmp_started = f"{_STARTED_PATH}.tmp.{os.getpid()}"
+        with open(tmp_started, "w", encoding="utf-8") as fh:
+            fh.write(str(os.getpid()))
+        os.replace(tmp_started, _STARTED_PATH)
+        if _RELEASE_PATH:
+            deadline = _time.monotonic() + 15.0
+            if _HOLD_MODE == "cpu":
+                acc = 0
+                while not os.path.exists(_RELEASE_PATH) and _time.monotonic() < deadline:
+                    for _ in range(10_000):
+                        acc = (acc + 1) & 0xFFFFFFFF
+            else:
+                while not os.path.exists(_RELEASE_PATH) and _time.monotonic() < deadline:
+                    _time.sleep(0.02)
+        return _orig_run_co(*args, **kwargs)
+
+    _co_mod.run_config_optimizer = _wrapped_run_co
 """
+
+
+def _write_child_seam_sitecustomize(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    seam_dir = tmp_path / "child_seam"
+    seam_dir.mkdir(parents=True, exist_ok=True)
+    (seam_dir / "sitecustomize.py").write_text(_SEAM_SITECUSTOMIZE_CODE, encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", f"{seam_dir}{os.pathsep}{REPO_ROOT_DIR}")
+    return seam_dir
+
+
+def _install_child_hold_seam(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, mode: str) -> tuple[Path, Path]:
+    _write_child_seam_sitecustomize(tmp_path, monkeypatch)
+    started_file = tmp_path / "child_started.pid"
+    release_file = tmp_path / "child_release.flag"
+    monkeypatch.setenv("SI_TEST_CHILD_STARTED_FILE", str(started_file))
+    monkeypatch.setenv("SI_TEST_CHILD_RELEASE_FILE", str(release_file))
+    monkeypatch.setenv("SI_TEST_CHILD_HOLD_MODE", mode)
+    return started_file, release_file
+
+
+def _wait_for_child_started(started_file: Path, *, expected_pid: int, timeout_s: float = 15.0) -> None:
+    deadline = time.monotonic() + timeout_s
+    while not started_file.is_file():
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f"Child PID {expected_pid} did not emit started signal at {started_file}")
+        time.sleep(0.01)
+    assert started_file.read_text(encoding="utf-8").strip() == str(expected_pid)
 
 
 def _install_child_dsn_seam(
@@ -476,11 +556,8 @@ def _install_child_dsn_seam(
     real_pg_dsn: str = "",
     fail_on_from_dsn: bool = False,
 ) -> Path:
-    seam_dir = tmp_path / "child_seam"
-    seam_dir.mkdir(parents=True, exist_ok=True)
-    (seam_dir / "sitecustomize.py").write_text(_SEAM_SITECUSTOMIZE_CODE, encoding="utf-8")
+    _write_child_seam_sitecustomize(tmp_path, monkeypatch)
     capture_path = tmp_path / "dsn_capture.jsonl"
-    monkeypatch.setenv("PYTHONPATH", f"{seam_dir}{os.pathsep}{REPO_ROOT_DIR}")
     monkeypatch.setenv("SI_TEST_DSN_CAPTURE", str(capture_path))
     monkeypatch.setenv("SI_TEST_FAKE_DSN", fake_dsn)
     monkeypatch.setenv("SI_TEST_REAL_DSN", real_pg_dsn)
@@ -522,7 +599,7 @@ def test_escaped_pg_password_reaches_child_persistence_via_env_not_request_file(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": True,
-                "params": {"catalogue_grid_size": 150, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
@@ -573,7 +650,7 @@ def test_planner_proc_child_error_redacts_escaped_dsn_and_empty_dsn_clears_env(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": False,
-                "params": {"catalogue_grid_size": 120, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp["ok"] is True
@@ -604,7 +681,7 @@ def test_planner_proc_child_error_redacts_escaped_dsn_and_empty_dsn_clears_env(
                 "sync": False,
                 "refresh": False,
                 "auto_replan_ai": False,
-                "params": {"catalogue_grid_size": 120, "ga_population_size": 6, "ga_generations": 3},
+                "params": dict(_SMALL_CO_PARAMS),
             }
         )
         assert resp2["ok"] is True

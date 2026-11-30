@@ -387,8 +387,12 @@ def build_busy_dashboard_overlay(ctx: BridgeContext, base: Mapping[str, object])
     return PreSanitizedJsonDict(
         {
             **base,
-            "bot_control": sanitize_finite_json({**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}),
-            "browser_restart": sanitize_finite_json(build_browser_restart_status(ctx, mem_only=True)),
+            "bot_control": sanitize_finite_json(
+                {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx, mem_only=True)}
+            ),
+            "browser_restart": sanitize_finite_json(
+                build_browser_restart_status(ctx, mem_only=True, use_cached_inputs=True)
+            ),
             "busy": True,
         }
     )

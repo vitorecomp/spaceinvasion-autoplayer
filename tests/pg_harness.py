@@ -867,6 +867,22 @@ class DisposablePostgresServer:
                     with contextlib.suppress(Exception):
                         self._get_admin_conn_unlocked().execute(f'DROP DATABASE IF EXISTS "{db_name}"')
 
+    def detach_pooled_database(self, dsn: str) -> Optional[str]:
+        """Detach a cloned DB from per-test auto-release so a module fixture can reuse and drop it."""
+        raw = str(dsn or "").strip()
+        if not raw:
+            return None
+        db_name = raw.split("?", 1)[0].rsplit("/", 1)[-1].strip()
+        if not db_name:
+            return None
+        with self._lock:
+            self._close_pool_conn_unlocked(db_name)
+            self._checked_out_dbs.discard(db_name)
+            self._pooled_db_names.discard(db_name)
+            with contextlib.suppress(ValueError):
+                self._free_pool.remove(db_name)
+        return db_name
+
     def drop_database(self, db_name: str) -> None:
         """Terminate connections and drop a test database on the disposable server."""
         if not self.is_running:
@@ -1205,6 +1221,15 @@ class PostgresTestRedirector:
         harness = _SHARED_HARNESS
         if harness is not None and harness.is_running:
             harness.release_test_databases()
+
+    def detach_path_scope(self, path: Any, gateway: Any = None) -> Optional[str]:
+        """Remove a mapped DB path and gateway from `reset_test_scope()` tracking; return mapped DSN."""
+        key = _resolve_db_key(path)
+        with self._lock:
+            mapped = self._path_to_dsn.pop(key, None) if key is not None else None
+            if gateway is not None:
+                self._open_dbs = [ref for ref in self._open_dbs if ref() not in (None, gateway)]
+            return mapped
 
 
 _REDIRECTOR = PostgresTestRedirector()

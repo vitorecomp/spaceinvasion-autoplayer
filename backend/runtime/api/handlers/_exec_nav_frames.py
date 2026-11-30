@@ -341,6 +341,7 @@ def cmd_menu_refresh(bridge: BrowserBridgeFacade, _params: MenuRefreshParams) ->
             bridge.ctx,
             navi_has_merchant=any(act == "internalTrade" for act, _ in after_pairs),
         )
+        bridge.refresh_bot_control_status_snapshot()
         return sanitize_json_dict(
             {
                 "ok": True,

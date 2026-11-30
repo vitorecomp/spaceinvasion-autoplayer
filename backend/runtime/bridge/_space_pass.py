@@ -162,7 +162,10 @@ def build_space_pass_status(
 def _load_raw_meta(ctx: BridgeContext) -> Mapping[str, object]:
     if ctx.db is not None:
         raw = ctx.db.load_meta_json(SPACE_PASS_META_KEY)
-        return raw if isinstance(raw, Mapping) else {}
+        if isinstance(raw, Mapping):
+            _SPACE_PASS_MEM[ctx] = dict(raw)
+            return raw
+        return {}
     return _SPACE_PASS_MEM.get(ctx, {})
 
 
