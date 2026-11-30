@@ -314,6 +314,9 @@ def run_galaxy_sweep_workflow(
     on_publish_snapshot: Callable[[], None] | None,
 ) -> dict[str, object]:
     """Execute one complete dry-run or live galaxy sweep batch safely."""
+    from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
+
+    ensure_boot_decision_caches_ready(ctx)
     enforce_scan_toggle = (automatic or bool(ctx.strategy_config.allow_galaxy_scan)) and priority != "interactive"
     is_manual = bool(manual) if manual is not None else (not bool(automatic))
     eff_mode = normalize_sweep_mode(mode) or (

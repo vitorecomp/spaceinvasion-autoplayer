@@ -107,6 +107,10 @@ def query_strategic_plan_for_ctx(
         except BRIDGE_RUNTIME_ERRORS:
             intel = None
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
+    if raid_targets_override is None:
+        from backend.runtime.bridge._boot_warmup import ensure_boot_decision_caches_ready
+
+        ensure_boot_decision_caches_ready(ctx)
     raids = (
         raid_targets_override
         if raid_targets_override is not None

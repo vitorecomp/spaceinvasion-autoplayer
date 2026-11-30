@@ -18,11 +18,11 @@ from backend.db.dto import DbSummaryRecord, DbVerifyRecord
 from backend.db.migrations import (
     BackupOption,
     MigrationResult,
-    SchemaDriftError,
     get_current_revision,
     stamp_baseline_database,
     upgrade_database,
     verify_models_match_migrations,
+    verify_schema_with_reload_cache,
 )
 from backend.db.migrations.baseline import BASELINE_TABLE_NAMES
 from backend.db.queries.dashboard import query_db_summary, query_db_verify
@@ -293,32 +293,31 @@ class DatabaseStore:
         backup_fn: BackupOption,
         allow_stamp_existing: bool = True,
         verify_schema: bool = True,
+        check_db_exists: bool = True,
     ) -> MigrationResult:
-        """Ensure the PostgreSQL schema is at Alembic `head` safely.
-
-        - If `alembic_version` is absent and existing V14 game tables already exist
-          (and `allow_stamp_existing=True`), stamps `0001` cleanly with zero table DDL
-          before running any post-baseline upgrades.
-        - Otherwise runs `upgrade_database(..., target_revision="head", backup_fn=backup_fn)`.
-        """
-        if self._postgres_url:
+        """Ensure the PostgreSQL schema is at Alembic `head` safely, caching verified schema digest on hot reloads."""
+        if check_db_exists and self._postgres_url:
             ensure_database_exists(self._postgres_url)
         current_rev = get_current_revision(self._db_engine)
+        res: MigrationResult
         if current_rev is None and allow_stamp_existing:
             existing = set(inspect(self._db_engine.engine).get_table_names(schema="public"))
             if all(tbl in existing for tbl in BASELINE_TABLE_NAMES):
                 stamp_res = stamp_baseline_database(self._db_engine, verify_schema=False)
                 upgrade_res = upgrade_database(self._db_engine, "head", backup_fn=backup_fn)
-                if verify_schema:
-                    diffs = verify_models_match_migrations(self._db_engine)
-                    if diffs:
-                        raise SchemaDriftError(diffs)
-                return upgrade_res if upgrade_res.applied_revisions else stamp_res
-        res = upgrade_database(self._db_engine, "head", backup_fn=backup_fn)
+                res = upgrade_res if upgrade_res.applied_revisions else stamp_res
+            else:
+                res = upgrade_database(self._db_engine, "head", backup_fn=backup_fn)
+        else:
+            res = upgrade_database(self._db_engine, "head", backup_fn=backup_fn)
         if verify_schema:
-            diffs = verify_models_match_migrations(self._db_engine)
-            if diffs:
-                raise SchemaDriftError(diffs)
+            verify_schema_with_reload_cache(
+                self._db_engine,
+                dsn=self._postgres_url,
+                current_rev=res.current_revision,
+                applied_revisions=res.applied_revisions,
+                verify_fn=verify_models_match_migrations,
+            )
         return res
 
     def summary(
