@@ -330,8 +330,10 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
     load_or_adopt_universe_stamp(ctx, db)
     hydrate_operator_alerts_state(ctx, db)
     from backend.runtime.bridge._lock_hold_meter import hydrate_lock_hold_stats
+    from backend.runtime.bridge._runtime_stats_flush import hydrate_runtime_stats
 
     hydrate_lock_hold_stats(ctx, db)
+    hydrate_runtime_stats(ctx, db)
 
 
 def _record_env_seed_warnings(

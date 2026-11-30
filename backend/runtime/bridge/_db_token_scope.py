@@ -23,6 +23,7 @@ NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
         "economy_focus_growth_progress",
         "latest_game_state",
         "lock_hold_stats",
+        "runtime_stats",
         "urplasma_status",
     }
 )
@@ -32,6 +33,7 @@ NON_CACHE_META_KEYS: frozenset[str] = frozenset(
         "bridge_runtime_state",
         "latest_game_state",
         "lock_hold_stats",
+        "runtime_stats",
     }
 )
 
