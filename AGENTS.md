@@ -19,6 +19,7 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
   - `frontend/src/` (`store/`, `api/`, `hooks/`, `components/`, `features/`, `styles/`) + `frontend/scripts/prerender.mjs`, built via `npm --prefix frontend run build` into `backend/ui/` (or `/opt/spaceinvasion-ui` in Podman).
 - **`scripts/` — Maintenance, Quality Gates & Generators**:
   - `scripts/check.py` — Unified `ruff`, `mypy`, and AST engineering-standards check command.
+  - `scripts/test_parallel.py` — Duration-balanced parallel hermetic pytest runner (`podman unshare unshare -n` per shard + merged JUnit XML, calibrated by `scripts/test_durations.json`).
   - `scripts/generate_docs.py` — Deterministic `--write` / `--check` generator for `docs/api-commands.md` and `docs/settings-reference.md`.
   - `scripts/enable_pg_stats.py` — Enable/report `pg_stat_statements` on PostgreSQL.
   - `scripts/plan_outcomes_report.py` — Read-only comparison of plan periods on outcomes stored in PostgreSQL (see `docs/ai-strategy-plan/06-measurement-for-the-next-plan.md`).
@@ -50,15 +51,30 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
 # Static quality gates (ruff format + lint + mypy + AST standards)
 .venv/bin/python3 scripts/check.py --lint-only
 
-# Verify generated docs are up to date
+# Verify generated docs, TS types, and test hygiene
 .venv/bin/python3 scripts/generate_docs.py --check
+.venv/bin/python3 scripts/generate_ts_types.py --check frontend/src/types/generated.ts
+.venv/bin/python3 scripts/check_test_hygiene.py --check-private-imports --max-private-imports 20 --check-invariants
 
 # Build & test React operator console
 npm --prefix frontend run build
 npm --prefix frontend test
 
-# Run core game invariants & unit tests (hermetic, no live ports)
+# Parallel hermetic full suite (recommended — runs tests/unit, tests/goldens,
+# tests/integration, tests/invariants, and tests/e2e with -m "not notebooks" across
+# isolated `podman unshare unshare -n` shards balanced by scripts/test_durations.json).
+# Agents use `--shards 6` (one run at a time; `--shards 16` is reserved for stack/gate runs)
+# and always point `--out` outside the repository (e.g. a scratch directory).
+.venv/bin/python3 scripts/test_parallel.py --shards 6 --out /tmp/si_parallel_gate
+# Green summary (exit 0):
+#   [PASS] shards=6 wall=<W>s tests=<M>/<N> passed=<P> failed=0 error=0 skipped=<S> out=<OUT>
+# Red summary (exit 1; exit 2 on preflight/collection error), plus `FAILED <nodeid>` on stderr:
+#   [FAIL] shards=6 wall=<W>s tests=<M>/<N> passed=<P> failed=<F> error=<E> skipped=<S> out=<OUT>
+# Optional flags: `--suite main|e2e|all` (default `all`), `--e2e-shards <K>`, `--sequential-check`.
+
+# Sequential hermetic pytest commands (targeted files or single-process fallback)
 .venv/bin/pytest -v tests/invariants/ tests/unit/
+.venv/bin/pytest -v tests/e2e/
 
 # Operator / coordinator only (NEVER run by swarm workers or sub-agents; nobody sends "plan" to live API)
 curl -s http://127.0.0.1:8787/health
