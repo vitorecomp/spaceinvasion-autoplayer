@@ -42,7 +42,7 @@ const MODE_CONFIRM_COPY: Record<EconomyFocusMode, ModeCopy> = {
       },
     ],
     note:
-      "Baseline: 29 Nov dump (97 owned SB, 2.27M pts) with Page 22 endogenous +1%/24h Speed-Up " +
+      "Forecast of 29 Nov 2026 (baseline: 97 owned SB, 1.56M / 1,562,134 pts) with Page 22 endogenous +1%/24h Speed-Up " +
       "renewal law. Switching modes never mutates your saved payback_window_days, planner_valuation, " +
       "or starbase_sink_enabled.",
   },
@@ -73,7 +73,7 @@ const MODE_CONFIRM_COPY: Record<EconomyFocusMode, ModeCopy> = {
       },
     ],
     note:
-      "Baseline: 29 Nov dump (97 owned SB, 2.27M pts) with Page 22 endogenous +1%/24h Speed-Up " +
+      "Forecast of 29 Nov 2026 (baseline: 97 owned SB, 1.56M / 1,562,134 pts) with Page 22 endogenous +1%/24h Speed-Up " +
       "renewal law; Growth builds toward Config Optimizer goals under Row 5b-168h (bells at 90% and " +
       "100%, no auto-switch). Switching back restores your exact Starbases settings.",
   },
@@ -109,7 +109,7 @@ const MODE_CONFIRM_COPY: Record<EconomyFocusMode, ModeCopy> = {
       },
     ],
     note:
-      "Trade-off: Rank climbs ~3× faster in points than Growth (~6–8× faster than Starbases) by " +
+      "Forecast of 29 Nov 2026 (baseline: 97 owned SB, 1.56M / 1,562,134 pts) — Trade-off: Rank climbs ~3× faster in points than Growth (~6–8× faster than Starbases) by " +
       "stopping smelting loss (2 Pig -> 1 Metal), at a cost of 3,352–5,406 fewer Starbases/year vs " +
       "Starbases (8,442–9,955 fewer vs Growth) and earlier +1%/24h Speed-Up renewal expiry. " +
       "Config Optimizer stays tuned to Starbases; switching back restores your exact settings.",
