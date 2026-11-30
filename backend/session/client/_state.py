@@ -40,6 +40,8 @@ class ClientSessionState:
     last_economy_stacking_reading: dict[str, object] | None = None
     last_message_ui_warnings: tuple[str, ...] = ()
     last_expand_fetch_count: int = 0
+    last_expand_attempted_server_msg_ids: tuple[str, ...] = ()
+    last_expand_failed_server_msg_ids: tuple[str, ...] = ()
     last_delete_single_clicks: int = 0
     last_deleted_server_msg_ids: tuple[str, ...] = ()
     main_window_handle: str = ""

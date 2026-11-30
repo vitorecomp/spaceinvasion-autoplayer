@@ -6,6 +6,7 @@ from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from backend.core.bash_arrivals import BASH_LAUNCH_SKEW_SECONDS, BASH_LOOKBACK_SECONDS
+from backend.core.battle_loot_fallback import has_unsplit_battle_loot, select_target_reference_counts
 from backend.db.dto import ActiveTargetBlock, BashWindowEntry, RaidStatsSummary
 from backend.db.models import BashBlock, BattleReport, RaidHistory, SpyTarget
 from backend.db.queries._bash_queries import query_reconciled_bash_snapshot
@@ -15,7 +16,8 @@ from backend.db.queries._raid_stats_calc import (
     aggregate_raid_slice_dto,
     normalize_battle_sample,
 )
-from backend.db.repos._helpers import normalize_coords, round_ts, sanitize_text, to_float
+from backend.db.repos._battle_loot import load_target_reference_loot_history
+from backend.db.repos._helpers import normalize_coords, round_ts, sanitize_text, to_float, to_int
 
 
 def query_bash_window(
@@ -113,6 +115,7 @@ def _load_launches_and_battles(
         literal(0).label("kryptonite"),
         literal(0).label("spice"),
         literal(0.0).label("loot_spice_eq"),
+        literal(0).label("rounds"),
     )
     battle_stmt = select(
         literal(1).label("is_battle"),
@@ -125,6 +128,7 @@ def _load_launches_and_battles(
         BattleReport.kryptonite.label("kryptonite"),
         BattleReport.spice.label("spice"),
         BattleReport.loot_spice_eq.label("loot_spice_eq"),
+        BattleReport.rounds.label("rounds"),
     )
     if window_seconds is not None:
         cutoff = active_now - max(0.0, float(window_seconds))
@@ -134,6 +138,21 @@ def _load_launches_and_battles(
     raw_events = session.execute(
         select(events_sq).order_by(events_sq.c.is_battle.asc(), events_sq.c.ts.asc(), events_sq.c.row_id.asc())
     ).all()
+
+    stub_coords = {
+        str(ev[2] or "")
+        for ev in raw_events
+        if int(ev[0]) == 1
+        and has_unsplit_battle_loot(
+            rounds=to_int(ev[10], 0),
+            pig_iron=to_int(ev[5], 0),
+            metal=to_int(ev[6], 0),
+            kryptonite=to_int(ev[7], 0),
+            spice=to_int(ev[8], 0),
+            loot_spice_eq=to_float(ev[9], 0.0),
+        )
+    }
+    hist_map = load_target_reference_loot_history(session, target_coords=stub_coords) if stub_coords else {}
 
     launches_all: list[LaunchSample] = []
     battles_all: list[BattleSample] = []
@@ -150,7 +169,24 @@ def _load_launches_and_battles(
             if item_l.target_coords:
                 launches_by_coord.setdefault(item_l.target_coords, []).append(item_l)
         else:
-            item_b = normalize_battle_sample(ev[2], ev[3], ev[4], ev[5], ev[6], ev[7], ev[8], ev[9])
+            nc_b = normalize_coords(str(ev[2] or ""))
+            ref_counts = (
+                select_target_reference_counts(hist_map.get(nc_b, ()), before_ts=to_float(ev[3], 0.0))
+                if nc_b and nc_b in hist_map
+                else None
+            )
+            item_b = normalize_battle_sample(
+                ev[2],
+                ev[3],
+                ev[4],
+                ev[5],
+                ev[6],
+                ev[7],
+                ev[8],
+                ev[9],
+                rounds=ev[10],
+                reference_counts=ref_counts,
+            )
             battles_all.append(item_b)
             if item_b.target_coords:
                 battles_by_coord.setdefault(item_b.target_coords, []).append(item_b)

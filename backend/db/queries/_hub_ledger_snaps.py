@@ -13,7 +13,8 @@ from sqlalchemy.orm import Session
 
 from backend.core.catalog import mine_production_per_hour
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.db.models import ActionHistory, BattleReport, PlanetSnapshot, RecycleReport
+from backend.db.models import ActionHistory, PlanetSnapshot, RecycleReport
+from backend.db.queries._battle_loot import load_resolved_win_battles_in_window
 from backend.db.queries._hub_ledger_inflow import RES_KEYS, HubStockPoint, eval_stock_boundary
 from backend.db.queries._hub_lender_inflows import parse_json_mapping
 from backend.db.repos._helpers import to_float, to_int
@@ -291,31 +292,15 @@ def _match_battle_loots(
     until_ts: float,
     launches: Mapping[str, list[tuple[float, int, float]]],
 ) -> list[LootReturnEvent]:
-    br_rows = session.execute(
-        select(
-            BattleReport.ts,
-            BattleReport.target_coords,
-            BattleReport.msg_date_text,
-            BattleReport.outcome,
-            BattleReport.pig_iron,
-            BattleReport.metal,
-            BattleReport.kryptonite,
-            BattleReport.spice,
-            BattleReport.raw_text,
-        )
-        .where(BattleReport.ts >= fetch_lo, BattleReport.ts <= float(until_ts) + 3600.0)
-        .order_by(BattleReport.ts.asc(), BattleReport.id.asc())
-    ).all()
-    parsed: list[tuple[float, float, str, dict[str, int]]] = []
-    for ts_r, tc_r, mdt_r, outc_r, p_r, m_r, k_r, s_r, raw_r in br_rows:
-        if str(outc_r or "").strip().lower() != "win":
-            continue
-        res = _extract_row_res(p_r, m_r, k_r, s_r)
-        if not any(res.values()):
-            continue
-        coords = _extract_target_coords_for_battle(str(tc_r or ""), str(raw_r or ""))
-        imp_ts = _infer_impact_ts(to_float(ts_r, 0.0), str(mdt_r or ""))
-        parsed.append((imp_ts, to_float(ts_r, 0.0), coords, res))
+    resolved = load_resolved_win_battles_in_window(
+        session,
+        fetch_lo=fetch_lo,
+        until_ts=float(until_ts),
+        extract_coords=_extract_target_coords_for_battle,
+    )
+    parsed: list[tuple[float, float, str, dict[str, int]]] = [
+        (_infer_impact_ts(ts_val, mdt_r), ts_val, coords, res) for ts_val, coords, mdt_r, res in resolved
+    ]
     parsed.sort(key=lambda item: (item[0], item[1]))
 
     used_atk: set[tuple[str, int]] = set()

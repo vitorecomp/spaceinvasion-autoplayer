@@ -15,10 +15,12 @@ from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS, effective_non_escape_slots
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources, game_state_from_dict
 from backend.db.models import LatestStateHot, LootRecycleHourly, StrategyConfigStore
+from backend.db.repos._battle_loot import load_battle_stub_hourly_buckets
 from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
 MIN_SLOT_SAT_SAMPLES: int = 60
 _MIN_MARGINAL_SAMPLES: int = 3
+_DEFAULT_SHARES_WINDOW_S: float = 48.0 * 3600.0
 
 
 def _parse_json_obj(raw: object, *, expect_list: bool = False) -> object:
@@ -46,7 +48,13 @@ def _percentile(sorted_vals: list[float], q: float) -> float:
     return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
 
 
-def _resource_shares_48h(session: Session, since_ts: float, *, use_recycled: bool) -> dict[str, float]:
+def _resource_shares_48h(
+    session: Session,
+    since_ts: float,
+    *,
+    use_recycled: bool,
+    end_ts_excl: float | None = None,
+) -> dict[str, float]:
     since_bucket = int(since_ts // 3600.0)
     row = session.execute(
         select(
@@ -62,6 +70,28 @@ def _resource_shares_48h(session: Session, since_ts: float, *, use_recycled: boo
     ).one()
     rec_vals = [max(0.0, to_float(row[i], 0.0)) for i in range(4)]
     atk_vals = [max(0.0, to_float(row[4 + i], 0.0)) for i in range(4)]
+    eff_end_excl = (
+        float(end_ts_excl) if end_ts_excl is not None else float(since_ts) + _DEFAULT_SHARES_WINDOW_S + 3600.0
+    )
+    stub_map = load_battle_stub_hourly_buckets(session, start_ts=float(since_ts), end_ts_excl=eff_end_excl)
+    if stub_map:
+        hb_rows = session.execute(
+            select(LootRecycleHourly.hour_bucket, LootRecycleHourly.stolen_total).where(
+                LootRecycleHourly.hour_bucket.in_(list(stub_map))
+            )
+        ).all()
+        existing_tot = {to_int(hb_r[0], 0): max(0.0, to_float(hb_r[1], 0.0)) for hb_r in hb_rows}
+        for hb, (booked_raw, sp, sm, sk, ss, _cnt) in stub_map.items():
+            stub_raw = sp + sm + sk + ss
+            if stub_raw <= 0.0:
+                continue
+            gap = max(0.0, (booked_raw + stub_raw) - existing_tot.get(hb, 0.0))
+            if gap > 1.0:
+                scale = min(1.0, gap / stub_raw)
+                atk_vals[0] += sp * scale
+                atk_vals[1] += sm * scale
+                atk_vals[2] += sk * scale
+                atk_vals[3] += ss * scale
     chosen = rec_vals if (use_recycled and sum(rec_vals) > 0.0) else (atk_vals if sum(atk_vals) > 0.0 else rec_vals)
     tot = sum(chosen)
     if tot <= 0.0:

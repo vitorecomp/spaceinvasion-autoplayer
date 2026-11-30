@@ -190,6 +190,8 @@ def raids_for_day(
     attack_ts: Sequence[float],
     battles: Sequence[BattleRow],
     period: Period,
+    *,
+    missing_detail_events: Sequence[tuple[float, float]] = (),
 ) -> dict[str, object]:
     """Executed ATTACK launches, battle wins/losses, and captured loot inside `period`."""
     launches = sum(1 for ts in attack_ts if period.holds(ts))
@@ -209,6 +211,9 @@ def raids_for_day(
         by_res["kryptonite"] += max(0.0, kry)
         by_res["spice"] += max(0.0, spi)
         lost_spice += max(0.0, att_lost)
+    miss_rows = [(ts, est) for ts, est in missing_detail_events if period.holds(ts)]
+    miss_cnt = len(miss_rows)
+    miss_raw = sum(max(0.0, est) for _ts, est in miss_rows)
     loot_total = sum(by_res.values())
     return {
         "attacks_launched": launches,
@@ -218,6 +223,8 @@ def raids_for_day(
         "loot_by_resource": {k: round(v) for k, v in by_res.items()},
         "loot_per_win": loot_total / wins if wins > 0 else float("nan"),
         "attacker_lost_spice": round(lost_spice),
+        "detail_missing_count": miss_cnt,
+        "detail_missing_raw": round(miss_raw),
     }
 
 
