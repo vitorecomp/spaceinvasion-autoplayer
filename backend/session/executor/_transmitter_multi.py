@@ -13,7 +13,6 @@ from backend.core.model import PlannedAction
 from backend.core.redaction import redact_sensitive
 from backend.core.transmitter_hold import (
     MAX_TRANSMITTER_SPINS_PER_HOUR,
-    TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED,
     compute_transmitter_batch_headroom,
 )
 from backend.parsing._header import parse_header_urplasma_balance
@@ -27,71 +26,18 @@ from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_state import pace_client_action
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._transmitter_ajax import read_tm_ajax_probe, wait_for_tm_ajax_or_reload
+from backend.session.executor._transmitter_dom_guard import (
+    build_tm_dom_guard_js,
+    normalize_tm_play_count,
+    resolve_allowed_src_id,
+    run_tm_dom_guard,
+)
 from backend.session.executor._types import ExecutionResult
 
-_VALID_PLAY_COUNTS: tuple[int, ...] = (1, 5, 10)
 _FRAME_ALIASES: tuple[str, ...] = ("F_Hauptframe", "Hauptframe")
 _LOOKUP_OR_NAV_ERRORS: tuple[type[BaseException], ...] = (LookupError, *SELENIUM_NAV_ERRORS)
 _ATTR_OR_NAV_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
 _FRAME_READ_ERRORS: tuple[type[BaseException], ...] = (AttributeError, RuntimeError, *SELENIUM_NAV_ERRORS)
-
-
-def normalize_tm_play_count(raw: object) -> int:
-    """Return validated `1 | 5 | 10` play count (defaulting non-multi values to `1`)."""
-    if isinstance(raw, int) and not isinstance(raw, bool) and raw in _VALID_PLAY_COUNTS:
-        return int(raw)
-    return 1
-
-
-def resolve_allowed_src_id(allowed_src_id: int) -> int:
-    if not TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED:
-        return 1
-    val = int(allowed_src_id)
-    return 1 if val in (0, 3) else val
-
-
-def build_tm_dom_guard_js(
-    allowed_src_id: int = 1,
-    *,
-    button_id: str = "tm.submit",
-    play_count: int = 1,
-) -> str:
-    """Build live DOM guard JS checking `#tm.submit*` visibility, zero Urplasma markers, and free spins."""
-    allowed = resolve_allowed_src_id(allowed_src_id)
-    cnt = normalize_tm_play_count(play_count)
-    btn_js = button_id if button_id in TM_BUTTON_ID_BY_PLAY_COUNT.values() else "tm.submit"
-    play_check = "if (play && String(play.value) !== '1') play.value = '1';" if cnt == 1 else ""
-    return (
-        "var form = document.getElementById('tm.form');"
-        f"var btn = document.getElementById('{btn_js}');"
-        f"if (!form || !btn) return {{ok: false, reason: 'missing_form_or_btn:{btn_js}'}};"
-        "var st = window.getComputedStyle ? window.getComputedStyle(btn) : null;"
-        "var hidden = Boolean(btn.disabled || btn.getAttribute('aria-disabled') === 'true' "
-        "|| btn.style.display === 'none' || btn.style.visibility === 'hidden' "
-        "|| (st && (st.display === 'none' || st.visibility === 'hidden')));"
-        f"if (hidden) return {{ok: false, reason: 'button_not_visible_or_disabled:{btn_js}'}};"
-        "var src = form.querySelector('input[name=\"idtSrc\"]');"
-        "var play = document.getElementById('tm.play') || form.querySelector('input[name=\"play\"]');"
-        "var frei = document.querySelector('[data-idt-teil=\"k-frei\"]');"
-        "var freiM = frei ? (frei.innerText || frei.textContent || '').match(/\\d+/) : null;"
-        "var par = btn.parentElement;"
-        "var scope = (par && par.querySelectorAll('button').length <= 1) ? par : btn;"
-        "var hasUp = Boolean(scope.querySelector('.urplasma-icon-30, .urplasma-base, [class*=\"urplasma\"]'));"
-        "var txt = (scope.innerText || scope.textContent || '').toLowerCase();"
-        f"if (src && (String(src.value) === '3' || String(src.value) !== '{allowed}')) "
-        "return {ok: false, reason: 'idtSrc=' + src.value};"
-        f"if ({allowed} === 1 && freiM && parseInt(freiM[0], 10) < {cnt}) "
-        f"return {{ok: false, reason: 'insufficient_k_frei:' + freiM[0] + '<{cnt}'}};"
-        f"if (typeof window._freeSpins === 'number' && window._freeSpins < {cnt} "
-        f"&& (!freiM || parseInt(freiM[0], 10) < {cnt})) "
-        f"return {{ok: false, reason: 'insufficient_js_free_spins:' + window._freeSpins + '<{cnt}'}};"
-        f"{play_check}"
-        "if (hasUp || txt.indexOf('urplasma') !== -1 || txt.indexOf('activate for') !== -1 "
-        "|| txt.indexOf('aktivieren') !== -1 || /\\b\\d+\\s*(?:up|urplasma)\\b/i.test(txt)) {"
-        "  return {ok: false, reason: 'urplasma_button'};"
-        "}"
-        "return {ok: true};"
-    )
 
 
 def _check_selenium_button_visible(
@@ -111,13 +57,13 @@ def _check_selenium_button_visible(
     try:
         displayed = bool(btn_el.is_displayed())
     except _ATTR_OR_NAV_ERRORS:
-        displayed = True
+        displayed = False
     try:
         enabled = bool(btn_el.is_enabled())
     except _ATTR_OR_NAV_ERRORS:
-        enabled = True
+        enabled = False
     if not (displayed and enabled):
-        return True, False, f"Target button #{button_id} is hidden or disabled."
+        return True, False, f"Target button #{button_id} is hidden, disabled, or unknown visibility."
     return True, True, None
 
 
@@ -166,18 +112,17 @@ def evaluate_transmitter_multi_guard(
         reasons.append(f"html_missing_button:{btn_id}")
     elif bool(html_ctrl.get("button_present")) and not bool(html_ctrl.get("button_visible_html")):
         reasons.append(f"html_hidden_or_disabled:{btn_id}")
+    if cnt in (5, 10) and bool(html_ctrl.get("button_present")) and not bool(html_ctrl.get("button_has_free_label")):
+        reasons.append(f"missing_free_label:{btn_id}")
     if bool(html_ctrl.get("button_has_urplasma")) or bool(html_ctrl.get("adjacent_has_urplasma")):
         reasons.append(f"urplasma_marker_or_price_near:{btn_id}")
 
     dom_present, dom_vis, vis_err = _check_selenium_button_visible(client, btn_id, strict_required=(cnt in (5, 10)))
     if vis_err is not None:
         reasons.append(vis_err)
-    dom_check: object = None
-    guard_js = build_tm_dom_guard_js(allowed_src_id, button_id=btn_id, play_count=cnt)
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        dom_check = client.driver.execute_script(guard_js)
-    if isinstance(dom_check, Mapping) and not dom_check.get("ok", True):
-        reasons.append(f"dom_guard:{dom_check.get('reason')}")
+    dom_err = run_tm_dom_guard(client, allowed_src_id=allowed_src_id, button_id=btn_id, play_count=cnt)
+    if dom_err is not None:
+        reasons.append(dom_err)
 
     urplasma_now = parse_header_urplasma_balance(html) if html else None
     return {
@@ -185,7 +130,7 @@ def evaluate_transmitter_multi_guard(
         "play_count": cnt,
         "button_id": btn_id,
         "button_present": bool(html_ctrl.get("button_present") or dom_present),
-        "button_visible": bool(html_ctrl.get("button_visible_html", True) and dom_vis),
+        "button_visible": bool(html_ctrl.get("button_visible_html", False) and dom_vis),
         "button_text": str(html_ctrl.get("button_text") or ""),
         "button_has_urplasma": bool(html_ctrl.get("button_has_urplasma") or html_ctrl.get("adjacent_has_urplasma")),
         "free_spins": free_before,
@@ -397,4 +342,5 @@ __all__ = [
     "evaluate_transmitter_multi_guard",
     "normalize_tm_play_count",
     "resolve_allowed_src_id",
+    "run_tm_dom_guard",
 ]
