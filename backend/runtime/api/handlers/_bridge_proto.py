@@ -218,6 +218,18 @@ class BridgeApiFacade(Protocol):
         clock_fn: Callable[[], float] | None = None,
     ) -> dict[str, object]: ...
 
+    def inbox_sweep_locked(
+        self,
+        client: GameBrowserClient,
+        state: GameState | None,
+        *,
+        dry_run: bool = False,
+        scheduled: bool = False,
+        priority: str = "interactive",
+        clock_fn: Callable[[], float] | None = None,
+        wall_clock_fn: Callable[[], float] | None = None,
+    ) -> dict[str, object]: ...
+
     def record_galaxy_scan_html_locked(
         self,
         state: GameState,

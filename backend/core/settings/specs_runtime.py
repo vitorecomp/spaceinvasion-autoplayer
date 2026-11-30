@@ -5,6 +5,7 @@ from __future__ import annotations
 from backend.core.settings.schema import VALID_PLANNER_VALUATIONS, SettingOption, SettingSpec
 from backend.core.settings.specs_ai_policy import ACCOUNT_END_SPECS, AI_POLICY_SPECS
 from backend.core.settings.specs_economy_focus import ECONOMY_FOCUS_SPECS
+from backend.core.settings.specs_inbox_sweep import INBOX_SWEEP_SPECS
 from backend.core.settings.specs_runtime_alerts import OPERATOR_ALERT_SPECS
 from backend.core.settings.specs_runtime_flow import COMMANDER_FLOW_SPECS
 from backend.core.settings.specs_runtime_restart import BROWSER_RESTART_POLICY_SPECS
@@ -124,6 +125,7 @@ RUNTIME_SPECS: tuple[SettingSpec, ...] = (
             "unlocked entries such as the Merchant appear immediately. Boolean toggle."
         ),
     ),
+    *INBOX_SWEEP_SPECS,
     SettingSpec(
         key="merchant_auto",
         title="Auto Merchant Trades",

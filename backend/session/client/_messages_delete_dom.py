@@ -10,8 +10,11 @@ from bs4 import BeautifulSoup, Tag
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select
 
+from backend.parsing.inbox import is_confirmed_messages_page_html, parse_inbox_messages_html
+from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
 from backend.session.client._messages_dom import first_visible_element, scroll_into_view
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike
+from backend.session.limiter import is_server_rate_limit_html
 
 _CHECK_ID_RE = re.compile(r"(?:^check[_-]|(?:del|delete|msg|message|id)\[)(\d{1,20})", re.IGNORECASE | re.ASCII)
 _SELECT_ALL_TOKENS: tuple[str, ...] = (
@@ -312,3 +315,49 @@ def find_visible_submit(scope: WebElementLike | WebDriverLike, *, prefer_top: bo
                 if btn.is_displayed() and btn.is_enabled():
                     return btn
     return None
+
+
+def post_delete_rows_changed(
+    current_html: str,
+    post_html: str,
+    *,
+    checked_ids: Sequence[str],
+    clean_ids: set[str],
+) -> bool:
+    """Return True when at least one targeted message row is actually absent from `post_html`."""
+    target_sids = set(checked_ids) | set(clean_ids)
+    if not target_sids:
+        target_sids = {sid for _, sid in collect_html_row_checkboxes(current_html) if sid}
+    if not target_sids:
+        return False
+    post_sids = {sid for _, sid in collect_html_row_checkboxes(post_html) if sid} | {
+        str(m.server_msg_id).strip() for m in parse_inbox_messages_html(post_html) if m.server_msg_id
+    }
+    return any(sid not in post_sids for sid in target_sids)
+
+
+def is_frame_wait_timeout_auth_error(exc: SpaceInvasionAuthError) -> bool:
+    """Return True when `SpaceInvasionAuthError` was raised solely for a frame-wait timeout."""
+    return "timed out waiting for frame" in str(exc).lower()
+
+
+def verify_post_delete_fallback_html(
+    current_html: str,
+    fb_html: str,
+    *,
+    checked_ids: Sequence[str],
+    clean_ids: set[str],
+    timeout_exc: SpaceInvasionAuthError | None,
+) -> tuple[bool, str, tuple[str, ...]]:
+    """Confirm post-timeout delete fallback only on verified `internalMessages` HTML with vanished rows."""
+    if (
+        is_server_rate_limit_html(fb_html)
+        or detect_antibot_challenge(200, fb_html) is not None
+        or not is_confirmed_messages_page_html(fb_html)
+    ):
+        if timeout_exc is not None and ("bitmeup-login" in fb_html.lower() or "sip-tab-universe" in fb_html.lower()):
+            raise timeout_exc
+        return (False, fb_html, ("messages: post-delete wait timed out outside internalMessages",))
+    if post_delete_rows_changed(current_html, fb_html, checked_ids=checked_ids, clean_ids=clean_ids):
+        return (True, fb_html, ())
+    return (False, fb_html, ("messages: post-delete wait timed out with unchanged rows",))

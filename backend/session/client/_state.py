@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import contextlib
 from dataclasses import dataclass, field
 import threading
+import time
 
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.session.client._protocols import ClientFacadeHooks, WebDriverLike
-from backend.session.limiter import PageViewLimiter
+from backend.session.limiter import PageViewLimiter, RateLimitError
 
 
 @dataclass
@@ -140,11 +141,38 @@ class ClientSessionState:
         self.last_snapshot_fetched_shipyard = False
         self.last_economy_stacking_reading = None
 
-    def pace(self, *, priority: str = "normal", cost: int = 1) -> float:
+    def pace(self, *, priority: str = "normal", cost: int = 1, max_wait: float | None = None) -> float:
         p0_fast = is_p0_escape_fast_active()
+        eff_max = self.max_limiter_wait
+        if max_wait is not None:
+            bounded = max(0.0, float(max_wait))
+            eff_max = bounded if eff_max is None else min(float(eff_max), bounded)
         return self.page_limiter.acquire(
             cost=cost,
             priority="P0" if p0_fast else priority,
             delay_range=(0.0, 0.0) if p0_fast else self.min_nav_delay_override,
-            max_wait=self.max_limiter_wait,
+            max_wait=eff_max,
         )
+
+    def pace_within_deadline(
+        self,
+        *,
+        priority: str = "normal",
+        deadline_mono: float | None = None,
+        now_fn: Callable[[], float] | None = None,
+    ) -> bool:
+        """Pace one request only while `deadline_mono` has positive budget; return False if expired."""
+        if deadline_mono is None:
+            self.pace(priority=priority)
+            return True
+        clk = time.monotonic if now_fn is None else now_fn
+        rem = float(deadline_mono) - clk()
+        if rem <= 0.0:
+            return False
+        try:
+            waited = float(self.pace(priority=priority, max_wait=rem))
+        except RateLimitError as exc:
+            if exc.server_throttle or self.page_limiter.rate_limit_remaining() > 0.0:
+                raise
+            return False
+        return True if waited <= 0.0 else (clk() < float(deadline_mono))

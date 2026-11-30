@@ -71,6 +71,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "solar_cells_max_per_planet": (0, 100_000, False),
     "rubble_event_max_concurrent_slots": (0, 100, False),
     "recycler_transport_reserve": (0, 10_000, False),
+    "inbox_sweep_hour_utc": (-1, 23, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
@@ -130,6 +131,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "allow_synth_nodes",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
+    "inbox_sweep_delete_personal",
     "merchant_auto",
     "merchant_recipe_balance",
     "forbid_planetary_solar",

@@ -23,6 +23,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
     is_enemy_spy_watch_active,
     resolve_seconds_since_last_valid_home_observation,
 )
+from backend.runtime.bridge._inbox_sweep import get_inbox_sweep_status
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
@@ -309,6 +310,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> Pr
                 "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
                 "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
                 "browser_restart": build_browser_restart_status(ctx),
+                "inbox_sweep": get_inbox_sweep_status(ctx),
                 "p0_escape_flight_ready": bool(p0_ready),
                 "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
                 "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),

@@ -5,14 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Sequence
 import logging
 import re
-import threading
 from typing import Protocol, runtime_checkable
-from weakref import WeakKeyDictionary
 
-from backend.parsing import InboxMessage
+from backend.parsing import InboxMessage, parse_inbox_messages_html
+from backend.parsing.inbox import is_confirmed_messages_page_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 from backend.runtime.bridge._helpers_sig import supports_kwarg
+from backend.runtime.bridge._intel_messages_window import (
+    record_session_main_window_handle,
+    sync_session_main_window_handle,
+)
 from backend.runtime.bridge._message_budget import (
     MESSAGE_DELETE_MAX_CLICKS,
     MESSAGE_EXPAND_MAX_FETCHES,
@@ -23,14 +26,11 @@ from backend.runtime.bridge._message_hygiene import (
     note_folder_deleted,
     should_batch_delete_folder,
 )
-from backend.session.auth import AntiBotChallengeError
-from backend.session.client import GameBrowserClient, RateLimitError
+from backend.session.auth import AntiBotChallengeError, detect_antibot_challenge
+from backend.session.client import GameBrowserClient, RateLimitError, is_server_rate_limit_html
 
 _LOGGER = logging.getLogger(__name__)
 _STRAY_POPUP_RE = re.compile(r"closed\s+(\d+)\s+stray\s+popup", re.IGNORECASE | re.ASCII)
-_HANDLE_READ_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *BRIDGE_RUNTIME_ERRORS)
-_MAIN_HANDLE_LOCK = threading.Lock()
-_MAIN_WINDOW_HANDLE_BY_CTX: WeakKeyDictionary[BridgeContext, str] = WeakKeyDictionary()
 
 
 @runtime_checkable
@@ -52,77 +52,6 @@ class _HasDeleteTelemetry(Protocol):
 class _HasMessageUiWarnings(Protocol):
     @property
     def last_message_ui_warnings(self) -> tuple[str, ...]: ...
-
-
-@runtime_checkable
-class _HasMainWindowHandle(Protocol):
-    main_window_handle: str
-
-
-def _read_window_handles(client: GameBrowserClient | None) -> list[str]:
-    if client is None:
-        return []
-    try:
-        drv = client.driver
-        if drv is not None and isinstance(drv.window_handles, (list, tuple)):
-            return [h for h in drv.window_handles if isinstance(h, str) and h.strip()]
-    except _HANDLE_READ_ERRORS:
-        pass
-    return []
-
-
-def sync_session_main_window_handle(ctx: BridgeContext, client: GameBrowserClient | None) -> None:
-    """Apply the bridge's pinned main window handle onto `client` (or record it once on first read)."""
-    if client is None or not isinstance(client, _HasMainWindowHandle):
-        return
-    handles = _read_window_handles(client)
-    with _MAIN_HANDLE_LOCK:
-        saved = str(_MAIN_WINDOW_HANDLE_BY_CTX.get(ctx, "") or "").strip()
-    if saved and (not handles or saved in handles):
-        client.main_window_handle = saved
-        return
-    cur_main = str(client.main_window_handle or "").strip()
-    if cur_main and (not handles or cur_main in handles):
-        with _MAIN_HANDLE_LOCK:
-            _MAIN_WINDOW_HANDLE_BY_CTX[ctx] = cur_main
-
-
-def record_session_main_window_handle(ctx: BridgeContext, client: GameBrowserClient | None) -> None:
-    """Persist the session's initial main game window handle once (updating only if Chrome replaced it)."""
-    if client is None:
-        return
-    handles = _read_window_handles(client)
-    with _MAIN_HANDLE_LOCK:
-        saved = str(_MAIN_WINDOW_HANDLE_BY_CTX.get(ctx, "") or "").strip()
-    if saved and (not handles or saved in handles):
-        if isinstance(client, _HasMainWindowHandle) and not client.main_window_handle:
-            client.main_window_handle = saved
-        return
-    cand = str(client.main_window_handle or "").strip() if isinstance(client, _HasMainWindowHandle) else ""
-    if cand and handles and cand not in handles:
-        cand = ""
-    if not cand:
-        try:
-            drv = client.driver
-            if drv is not None:
-                raw_cur = vars(drv).get("current_window_handle")
-                if not isinstance(raw_cur, str):
-                    try:
-                        raw_cur = drv.current_window_handle  # type: ignore[attr-defined]
-                    except AttributeError:
-                        raw_cur = None
-                cur = raw_cur.strip() if isinstance(raw_cur, str) else ""
-                cand = cur if (cur and (not handles or cur in handles)) else (handles[0] if handles else "")
-        except _HANDLE_READ_ERRORS:
-            cand = ""
-    if not cand:
-        return
-    with _MAIN_HANDLE_LOCK:
-        cur_saved = str(_MAIN_WINDOW_HANDLE_BY_CTX.get(ctx, "") or "").strip()
-        if not cur_saved or (handles and cur_saved not in handles):
-            _MAIN_WINDOW_HANDLE_BY_CTX[ctx] = cand
-    if isinstance(client, _HasMainWindowHandle) and not client.main_window_handle:
-        client.main_window_handle = cand
 
 
 def _supported_kwargs(fn: Callable[..., object], pairs: Sequence[tuple[str, object]]) -> dict[str, object]:
@@ -235,78 +164,37 @@ def _mark_deleted_game_messages(
     target_msgs: Sequence[InboxMessage],
     all_complete: bool,
     deleted_ids: tuple[str, ...],
+    remaining_server_ids: Collection[str] = (),
 ) -> None:
-    if ctx.db is None or not persisted_uids:
+    if ctx.db is None:
         return
-    if deleted_ids:
-        del_set = set(deleted_ids)
-        uids = [m.msg_uid for m in target_msgs if m.msg_uid and m.server_msg_id in del_set]
-        if uids:
-            ctx.db.mark_game_messages_deleted(uids)
-        elif all_complete and len(deleted_ids) >= len(target_msgs):
-            ctx.db.mark_game_messages_deleted(persisted_uids)
-        return
-    if all_complete:
-        ctx.db.mark_game_messages_deleted(persisted_uids)
-    else:
-        complete_uids = [m.msg_uid for m in target_msgs if m.msg_uid]
-        if complete_uids:
-            ctx.db.mark_game_messages_deleted(complete_uids)
-
-
-def delete_persisted_messages_on_page(
-    ctx: BridgeContext,
-    client: GameBrowserClient | None,
-    html: str,
-    messages: Sequence[InboxMessage],
-    persisted_uids: Sequence[str],
-    *,
-    is_real_method_fn: Callable[[GameBrowserClient | None, str], bool],
-    folder_type: str = "",
-    known_ids: Collection[str] = (),
-    priority: str,
-    delete_after_persist: bool,
-    force_delete: bool = False,
-    now_mono: float | None = None,
-    budget: MessageSyncBudget | None = None,
-    known_only: bool = False,
-) -> tuple[bool, str]:
-    """Batch-delete persisted/known messages on `internalMessages` once thresholds or force allow."""
-    if budget is not None and budget.time_expired():
-        return False, html
-    complete_msgs = [
-        m
-        for m in messages
-        if (bool(m.server_msg_id) and m.server_msg_id in known_ids) or ((not known_only) and bool(m.body_complete))
+    rem_set = {str(s).strip() for s in remaining_server_ids if str(s).strip()}
+    del_set = set(deleted_ids) if deleted_ids else None
+    uids = [
+        m.msg_uid
+        for m in target_msgs
+        if m.msg_uid
+        and (not m.server_msg_id or m.server_msg_id not in rem_set)
+        and (del_set is None or m.server_msg_id in del_set)
     ]
-    all_complete = len(complete_msgs) == len(messages)
-    batch_ready = should_batch_delete_folder(
-        ctx, folder_type, row_count=len(complete_msgs), now_mono=now_mono, force=force_delete
-    )
-    eff_click_cap = (
-        max(0, min(MESSAGE_DELETE_MAX_CLICKS, budget.remaining_checkbox_clicks))
-        if budget is not None
-        else MESSAGE_DELETE_MAX_CLICKS
-    )
-    can_delete = (
-        delete_after_persist
-        and batch_ready
-        and bool(complete_msgs)
-        and (all_complete or eff_click_cap > 0)
-        and (
-            ctx.db is None
-            or (all_complete and len(persisted_uids) == len(messages))
-            or (not all_complete and len(persisted_uids) >= len(complete_msgs))
-        )
-        and client is not None
-        and is_real_method_fn(client, "delete_messages_on_current_page")
-    )
-    if not can_delete or client is None:
-        return False, html
-    target_msgs = complete_msgs if all_complete else complete_msgs[:eff_click_cap]
-    server_ids = [m.server_msg_id for m in target_msgs if m.server_msg_id]
-    if not all_complete and not server_ids:
-        return False, html
+    if all_complete and not rem_set and (del_set is None or len(del_set) >= len(target_msgs)):
+        seen = set(uids)
+        uids.extend(u for u in persisted_uids if u and u not in seen)
+    if uids:
+        ctx.db.mark_game_messages_deleted(uids)
+
+
+def _invoke_delete_and_confirm(
+    client: GameBrowserClient,
+    html: str,
+    server_ids: Sequence[str],
+    *,
+    all_complete: bool,
+    folder_type: str,
+    priority: str,
+    eff_click_cap: int,
+    budget: MessageSyncBudget | None,
+) -> tuple[bool, str, tuple[str, ...], set[str]]:
     deleted = False
     post_html = html
     deleted_ids: tuple[str, ...] = ()
@@ -332,7 +220,97 @@ def delete_persisted_messages_on_page(
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to delete messages on page", exc_info=True)
         deleted = False
-    if deleted:
+    page_confirmed = (
+        bool(deleted)
+        and isinstance(post_html, str)
+        and bool(post_html.strip())
+        and not is_server_rate_limit_html(post_html)
+        and detect_antibot_challenge(200, post_html) is None
+        and is_confirmed_messages_page_html(post_html)
+    )
+    remaining_sids = (
+        {
+            str(m.server_msg_id).strip()
+            for m in parse_inbox_messages_html(post_html, folder_type=folder_type)
+            if m.server_msg_id
+        }
+        if page_confirmed
+        else set()
+    )
+    confirmed_deleted = page_confirmed and (not server_ids or any(sid not in remaining_sids for sid in server_ids))
+    return confirmed_deleted, post_html, deleted_ids, remaining_sids
+
+
+def delete_persisted_messages_on_page(
+    ctx: BridgeContext,
+    client: GameBrowserClient | None,
+    html: str,
+    messages: Sequence[InboxMessage],
+    persisted_uids: Sequence[str],
+    *,
+    is_real_method_fn: Callable[[GameBrowserClient | None, str], bool],
+    folder_type: str = "",
+    known_ids: Collection[str] = (),
+    priority: str,
+    delete_after_persist: bool,
+    force_delete: bool = False,
+    now_mono: float | None = None,
+    budget: MessageSyncBudget | None = None,
+    known_only: bool = False,
+) -> tuple[bool, str]:
+    """Batch-delete persisted/known messages on `internalMessages` once thresholds or force allow."""
+    if budget is not None and budget.time_expired():
+        return False, html
+    persisted_set = {str(u).strip() for u in persisted_uids if str(u).strip()}
+    known_set = {str(s).strip() for s in known_ids if str(s).strip()}
+    candidate_msgs = [
+        m
+        for m in messages
+        if (bool(m.server_msg_id) and m.server_msg_id in known_set) or ((not known_only) and bool(m.body_complete))
+    ]
+    complete_msgs = (
+        [
+            m
+            for m in candidate_msgs
+            if (m.msg_uid and m.msg_uid in persisted_set) or (bool(m.server_msg_id) and m.server_msg_id in known_set)
+        ]
+        if ctx.db is not None
+        else candidate_msgs
+    )
+    all_complete = bool(messages) and len(complete_msgs) == len(messages)
+    batch_ready = should_batch_delete_folder(
+        ctx, folder_type, row_count=len(complete_msgs), now_mono=now_mono, force=force_delete
+    )
+    eff_click_cap = (
+        max(0, min(MESSAGE_DELETE_MAX_CLICKS, budget.remaining_checkbox_clicks))
+        if budget is not None
+        else MESSAGE_DELETE_MAX_CLICKS
+    )
+    can_delete = (
+        delete_after_persist
+        and batch_ready
+        and bool(complete_msgs)
+        and (all_complete or eff_click_cap > 0)
+        and client is not None
+        and is_real_method_fn(client, "delete_messages_on_current_page")
+    )
+    if not can_delete or client is None:
+        return False, html
+    target_msgs = complete_msgs if all_complete else complete_msgs[:eff_click_cap]
+    server_ids = [m.server_msg_id for m in target_msgs if m.server_msg_id]
+    if not all_complete and not server_ids:
+        return False, html
+    confirmed_deleted, post_html, deleted_ids, remaining_sids = _invoke_delete_and_confirm(
+        client,
+        html,
+        server_ids,
+        all_complete=all_complete,
+        folder_type=folder_type,
+        priority=priority,
+        eff_click_cap=eff_click_cap,
+        budget=budget,
+    )
+    if confirmed_deleted:
         note_folder_deleted(ctx, folder_type, now_mono=now_mono)
         _mark_deleted_game_messages(
             ctx,
@@ -340,8 +318,9 @@ def delete_persisted_messages_on_page(
             target_msgs=target_msgs,
             all_complete=all_complete,
             deleted_ids=deleted_ids,
+            remaining_server_ids=remaining_sids,
         )
-    return deleted, post_html
+    return confirmed_deleted, post_html
 
 
 def delete_known_messages_before_expand(

@@ -243,7 +243,7 @@ def test_batched_delete_known_ids_skip_and_single_console_notice(tmp_path: Path)
             **_kw: object,
         ) -> tuple[bool, str]:
             delete_calls.append((list(server_msg_ids), bool(all_on_page_persisted)))
-            return True, "<html><body>Empty</body></html>"
+            return True, "<html><body><form name='messages'>Empty</form></body></html>"
 
     @contextmanager
     def _factory(_p: int) -> Iterator[_Client]:
@@ -636,7 +636,7 @@ def test_message_sync_hard_caps_under_lock_folder_expand_clicks_and_18s_budget(t
             self.last_delete_single_clicks = 0 if all_on_page_persisted else len(chosen)
             self.last_deleted_server_msg_ids = tuple(chosen)
             delete_invocations.append((chosen, bool(all_on_page_persisted), int(max_checkbox_clicks)))
-            return True, "<html><body>Empty</body></html>"
+            return True, "<html><body><form name='messages'>Empty</form></body></html>"
 
     with patch("time.time", return_value=time.time() - 601.0):
         bridge = _make_bridge(tmp_path)

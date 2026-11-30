@@ -608,6 +608,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     ),
     _cmd("149v_unlock_transmitter_multi", "unlock_transmitter_multi"),
     _cmd("149w_toplist_read_dry", "toplist_read"),
+    _cmd("149x_inbox_sweep_dry", "inbox_sweep", dry_run=True),
 )
 
 

@@ -23,6 +23,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
     is_enemy_spy_watch_active,
     resolve_seconds_since_last_valid_home_observation,
 )
+from backend.runtime.bridge._inbox_sweep import get_inbox_sweep_status
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._planet_switch_hold import build_bot_control_planet_switch_fields
 from backend.runtime.bridge._space_pass import get_space_pass_mem_status
@@ -225,6 +226,7 @@ def _build_live_overlay(
         "galaxy_scan_blocking": sw_blocking,
         "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
         "browser_restart": build_browser_restart_status(ctx, mem_only=True, use_cached_inputs=True),
+        "inbox_sweep": get_inbox_sweep_status(ctx, mem_only=True),
         "p0_escape_flight_ready": has_urgent_p0_escape_for_status(ctx, base_mq),
         "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
         "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),

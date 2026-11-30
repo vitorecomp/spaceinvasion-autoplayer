@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from backend.core.model import GameState, PlanetState
 from backend.parsing import GalaxySlot
@@ -132,6 +132,27 @@ class _CommandFacadeIntelMixin:
 
     def record_manual_queue_metal_review(self, queue_items: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
         return self._plan.record_manual_queue_metal_review(queue_items)
+
+    def inbox_sweep_locked(
+        self,
+        client: GameBrowserClient,
+        state: GameState | None,
+        *,
+        dry_run: bool = False,
+        scheduled: bool = False,
+        priority: str = "interactive",
+        clock_fn: Callable[[], float] | None = None,
+        wall_clock_fn: Callable[[], float] | None = None,
+    ) -> dict[str, object]:
+        return self._intel.inbox_sweep_locked(
+            client,
+            state,
+            dry_run=dry_run,
+            scheduled=scheduled,
+            priority=priority,
+            clock_fn=clock_fn,
+            wall_clock_fn=wall_clock_fn,
+        )
 
 
 __all__ = ["_CommandFacadeIntelMixin"]
