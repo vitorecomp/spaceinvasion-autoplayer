@@ -23,6 +23,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
+from backend.runtime.bridge._planet_switch_hold import build_bot_control_planet_switch_fields
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
@@ -258,6 +259,10 @@ def _resolve_throttle_cooldowns(ctx: BridgeContext, hooks: ViewHooks) -> dict[in
     return dict(ctx.throttle_timestamps)
 
 
+def _or_call[T](hook: Callable[[], T] | None, fallback: Callable[[], T]) -> T:
+    return hook() if hook is not None else fallback()
+
+
 def _hook_dict(hook: Callable[[], dict[str, object]] | None, fallback: Mapping[str, object]) -> dict[str, object]:
     return hook() if hook is not None else dict(fallback)
 
@@ -270,19 +275,9 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> Pr
         for pid, rates in list(ctx.economy_rates.items())
         if isinstance(rates, Mapping)
     }
-    p0_ready, _ = (
-        hooks.on_has_urgent_p0_escape()
-        if hooks.on_has_urgent_p0_escape is not None
-        else has_urgent_p0_escape_flight_for_ctx(ctx)
-    )
-    scanned_sys = (
-        hooks.on_get_scanned_systems() if hooks.on_get_scanned_systems is not None else get_scanned_systems_for_ctx(ctx)
-    )
-    fleet_cds = (
-        hooks.on_get_fleet_slot_cooldowns()
-        if hooks.on_get_fleet_slot_cooldowns is not None
-        else get_fleet_slot_cooldowns_for_ctx(ctx)
-    )
+    p0_ready, _ = _or_call(hooks.on_has_urgent_p0_escape, lambda: has_urgent_p0_escape_flight_for_ctx(ctx))
+    scanned_sys = _or_call(hooks.on_get_scanned_systems, lambda: get_scanned_systems_for_ctx(ctx))
+    fleet_cds = _or_call(hooks.on_get_fleet_slot_cooldowns, lambda: get_fleet_slot_cooldowns_for_ctx(ctx))
     tm_status = _hook_dict(hooks.on_get_transmitter_status, ctx.transmitter_state_mem)
     bu_status = _hook_dict(hooks.on_get_building_upgrade_status, ctx.building_upgrade_state_mem)
     synth_status = _hook_dict(hooks.on_get_synth_status, ctx.synth_state_mem)
@@ -304,6 +299,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> Pr
                 "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
                 "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),
                 **build_bot_control_probation_fields(ctx),
+                **build_bot_control_planet_switch_fields(ctx),
                 "scanned_systems": scanned_sys,
                 "throttle_cooldowns": _resolve_throttle_cooldowns(ctx, hooks),
                 "metal_overflow_paused_planets": sorted(int(pid) for pid in list(ctx.metal_overflow_paused_planets)),

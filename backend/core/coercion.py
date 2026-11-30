@@ -24,6 +24,8 @@ _SAFE_ERRS = (TypeError, ValueError, OverflowError, OSError, RuntimeError, Attri
 
 def coerce_optional_int(value: object, default: int | None = None) -> int | None:
     """Coerce ``value`` to ``int | None``, returning ``default`` for invalid/non-ASCII/non-finite inputs."""
+    if type(value) is int:
+        return value
     if value is None or isinstance(value, (bool, Mapping, list, tuple, set, frozenset, BaseException)):
         return default
     if isinstance(value, int):
@@ -49,8 +51,7 @@ def coerce_optional_int(value: object, default: int | None = None) -> int | None
 
 def coerce_int(value: object, default: int = 0) -> int:
     """Coerce ``value`` to ``int``, returning ``default`` for invalid/non-ASCII/non-finite inputs."""
-    parsed = coerce_optional_int(value, None)
-    return default if parsed is None else parsed
+    return value if type(value) is int else (default if (p := coerce_optional_int(value, None)) is None else p)
 
 
 def cap_json_int(value: object, *, limit: int = MAX_JSON_SAFE_INT, default: int = 0) -> int:
@@ -179,15 +180,19 @@ def coerce_optional_finite_float(
     value: object, default: float | None = None, *, overflow_cap: float | None = None, normalize_neg_zero: bool = False
 ) -> float | None:
     """Coerce ``value`` to a finite ``float | None``, returning ``default`` for invalid/NaN/Inf inputs."""
-    if isinstance(value, os.PathLike):
-        try:
-            value = os.fspath(value)
-        except _SAFE_ERRS:
+    t = type(value)
+    if t is float:
+        return default if not math.isfinite(value) else (0.0 if (normalize_neg_zero and value == 0.0) else value)  # type: ignore[arg-type,return-value]
+    if t is not int and t is not str:
+        if isinstance(value, os.PathLike):
+            try:
+                value = os.fspath(value)
+            except _SAFE_ERRS:
+                return default
+        if value is None or isinstance(value, (bool, Mapping, list, tuple, set, frozenset, BaseException)):
             return default
-    if value is None or isinstance(value, (bool, Mapping, list, tuple, set, frozenset, BaseException)):
-        return default
-    if isinstance(value, (bytes, bytearray)):
-        value = bytes(value).decode("utf-8", errors="replace")
+        if isinstance(value, (bytes, bytearray)):
+            value = bytes(value).decode("utf-8", errors="replace")
     if isinstance(value, str):
         txt = value.strip()
         if not txt or not txt.isascii() or txt.lower() in _NULL_LITERALS:
@@ -196,11 +201,8 @@ def coerce_optional_finite_float(
     try:
         parsed = float(value)  # type: ignore[arg-type]
     except OverflowError:
-        return (
-            (overflow_cap if value > 0 else -overflow_cap)
-            if (overflow_cap is not None and isinstance(value, int))
-            else default
-        )
+        cap = overflow_cap
+        return (cap if value > 0 else -cap) if (cap is not None and isinstance(value, int)) else default
     except _SAFE_ERRS:
         return default
     return default if not math.isfinite(parsed) else (0.0 if (normalize_neg_zero and parsed == 0.0) else parsed)
@@ -210,6 +212,8 @@ def coerce_finite_float(
     value: object, default: float = 0.0, *, overflow_cap: float | None = 1e300, normalize_neg_zero: bool = False
 ) -> float:
     """Coerce ``value`` to a finite ``float``, returning ``default`` for invalid/NaN/Inf inputs."""
+    if type(value) is float:
+        return default if not math.isfinite(value) else (0.0 if (normalize_neg_zero and value == 0.0) else value)
     parsed = coerce_optional_finite_float(value, None, overflow_cap=overflow_cap, normalize_neg_zero=normalize_neg_zero)
     return default if parsed is None else parsed
 

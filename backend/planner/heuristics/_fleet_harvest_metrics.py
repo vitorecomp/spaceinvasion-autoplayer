@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import math
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
+    FLIGHT_SECONDS_SCALE,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
     format_flight_duration,
@@ -21,13 +22,14 @@ from backend.combat.harvest_floor import (
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core import catalog
 from backend.core.config import StrategyConfig
-from backend.core.coords import normalize_coords
+from backend.core.coords import extract_coords_parts, flight_time_factor_parts, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.hub_drain import harvest_fragment_hold_reason
 from backend.core.hub_slot_pricing import priced_slot_rph
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._common import _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _DebrisEntry, _FleetContext
+from backend.planner.heuristics._fleet_raid_prep import priced_slot_rph_fast
 from backend.planner.heuristics._types import PlannedAction
 
 _HarvestSortKey = tuple[int, float, int, float]
@@ -188,13 +190,84 @@ def fragment_hold_for_wave(
     )
 
 
+_RecyclerOriginMeta = tuple[PlanetState, int, tuple[int, int, int] | None, str, float, bool, float | None]
+
+
+def eval_debris_entry_fast(
+    entry: _DebrisEntry,
+    rec_meta: Sequence[_RecyclerOriginMeta],
+    *,
+    tutorial_recycle_pending: bool,
+    debris_count: int,
+    per_rec_cap: int,
+    base_s11_cargo: int,
+    spec_lvl: int,
+    s11_sqrt: float,
+    cost_gate: RecycleCostGate,
+    allow_rec: bool,
+    flight_fn: Callable[..., float] | None = None,
+    researches: Mapping[str, int] | None = None,
+) -> tuple[list[_RecycleCandidate], float]:
+    """Evaluate all recycler origins for one debris entry using precomputed per-planet metadata."""
+    t_parts = extract_coords_parts(entry.norm_coords)
+    t_gal = entry.norm_coords.split(":", 1)[0].lstrip("0")
+    known_d_rp = entry.known_debris if entry.known_debris > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
+    need_qty = (
+        math.ceil(entry.known_debris / per_rec_cap)
+        if entry.known_debris > 0
+        else max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap))
+    )
+    rec_cands: list[_RecycleCandidate] = []
+    best_rph_d = -1.0
+    for rp, avail_s11_rp, rp_parts, rp_gal, eff_floor, hold_rec_rp, h_ref in rec_meta:
+        rec_qty_rp = (
+            avail_s11_rp if (tutorial_recycle_pending or debris_count <= 1) else max(1, min(avail_s11_rp, need_qty))
+        )
+        raw_cap = rec_qty_rp * base_s11_cargo
+        rec_cap_rp = (
+            (int(raw_cap * (1.0 + 0.05 * spec_lvl)) if raw_cap < 10**290 else (raw_cap * (100 + 5 * spec_lvl)) // 100)
+            if spec_lvl > 0
+            else raw_cap
+        )
+        exp_rubble_rp = min(rec_cap_rp, known_d_rp)
+        if flight_fn is None:
+            rec_flight_rp = round(
+                max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * flight_time_factor_parts(rp_parts, t_parts) / s11_sqrt)), 2
+            )
+        else:
+            rec_flight_rp = float(
+                flight_fn(rp.coords, entry.norm_coords, {"s11": rec_qty_rp}, researches=researches, round_trip=True)
+            )
+        if (rec_flight_rp / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+            continue
+        if not tutorial_recycle_pending and rec_flight_rp > 12.0 * 3600.0 and rp_gal != t_gal:
+            continue
+        rec_rph_rp = estimate_resource_per_hour(exp_rubble_rp, rec_flight_rp)
+        if not tutorial_recycle_pending and eff_floor > 0.0 and rec_rph_rp < eff_floor - 1e-6:
+            continue
+        if cost_gate.rejects(
+            known_debris=entry.known_debris, exp_rubble=exp_rubble_rp, is_tutorial=tutorial_recycle_pending
+        ):
+            continue
+        can_exec_rp = allow_rec and not hold_rec_rp
+        rec_cands.append(
+            _RecycleCandidate(rp, rec_qty_rp, exp_rubble_rp, rec_flight_rp, rec_rph_rp, can_exec_rp, hold_rec_rp)
+        )
+        priced_r = priced_slot_rph_fast(rec_rph_rp, rec_flight_rp / 3600.0, h_ref)
+        if priced_r > best_rph_d:
+            best_rph_d = priced_r
+    return rec_cands, best_rph_d
+
+
 __all__ = [
     "OWN_PLANET_RUBBLE_SORT_FLOOR",
     "_DebrisWorkPayload",
     "_HarvestSortKey",
     "_RecycleCandidate",
+    "_RecyclerOriginMeta",
     "build_recycle_harvest_entry",
     "compute_wave_candidate_metrics",
+    "eval_debris_entry_fast",
     "fragment_hold_for_wave",
     "is_same_planet_coords",
 ]

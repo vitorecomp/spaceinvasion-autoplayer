@@ -68,6 +68,11 @@ class RuntimeDatabaseGateway(
         self._postgres_url = postgres_url.strip() or store.postgres_url
         self._change_lock = threading.Lock()
         self._change_counter = 0
+        self._telemetry_counter = 0
+        self._telemetry_last_xid: int | None = None
+        self._telemetry_external_bumps = 0
+        self._own_non_telemetry_xids: set[int] = set()
+        self._telemetry_accounted_xids: set[int] = set()
         self._last_slot_history_sig: tuple[float, tuple[str, ...]] | None = None
         if run_startup_maintenance:
             run_gateway_startup_maintenance(self._store)

@@ -6,6 +6,7 @@ from typing import Iterator
 
 import pytest
 
+from backend.core.page_purpose import PAGE_LEDGER
 from tests.pg_harness import (
     DisposablePostgresServer,
     assert_repo_root_clean,
@@ -52,14 +53,16 @@ def pg_dsn(pg_harness: DisposablePostgresServer) -> str:
 
 @pytest.fixture(autouse=True)
 def _hermetic_per_test_isolation(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Enforce per-test repo-root cleanliness and isolate disposable PostgreSQL DB mappings."""
+    """Enforce per-test repo-root cleanliness and isolate disposable PostgreSQL DB and ledger state."""
     baseline = snapshot_repo_root()
     redirector = get_pg_redirector()
     redirector.reset_test_scope()
+    PAGE_LEDGER.reset()
 
     node_id = str(getattr(request.node, "nodeid", ""))
     try:
         yield
     finally:
+        PAGE_LEDGER.reset()
         redirector.reset_test_scope()
         assert_repo_root_clean(baseline, context=f"test teardown ({node_id})")

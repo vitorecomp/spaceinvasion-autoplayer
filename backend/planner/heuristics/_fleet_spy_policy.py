@@ -14,6 +14,7 @@ from backend.combat.flight import (
 )
 from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.combat.raid_fleet import capped_target_cargo_floor
+from backend.combat.scanner import resolve_home_galaxy
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.specs import plunder_percent_for_specs
 from backend.combat.target_discovery import (
@@ -97,7 +98,7 @@ def _build_spy_context_meta(
             if inf_atk:
                 attack_origins.append((normalize_coords(_safe_strategy_str(ctx.pools.origin.coords)), inf_atk))
     margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
-    _pc_on, _pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(ctx.state, cfg)
+    pc_on, pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(ctx.state, cfg)
     return _SpyContextMeta(
         plunder_pct=plunder_pct,
         spacia_prior=spacia_prior,
@@ -116,6 +117,9 @@ def _build_spy_context_meta(
         origin_pids_by_coords=origin_pids_by_coords,
         slots=slots,
         harvest_demand=harvest_demand,
+        page_cost_enabled=bool(pc_on),
+        page_price_res=float(pc_price),
+        home_galaxy=resolve_home_galaxy(ctx.state),
     )
 
 

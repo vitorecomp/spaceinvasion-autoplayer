@@ -12,17 +12,13 @@ from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge import _gate_hygiene as _gh
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_hygiene import (
-    PostGateSyncPermit,
-    consume_post_gate_tick_sync,
-    is_post_gate_sync_allowed,
-    post_gate_sync_scope,
-)
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._lock_timing import timed_state_phase
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
 from backend.runtime.bridge._session_loss_breadcrumb import auth_url_capture_scope, handle_live_state_auth_loss
+from backend.runtime.bridge._shutdown import browser_command_marker_scope
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -50,8 +46,7 @@ def handle_live_state_fetch_error(
     elif isinstance(exc, STATE_FETCH_ERRORS):
         if isinstance(exc, SpaceInvasionAuthError):
             handle_live_state_auth_loss(ctx, exc)
-        if not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
-            log_event = "state_error"
+        log_event = None if isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)) else "state_error"
     if log_event is not None and ctx.log_dir is not None:
         append_crash_debug_log(component="api_server.get_state", event=log_event, error=exc)
 
@@ -128,12 +123,7 @@ class TickSyncBudget:
             self.panels_run += 1
         return ran
 
-    def run_messages(
-        self,
-        ctx: BridgeContext,
-        state: GameState | None,
-        sync_fn: Callable[[], int],
-    ) -> int:
+    def run_messages(self, ctx: BridgeContext, state: GameState | None, sync_fn: Callable[[], int]) -> int:
         """Execute `sync_fn` only if budget permits; mark ran when pages were read or rows ingested."""
         if not self.can_run_messages(state):
             return 0
@@ -164,7 +154,7 @@ def run_post_state_record_syncs(
     consume_fast_resume_flag: bool = False,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
-    post_gate_permit: PostGateSyncPermit | None = None,
+    post_gate_permit: _gh.PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
     """Run unread-spio & space-pass syncs within tick lock budget, skipping completely during hostile attacks."""
@@ -185,9 +175,13 @@ def run_post_state_record_syncs(
         return merged
     from backend.runtime.bridge._boot_probation import is_boot_probation_active
     from backend.runtime.bridge._intel_spio_sync import is_overdue_fleet_sync_due
+    from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
     from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
+
+    if is_planet_switch_hold_active(ctx):
+        return merged
 
     def _record_after_spio(st: GameState) -> GameState:
         return record_state_fn(
@@ -219,7 +213,7 @@ def run_post_state_record_syncs(
             if catchup_ingested > 0:
                 merged = _record_after_spio(merged)
 
-    if is_post_gate_sync_allowed("space_pass"):
+    if _gh.is_post_gate_sync_allowed("space_pass"):
         budget.run_panel(
             ctx,
             merged,
@@ -231,7 +225,7 @@ def run_post_state_record_syncs(
         ctx, merged, lambda: sync_stacking_check_if_due(ctx, client, merged), counts_toward_panel_cap=False
     )
     if post_gate_permit is not None and post_gate_permit.active:
-        consume_post_gate_tick_sync(ctx, post_gate_permit)
+        _gh.consume_post_gate_tick_sync(ctx, post_gate_permit)
         if persist_runtime_fn is not None:
             persist_runtime_fn()
     return merged
@@ -247,7 +241,7 @@ def record_live_snapshot_and_post_syncs(
     requested_shipyard: bool,
     include_home: bool,
     fast_resume: bool,
-    permit: PostGateSyncPermit | None,
+    permit: _gh.PostGateSyncPermit | None,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
     persist_runtime_fn: Callable[[], None] | None,
@@ -304,9 +298,9 @@ def active_or_new_tick_sync_budget(
     *, max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK, max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK
 ) -> TickSyncBudget:
     """Return the active tick budget or a fresh standalone instance when called outside a scope."""
-    if (existing := _ACTIVE_TICK_BUDGET.get()) is not None:
-        return existing
-    return TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
+    return _ACTIVE_TICK_BUDGET.get() or TickSyncBudget(
+        started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels
+    )
 
 
 @contextmanager
@@ -336,7 +330,7 @@ def run_live_state_fetch_locked(
     need_research: bool,
     need_shipyard: bool,
     fast_resume: bool,
-    post_gate_permit: PostGateSyncPermit | None,
+    post_gate_permit: _gh.PostGateSyncPermit | None,
     research_planet_id: int | None,
     read_snapshot_fn: Callable[..., GameState],
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
@@ -346,35 +340,42 @@ def run_live_state_fetch_locked(
     on_publish_snapshot: Callable[[], None] | None,
 ) -> GameState:
     """Execute live browser state read + budgeted post-syncs with standardized error handling."""
-    permit = post_gate_permit or PostGateSyncPermit()
-    with command_context("get_state", overwrite=False), post_gate_sync_scope(permit), tick_sync_budget_scope():
+    permit = post_gate_permit or _gh.PostGateSyncPermit()
+    with (
+        command_context("get_state", overwrite=False),
+        browser_command_marker_scope(ctx, command="get_state"),
+        _gh.post_gate_sync_scope(permit),
+        tick_sync_budget_scope(),
+    ):
         try:
-            with ctx.client_factory(ctx.debug_port) as client:
-                with auth_url_capture_scope(ctx, client, clear_on_success=True):
-                    state = read_snapshot_fn(
-                        client,
-                        include_buildings=include_buildings,
-                        include_research=need_research,
-                        include_shipyard=need_shipyard,
-                        include_home=include_home,
-                        return_home=False,
-                        priority="normal",
-                        research_planet_id=research_planet_id,
-                    )
-                    return record_live_snapshot_and_post_syncs(
-                        ctx,
-                        client,
-                        state,
-                        requested_buildings=include_buildings,
-                        requested_research=need_research,
-                        requested_shipyard=need_shipyard,
-                        include_home=include_home,
-                        fast_resume=fast_resume,
-                        permit=permit,
-                        sync_spio_fn=sync_spio_fn,
-                        record_state_fn=record_state_fn,
-                        persist_runtime_fn=persist_runtime_fn,
-                    )
+            with (
+                ctx.client_factory(ctx.debug_port) as client,
+                auth_url_capture_scope(ctx, client, clear_on_success=True),
+            ):
+                state = read_snapshot_fn(
+                    client,
+                    include_buildings=include_buildings,
+                    include_research=need_research,
+                    include_shipyard=need_shipyard,
+                    include_home=include_home,
+                    return_home=False,
+                    priority="normal",
+                    research_planet_id=research_planet_id,
+                )
+                return record_live_snapshot_and_post_syncs(
+                    ctx,
+                    client,
+                    state,
+                    requested_buildings=include_buildings,
+                    requested_research=need_research,
+                    requested_shipyard=need_shipyard,
+                    include_home=include_home,
+                    fast_resume=fast_resume,
+                    permit=permit,
+                    sync_spio_fn=sync_spio_fn,
+                    record_state_fn=record_state_fn,
+                    persist_runtime_fn=persist_runtime_fn,
+                )
         except STATE_FETCH_ERRORS as exc:
             handle_live_state_fetch_error(
                 ctx, exc, on_antibot_pause=on_antibot_pause, on_publish_snapshot=on_publish_snapshot

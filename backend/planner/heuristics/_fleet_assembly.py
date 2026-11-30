@@ -66,8 +66,9 @@ def _balance_recycle_origins(
 def _keep_harvest_actions(
     harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]], harvest_cap: int
 ) -> list[PlannedAction]:
-    """Keep up to `harvest_cap` harvest actions balanced across origins with hulls, plus top cut raids."""
-    head_items = list(harvest_actions)
+    """Keep up to `harvest_cap` primary harvest/Spacia actions, plus Stage-0 idle raids on remaining slots."""
+    head_items = [item for item in harvest_actions if item[0][0] < 10]
+    stage0_items = sorted((item for item in harvest_actions if item[0][0] >= 10), key=lambda item: item[0])
     kept_idxs = _balance_recycle_origins(head_items, list(range(min(harvest_cap, len(head_items)))))
     kept_set = set(kept_idxs)
     kept = [head_items[idx][1] for idx in kept_idxs]
@@ -88,7 +89,13 @@ def _keep_harvest_actions(
         and ("page cost" in str(act.reason or "") or "recycle median" in str(act.reason or ""))
     ]
     kept.extend(low_yield_cut[:_KEPT_LOW_YIELD_RAIDS_BEYOND_CAP])
-    return kept
+    if not stage0_items:
+        return kept
+    stage0_exec = [act for _, act in stage0_items if act.executable_now]
+    stage0_holds = [act for _, act in stage0_items if not act.executable_now]
+    primary_exec = [act for act in kept if act.executable_now]
+    primary_holds = [act for act in kept if not act.executable_now]
+    return [*primary_exec, *stage0_exec, *primary_holds, *stage0_holds]
 
 
 def _has_usable_tutorial_fight_attack(harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]]) -> bool:

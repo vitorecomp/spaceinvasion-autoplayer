@@ -163,6 +163,43 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="inactive_refresh_daily_page_cap",
+        title="Stage-0 Inactive Galaxy Refresh Daily Cap",
+        group="galaxy",
+        kind="int",
+        default=42,
+        min_value=0,
+        max_value=400,
+        step=1,
+        unit="pages/d",
+        control="number",
+        bounds_label="default: 42 · 0–400 pages/d",
+        summary="Maximum rolling 24h galaxy page views spent by targeted Stage-0 inactive system refreshes.",
+        mechanics_help=(
+            "Daily rolling 24h galaxy page budget for Stage-0 targeted refreshes of known home-galaxy "
+            "inactive systems (counted under PAGE_LEDGER purpose inactive_galaxy_refresh). Default 42 "
+            "(2 passes/day across ~21 home-galaxy inactive systems at a 12h refresh interval). Set 0 to disable."
+        ),
+    ),
+    SettingSpec(
+        key="inactive_refresh_interval_hours",
+        title="Stage-0 Inactive System Refresh Interval (h)",
+        group="galaxy",
+        kind="int",
+        default=12,
+        min_value=1,
+        max_value=168,
+        step=1,
+        unit="h",
+        control="number",
+        bounds_label="default: 12 · 1–168 h",
+        summary="Minimum hours before a home-galaxy inactive system is queued for targeted Stage-0 refresh.",
+        mechanics_help=(
+            "Minimum age in hours before a scanned home-galaxy system containing yellow inactive "
+            "planets becomes due in the Stage-0 targeted system-refresh queue. Accepts 1 to 168 hours."
+        ),
+    ),
+    SettingSpec(
         key="discovery_spies_per_hour",
         title="Max Never-Spied Discovery Spies / Hour",
         group="galaxy",

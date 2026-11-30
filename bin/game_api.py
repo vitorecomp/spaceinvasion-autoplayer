@@ -13,12 +13,17 @@ from pathlib import Path
 import signal
 import sys
 import threading
+import time
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from backend.runtime.cli_support import maybe_reexec_venv, safe_cli_str  # noqa: E402
+from backend.runtime.cli_support import (  # noqa: E402
+    maybe_reexec_venv,
+    resolve_api_reload_grace_seconds,
+    safe_cli_str,
+)
 
 maybe_reexec_venv(_REPO_ROOT)
 
@@ -33,8 +38,10 @@ from backend.core.redaction import redact_sensitive  # noqa: E402
 from backend.runtime.api.http_server import create_api_server  # noqa: E402
 from backend.runtime.bridge import GameApiBridge, ensure_debug_browser_ready  # noqa: E402
 from backend.runtime.bridge._session_relogin import record_startup_browser_login  # noqa: E402
+from backend.runtime.bridge._shutdown import wait_for_inflight_http_responses  # noqa: E402
 from backend.runtime.postgres_ctl import is_container_runtime  # noqa: E402
 from backend.runtime.reloader import (  # noqa: E402
+    RELOAD_CHILD_ENV,
     current_python_cmd,
     discover_watch_paths,
     should_spawn_reloader,
@@ -187,23 +194,34 @@ def main(argv: list[str] | None = None) -> int:
             label="API",
             cmd=current_python_cmd(Path(__file__).resolve(), raw_argv),
             watch_paths=(*WATCH_PATHS, _REPO_ROOT / "backend"),
+            grace_seconds=resolve_api_reload_grace_seconds(),
         )
 
-    ok_ready, startup_auth_exc = _prepare_browser_or_defer(args)
+    t_boot0 = time.monotonic()
+    sessions_dir = _resolve_sessions_dir()
+    is_reload_child = get_env(RELOAD_CHILD_ENV) == "1"
+    fresh_mode = fresh_login_flag_path(sessions_dir, args.account).exists()
+    if is_reload_child and not fresh_mode and is_debug_port_open(args.debug_port, args.debug_host):
+        ok_ready, startup_auth_exc = True, None
+    else:
+        ok_ready, startup_auth_exc = _prepare_browser_or_defer(args)
+    browser_boot_s = time.monotonic() - t_boot0
     if not ok_ready:
         return 1
 
+    t_bridge0 = time.monotonic()
     bridge = GameApiBridge(
         debug_port=args.debug_port,
         debug_host=args.debug_host,
         env_file=args.env_file,
         account=args.account,
-        sessions_dir=_resolve_sessions_dir(),
+        sessions_dir=sessions_dir,
         config_path=args.config,
         max_actions_per_hour=args.max_per_hour,
         log_dir=args.log_dir,
         db_backend=args.db_backend,
         db_url=args.db_url,
+        defer_initial_snapshot=True,
     )
     if startup_auth_exc is not None:
         if isinstance(startup_auth_exc, AntiBotChallengeError):
@@ -211,8 +229,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             bridge.record_login_pause(startup_auth_exc)
     else:
-        if record_startup_browser_login(bridge.ctx, bridge.lifecycle):
-            bridge.publish_snapshot()
+        record_startup_browser_login(bridge.ctx, bridge.lifecycle)
+    bridge_boot_s = time.monotonic() - t_bridge0
 
     server = None
     is_main = threading.current_thread() is threading.main_thread()
@@ -226,18 +244,24 @@ def main(argv: list[str] | None = None) -> int:
         bridge.start_galaxy_sweep_worker()
         if is_main:
             signal.signal(signal.SIGTERM, _shutdown_handler)
+        total_boot_s = time.monotonic() - t_boot0
         _emit(
             f"[API] Listening on http://{args.host}:{args.port} "
-            f"(Control UI: http://{args.host}:{args.port}/ | Chrome debug: {args.debug_host}:{args.debug_port})"
+            f"(Control UI: http://{args.host}:{args.port}/ | Chrome debug: {args.debug_host}:{args.debug_port} | "
+            f"boot={total_boot_s:.2f}s browser={browser_boot_s:.2f}s bridge={bridge_boot_s:.2f}s)"
         )
+        bridge.schedule_initial_snapshot_rebuild()
         server.serve_forever()
     except KeyboardInterrupt:
         _emit("\n[API] Shutting down (Chrome remains open on debug port).")
     finally:
-        bridge.stop_galaxy_sweep_worker()
+        t_close0 = time.monotonic()
+        bridge.begin_shutdown()
         if server is not None:
             server.server_close()
         bridge.close()
+        wait_for_inflight_http_responses(bridge.ctx)
+        _emit(f"[API] Shutdown complete in {time.monotonic() - t_close0:.2f}s.")
         if is_main and prev_sigterm is not None:
             signal.signal(signal.SIGTERM, prev_sigterm)
     return 0

@@ -329,6 +329,10 @@ class BotControlSnapshot:
     gate_probation: dict[str, object] | None = None
     stale_resume_observe_only: bool = False
     stale_resume_awaiting_fresh_plan: bool = False
+    planet_switch_hold_active: bool = False
+    planet_switch_hold_kind: str = ""
+    planet_switch_hold_remaining_seconds: float = 0.0
+    p0_escape_flight_ready: bool = False
 
 
 @dataclass
@@ -340,6 +344,8 @@ class LoopRuntimeState:
     last_full_buildings_at: float = 0.0
     captcha_alert_logged: bool = False
     browser_restart_alert_logged: bool = False
+    planet_switch_hold_logged: bool = False
+    last_hold_home_check_at: float = 0.0
     fast_recovery_after_timeout: bool = False
 
 

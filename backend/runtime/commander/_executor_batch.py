@@ -217,7 +217,7 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
         allow_pre_first_action_home_check=bs.allow_pre_first_action_home_check,
     )
     if ready is None or should_stop_batch_for_control(
-        api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER
+        api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER, action=ready
     ):
         bs.stopped_early = ready is not None
         return False

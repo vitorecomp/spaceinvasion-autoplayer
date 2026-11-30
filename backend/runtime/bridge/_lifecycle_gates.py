@@ -39,6 +39,7 @@ from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_GATE_DETECTED,
     record_runtime_event,
 )
+from backend.runtime.bridge._planet_switch_hold import reset_planet_switch_hold_baseline
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.postgres_ctl import get_process_env
@@ -98,18 +99,16 @@ def set_last_gate_cleared_ts(ctx: BridgeContext, ts_val: float) -> None:
 
 def mark_gate_resuming(ctx: BridgeContext, *, now_ts: float | None = None) -> None:
     """Enter the post-gate resuming window until first executed action or 300s timeout."""
-    now = time.time() if now_ts is None else float(now_ts)
-    started = round(max(0.0, now), 3)
+    started = round(max(0.0, time.time() if now_ts is None else float(now_ts)), 3)
     until = round(started + GATE_RESUMING_TIMEOUT_SECONDS, 3)
-    ctx.bot_control["resuming_from_gate"] = True
-    ctx.bot_control["resuming_started_ts"] = started
-    ctx.bot_control["resuming_until_ts"] = until
+    ctx.bot_control.update({"resuming_from_gate": True, "resuming_started_ts": started, "resuming_until_ts": until})
     ctx.bot_control.pop("post_gate_fast_resume_done", None)
     rt = _gate_rt(ctx)
     with _GATE_RT_LOCK:
         rt.post_gate_fast_resume = True
         rt.last_gate_cleared_ts = started
     arm_post_gate_hygiene(ctx, cleared_ts=started)
+    reset_planet_switch_hold_baseline(ctx, clear_blocked_hold=True)
 
 
 def clear_gate_resuming(
@@ -120,10 +119,8 @@ def clear_gate_resuming(
 ) -> bool:
     """Clear post-gate resuming flags on `ctx.bot_control`; return True if previously active."""
     was = bool(ctx.bot_control.get("resuming_from_gate"))
-    ctx.bot_control.pop("resuming_from_gate", None)
-    ctx.bot_control.pop("resuming_started_ts", None)
-    ctx.bot_control.pop("resuming_until_ts", None)
-    ctx.bot_control.pop("post_gate_fast_resume_done", None)
+    for k in ("resuming_from_gate", "resuming_started_ts", "resuming_until_ts", "post_gate_fast_resume_done"):
+        ctx.bot_control.pop(k, None)
     if clear_fast_resume:
         rt = _gate_rt(ctx)
         with _GATE_RT_LOCK:
