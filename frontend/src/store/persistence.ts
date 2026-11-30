@@ -85,6 +85,7 @@ export function createDefaultRuntimeState(): ConsoleRuntimeState {
     configHydrationTick: 0,
     agHydrationTick: 0,
     notifCenterOpen: false,
+    notifHistoryItems: null,
     activeHelpNotif: null,
     resumingGateModalNotif: null,
     resumingGateKind: null,
@@ -109,6 +110,7 @@ export const SERVER_RUNTIME_SNAPSHOT: ConsoleRuntimeState = Object.freeze({
   configHydrationTick: 0,
   agHydrationTick: 0,
   notifCenterOpen: false,
+  notifHistoryItems: null,
   activeHelpNotif: null,
   resumingGateModalNotif: null,
   resumingGateKind: null,
@@ -246,7 +248,9 @@ function sanitizeUiPrefs(raw: unknown): UiPrefs {
       ? raw.emailCatFilter
       : DEFAULT_UI_PREFS.emailCatFilter;
   prefs.notifFilter =
-    raw.notifFilter === "unread" || raw.notifFilter === "all" || raw.notifFilter === "active"
+    raw.notifFilter === "unread" ||
+    raw.notifFilter === "dismissed" ||
+    raw.notifFilter === "active"
       ? raw.notifFilter
       : DEFAULT_UI_PREFS.notifFilter;
   prefs.sidebarOpen = false;

@@ -31,17 +31,17 @@ _LOCK = threading.Lock()
 _BY_CTX: WeakKeyDictionary[BridgeContext, dict[str, object]] = WeakKeyDictionary()
 
 
-def _metal_binds_now(
+def _resolve_observed_binding(
     state: GameState,
     active_plan_result: Mapping[str, object] | None,
-) -> bool:
-    """Return True when active Starbase valuation (`hub_truth` or `value_plan`) shows Metal binding."""
+) -> str:
+    """Return observed Starbase valuation binding (`metal`, `pig_iron`, ...), or `""` if unknown."""
     rs = state.raid_stats if isinstance(state.raid_stats, Mapping) else {}
     ht = rs.get(HUB_TRUTH_META_KEY)
     if isinstance(ht, Mapping):
         bind = str(ht.get("binding") or "").strip().lower()
         if bind:
-            return bind == "metal"
+            return bind
     if isinstance(active_plan_result, Mapping):
         summary = active_plan_result.get("summary")
         if isinstance(summary, Mapping):
@@ -49,8 +49,16 @@ def _metal_binds_now(
             if isinstance(vp, Mapping):
                 bind = str(vp.get("binding") or "").strip().lower()
                 if bind:
-                    return bind == "metal"
-    return False
+                    return bind
+    return ""
+
+
+def _metal_binds_now(
+    state: GameState,
+    active_plan_result: Mapping[str, object] | None,
+) -> bool:
+    """Return True when active Starbase valuation (`hub_truth` or `value_plan`) shows Metal binding."""
+    return _resolve_observed_binding(state, active_plan_result) == "metal"
 
 
 def _classify_off_reason(planet: PlanetState, raw_reason: str) -> str:
@@ -160,13 +168,24 @@ def check_furnace_duty_watchdog(
 
     st = _load_watchdog_state(ctx)
     on, total, top_reasons, off_coords = _collect_furnace_status(ctx, state)
-    metal_binds = _metal_binds_now(state, active_plan_result)
+    binding = _resolve_observed_binding(state, active_plan_result)
+    metal_binds = binding == "metal"
     duty = (float(on) / float(total)) if total > 0 else 1.0
 
     if not metal_binds or total <= 0 or duty >= FURNACE_DUTY_MIN_RATIO:
         if st.get("low_since_ts") is not None:
             st["low_since_ts"] = None
             _save_watchdog_state(ctx, st, now_ts=eff_now)
+        # Never auto-dismiss on unknown binding (e.g., first pre-plan sample) or total == 0 (unfetched buildings).
+        if total > 0 and (duty >= FURNACE_DUTY_MIN_RATIO or (binding and not metal_binds)):
+            from backend.runtime.bridge._notif_autoclose import dismiss_furnace_duty_alerts_locked
+
+            why_rec = (
+                f"Blast furnace duty recovered ({on}/{total} ON)"
+                if duty >= FURNACE_DUTY_MIN_RATIO
+                else f"Metal no longer binding ({binding})"
+            )
+            dismiss_furnace_duty_alerts_locked(ctx, why=why_rec, now_ts=eff_now)
         return False
 
     low_since = st.get("low_since_ts")
