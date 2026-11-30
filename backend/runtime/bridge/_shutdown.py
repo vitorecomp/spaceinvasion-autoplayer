@@ -6,6 +6,7 @@ from collections.abc import Callable
 import logging
 from typing import TYPE_CHECKING
 
+from backend.runtime.bridge._driver_pool import close_bridge_client
 from backend.runtime.bridge._gate_hygiene import has_post_gate_deferred_syncs
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, redact_api_payload
 from backend.runtime.bridge._hostile_unseen_ttl import has_persisted_hostile_lifecycle_state
@@ -144,6 +145,7 @@ def close_bridge_safely(
                 drain_timed_out,
                 eff_persist,
             )
+        close_bridge_client(ctx)
         flush_p0_deferred_outside_worker(ctx, timeout_s=5.0)
         if not ctx.db_closed:
             if ctx.db is not None:

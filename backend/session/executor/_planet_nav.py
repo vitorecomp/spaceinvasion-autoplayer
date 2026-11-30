@@ -7,6 +7,7 @@ import re
 from selenium.common.exceptions import (
     ElementNotInteractableException,
     NoSuchElementException,
+    NoSuchFrameException,
     StaleElementReferenceException,
     WebDriverException,
 )
@@ -18,7 +19,8 @@ from backend.parsing.models import GameState
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebElementLike,
-    is_real_selenium_driver,
+    invalidate_client_shell_cache,
+    was_client_ensure_cached,
 )
 from backend.session.executor._dom import (
     click_visible_element,
@@ -27,6 +29,7 @@ from backend.session.executor._dom import (
     mark_frame_nav,
     resolve_chooser_target_cell,
     scan_planet_options,
+    try_reuse_current_hauptframe,
 )
 from backend.session.executor._planet_overlay import (
     extract_verified_header_planet_id,
@@ -40,7 +43,6 @@ from backend.session.executor._planet_state import (
 )
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import call_with_interactive_priority
-from backend.session.limiter import is_server_rate_limit_html
 
 
 def _trigger_option_switch(
@@ -227,38 +229,7 @@ def select_planet_if_needed_impl(
     return False, updated_html
 
 
-def _try_reuse_current_hauptframe(
-    client: BrowserClientLike,
-    menu_action: str,
-    *,
-    allow_fake_driver: bool = False,
-) -> str:
-    if not allow_fake_driver and not is_real_selenium_driver(client.driver):
-        return ""
-    try:
-        client._switch_frame("F_Hauptframe")
-        raw_url = client.driver.execute_script("return location.href;")
-        raw_html = client.driver.page_source
-        if not isinstance(raw_url, str) or not isinstance(raw_html, str):
-            return ""
-        cur_url_l = raw_url.lower()
-        cur_html_l = raw_html.lower()
-        if (
-            f"action={menu_action}".lower() in cur_url_l
-            and "internalbuilditem" not in cur_url_l
-            and "internalsendfleetfinish" not in cur_html_l
-            and raw_html.strip()
-            and not is_server_rate_limit_html(raw_html)
-            and "bitmeup-login" not in cur_html_l
-        ):
-            if menu_action.lower() == "internalfleet" and (
-                'name="fleet"' not in cur_html_l and "internalsendfleet" not in cur_html_l
-            ):
-                return ""
-            return raw_html
-    except SELENIUM_NAV_ERRORS:
-        return ""
-    return ""
+_try_reuse_current_hauptframe = try_reuse_current_hauptframe
 
 
 def _resolve_fleet_observed_pid(state: GameState, fleet_html: str) -> int | None:
@@ -322,6 +293,34 @@ def _navigate_fleet_planet(
     )
 
 
+def _navigate_non_fleet_planet(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    state: GameState,
+    menu_action: str,
+    planet_id: int,
+    *,
+    active_planet_confirmed: bool,
+    reuse_current: bool,
+) -> str:
+    html_str = _try_reuse_current_hauptframe(client, menu_action) if reuse_current else ""
+    if not html_str:
+        nav_res = call_with_interactive_priority(client.navigate_menu, menu_action)
+        html_str = nav_res if isinstance(nav_res, str) else ""
+    if not html_str:
+        return ""
+    return switch_planet_with_single_retry(
+        ctx,
+        client,
+        state,
+        menu_action,
+        planet_id,
+        html_str,
+        active_planet_confirmed=active_planet_confirmed,
+        select_fn=select_planet_if_needed_impl,
+    )
+
+
 def navigate_and_select_planet_impl(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -347,29 +346,30 @@ def navigate_and_select_planet_impl(
                 navigate_fleet_fn=_navigate_fleet_planet,
             )
     call_with_interactive_priority(client.ensure_in_game)
-    if menu_action == "internalFleet":
-        return _navigate_fleet_planet(
-            ctx,
-            client,
-            state,
-            planet_id,
-            active_planet_confirmed=active_planet_confirmed,
-            reuse_current=reuse_current,
-        )
-
-    html_str = _try_reuse_current_hauptframe(client, menu_action) if reuse_current else ""
-    if not html_str:
-        nav_res = call_with_interactive_priority(client.navigate_menu, menu_action)
-        html_str = nav_res if isinstance(nav_res, str) else ""
-    if not html_str:
-        return ""
-    return switch_planet_with_single_retry(
-        ctx,
-        client,
-        state,
-        menu_action,
-        planet_id,
-        html_str,
-        active_planet_confirmed=active_planet_confirmed,
-        select_fn=select_planet_if_needed_impl,
-    )
+    for attempt in range(2):
+        try:
+            if menu_action == "internalFleet":
+                return _navigate_fleet_planet(
+                    ctx,
+                    client,
+                    state,
+                    planet_id,
+                    active_planet_confirmed=active_planet_confirmed,
+                    reuse_current=reuse_current,
+                )
+            return _navigate_non_fleet_planet(
+                ctx,
+                client,
+                state,
+                menu_action,
+                planet_id,
+                active_planet_confirmed=active_planet_confirmed,
+                reuse_current=reuse_current,
+            )
+        except (NoSuchElementException, NoSuchFrameException):
+            if attempt == 0 and was_client_ensure_cached(client):
+                invalidate_client_shell_cache(client)
+                call_with_interactive_priority(client.ensure_in_game)
+                continue
+            raise
+    return ""

@@ -9,6 +9,7 @@ import threading
 from typing import Protocol
 
 from backend.core.config import StrategyConfig
+from backend.runtime.bridge._driver_pool import ReusableAttachedClientPool
 from backend.runtime.bridge._helpers import ensure_debug_browser_ready, is_expect_login_form_scope, safe_api_int
 from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
 from backend.runtime.bridge._lock_timing import AcquirableLock, acquire_timed_lock, timed_lock
@@ -58,7 +59,7 @@ class TrackedBrowserLock:
                 self._target.inflight_browser_waiters = max(0, self._target.inflight_browser_waiters - 1)
 
 
-def build_default_browser_factories(
+def build_default_browser_factories_with_pool(
     *,
     debug_host: str,
     debug_port: int,
@@ -70,17 +71,22 @@ def build_default_browser_factories(
     ensure_session_fn: Callable[[], None] | None,
     sessions_dir: Path | None = None,
     fresh_login_fn: Callable[[], bool] | None = None,
-) -> tuple[ClientFactory, Callable[[], None]]:
-    """Return explicit client factory and session-ensure callbacks for `BridgeContext`."""
+) -> tuple[ClientFactory, Callable[[], None], ReusableAttachedClientPool | None]:
+    """Return `(client_factory, ensure_session_fn, client_pool)`, reusing one driver when default."""
 
-    def _default_client_factory(port: int) -> AbstractContextManager[GameBrowserClient]:
+    def _attach_once(port: int) -> GameBrowserClient:
         if debug_host == "127.0.0.1":
             return GameBrowserClient.attach(port=port, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait)
         return GameBrowserClient.attach(
             port=port, host=debug_host, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
         )
 
+    client_pool = ReusableAttachedClientPool(attach_fn=_attach_once) if client_factory is None else None
+    resolved_cf = client_factory if client_factory is not None else client_pool.checkout  # type: ignore[union-attr]
+
     def _default_ensure_session() -> None:
+        if client_pool is not None:
+            client_pool.invalidate()
         eff_fresh = bool(fresh_login_fn()) if fresh_login_fn is not None else False
         eff_expect = eff_fresh and is_expect_login_form_scope()
         if debug_host == "127.0.0.1":
@@ -103,7 +109,36 @@ def build_default_browser_factories(
                 expect_login_form=eff_expect,
             )
 
-    return client_factory or _default_client_factory, ensure_session_fn or _default_ensure_session
+    return resolved_cf, ensure_session_fn or _default_ensure_session, client_pool
+
+
+def build_default_browser_factories(
+    *,
+    debug_host: str,
+    debug_port: int,
+    env_file: Path,
+    account: str,
+    page_limiter: PageViewLimiter,
+    max_limiter_wait: float,
+    client_factory: ClientFactory | None,
+    ensure_session_fn: Callable[[], None] | None,
+    sessions_dir: Path | None = None,
+    fresh_login_fn: Callable[[], bool] | None = None,
+) -> tuple[ClientFactory, Callable[[], None]]:
+    """Return explicit client factory and session-ensure callbacks for `BridgeContext`."""
+    resolved_cf, resolved_esf, _pool = build_default_browser_factories_with_pool(
+        debug_host=debug_host,
+        debug_port=debug_port,
+        env_file=env_file,
+        account=account,
+        page_limiter=page_limiter,
+        max_limiter_wait=max_limiter_wait,
+        client_factory=client_factory,
+        ensure_session_fn=ensure_session_fn,
+        sessions_dir=sessions_dir,
+        fresh_login_fn=fresh_login_fn,
+    )
+    return resolved_cf, resolved_esf
 
 
 def configure_page_limiter_from_config(page_limiter: PageViewLimiter, cfg: StrategyConfig) -> None:
@@ -123,5 +158,6 @@ __all__ = [
     "MeteredBrowserLock",
     "TrackedBrowserLock",
     "build_default_browser_factories",
+    "build_default_browser_factories_with_pool",
     "configure_page_limiter_from_config",
 ]
