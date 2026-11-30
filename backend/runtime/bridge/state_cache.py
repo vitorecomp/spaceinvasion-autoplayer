@@ -11,7 +11,12 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
 from backend.runtime.bridge._helpers import GalaxyScanInProgressError, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
+from backend.runtime.bridge._hostile_lifecycle import (
+    resolve_bridge_now_wall,
+)
+from backend.runtime.bridge._hostile_lifecycle import (
+    resolve_seconds_since_last_valid_home_observation as _home_obs_age_s,
+)
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
     read_client_snapshot_meta,
@@ -173,9 +178,7 @@ class StateCacheService:
     def merge_cached_offers(self, state: GameState) -> GameState:
         """Carry forward cached offers from the previous state into `state`."""
         return merge_cached_offers_into_state(
-            self._ctx.last_state,
-            state,
-            now_ts=resolve_bridge_now_wall(self._ctx, state),
+            self._ctx.last_state, state, now_ts=resolve_bridge_now_wall(self._ctx, state)
         )
 
     def enrich_raid_targets(self, rows: Sequence[Mapping[str, object]]) -> tuple[dict[str, object], ...]:
@@ -301,6 +304,8 @@ class StateCacheService:
             enriched = self._on_attach_raid_stats(state) if self._on_attach_raid_stats is not None else state
             serialized = self._names.serialize_state_with_custom_names(enriched, custom_names=custom_names)
             serialized["custom_planet_names"] = custom_names
+            serialized["buildings_fetched"] = bool(self._ctx.last_buildings_fetched)
+            serialized["seconds_since_last_valid_home_observation"] = _home_obs_age_s(self._ctx)
             if sweep_in_progress:
                 serialized["sweep_in_progress"] = True
             return PreSanitizedJsonDict(sanitize_json_dict(serialized))
@@ -313,12 +318,10 @@ class StateCacheService:
             with browser_lock_context("get_state"), ctx.tracked_browser_lock:
                 raise_if_automation_blocked(ctx)
                 if ctx.bot_control.get("login_blocked"):
-                    raise SpaceInvasionAuthError(
-                        str(
-                            ctx.bot_control.get("login_message")
-                            or "Log in / join universe in the browser, then Resume."
-                        )
+                    msg = str(
+                        ctx.bot_control.get("login_message") or "Log in / join universe in the browser, then Resume."
                     )
+                    raise SpaceInvasionAuthError(msg)
                 ctx.raise_if_rate_limited()
                 if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                     if ctx.last_state is not None:
