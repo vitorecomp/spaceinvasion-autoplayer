@@ -90,11 +90,33 @@ export function summarizeUnreadBell(
 }
 
 function resolveNotifSortTs(n: Record<string, any>): number {
+  if (n.status === "dismissed") {
+    const resWhen = safeFiniteNumber(n.details?.resolution?.when, null);
+    if (resWhen !== null) return resWhen;
+    const ackTs = safeFiniteNumber(n.acknowledged_ts, null);
+    if (ackTs !== null) return ackTs;
+  }
   return (
     safeFiniteNumber(n.updated_ts, null) ??
     safeFiniteNumber(n.created_ts, null) ??
     0
   );
+}
+
+export function filterNotificationsForCenter(
+  activeItems: readonly Record<string, any>[] | null | undefined,
+  historyItems: readonly Record<string, any>[] | null | undefined,
+  filter: string | null | undefined
+): Record<string, any>[] {
+  const actList = Array.isArray(activeItems) ? activeItems : [];
+  if (filter === "dismissed") {
+    const src = Array.isArray(historyItems) ? historyItems : actList;
+    return src.filter((n) => Boolean(n && typeof n === "object" && n.status === "dismissed"));
+  }
+  if (filter === "unread") {
+    return actList.filter((n) => Boolean(n && typeof n === "object" && n.status === "unread"));
+  }
+  return actList.filter((n) => Boolean(n && typeof n === "object" && n.status !== "dismissed"));
 }
 
 export function sortNotificationsForCenter(

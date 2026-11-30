@@ -2,25 +2,36 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import re
 
-from sqlalchemy import func, select, update
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from backend.core.notifications import (
+    INFO_NOTIFICATION_TTL_SECONDS,
+    extract_notification_resolution,
     merge_notification_details_requires_action,
+    merge_notification_resolution,
     notification_requires_action,
     notification_severity_rank,
+    strip_notification_resolution,
 )
 from backend.db.dto import NotificationRecord
 from backend.db.models import UiNotification
-from backend.db.repos._helpers import affected_rows, dumps_json, round_ts, sanitize_text
+from backend.db.repos._helpers import dumps_json, round_ts, sanitize_text
+from backend.db.repos._notifications_bulk import (
+    bulk_update_notification_status,
+    dismiss_aborted_notifications,
+    dismiss_expired_info_notifications,
+    dismiss_notifications_by_ids,
+)
 
 _NOTIF_CODE_RE = re.compile(r"#?(?:(?:ntf|notif|notification)[-_:\s#]*)?0*(\d{1,18})", re.IGNORECASE | re.ASCII)
 _VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "error", "warning", "info"})
 _VALID_CREATE_STATUSES: frozenset[str] = frozenset({"unread", "read"})
 _VALID_ACK_STATUSES: frozenset[str] = frozenset({"read", "dismissed", "unread"})
+_VALID_ACK_SCOPES: frozenset[str] = frozenset({"unread", "read", "all"})
 _MAX_NOTIF_ID = 2**62
 
 
@@ -200,6 +211,8 @@ class NotificationsRepository:
         """List notifications ordered newest first (`updated_ts DESC, id DESC`)."""
         lim = max(1, min(200, int(limit)))
         st_norm = sanitize_text(status).strip().lower()
+        if st_norm == "history":
+            st_norm = "dismissed"
         stmt = select(UiNotification)
         if st_norm in ("unread", "read", "dismissed"):
             stmt = stmt.where(UiNotification.status == st_norm)
@@ -221,42 +234,128 @@ class NotificationsRepository:
         notification_id: int | str,
         *,
         status: str = "read",
+        note: str | None = None,
+        who: str | None = None,
         ts: float | None = None,
     ) -> NotificationRecord | None:
-        """Update one notification status and `acknowledged_ts` in a single `UPDATE ... RETURNING`."""
+        """Update one notification status, `acknowledged_ts`, and optional `details.resolution`."""
         nid = parse_notification_id(notification_id)
         if nid is None:
+            return None
+        row = self._session.get(UiNotification, nid)
+        if row is None:
             return None
         st_norm = sanitize_text(status or "read").strip().lower()
         if st_norm not in _VALID_ACK_STATUSES:
             st_norm = "read"
-        ack_ts = None if st_norm == "unread" else round_ts(ts)
-        stmt = (
-            update(UiNotification)
-            .where(UiNotification.id == nid)
-            .values(status=st_norm, acknowledged_ts=ack_ts)
-            .returning(UiNotification)
-        )
-        row = self._session.execute(stmt).scalar_one_or_none()
-        return _to_dto(row) if row is not None else None
+        now_ts = round_ts(ts)
+        ack_ts = None if st_norm == "unread" else now_ts
+        clean_note = sanitize_text(note, 500).strip() if note is not None else ""
+        clean_who = sanitize_text(who, 64).strip() if who is not None else ""
+        resolver = clean_who or "operator"
+        if clean_note:
+            row.details_json = dumps_json(
+                merge_notification_resolution(row.details_json, who=resolver, why=clean_note, when=now_ts)
+            )
+        elif st_norm == "dismissed" and extract_notification_resolution(row.details_json) is None:
+            row.details_json = dumps_json(
+                merge_notification_resolution(row.details_json, who=resolver, why="Dismissed by operator", when=now_ts)
+            )
+        elif st_norm == "unread":
+            row.details_json = dumps_json(strip_notification_resolution(row.details_json))
+        row.status = st_norm
+        row.acknowledged_ts = ack_ts
+        self._session.flush()
+        return _to_dto(row)
 
     def acknowledge_all(
         self,
         *,
         status: str = "read",
+        scope: str = "unread",
+        note: str | None = None,
+        who: str | None = None,
         ts: float | None = None,
     ) -> int:
-        """Mark all currently unread notifications as `read` or `dismissed` in one SQL statement."""
+        """Mark notifications in `scope` (`unread`, `read`, `all`) as `read` or `dismissed`."""
         st_norm = sanitize_text(status or "read").strip().lower()
         if st_norm not in ("read", "dismissed"):
             st_norm = "read"
+        scope_norm = sanitize_text(scope or "unread").strip().lower()
+        if scope_norm not in _VALID_ACK_SCOPES:
+            scope_norm = "unread"
         now_ts = round_ts(ts)
-        res = self._session.execute(
-            update(UiNotification)
-            .where(UiNotification.status == "unread")
-            .values(status=st_norm, acknowledged_ts=now_ts)
+        clean_note = sanitize_text(note, 500).strip() if note is not None else ""
+        clean_who = sanitize_text(who, 64).strip() if who is not None else ""
+        resolver = clean_who or "operator"
+        if scope_norm == "unread":
+            clauses: list[ColumnElement[bool]] = [UiNotification.status == "unread"]
+        elif scope_norm == "read":
+            if st_norm == "read" and not clean_note:
+                return 0
+            clauses = [UiNotification.status == "read"]
+        else:
+            clauses = (
+                [UiNotification.status == "unread"]
+                if (st_norm == "read" and not clean_note)
+                else [UiNotification.status.in_(("unread", "read"))]
+            )
+        why_txt: str | None = clean_note or (f"Bulk dismissed ({scope_norm})" if st_norm == "dismissed" else None)
+        return bulk_update_notification_status(
+            self._session,
+            clauses,
+            status=st_norm,
+            now_ts=now_ts,
+            resolution_who=resolver if why_txt is not None else None,
+            resolution_why=why_txt,
         )
-        return affected_rows(res)
+
+    def dismiss_by_ids(
+        self,
+        ids: Sequence[int],
+        *,
+        who: str = "bot",
+        why: str = "Resolved",
+        ts: float | None = None,
+    ) -> int:
+        """Soft-delete active notifications matching `ids` with `details.resolution` (never hard delete)."""
+        return dismiss_notifications_by_ids(self._session, ids, who=who, why=why, ts=ts)
+
+    def dismiss_aborted(
+        self,
+        *,
+        action_kind: str,
+        planet_coords: str = "",
+        who: str = "bot:executor",
+        why: str = "Executed afterwards",
+        ts: float | None = None,
+    ) -> int:
+        """Soft-delete active `action_aborted` rows matching `(action_kind, planet_coords)`."""
+        return dismiss_aborted_notifications(
+            self._session,
+            action_kind=action_kind,
+            planet_coords=planet_coords,
+            who=who,
+            why=why,
+            ts=ts,
+        )
+
+    def dismiss_expired_info(
+        self,
+        *,
+        now_ts: float | None = None,
+        max_age_seconds: float = INFO_NOTIFICATION_TTL_SECONDS,
+        who: str = "bot:info_ttl",
+        why: str = "Auto-dismissed info notification after 24h",
+    ) -> int:
+        """Soft-delete active non-action `info` notifications older than `max_age_seconds`."""
+        return dismiss_expired_info_notifications(
+            self._session,
+            now_ts=now_ts,
+            max_age_seconds=max_age_seconds,
+            who=who,
+            why=why,
+        )
 
 
 __all__ = [

@@ -33,6 +33,7 @@ from backend.runtime.bridge._db_gateway_combat import _CombatGatewayMixin
 from backend.runtime.bridge._db_gateway_common import server_day_key
 from backend.runtime.bridge._db_gateway_intel import _IntelGatewayMixin
 from backend.runtime.bridge._db_gateway_meta import _MetaGatewayMixin, _sanitize_custom_planet_name
+from backend.runtime.bridge._db_gateway_notifications import _NotificationsGatewayMixin
 from backend.runtime.bridge._db_gateway_ops import _OpsGatewayMixin
 from backend.runtime.bridge._db_gateway_plan_eval import _PlanEvalGatewayMixin
 from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maintenance
@@ -43,6 +44,7 @@ from backend.runtime.bridge._db_gateway_telemetry import _normalize_cargo_dict, 
 
 class RuntimeDatabaseGateway(
     _MetaGatewayMixin,
+    _NotificationsGatewayMixin,
     _SynthGatewayMixin,
     _OpsGatewayMixin,
     _StateGatewayMixin,

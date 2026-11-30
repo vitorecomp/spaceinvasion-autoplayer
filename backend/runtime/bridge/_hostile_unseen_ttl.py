@@ -174,6 +174,18 @@ def finalize_expired_unseen_effects(
         )
         if should_notify:
             phone_pending.append((rec, unseen_s))
+    if drop_keys:
+        from backend.runtime.bridge._notif_autoclose import resolve_hostile_escape_notifications_locked
+
+        exp_coords = [rec.target_coords for rec, _, _ in expired if rec.target_coords]
+        resolve_hostile_escape_notifications_locked(
+            ctx,
+            state=ctx.last_state,
+            resolved_alert_keys=tuple(sorted(drop_keys)),
+            target_coords=exp_coords,
+            reason_text="Untimed hostile alert expired unseen",
+            now_ts=eff_now,
+        )
     if dispatch_phone and phone_pending:
         notify_expired_unseen_hostile_alerts(ctx, phone_pending, now_ts=eff_now)
     return phone_pending

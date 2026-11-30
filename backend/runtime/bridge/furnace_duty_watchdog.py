@@ -167,6 +167,14 @@ def check_furnace_duty_watchdog(
         if st.get("low_since_ts") is not None:
             st["low_since_ts"] = None
             _save_watchdog_state(ctx, st, now_ts=eff_now)
+        from backend.runtime.bridge._notif_autoclose import dismiss_furnace_duty_alerts_locked
+
+        why_rec = (
+            f"Blast furnace duty recovered ({on}/{total} ON)"
+            if metal_binds and total > 0
+            else "Metal no longer binding"
+        )
+        dismiss_furnace_duty_alerts_locked(ctx, why=why_rec, now_ts=eff_now)
         return False
 
     low_since = st.get("low_since_ts")

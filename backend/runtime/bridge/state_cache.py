@@ -292,7 +292,7 @@ class StateCacheService:
             update_snapshot_ts=update_snapshot_ts,
             persist_runtime_fn=self._lifecycle.persist_runtime_state,
         )
-        self._lifecycle.sync_speed_bonus_alarm_locked(merged)
+        self._lifecycle.sync_periodic_notifications_locked(merged, now_ts=now_wall)
         record_hostile_watch_and_alerts(ctx, merged, fetched_home=fetched_home, now_ts=now_wall)
         ctx.snapshot_dirty = True
         mark_snapshot_dirty_for(ctx)

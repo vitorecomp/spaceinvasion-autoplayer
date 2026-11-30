@@ -253,6 +253,7 @@ class ActionExecutionService:
             manual_queue_id=manual_queue_id,
             source=source,
             extra_details=fleet_telemetry,
+            state=state,
         )
         if not dry_run:
             persist_fleet_meta = (

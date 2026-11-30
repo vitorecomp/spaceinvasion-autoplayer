@@ -8,6 +8,7 @@ import re
 
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import HOSTILE_IMPACT_LOCK_SECONDS
+from backend.core.model import GameState
 from backend.core.redaction import redact_text
 from backend.parsing import InboxMessage, classify_battle_report_defender_role
 from backend.runtime.bridge._context import BridgeContext
@@ -104,6 +105,28 @@ def _build_landed_battle_event(
     return "hostile_alert_resolved", msg_text, det
 
 
+def _resolve_escape_notifs_from_events(
+    ctx: BridgeContext,
+    events_to_log: Sequence[tuple[str, str, dict[str, object]]],
+    *,
+    state: GameState | None,
+    reason_text: str,
+    eff_now: float,
+) -> None:
+    from backend.runtime.bridge._notif_autoclose import resolve_hostile_escape_notifications_locked
+
+    resolved_keys = [str(det.get("alert_key") or "") for _, _, det in events_to_log if det.get("alert_key")]
+    resolved_coords = [str(det.get("target_coords") or "") for _, _, det in events_to_log if det.get("target_coords")]
+    resolve_hostile_escape_notifications_locked(
+        ctx,
+        state=state,
+        resolved_alert_keys=resolved_keys,
+        target_coords=resolved_coords,
+        reason_text=reason_text,
+        now_ts=eff_now,
+    )
+
+
 def record_defense_battle_reports_on_ingest(
     ctx: BridgeContext,
     messages: Sequence[InboxMessage],
@@ -179,6 +202,14 @@ def record_defense_battle_reports_on_ingest(
             )
     for kind, msg_s, det in events_to_log:
         emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
+    if events_to_log:
+        _resolve_escape_notifs_from_events(
+            ctx,
+            events_to_log,
+            state=state,
+            reason_text="Hostile attack landed",
+            eff_now=eff_now,
+        )
     if to_notify:
         from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
 
@@ -219,3 +250,11 @@ def finalize_pending_battle_sync(ctx: BridgeContext, *, opened_battle: bool, now
             )
     for kind, msg_s, det in events_to_log:
         emit_lifecycle_event(ctx, kind, msg_s, det, eff_now=eff_now)
+    if events_to_log:
+        _resolve_escape_notifs_from_events(
+            ctx,
+            events_to_log,
+            state=ctx.last_state,
+            reason_text="Hostile attack recalled (no battle report after impact)",
+            eff_now=eff_now,
+        )

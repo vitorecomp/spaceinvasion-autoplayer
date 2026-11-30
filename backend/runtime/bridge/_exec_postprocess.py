@@ -320,6 +320,7 @@ def record_action_and_manual_queue(
     manual_queue_id: int | None,
     source: str,
     extra_details: Mapping[str, object] | None = None,
+    state: GameState | None = None,
 ) -> None:
     """Append action telemetry to DB, complete matching manual queue entries, and raise alerts."""
     record_starbase_gather_cooldown_if_executed(ctx, res, dry_run=dry_run)
@@ -376,5 +377,8 @@ def record_action_and_manual_queue(
         )
         ctx.dash_ag_cache_json = None
     if not dry_run:
-        lifecycle.record_action_validation_notification_locked(cmd, res)
+        if res.executed and res.validated:
+            lifecycle.reconcile_notifications_after_action_locked(cmd, res, state=state, source=source)
+        else:
+            lifecycle.record_action_validation_notification_locked(cmd, res)
         lifecycle.persist_runtime_state()

@@ -51,10 +51,10 @@ Generated automatically from `CommandRegistry`.
 | `merchant_trade` | Yes | Yes | `MerchantTradeParams` | Inspect (dry_run=true default) or execute one guarded Offer-mode Merchant trade on internalTrade. |
 | `missions_inspect` | Yes | No | `MissionsInspectParams` | Open internalUniverse by Navi menu, click Missions tab once, wait up to 15s for #uni-quests, and return redacted panel HTML/text plus Events Pioneer Path data (optional open_card='Debris Harvest'). |
 | `navigate` | Yes | Yes | `NavigateParams` | Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and harvest intel side effects. |
-| `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or re-mark a single operator notification. |
+| `notification_ack` | No | Yes | `NotificationAckParams` | Acknowledge, dismiss, or annotate a single operator notification. |
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
-| `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark all active operator notifications as read or dismissed. |
-| `notifications_list` | No | No | `NotificationsListParams` | List persisted operator notifications and current unread count. |
+| `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark active notifications in scope ('unread', 'read', 'all') as read or dismissed. |
+| `notifications_list` | No | No | `NotificationsListParams` | List persisted operator notifications (active by default) and unread count. |
 | `operator_alert_test` | No | No | `OperatorAlertTestParams` | Send a test alert to the configured operator webhook without blocking Chrome. |
 | `page_frames` | Yes | No | `PageFramesParams` | Inspect open game-window frames without loading any page. |
 | `plan` | Yes | No | `PlanParams` | Compute prioritized next actions for the active planner mode. |
@@ -586,13 +586,15 @@ Navigate to an allowlisted, live Navi menu, or allowlisted tool-link page and ha
 
 ## `notification_ack`
 
-Acknowledge, dismiss, or re-mark a single operator notification.
+Acknowledge, dismiss, or annotate a single operator notification.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `notification_id` | `int | str | None` | No | `None` | — |
 | `notification_code` | `str | None` | No | `None` | — |
 | `status` | `str | None` | No | `'read'` | — |
+| `note` | `str | None` | No | `None` | max_len=500 |
+| `who` | `str | None` | No | `None` | max_len=64 |
 
 ## `notification_get`
 
@@ -606,20 +608,23 @@ Fetch a single operator notification by numeric ID or NTF-XXXX code.
 
 ## `notifications_ack_all`
 
-Mark all active operator notifications as read or dismissed.
+Mark active notifications in scope ('unread', 'read', 'all') as read or dismissed.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `status` | `str | None` | No | `'read'` | — |
+| `scope` | `str | None` | No | `'unread'` | — |
+| `note` | `str | None` | No | `None` | max_len=500 |
+| `who` | `str | None` | No | `None` | max_len=64 |
 
 ## `notifications_list`
 
-List persisted operator notifications and current unread count.
+List persisted operator notifications (active by default) and unread count.
 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 | `limit` | `int` | No | `50` | min=1, max=200 |
-| `status` | `str | None` | No | `'all'` | — |
+| `status` | `str | None` | No | `'active'` | — |
 
 ## `operator_alert_test`
 

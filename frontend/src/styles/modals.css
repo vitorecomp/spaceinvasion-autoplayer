@@ -293,6 +293,45 @@
   color: var(--ink-muted);
 }
 
+.notif-item-resolution {
+  padding: 6px 8px;
+  background: var(--bg-header);
+  border-left: 2px solid var(--mint);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.86rem;
+}
+
+.notif-res-meta {
+  color: var(--mint);
+  font-weight: 600;
+  font-size: 0.86rem;
+}
+
+.notif-res-why {
+  color: var(--ink);
+  font-size: 0.86rem;
+  word-break: break-word;
+}
+
+.notif-inline-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.notif-note-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px;
+  font-size: 0.86rem;
+  color: var(--ink);
+  background: var(--bg-header);
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius);
+}
+
 .notif-item-actions {
   display: flex;
   justify-content: flex-end;
