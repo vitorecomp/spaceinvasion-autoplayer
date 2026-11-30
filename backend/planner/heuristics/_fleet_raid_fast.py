@@ -17,6 +17,7 @@ from backend.core.hub_slot_pricing import HUB_DUAL_STANDING_SAVE_PROB, HUB_SLOT_
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 from backend.planner.heuristics._fleet_open_price import resolve_attack_open_price_hold
+from backend.planner.heuristics._fleet_open_price_fast import _OpenPriceFastContext, eval_attack_open_price_hold_fast
 from backend.planner.heuristics._fleet_raid_eval import (
     _BasePairScore,
     build_attack_candidate_fast,
@@ -54,8 +55,10 @@ def _eval_pair_page_hold(
     target: _TargetFastMeta,
     ships: Mapping[str, int],
     weighted_res: float,
+    *,
+    hulls_fuel_factors: tuple[tuple[float, float], ...] | None = None,
 ) -> tuple[float, float]:
-    fuel_spice = estimate_fuel_fast(ships, origin, target, tbl)
+    fuel_spice = estimate_fuel_fast(ships, origin, target, tbl, hulls_fuel_factors=hulls_fuel_factors)
     fuel_cost = _weighted_tuple((0, 0, 0, fuel_spice), tbl.weights) if tbl.weights is not None else float(fuel_spice)
     eff_thresh = (
         rules.page_cost_threshold
@@ -94,22 +97,10 @@ def _assemble_base_pair(
     flight_s: float,
     weighted_res: float,
     rph: float,
+    open_price_ctx: _OpenPriceFastContext | None = None,
+    hulls_fuel_factors: tuple[tuple[float, float], ...] | None = None,
 ) -> _BasePairScore:
-    rec, total_res = build_raid_recommendation_fast(
-        tbl,
-        origin,
-        target,
-        atk_power=atk_power,
-        def_power=def_power,
-        ratio=ratio,
-        stealth_strike=stealth_strike,
-        cap=cap,
-        loot_t=loot_t,
-        loot_sp_eq=loot_sp_eq,
-        flight_s=flight_s,
-        weighted_res=weighted_res,
-        rph=rph,
-    )
+    total_res = max(0, loot_t[0]) + max(0, loot_t[1]) + max(0, loot_t[2]) + max(0, loot_t[3])
     dur_h = flight_s / 3600.0
     if rph <= 0.0:
         eff_priced = 0.0
@@ -126,20 +117,36 @@ def _assemble_base_pair(
         and target.attacks_24h > 0
     )
     page_hold, fuel_cost = (
-        _eval_pair_page_hold(rules, tbl, origin, target, ships, weighted_res)
+        _eval_pair_page_hold(rules, tbl, origin, target, ships, weighted_res, hulls_fuel_factors=hulls_fuel_factors)
         if not capped_held and not ctx.tutorial_fight_pending and not target.res_is_zero
         else (0.0, 0.0)
     )
-    open_price_hold = (
-        ""
-        if capped_held or page_hold > 0.0 or ctx.tutorial_fight_pending or target.res_is_zero
-        else (resolve_attack_open_price_hold(ctx.state, ctx, origin.planet, rec, ships) or "")
-    )
+    if capped_held or page_hold > 0.0 or ctx.tutorial_fight_pending or target.res_is_zero:
+        open_price_hold = ""
+    elif open_price_ctx is not None:
+        open_price_hold = eval_attack_open_price_hold_fast(
+            open_price_ctx, planet_id=origin.planet_id, loot_t=loot_t, raw_cargo_cap=cap
+        )
+    else:
+        rec, _ = build_raid_recommendation_fast(
+            tbl,
+            origin,
+            target,
+            atk_power=atk_power,
+            def_power=def_power,
+            ratio=ratio,
+            stealth_strike=stealth_strike,
+            cap=cap,
+            loot_t=loot_t,
+            loot_sp_eq=loot_sp_eq,
+            flight_s=flight_s,
+            weighted_res=weighted_res,
+            rph=rph,
+        )
+        open_price_hold = resolve_attack_open_price_hold(ctx.state, ctx, origin.planet, rec, ships) or ""
     hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
     can_exec = bool(cfg.allow_raids and ctx.pools.has_attack_fleet and not origin.hold_tut and not hold_esc)
-    hub_low = bool(
-        origin.hub_pricing_active and origin.r_hi is not None and origin.r_hi > 0.0 and eff_priced < origin.r_hi - 1e-6
-    )
+    hub_low = bool(origin.hub_pricing_active and origin.r_hi and origin.r_hi > 0.0 and eff_priced < origin.r_hi - 1e-6)
     large = bool(
         can_exec
         and not target.stage0_target
@@ -148,21 +155,27 @@ def _assemble_base_pair(
         and is_large_raid_loot(total_res, rules.capped_floor)
     )
     return _BasePairScore(
-        rec=rec,
-        ships=dict(ships),
-        total_res=total_res,
-        weighted_res=weighted_res,
-        flight_s=flight_s,
-        rph=rph,
-        eff_priced=eff_priced,
-        can_exec=can_exec,
-        hold_tut=origin.hold_tut,
-        capped_held=capped_held,
-        page_hold=page_hold,
-        fuel_cost=fuel_cost,
-        large=large,
-        undefended=bool(target.undefended_base and def_power <= 0.0),
-        open_price_hold=open_price_hold,
+        atk_power,
+        def_power,
+        ratio,
+        stealth_strike,
+        cap,
+        loot_t,
+        loot_sp_eq,
+        dict(ships),
+        total_res,
+        weighted_res,
+        flight_s,
+        rph,
+        eff_priced,
+        can_exec,
+        origin.hold_tut,
+        capped_held,
+        page_hold,
+        fuel_cost,
+        large,
+        bool(target.undefended_base and def_power <= 0.0),
+        open_price_hold,
     )
 
 
@@ -174,6 +187,8 @@ def _compute_base_pair(
     origin: _OriginFastMeta,
     target: _TargetFastMeta,
     pool: _DockedPoolMeta,
+    *,
+    open_price_ctx: _OpenPriceFastContext | None = None,
 ) -> _BasePairScore | None:
     if target.stage0_target and pool.hulls.get("s3", 0) <= 0:
         return None
@@ -252,6 +267,8 @@ def _compute_base_pair(
         flight_s=flight_s,
         weighted_res=weighted_res,
         rph=rph,
+        open_price_ctx=open_price_ctx,
+        hulls_fuel_factors=pool.hulls_fuel_factors if (ships is pool.hulls) else None,
     )
 
 
@@ -286,6 +303,7 @@ class _RaidPlanCache:
     tbl: _RaidShipTable
     origins: dict[int, _OriginFastMeta]
     targets: dict[str, _TargetFastMeta]
+    open_price_ctx: _OpenPriceFastContext | None = None
     base_cache: dict[tuple[int, str, tuple[tuple[str, int], ...]], _BasePairScore | None] = field(default_factory=dict)
 
     def _pool_cache_key(
@@ -298,9 +316,9 @@ class _RaidPlanCache:
             if target.loot > 0 and (r1 := self.tbl.cargo["s3"]) > 0:
                 return (("s3", min(s3_cnt, -(-target.loot // r1))),)
             return (("s3", pool.hulls.get("s3", 0)),)
-        if not tut_fight and not target.has_defense and target.loot > 0 and pool.cargo:
+        if not tut_fight and not target.has_defense and target.loot > 0 and pool.cargo_items:
             loot = target.loot
-            return tuple((k, min(c, -(-loot // r1))) for k, c in pool.cargo.items() if (r1 := self.tbl.cargo[k]) > 0)
+            return tuple([(k, c if c * r1 <= loot else -(-loot // r1)) for k, c, r1 in pool.cargo_items])
         return pool.full_sig
 
     def score_pair(
@@ -324,25 +342,38 @@ class _RaidPlanCache:
         if ckey in self.base_cache:
             base = self.base_cache[ckey]
         else:
-            base = _compute_base_pair(self.cfg, ctx, self.rules, self.tbl, origin, target, pool)
+            base = _compute_base_pair(
+                self.cfg, ctx, self.rules, self.tbl, origin, target, pool, open_price_ctx=self.open_price_ctx
+            )
             self.base_cache[ckey] = base
         if base is None:
             return None
         if base.capped_held:
             return build_attack_candidate_fast(origin, base, hold_cargo_floor=self.rules.capped_floor)
-        rec_hold = eval_recycle_floor_hold(
-            ctx,
-            self.rules,
-            origin.planet,
-            stage0_target=target.stage0_target,
-            res_is_zero=target.res_is_zero,
-            rph=base.rph,
-            ships=base.ships,
-            slots=slots,
-            harvest_demand=harvest_demand,
-            docked_s11=pool.docked_s11,
-            raids_taken=raids_taken,
-            low_taken=low_taken,
+        rec_hold = (
+            eval_recycle_floor_hold(
+                ctx,
+                self.rules,
+                origin.planet,
+                stage0_target=target.stage0_target,
+                res_is_zero=target.res_is_zero,
+                rph=base.rph,
+                ships=base.ships,
+                slots=slots,
+                harvest_demand=harvest_demand,
+                docked_s11=pool.docked_s11,
+                raids_taken=raids_taken,
+                low_taken=low_taken,
+            )
+            if (
+                self.rules.recycle_floor_48h > 0.0
+                and harvest_demand is not None
+                and base.rph < self.rules.recycle_floor_48h - 1e-6
+                and not target.stage0_target
+                and not ctx.tutorial_fight_pending
+                and not target.res_is_zero
+            )
+            else 0.0
         )
         if base.page_hold > 0.0 or rec_hold > 0.0:
             return build_attack_candidate_fast(

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 import logging
 import threading
@@ -38,6 +39,8 @@ class SnapshotRebuildCoordinator:
     expiry_timer: threading.Timer | None = None
     auto_rebuild_fn: Callable[[], bool] | None = None
     http_meta_hint: tuple[dict[str, str], dict[str, object] | None] | None = None
+    defer_depth: int = 0
+    deferred_auto_pending: bool = False
 
 
 _LOCK = threading.Lock()
@@ -55,19 +58,47 @@ def get_rebuild_coordinator(key: object) -> SnapshotRebuildCoordinator:
 
 
 def mark_snapshot_dirty_for(key: object, ctx: object | None = None) -> int:
-    """Increment `dirty_seq` on `key` (triggering auto-rebuild when enabled); return new seq."""
+    """Increment `dirty_seq` on `key` (triggering auto-rebuild when enabled and not deferred); return new seq."""
     _ = ctx
     coord = get_rebuild_coordinator(key)
+    auto_fn: Callable[[], bool] | None = None
     with coord.coord_lock:
         coord.dirty_seq += 1
         seq = coord.dirty_seq
-        auto_fn = coord.auto_rebuild_fn if not coord.stop_event.is_set() else None
+        if not coord.stop_event.is_set() and coord.auto_rebuild_fn is not None:
+            if coord.defer_depth > 0:
+                coord.deferred_auto_pending = True
+            else:
+                auto_fn = coord.auto_rebuild_fn
     if auto_fn is not None:
         try:
             auto_fn()
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Auto background snapshot rebuild trigger failed", exc_info=True)
     return seq
+
+
+@contextmanager
+def defer_snapshot_dirty_scope(key: object) -> Iterator[None]:
+    """Defer `mark_snapshot_dirty_for` auto-rebuild dispatch until the outermost scope exits."""
+    coord = get_rebuild_coordinator(key)
+    with coord.coord_lock:
+        coord.defer_depth += 1
+    try:
+        yield
+    finally:
+        auto_fn: Callable[[], bool] | None = None
+        with coord.coord_lock:
+            coord.defer_depth = max(0, coord.defer_depth - 1)
+            if coord.defer_depth == 0 and coord.deferred_auto_pending:
+                coord.deferred_auto_pending = False
+                if not coord.stop_event.is_set():
+                    auto_fn = coord.auto_rebuild_fn
+        if auto_fn is not None:
+            try:
+                auto_fn()
+            except BRIDGE_RUNTIME_ERRORS:
+                _LOGGER.debug("Deferred auto background snapshot rebuild trigger failed", exc_info=True)
 
 
 def enable_auto_rebuild_on_dirty(key: object, trigger_fn: Callable[[], bool] | None) -> None:
@@ -300,6 +331,7 @@ __all__ = [
     "close_snapshot_rebuilder",
     "configure_snapshot_rebuild_interval",
     "current_dirty_seq",
+    "defer_snapshot_dirty_scope",
     "enable_auto_rebuild_on_dirty",
     "finish_snapshot_publish",
     "get_http_meta_hint",

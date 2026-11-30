@@ -281,29 +281,40 @@ class _DockedPoolMeta:
     hulls_cap: int
     hulls_sqrt_speed: float
     cargo: dict[str, int]
+    cargo_items: tuple[tuple[str, int, int], ...]
     fastest_cargo_keys: tuple[str, ...]
     fastest_cargo_sqrt: float
     docked_s11: int
     full_sig: tuple[tuple[str, int], ...]
+    hulls_fuel_factors: tuple[tuple[float, float], ...] = ()
 
 
 def build_docked_pool(docked: Mapping[str, int], tbl: _RaidShipTable) -> _DockedPoolMeta:
     """Precompute docked raid-hull stats and fastest-first cargo ordering for one origin pool."""
     hulls = raid_hulls_docked(docked, allow_starbases=tbl.allow_starbases)
-    atk_p = 0.0
-    stl_p = 0.0
-    cap = 0
-    slowest_spd = 0.0
-    slowest_sqrt = _SQRT_3000
+    atk_p, stl_p, cap, slowest_spd, slowest_sqrt, v_fuel = 0.0, 0.0, 0, 0.0, _SQRT_3000, 0.0
     for k, n in hulls.items():
         atk_p += n * tbl.power[k]
         stl_p += n * tbl.stealth[k]
         cap += n * tbl.cargo[k]
         spd = tbl.speed[k]
         if spd > 0.0 and (slowest_spd == 0.0 or spd < slowest_spd):
-            slowest_spd = spd
-            slowest_sqrt = tbl.sqrt_speed[k]
+            slowest_spd, slowest_sqrt = spd, tbl.sqrt_speed[k]
+        if n > 0 and k != "s9":
+            eff = spd if spd > 0.0 else 1.0
+            if v_fuel == 0.0 or eff < v_fuel:
+                v_fuel = eff
+    hulls_fuel = (
+        tuple(
+            (float(n) * float(bf), v_fuel / (spd if (spd := tbl.speed.get(k, 0.0)) > 0.0 else 1.0))
+            for k, n in hulls.items()
+            if n > 0 and k != "s9" and (bf := tbl.base_fuel.get(k, 0)) > 0
+        )
+        if v_fuel > 0.0
+        else ()
+    )
     cargo = {k: hulls[k] for k in RAID_CARGO_HULL_KEYS if k in hulls}
+    cargo_items = tuple((k, c, tbl.cargo[k]) for k, c in cargo.items() if tbl.cargo[k] > 0)
     fastest_keys = tuple(sorted(cargo, key=lambda key: (-tbl.speed[key], key)))
     fastest_sqrt = tbl.sqrt_speed[fastest_keys[0]] if fastest_keys else _SQRT_3000
     return _DockedPoolMeta(
@@ -313,10 +324,12 @@ def build_docked_pool(docked: Mapping[str, int], tbl: _RaidShipTable) -> _Docked
         hulls_cap=cap,
         hulls_sqrt_speed=slowest_sqrt,
         cargo=cargo,
+        cargo_items=cargo_items,
         fastest_cargo_keys=fastest_keys,
         fastest_cargo_sqrt=fastest_sqrt,
         docked_s11=max(0, int(docked.get("s11", 0))),
         full_sig=tuple(hulls.items()),
+        hulls_fuel_factors=hulls_fuel,
     )
 
 

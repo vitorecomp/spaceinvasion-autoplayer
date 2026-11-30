@@ -18,6 +18,7 @@ from backend.runtime.bridge._db_token_scope import db_snapshot_xid_cache_scope
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import resolve_seconds_since_last_valid_home_observation
 from backend.runtime.bridge._runtime_persist_scope import is_sync_state_snapshot_forced
+from backend.runtime.bridge._snapshot_rebuilder import defer_snapshot_dirty_scope
 
 _RS_HEAVY_KEYS: tuple[str, ...] = ("per_target", "history", "telemetry_summary")
 
@@ -220,9 +221,9 @@ def build_fast_serialized_state(
 
 @contextmanager
 def get_state_lock_scopes(ctx: BridgeContext) -> Iterator[None]:
-    """Bind off-lock hot snapshot dispatch for `get_state`."""
+    """Bind off-lock hot snapshot dispatch and defer dirty auto-rebuild past `GET /state` serialization."""
     defer_db = None if is_sync_state_snapshot_forced() or not ctx.rank_samples else ctx.db
-    with deferred_hot_dispatch_scope(defer_db):
+    with defer_snapshot_dirty_scope(ctx), deferred_hot_dispatch_scope(defer_db):
         yield
 
 
