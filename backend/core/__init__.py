@@ -16,7 +16,8 @@ def __getattr__(name: str) -> ModuleType:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+from backend.core.env import resolve_webhook_scrubber as _resolve_webhook_scrubber  # noqa: E402
 from backend.core.env import scrub_configured_webhook as _scrub_configured_webhook  # noqa: E402
 from backend.core.redaction import register_text_scrubber as _register_text_scrubber  # noqa: E402
 
-_register_text_scrubber(_scrub_configured_webhook)
+_register_text_scrubber(_scrub_configured_webhook, resolver=_resolve_webhook_scrubber)

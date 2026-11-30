@@ -27,6 +27,11 @@ def ledger_restart_pages() -> int:
     return max(0, safe_api_int(by_p.get("browser_restart"), 0)) if isinstance(by_p, Mapping) else 0
 
 
+def ledger_total_pages() -> int:
+    """Return cumulative game page views tracked across all purposes in `PAGE_LEDGER`."""
+    return max(0, safe_api_int(PAGE_LEDGER.snapshot().get("total"), 0))
+
+
 def blockers_summary(status: Mapping[str, object]) -> str:
     """Join human-readable restart blockers into a concise status string."""
     raw = status.get("blockers")
@@ -202,4 +207,4 @@ def build_browser_restart_status(
     }
 
 
-__all__ = ["blockers_summary", "build_browser_restart_status", "ledger_restart_pages"]
+__all__ = ["blockers_summary", "build_browser_restart_status", "ledger_restart_pages", "ledger_total_pages"]

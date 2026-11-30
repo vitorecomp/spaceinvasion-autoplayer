@@ -131,7 +131,7 @@ def parse_transmitter_page(html: object) -> JsonObject:
     has_free_label = any(tok in btn_low for tok in _IDT_FREE_LABEL_TOKENS)
     has_price_text = bool(
         re.search(r"\b(?:activate\s+for|aktivieren\s+f[uü]r)\b|\b\d+\s*(?:up|urplasma)\b", btn_low)
-    ) or bool(re.search(r"\b\d+\b", btn_low) and not has_free_label)
+    ) or bool(re.search(r"\b\d+\b", re.sub(r"\b(?:x\s*(?:5|10)|(?:5|10)\s*x)\b", " ", btn_low)))
     has_urplasma_cost = has_urplasma_icon or "urplasma" in btn_low or has_price_text or idt_src == 3
     latest_date, latest_reward = parse_transmitter_history(soup)
     gift_spins, gift_src_id, gift_src_href = parse_transmitter_gift_pool(soup, raw_html)
