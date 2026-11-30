@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import json
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core._inflight import parse_ship_counts_text
@@ -19,15 +19,25 @@ from backend.core.colony_escape_reserve import (
 )
 from backend.core.raid_ships import parse_raid_fleet_note
 from backend.core.shipyard_ledger import SHIPYARD_LEDGER_WINDOW_SECONDS, parse_ordered_message_qty_ship
-from backend.db.models import ActionHistory, PlanetSnapshot
+from backend.db.models import PlanetSnapshot
+from backend.db.queries._action_window_cache import load_executed_actions_window
+from backend.db.queries._query_watermark_cache import (
+    WatermarkedValueCache,
+    db_watermark_cache_scope,
+    query_table_watermark,
+    session_bind_key,
+)
 from backend.db.repos._helpers import normalize_coords, to_float, to_int
 
 _WINDOW_24H_S: float = 86_400.0
+_PEAK_CACHE_PAD_S: float = 4.0 * 3600.0
+_MAX_PEAK_ID_GAP: int = 2000
 _RECENT_RAID_WINDOW_S: float = 12.0 * 3600.0
 _WINDOW_1H_S: float = 3600.0
 _RAID_LOOKBACK_PAD_S: float = 6.0 * 3600.0
 _CLOCK_SKEW_S: float = 60.0
 _STATION_S3_RE = re.compile(r"\b(\d{1,9})x\s*s3\b", re.IGNORECASE | re.ASCII)
+_PEAK_MKS_CACHE = WatermarkedValueCache()
 
 
 def _parse_details_dict(raw_json: str | None) -> dict[str, object]:
@@ -55,29 +65,68 @@ def _extract_station_s3_qty(details: Mapping[str, object], reason: str, message:
     return 0
 
 
+def _parse_peak_rows(rows: Sequence[object]) -> tuple[tuple[float, int, str, int], ...]:
+    parsed: list[tuple[float, int, str, int]] = []
+    for row in rows:
+        raw_ts, raw_pid, raw_coords, raw_mks = row[0], row[1], row[2], row[3]  # type: ignore[index]
+        mks = max(0, to_int(raw_mks, 0))
+        if mks <= 0:
+            continue
+        pid = to_int(raw_pid, 0)
+        coords = normalize_coords(str(raw_coords or ""))
+        if pid <= 0 and not coords:
+            continue
+        parsed.append((to_float(raw_ts, 0.0), pid, coords, mks))
+    return tuple(parsed)
+
+
+def _load_peak_snapshot_window(session: Session, *, cutoff: float) -> tuple[tuple[float, int, str, int], ...]:
+    bkey = session_bind_key(session)
+    wm = query_table_watermark(session, PlanetSnapshot.id, PlanetSnapshot.ts)
+    if (hit := _PEAK_MKS_CACHE.get(bkey, wm, required_floor_ts=cutoff)) is not None:
+        return hit  # type: ignore[return-value]
+    fetch_floor = max(0.0, cutoff - _PEAK_CACHE_PAD_S)
+    cols = (
+        PlanetSnapshot.ts,
+        PlanetSnapshot.planet_id,
+        PlanetSnapshot.coords,
+        PlanetSnapshot.metal + PlanetSnapshot.kryptonite + PlanetSnapshot.spice,
+    )
+    if (inc := _PEAK_MKS_CACHE.get_incremental(bkey, wm, required_floor_ts=cutoff)) is not None:
+        old_wm, cached_floor, cached_val = inc
+        if isinstance(cached_val, tuple) and 0 < (wm[1] - old_wm[1]) <= _MAX_PEAK_ID_GAP:
+            delta = _parse_peak_rows(
+                session.execute(
+                    select(*cols).where(PlanetSnapshot.id > old_wm[1], PlanetSnapshot.ts >= cached_floor)
+                ).all()
+            )
+            if fetch_floor > cached_floor + _PEAK_CACHE_PAD_S:
+                merged = tuple(r for r in (*cached_val, *delta) if r[0] >= fetch_floor)
+                stored_floor = fetch_floor
+            else:
+                merged = (*cached_val, *delta) if delta else cached_val
+                stored_floor = cached_floor
+            _PEAK_MKS_CACHE.put(bkey, wm, merged, floor_ts=stored_floor)
+            return merged
+    rows = session.execute(select(*cols).where(PlanetSnapshot.ts >= fetch_floor)).all()
+    parsed = _parse_peak_rows(rows)
+    _PEAK_MKS_CACHE.put(bkey, wm, parsed, floor_ts=fetch_floor)
+    return parsed
+
+
 def query_colony_peak_mks_24h(session: Session, *, now: float) -> dict[str, int]:
     """Return `{planet_id_or_coords: max(metal + kryptonite + spice)}` over the trailing 24 hours."""
     ref = max(0.0, float(now))
     cutoff = max(0.0, ref - _WINDOW_24H_S)
-    rows = session.execute(
-        select(
-            PlanetSnapshot.planet_id,
-            PlanetSnapshot.coords,
-            func.max(PlanetSnapshot.metal + PlanetSnapshot.kryptonite + PlanetSnapshot.spice),
-        )
-        .where(PlanetSnapshot.ts >= cutoff, PlanetSnapshot.ts <= ref + _CLOCK_SKEW_S)
-        .group_by(PlanetSnapshot.planet_id, PlanetSnapshot.coords)
-    ).all()
+    max_ts = ref + _CLOCK_SKEW_S
     peaks: dict[str, int] = {}
-    for raw_pid, raw_coords, raw_max in rows:
-        peak = max(0, to_int(raw_max, 0))
-        if peak <= 0:
+    for ts_val, pid, coords, peak in _load_peak_snapshot_window(session, cutoff=cutoff):
+        if ts_val < cutoff or ts_val > max_ts or peak <= 0:
             continue
-        pid = to_int(raw_pid, 0)
-        coords = normalize_coords(str(raw_coords or ""))
+        capped = cap_json_int(peak)
         for key in (str(pid) if pid > 0 else "", coords):
-            if key and peak > peaks.get(key, 0):
-                peaks[key] = cap_json_int(peak)
+            if key and capped > peaks.get(key, 0):
+                peaks[key] = capped
     return peaks
 
 
@@ -87,25 +136,7 @@ def query_colony_escape_reserve_orders(session: Session, *, now: float) -> dict[
     since_72h = max(0.0, ref - SHIPYARD_LEDGER_WINDOW_SECONDS)
     since_1h = max(0.0, ref - _WINDOW_1H_S)
     max_ts = ref + _CLOCK_SKEW_S
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.kind,
-            ActionHistory.planet_id,
-            ActionHistory.target_id,
-            ActionHistory.target_level,
-            ActionHistory.reason,
-            ActionHistory.message,
-            ActionHistory.details_json,
-        )
-        .where(
-            ActionHistory.kind.in_(("BUILD_SHIP", "STATION")),
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= since_72h,
-        )
-        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=since_72h, now=ref)
 
     ordered_1h = 0
     ordered_72h = 0
@@ -113,27 +144,26 @@ def query_colony_escape_reserve_orders(session: Session, *, now: float) -> dict[
     staged_balance_72h = 0
     hub_orders: list[dict[str, object]] = []
     for row in rows:
-        m = row._mapping
-        ts_val = to_float(m["ts"], 0.0)
-        if ts_val < since_72h or ts_val > max_ts or ts_val <= 0.0:
+        ts_val = row.ts
+        kind_s = row.kind
+        if kind_s not in ("BUILD_SHIP", "STATION") or ts_val < since_72h or ts_val > max_ts or ts_val <= 0.0:
             continue
-        rsn_s = str(m["reason"] or "")
-        msg_s = str(m["message"] or "")
-        det_raw = str(m["details_json"] or "")
+        rsn_s = row.reason
+        msg_s = row.message
+        det_raw = row.details_json
         if COLONY_ESCAPE_RESERVE_TAG not in rsn_s and COLONY_ESCAPE_RESERVE_TAG not in det_raw:
             continue
-        det = _parse_details_dict(det_raw)
-        kind_s = str(m["kind"] or "").upper()
-        pid = max(0, to_int(m["planet_id"], 0))
+        det = row.details
+        pid = max(0, to_int(row.planet_id, 0))
         if kind_s == "BUILD_SHIP":
-            tid = to_int(m["target_id"], 0)
+            tid = to_int(row.target_id, 0)
             msg_qty, msg_sid = parse_ordered_message_qty_ship(msg_s)
             sid = tid if tid > 0 else (to_int(det.get("ship_id"), 0) or (msg_sid or 0))
             if sid != 3:
                 continue
             qty = max(
                 0,
-                to_int(det.get("quantity"), 0) or to_int(m["target_level"], 0) or (msg_qty or 0),
+                to_int(det.get("quantity"), 0) or to_int(row.target_level, 0) or (msg_qty or 0),
             )
             if qty <= 0:
                 continue
@@ -182,35 +212,18 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
     cutoff = max(0.0, ref - _WINDOW_24H_S)
     recent_cutoff = max(0.0, ref - _RECENT_RAID_WINDOW_S)
     fetch_lo = max(0.0, cutoff - _RAID_LOOKBACK_PAD_S)
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.planet_id,
-            ActionHistory.planet_coords,
-            ActionHistory.reason,
-            ActionHistory.message,
-            ActionHistory.details_json,
-        )
-        .where(
-            ActionHistory.kind == "ATTACK",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= fetch_lo,
-            ActionHistory.ts <= ref + _CLOCK_SKEW_S,
-        )
-        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=fetch_lo, now=ref)
     events_by_key: dict[str, list[tuple[float, int, int]]] = {}
     recent_events_by_key: dict[str, list[tuple[float, int, int]]] = {}
     max_single_by_key: dict[str, int] = {}
     recent_max_single_by_key: dict[str, int] = {}
     cnt_by_key: dict[str, int] = {}
-    for ts_r, pid_r, pc_r, rsn_r, msg_r, det_r in rows:
-        ts_val = to_float(ts_r, 0.0)
-        if ts_val <= 0.0 or ts_val > ref + _CLOCK_SKEW_S:
+    for row in rows:
+        ts_val = row.ts
+        if row.kind != "ATTACK" or ts_val < fetch_lo or ts_val > ref + _CLOCK_SKEW_S or ts_val <= 0.0:
             continue
-        det = _parse_details_dict(str(det_r or ""))
-        s3_qty = _extract_attack_s3_qty(det, str(rsn_r or ""), str(msg_r or ""))
+        det = row.details
+        s3_qty = _extract_attack_s3_qty(det, row.reason, row.message)
         if s3_qty <= 0:
             continue
         rt_s = max(
@@ -222,8 +235,8 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
         start, end = max(cutoff, ts_val), min(ref, ts_val + rt_s)
         if end <= start:
             continue
-        opid = to_int(det.get("origin_planet_id"), 0) or to_int(pid_r, 0)
-        ocoords = normalize_coords(str(det.get("origin_coords") or pc_r or ""))
+        opid = to_int(det.get("origin_planet_id"), 0) or to_int(row.planet_id, 0)
+        ocoords = normalize_coords(str(det.get("origin_coords") or row.planet_coords or ""))
         is_recent_launch = ts_val >= recent_cutoff
         for key in (str(opid) if opid > 0 else "", ocoords):
             if not key:
@@ -256,11 +269,12 @@ def query_hub_raid_s3_usage_24h(session: Session, *, now: float) -> dict[str, ob
 
 def query_colony_escape_reserve_payloads(session: Session, *, now: float) -> dict[str, object]:
     """Return `raid_stats` entries for colony 24h peak M+K+S, Hub 24h raid usage, and escape ledger."""
-    return {
-        COLONY_PEAK_MKS_24H_META_KEY: query_colony_peak_mks_24h(session, now=now),
-        COLONY_RESERVE_LEDGER_META_KEY: query_colony_escape_reserve_orders(session, now=now),
-        COLONY_RESERVE_HUB_RAID_24H_META_KEY: query_hub_raid_s3_usage_24h(session, now=now),
-    }
+    with db_watermark_cache_scope():
+        return {
+            COLONY_PEAK_MKS_24H_META_KEY: query_colony_peak_mks_24h(session, now=now),
+            COLONY_RESERVE_LEDGER_META_KEY: query_colony_escape_reserve_orders(session, now=now),
+            COLONY_RESERVE_HUB_RAID_24H_META_KEY: query_hub_raid_s3_usage_24h(session, now=now),
+        }
 
 
 __all__ = [

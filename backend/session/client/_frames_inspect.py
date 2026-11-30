@@ -9,23 +9,20 @@ import secrets
 
 from selenium.webdriver.common.by import By
 
-from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.core.page_purpose import note_requested_page
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
+from backend.core.page_timing import begin_page_load, dom_ipc_scope, page_nav_trigger_scope
+from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._page_timing_hooks import run_timed_navi_reload
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
     WebElementLike,
     client_find_and_switch_game_tab,
     client_monotonic,
-    client_sleep,
     is_real_selenium_driver,
-    safe_positive_timeout,
 )
 from backend.session.client._state import ClientSessionState
 from backend.session.client.guards import PageGuardChecker
-from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 _NAV_OR_ATTR_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
@@ -140,22 +137,19 @@ def _restore_frame_focus(driver: WebDriverLike, saved_focus: object) -> None:
         _LOGGER.debug("Restoring browser frame focus failed: %s", exc)
 
 
-def _read_single_frame(
-    driver: WebDriverLike,
-    el: WebElementLike,
-    idx: int,
-) -> tuple[str, str, str, str, str]:
+def _read_frame_attrs(el: WebElementLike, idx: int) -> tuple[str, str, str, str]:
     raw_name = str(el.get_attribute("name") or "").strip()
     raw_id = str(el.get_attribute("id") or "").strip()
     raw_src = str(el.get_attribute("src") or "").strip()
-    frame_name = raw_name or raw_id or f"frame_{idx}"
-    frame_url = raw_src
-    frame_html = ""
+    return raw_name or raw_id or f"frame_{idx}", raw_id, raw_name, raw_src
+
+
+def _read_single_frame(driver: WebDriverLike, el: WebElementLike, frame_name: str, raw_src: str) -> tuple[str, str]:
+    frame_url, frame_html = raw_src, ""
     try:
         driver.switch_to.frame(el)
         try:
-            loc = driver.execute_script("return location.href;")
-            if isinstance(loc, str) and loc:
+            if isinstance((loc := driver.execute_script("return location.href;")), str) and loc:
                 frame_url = loc
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("Reading location.href failed for frame %s: %s", frame_name, exc)
@@ -170,7 +164,7 @@ def _read_single_frame(
             driver.switch_to.default_content()
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("Returning to default_content failed after frame %s: %s", frame_name, exc)
-    return frame_name, raw_id, raw_name, frame_url, frame_html
+    return frame_url, frame_html
 
 
 def read_page_frames_impl(
@@ -203,10 +197,14 @@ def read_page_frames_impl(
                     elements = list(driver.find_elements(By.CSS_SELECTOR, "iframe, frame"))
 
             for idx, el in enumerate(elements):
-                frame_name, raw_id, raw_name, frame_url, frame_html = _read_single_frame(driver, el, idx)
+                frame_name, raw_id, raw_name, raw_src = _read_frame_attrs(el, idx)
+                aliases = {val for val in (frame_name, raw_id, raw_name) if val}
+                if target_frame is not None and target_frame not in aliases:
+                    captured.append(CapturedFrame(name=frame_name, url=raw_src, html_bytes=0))
+                    continue
+                frame_url, frame_html = _read_single_frame(driver, el, frame_name, raw_src)
                 html_len = len(frame_html)
                 captured.append(CapturedFrame(name=frame_name, url=frame_url, html_bytes=html_len))
-                aliases = {val for val in (frame_name, raw_id, raw_name) if val}
                 if target_frame is not None and selected_name is None and target_frame in aliases:
                     selected_name = frame_name
                     selected_bytes = html_len
@@ -303,50 +301,14 @@ def _wait_navi_reload_ready(
     *,
     nav_token: str,
 ) -> str:
-    driver = state.driver
-    wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
-    recovered_timeout, skip_sleep = [False], [False]
-
-    def _step() -> tuple[bool, str | None]:
-        skip_sleep[0] = False
-        try:
-            with state.driver_lock:
-                if _switch_to_navi_frame(driver):
-                    ready, cur_token = _probe_navi_reload_state(driver)
-                    is_ready = ready == "complete" or (recovered_timeout[0] and ready == "interactive")
-                    if is_ready and cur_token != nav_token:
-                        after_html = str(driver.page_source or "")
-                        guards.check_page_guards(after_html)
-                        guards.check_portal_redirect(
-                            after_html,
-                            context_msg="Browser redirected to BitMeUp portal/login while reloading menu frame.",
-                        )
-                        return True, after_html
-        except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
-            raise
-        except SELENIUM_NAV_ERRORS as exc:
-            if is_renderer_timeout(exc):
-                if recovered_timeout[0]:
-                    raise SpaceInvasionAuthError("Renderer timed out while reloading menu frame 'Navi'.") from exc
-                recovered_timeout[0] = True
-                recover_renderer_timeout(state)
-                skip_sleep[0] = True
-        return False, None
-
-    html_out, timed_out = run_bounded_poll(
-        _step,
-        timeout_s=wait_budget,
-        poll_s=0.2,
-        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
-        wait_label="navi_reload_ready",
-        clock_fn=client_monotonic,
-        sleep_fn=client_sleep,
-        sleep_step_fn=lambda _v: not skip_sleep[0],
-        emit_timeout_event=True,
+    return run_timed_navi_reload(
+        state,
+        nav_token=nav_token,
+        switch_navi_fn=_switch_to_navi_frame,
+        probe_navi_fn=_probe_navi_reload_state,
+        check_guards_fn=guards.check_page_guards,
+        check_portal_redirect_fn=guards.check_portal_redirect,
     )
-    if not timed_out and isinstance(html_out, str):
-        return html_out
-    raise SpaceInvasionAuthError("Timed out waiting for menu frame 'Navi' reload.")
 
 
 def frame_matches_expected_action(expected_action: str | None, current_href: str, html: str = "") -> bool:
@@ -377,23 +339,26 @@ def refresh_menu_frame_impl(
 ) -> MenuRefreshSnapshot:
     """Reload only the `Navi` menu frame via `location.reload()` and return before/after HTML."""
     note_requested_page("menu_refresh")
+    begin_page_load("menu_refresh")
     driver = state.driver
-    with state.driver_lock:
+    with state.driver_lock, dom_ipc_scope():
         saved_focus = _capture_frame_focus(driver)
     try:
-        with state.driver_lock:
+        with state.driver_lock, dom_ipc_scope():
             if not _switch_to_navi_frame(driver):
                 raise SpaceInvasionAuthError("Menu frame 'Navi' is not present in the current browser window.")
             before_html = str(driver.page_source or "")
         state.pace(priority=priority)
         nav_token = secrets.token_hex(6)
         with state.driver_lock:
-            if not _switch_to_navi_frame(driver):
-                raise SpaceInvasionAuthError("Menu frame 'Navi' disappeared before reload.")
-            driver.execute_script("window.__siNavToken = arguments[0]; location.reload();", nav_token)
+            with dom_ipc_scope():
+                if not _switch_to_navi_frame(driver):
+                    raise SpaceInvasionAuthError("Menu frame 'Navi' disappeared before reload.")
+            with page_nav_trigger_scope("menu_refresh", clock_fn=client_monotonic):
+                driver.execute_script("window.__siNavToken = arguments[0]; location.reload();", nav_token)
         after_html = _wait_navi_reload_ready(state, guards, nav_token=nav_token)
         return MenuRefreshSnapshot(before_html=before_html, after_html=after_html)
     finally:
-        with state.driver_lock:
+        with state.driver_lock, dom_ipc_scope():
             _restore_frame_focus(driver, saved_focus)
             state.reset_frame_on_close = False

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import Protocol, runtime_checkable
+from weakref import WeakKeyDictionary
 
 from backend.combat.target_discovery import raid_origins_and_reference_ships, rank_and_filter_raid_targets
 from backend.core import catalog as game_data
 from backend.core.coords import normalize_coords
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._db_token_scope import read_raid_targets_change_token
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
     safe_api_float,
@@ -19,18 +22,33 @@ from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._raid_risk import apply_raid_risk_blocks
 
 
+@runtime_checkable
+class _HasPerTargetRaidStatsProto(Protocol):
+    def get_per_target_raid_stats(self) -> Mapping[str, object]: ...
+
+
+_PER_TARGET_RS_CACHE: WeakKeyDictionary[BridgeContext, tuple[object, Mapping[str, object]]] = WeakKeyDictionary()
+
+
 def _load_per_target_raid_stats(ctx: BridgeContext) -> Mapping[str, object]:
-    if ctx.db is None:
+    db = ctx.db
+    if db is None:
         return {}
-    get_stats = ctx.db.get_raid_stats
+    if isinstance(db, _HasPerTargetRaidStatsProto):
+        raid_tok = read_raid_targets_change_token(db)
+        get_pt = db.get_per_target_raid_stats
+        if raid_tok is not None and (hit := _PER_TARGET_RS_CACHE.get(ctx)) is not None and hit[0] == (raid_tok, get_pt):
+            return hit[1]
+        pt_map = get_pt()
+        if isinstance(pt_map, Mapping):
+            if raid_tok is not None:
+                _PER_TARGET_RS_CACHE[ctx] = ((raid_tok, get_pt), pt_map)
+            return pt_map
+        return {}
+    get_stats = db.get_raid_stats
     tok = ctx.db_telemetry_changes_token()
     if tok is not None and ctx.raid_stats_cache_key == (tok, get_stats) and ctx.raid_stats_cache is not None:
         stats: object = ctx.raid_stats_cache
-    elif tok is not None:
-        stats = get_stats()
-        if isinstance(stats, Mapping):
-            ctx.raid_stats_cache_key = (tok, get_stats)
-            ctx.raid_stats_cache = dict(stats)
     else:
         stats = (
             get_stats(include_telemetry_summary=False)

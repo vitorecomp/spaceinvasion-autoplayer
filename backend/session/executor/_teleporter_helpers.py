@@ -25,7 +25,7 @@ from backend.parsing.models import GameState
 from backend.parsing.teleporter import TeleporterCandidate, TeleporterPageData, parse_teleporter_detail
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._cargo_spec import fleet_cargo_capacity
-from backend.session.executor._dom import safe_click
+from backend.session.executor._dom import timed_nav_safe_click
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values, match_mission_radio
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
@@ -177,8 +177,8 @@ def click_teleporter_activation(
             return False, None, "Aborted: activation element not found in live DOM."
         if not _dom_element_urplasma_safe(target_el):
             return False, None, "Refused: live DOM activation element contains Urplasma markers."
-        nav_tok = pace_and_mark_nav(ctx, client)
-        safe_click(client, target_el)
+        nav_tok = pace_and_mark_nav(ctx, client, page_kind="internalSendFleet")
+        timed_nav_safe_click(client, target_el, page_kind="internalSendFleet", clock_fn=ctx.clock)
         confirm_text: str | None = None
         try:
             alert = client.driver.switch_to.alert

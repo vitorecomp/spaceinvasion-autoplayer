@@ -169,6 +169,8 @@ def _assign_attack_item(
         ),
     )
     ap, rec = best_ac.planet, best_ac.rec
+    if rec is None:
+        raise ValueError("Attack candidate recommendation must be materialized before harvest formatting")
     if best_ac.can_exec:
         _consume_soft_harvest_slot(
             ctx, slots, soft_free_slots, soft_low_slots, ap, kind="ATTACK", rph=best_ac.rph, is_priority=best_ac.large

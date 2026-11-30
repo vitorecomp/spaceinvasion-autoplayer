@@ -19,15 +19,12 @@ from backend.core.model import GameState, PlannedAction
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.core.restart_priority import scheduled_ready_hold_scope
 from backend.runtime import reloader as _reloader
+from backend.runtime.commander import _inbox_sweep
 from backend.runtime.commander import wakeup as _wakeup
 from backend.runtime.commander._browser_restart import maybe_handle_scheduled_restart_before_tick
-from backend.runtime.commander._cli import (
-    build_commander_parser as build_commander_parser,
-)
-from backend.runtime.commander._cli import (
-    parse_commander_options as parse_commander_options,
-)
-from backend.runtime.commander._inbox_sweep import run_post_tick_maintenance
+from backend.runtime.commander._cli import build_commander_parser as build_commander_parser
+from backend.runtime.commander._cli import parse_commander_options as parse_commander_options
+from backend.runtime.commander._inbox_sweep import InboxSweepTickState
 from backend.runtime.commander._loop_recovery import (
     handle_api_tick_error,
     handle_unexpected_tick_error,
@@ -76,16 +73,15 @@ def _execute_and_summarize_tick(
     jitter_fn: Callable[[float, float], float],
     monotonic_fn: Callable[[], float],
 ) -> float | None:
-    if (
-        pre_restart := maybe_handle_scheduled_restart_before_tick(
-            api,
-            snapshot=snapshot,
-            eff_min_interval_s=eff_min_interval_s,
-            run_loop=run_loop,
-            effective_live=effective_live,
-            logger=logger,
-        )
-    ) is not None:
+    pre_restart = maybe_handle_scheduled_restart_before_tick(
+        api,
+        snapshot=snapshot,
+        eff_min_interval_s=eff_min_interval_s,
+        run_loop=run_loop,
+        effective_live=effective_live,
+        logger=logger,
+    )
+    if pre_restart is not None:
         return pre_restart
     fast_recovery = rt_state.fast_recovery_after_timeout
     rt_state.fast_recovery_after_timeout = False
@@ -93,9 +89,17 @@ def _execute_and_summarize_tick(
     effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
     eff_cleared_ts = _wakeup.resolve_snapshot_last_gate_cleared_ts(snapshot)
     eff_boot_ts = _wakeup.resolve_snapshot_api_boot_ts(snapshot)
+    sweep_st = _inbox_sweep.build_inbox_sweep_tick_state(
+        snapshot,
+        rt_state,
+        gate_probation_minutes=strategy_cfg.gate_probation_minutes,
+        run_loop=run_loop,
+        effective_live=effective_live,
+        monotonic_fn=monotonic_fn,
+    )
     control_stops: list[str] = []
     with scheduled_ready_hold_scope(snapshot.browser_restart, run_loop=run_loop, effective_live=effective_live):
-        state, actual_action, actual_result, next_action, outcomes = run_commander_tick(
+        tick_res = run_commander_tick(
             api,
             live=effective_live,
             max_actions=effective_max_actions,
@@ -123,6 +127,7 @@ def _execute_and_summarize_tick(
             api_boot_ts=eff_boot_ts,
             logger=logger,
             on_control_stop=control_stops.append,
+            inbox_sweep_tick_state=sweep_st,
         )
     return _finalize_tick_after_execution(
         api,
@@ -130,23 +135,23 @@ def _execute_and_summarize_tick(
         rt_state,
         snapshot,
         strategy_cfg,
-        state=state,
-        actual_action=actual_action,
-        actual_result=actual_result,
-        next_action=next_action,
-        outcomes=outcomes,
+        tick_res=tick_res,
         control_stops=control_stops,
-        eff_cleared_ts=eff_cleared_ts,
-        eff_boot_ts=eff_boot_ts,
         need_buildings=need_buildings,
         effective_live=effective_live,
         run_loop=run_loop,
         eff_min_interval_s=eff_min_interval_s,
         eff_max_idle_s=eff_max_idle_s,
+        sweep_st=sweep_st,
         logger=logger,
         jitter_fn=jitter_fn,
         monotonic_fn=monotonic_fn,
     )
+
+
+type _TickOutTuple = tuple[
+    GameStateCmdLike, PlannedAction | None, dict[str, object] | None, PlannedAction | None, list[dict[str, object]]
+]
 
 
 def _finalize_tick_after_execution(
@@ -156,30 +161,26 @@ def _finalize_tick_after_execution(
     snapshot: BotControlSnapshot,
     strategy_cfg: StrategyConfig,
     *,
-    state: GameStateCmdLike,
-    actual_action: PlannedAction | None,
-    actual_result: dict[str, object] | None,
-    next_action: PlannedAction | None,
-    outcomes: list[dict[str, object]],
+    tick_res: _TickOutTuple,
     control_stops: Sequence[str],
-    eff_cleared_ts: float | None,
-    eff_boot_ts: float | None,
     need_buildings: bool,
     effective_live: bool,
     run_loop: bool,
     eff_min_interval_s: float,
     eff_max_idle_s: float,
+    sweep_st: InboxSweepTickState,
     logger: logging.Logger,
     jitter_fn: Callable[[float, float], float],
     monotonic_fn: Callable[[], float],
 ) -> float | None:
+    state, actual_action, actual_result, next_action, outcomes = tick_res
     prob_status = compute_gate_probation_status(
-        eff_cleared_ts,
+        _wakeup.resolve_snapshot_last_gate_cleared_ts(snapshot),
         strategy_cfg.gate_probation_minutes,
         state=state if isinstance(state, GameState) else None,
         captcha_blocked=snapshot.captcha_blocked,
         login_blocked=snapshot.login_blocked,
-        api_boot_ts=eff_boot_ts,
+        api_boot_ts=_wakeup.resolve_snapshot_api_boot_ts(snapshot),
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn(), api=api
@@ -204,7 +205,7 @@ def _finalize_tick_after_execution(
         gate_probation_active=prob_status.active,
         on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
     )
-    return run_post_tick_maintenance(
+    return _inbox_sweep.run_post_tick_maintenance(
         api,
         snapshot=snapshot,
         state=state,
@@ -219,6 +220,7 @@ def _finalize_tick_after_execution(
         effective_live=effective_live,
         probation_active=prob_status.active,
         logger=logger,
+        inbox_sweep_tick_state=sweep_st,
     )
 
 

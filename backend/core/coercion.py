@@ -214,6 +214,8 @@ def coerce_finite_float(
     """Coerce ``value`` to a finite ``float``, returning ``default`` for invalid/NaN/Inf inputs."""
     if type(value) is float:
         return default if not math.isfinite(value) else (0.0 if (normalize_neg_zero and value == 0.0) else value)
+    if type(value) is int and -(10**290) < value < 10**290:
+        return float(value)
     parsed = coerce_optional_finite_float(value, None, overflow_cap=overflow_cap, normalize_neg_zero=normalize_neg_zero)
     return default if parsed is None else parsed
 
@@ -243,10 +245,8 @@ def coerce_bool(value: object, default: bool = False) -> bool:
 def fmt_compact_int(value: object, *, signed: bool = False, grouped: bool = False, default: int = 0) -> str:
     """Format an integer safely without triggering Python's 4300-digit string limit."""
     v = coerce_int(value, default)
-    if abs(v).bit_length() >= 12_000:
-        return (
-            f"{'-' if v < 0 else ('+' if signed and v > 0 else '')}~1e{int(abs(v).bit_length() * 0.3010299956639812)}"
-        )
+    if (bl := abs(v).bit_length()) >= 12_000:
+        return f"{'-' if v < 0 else ('+' if signed and v > 0 else '')}~1e{int(bl * 0.3010299956639812)}"
     return f"{v:+,}" if (signed and grouped) else (f"{v:+d}" if signed else (f"{v:,}" if grouped else str(v)))
 
 

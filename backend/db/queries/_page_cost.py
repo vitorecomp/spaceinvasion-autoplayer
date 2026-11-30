@@ -26,34 +26,54 @@ from backend.db.models import (
     PlanEvalSample,
     RuntimeEvent,
 )
+from backend.db.queries._query_watermark_cache import WatermarkedValueCache, query_table_watermark, session_bind_key
 from backend.db.repos._helpers import to_float, to_int
 
 _LEAD_SECONDS: float = 7_200.0
+_PAGE_SAMPLE_CACHE = WatermarkedValueCache()
 
 
-def _extract_page_sample(ts: float, raw_empire: object) -> PageSample | None:
-    obj: object = raw_empire
-    if isinstance(raw_empire, str) and raw_empire.strip():
+def _parse_by_purpose_obj(raw_by_p: object) -> dict[str, float] | None:
+    obj: object = raw_by_p
+    if isinstance(raw_by_p, str) and raw_by_p.strip():
         try:
-            obj = json.loads(raw_empire)
+            obj = json.loads(raw_by_p)
         except (ValueError, TypeError):
             return None
-    if not isinstance(obj, Mapping):
-        return None
-    rt = obj.get("runtime")
-    boot_id = str(rt.get("boot_id") or "") if isinstance(rt, Mapping) else ""
-    pages = obj.get("pages")
-    by_p = pages.get("by_purpose") if isinstance(pages, Mapping) else None
-    if not isinstance(by_p, Mapping) or not by_p:
+    if not isinstance(obj, Mapping) or not obj:
         return None
     clean: dict[str, float] = {}
-    for k, v in by_p.items():
+    for k, v in obj.items():
         fv = to_float(v, 0.0)
         if fv > 0.0:
             clean[str(k)] = fv
-    if not clean:
-        return None
-    return (float(ts), boot_id, clean)
+    return clean or None
+
+
+def _load_page_samples_in_window(session: Session, *, lead_start: float, eff_now: float) -> list[PageSample]:
+    bkey = session_bind_key(session)
+    wm = query_table_watermark(session, PlanEvalSample.id, PlanEvalSample.ts)
+    cached = _PAGE_SAMPLE_CACHE.get(bkey, wm, required_floor_ts=lead_start)
+    if not isinstance(cached, tuple):
+        load_floor = max(0.0, float(lead_start) - 3600.0)
+        raw_samples = session.execute(
+            select(
+                PlanEvalSample.ts,
+                PlanEvalSample.empire_json["runtime"]["boot_id"].as_string(),
+                PlanEvalSample.empire_json["pages"]["by_purpose"],
+            )
+            .where(PlanEvalSample.ts >= load_floor)
+            .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
+        ).all()
+        parsed_all: list[PageSample] = []
+        for ts_v, boot_raw, by_p_raw in raw_samples:
+            clean = _parse_by_purpose_obj(by_p_raw)
+            if clean is not None:
+                parsed_all.append((to_float(ts_v, 0.0), str(boot_raw or ""), clean))
+        cached = tuple(parsed_all)
+        _PAGE_SAMPLE_CACHE.put(bkey, wm, cached, floor_ts=load_floor)
+    hi = eff_now + 60.0
+    return [ps for ps in cached if lead_start <= ps[0] <= hi]
 
 
 def query_inactive_refresh_pages_24h(
@@ -68,16 +88,7 @@ def query_inactive_refresh_pages_24h(
     eff_now = float(now)
     win_start = max(0.0, eff_now - 86_400.0)
     lead_start = max(0.0, win_start - _LEAD_SECONDS)
-    raw_samples = session.execute(
-        select(PlanEvalSample.ts, PlanEvalSample.empire_json)
-        .where(PlanEvalSample.ts >= lead_start, PlanEvalSample.ts <= eff_now + 60.0)
-        .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
-    ).all()
-    samples: list[PageSample] = []
-    for ts_v, emp_raw in raw_samples:
-        ps = _extract_page_sample(to_float(ts_v, 0.0), emp_raw)
-        if ps is not None:
-            samples.append(ps)
+    samples = _load_page_samples_in_window(session, lead_start=lead_start, eff_now=eff_now)
     if live_by_purpose:
         live_clean: dict[str, float] = {
             str(k): fv for k, v in live_by_purpose.items() if (fv := to_float(v, 0.0)) > 0.0
@@ -112,16 +123,7 @@ def query_page_cost_economics_7d(session: Session, *, now: float) -> dict[str, o
     win_start = max(0.0, eff_now - PAGE_COST_WINDOW_SECONDS)
     lead_start = max(0.0, win_start - _LEAD_SECONDS)
 
-    raw_samples = session.execute(
-        select(PlanEvalSample.ts, PlanEvalSample.empire_json)
-        .where(PlanEvalSample.ts >= lead_start, PlanEvalSample.ts <= eff_now + 60.0)
-        .order_by(PlanEvalSample.ts.asc(), PlanEvalSample.id.asc())
-    ).all()
-    page_samples: list[PageSample] = []
-    for ts_v, emp_raw in raw_samples:
-        ps = _extract_page_sample(to_float(ts_v, 0.0), emp_raw)
-        if ps is not None:
-            page_samples.append(ps)
+    page_samples = _load_page_samples_in_window(session, lead_start=lead_start, eff_now=eff_now)
 
     valid_ts = [s[0] for s in page_samples if win_start <= s[0] < eff_now]
     if not valid_ts:

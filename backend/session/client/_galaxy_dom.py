@@ -11,6 +11,14 @@ from selenium.webdriver.common.by import By
 from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_galaxy_views
+from backend.core.page_timing import (
+    begin_page_load,
+    dom_ipc_scope,
+    nav_wait_scope,
+    page_nav_trigger_scope,
+    pause_nav_wait_for_dom_read,
+    ready_wait_extension_scope,
+)
 from backend.parsing.galaxy import extract_galaxy_universe_bounds
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._galaxy_js import (
@@ -22,6 +30,7 @@ from backend.session.client._galaxy_js import (
     WAIT_GALAXY_AJAX_READY_JS,
     WAIT_GALAXY_STEP_LANDED_JS,
 )
+from backend.session.client._page_timing_hooks import make_poll_sleep_tracker, run_timed_galaxy_step_wait
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebElementLike,
@@ -126,30 +135,36 @@ class GalaxyDomOps:
             return html
         self.record_universe_bounds(html=html)
         html_box = [html]
+        tracked_sleep, slept_box = make_poll_sleep_tracker(client_sleep)
 
-        def _step_ready() -> tuple[bool, str]:
-            self._frames.switch_frame("F_Hauptframe")
-            try:
-                rendered = bool(self._state.driver.execute_script(WAIT_GALAXY_AJAX_READY_JS))
-            except SELENIUM_NAV_ERRORS:
-                rendered = True
-            if rendered:
-                self.sync_galaxy_json_textarea()
-                html_box[0] = self._state.driver.page_source or html_box[0]
-                self._guards.check_page_guards(html_box[0])
-                return True, html_box[0]
-            return False, html_box[0]
+        with ready_wait_extension_scope(), nav_wait_scope("internalGalaxy", clock_fn=client_monotonic) as nav_st:
 
-        html_out, _ = run_bounded_poll(
-            _step_ready,
-            timeout_s=min(3.5, max(0.2, self._state.timeout * 0.25)),
-            poll_s=0.15,
-            max_timeout_s=3.5,
-            wait_label="galaxy.ajax_ready",
-            clock_fn=client_monotonic,
-            sleep_fn=client_sleep,
-            emit_timeout_event=True,
-        )
+            def _step_ready() -> tuple[bool, str]:
+                self._frames.switch_frame("F_Hauptframe")
+                try:
+                    rendered = bool(self._state.driver.execute_script(WAIT_GALAXY_AJAX_READY_JS))
+                except SELENIUM_NAV_ERRORS:
+                    rendered = True
+                if rendered:
+                    with pause_nav_wait_for_dom_read():
+                        self.sync_galaxy_json_textarea()
+                        html_box[0] = self._state.driver.page_source or html_box[0]
+                        self._guards.check_page_guards(html_box[0])
+                    nav_st.poll_sleep_s = slept_box[0]
+                    nav_st.succeeded = True
+                    return True, html_box[0]
+                return False, html_box[0]
+
+            html_out, _ = run_bounded_poll(
+                _step_ready,
+                timeout_s=min(3.5, max(0.2, self._state.timeout * 0.25)),
+                poll_s=0.15,
+                max_timeout_s=3.5,
+                wait_label="galaxy.ajax_ready",
+                clock_fn=client_monotonic,
+                sleep_fn=tracked_sleep,
+                emit_timeout_event=True,
+            )
         html = str(html_out or html_box[0])
         self.record_universe_bounds(html=html)
         return html
@@ -237,29 +252,32 @@ class GalaxyDomOps:
         if gal_inp is None and sys_inp is None:
             return None
 
+        begin_page_load("internalGalaxy")
         self._state.pace(priority=priority)
         nav_token = self._frames.mark_frame_navigation("F_Hauptframe")
-        if galaxy is not None and gal_inp is not None:
-            gal_inp.clear()
-            gal_inp.send_keys(str(cap_json_int(max(1, coerce_int(galaxy, 1)))))
-        if system is not None and sys_inp is not None:
-            sys_inp.clear()
-            sys_inp.send_keys(str(cap_json_int(max(1, coerce_int(system, 1)))))
-
-        target_form, submit_btn = self._locate_form_and_submit(gal_inp, sys_inp)
-        if submit_btn is not None:
-            self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", submit_btn)
-            try:
-                submit_btn.click()
-            except ElementClickInterceptedException:
-                self._state.driver.execute_script("arguments[0].click();", submit_btn)
-        elif target_form is not None:
-            self._state.driver.execute_script("arguments[0].submit();", target_form)
-        else:
-            form_els = self._state.driver.find_elements(By.TAG_NAME, "form")
-            if not form_els:
-                return None
-            self._state.driver.execute_script("arguments[0].submit();", form_els[0])
+        with dom_ipc_scope():
+            if galaxy is not None and gal_inp is not None:
+                gal_inp.clear()
+                gal_inp.send_keys(str(cap_json_int(max(1, coerce_int(galaxy, 1)))))
+            if system is not None and sys_inp is not None:
+                sys_inp.clear()
+                sys_inp.send_keys(str(cap_json_int(max(1, coerce_int(system, 1)))))
+            target_form, submit_btn = self._locate_form_and_submit(gal_inp, sys_inp)
+            if submit_btn is not None:
+                self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", submit_btn)
+        with page_nav_trigger_scope("internalGalaxy", clock_fn=client_monotonic):
+            if submit_btn is not None:
+                try:
+                    submit_btn.click()
+                except ElementClickInterceptedException:
+                    self._state.driver.execute_script("arguments[0].click();", submit_btn)
+            elif target_form is not None:
+                self._state.driver.execute_script("arguments[0].submit();", target_form)
+            else:
+                form_els = self._state.driver.find_elements(By.TAG_NAME, "form")
+                if not form_els:
+                    return None
+                self._state.driver.execute_script("arguments[0].submit();", form_els[0])
         note_galaxy_views(1)
         return self._frames.wait_frame_ready("F_Hauptframe", expected_action="internalGalaxy", nav_token=nav_token)
 
@@ -273,59 +291,17 @@ class GalaxyDomOps:
         max_galaxy: int | None = None,
     ) -> tuple[bool, tuple[int, int] | None]:
         """Poll `window.si` inside `F_Hauptframe` until `(expected_galaxy, expected_system)` lands."""
-        started = client_monotonic()
-        self._frames.switch_frame("F_Hauptframe")
-
-        def _step_landed() -> tuple[bool, tuple[bool, tuple[int, int] | None]]:
-            try:
-                status = self._state.driver.execute_script(WAIT_GALAXY_STEP_LANDED_JS)
-            except SELENIUM_NAV_ERRORS:
-                try:
-                    self._frames.switch_frame("F_Hauptframe")
-                    status = self._state.driver.execute_script(WAIT_GALAXY_STEP_LANDED_JS)
-                except SELENIUM_NAV_ERRORS:
-                    return True, (False, None)
-            if not isinstance(status, dict):
-                return False, (False, None)
-            if status.get("throttled"):
-                self._guards.check_page_guards(self._state.driver.page_source or "")
-                raise RateLimitError(
-                    "SpaceInvasion 2D Galaxy AJAX per-minute page-view throttle hit.", server_throttle=True
-                )
-            if status.get("missing"):
-                return True, (False, None)
-            busy, animating = bool(status.get("busy")), bool(status.get("animating"))
-            res_g, res_s = coerce_int(status.get("resG"), 0), coerce_int(status.get("resS"), 0)
-            cur_g, cur_s = coerce_int(status.get("g"), 0), coerce_int(status.get("s"), 0)
-            if not busy and res_g == expected_galaxy and res_s == expected_system:
-                return True, (True, (expected_galaxy, expected_system))
-            if (
-                not busy
-                and max_galaxy is not None
-                and max_galaxy >= 1
-                and expected_galaxy > max_galaxy
-                and 1 <= res_g <= max_galaxy
-                and res_s == expected_system
-            ):
-                return True, (True, (res_g, res_s))
-            if bail_if_idle_unchanged and not busy and not animating and (client_monotonic() - started) >= 0.90:
-                if before_coords is not None and (cur_g, cur_s) == before_coords and (res_g, res_s) == before_coords:
-                    return True, (False, None)
-                if res_g > 0 and res_g != expected_galaxy:
-                    return True, (False, None)
-            return False, (False, None)
-
-        out, timed_out = run_bounded_poll(
-            _step_landed,
-            timeout_s=min(4.0, max(0.4, self._state.timeout * 0.35)),
-            poll_s=0.025,
-            max_timeout_s=4.0,
-            wait_label="galaxy.step_landed",
-            clock_fn=client_monotonic,
-            sleep_fn=client_sleep,
-            emit_timeout_event=True,
+        return run_timed_galaxy_step_wait(
+            self._state,
+            switch_frame_fn=self._frames.switch_frame,
+            check_guards_fn=self._guards.check_page_guards,
+            wait_js=WAIT_GALAXY_STEP_LANDED_JS,
+            expected_galaxy=expected_galaxy,
+            expected_system=expected_system,
+            before_coords=before_coords,
+            bail_if_idle_unchanged=bail_if_idle_unchanged,
+            max_galaxy=max_galaxy,
         )
-        return out if (not timed_out and out is not None) else (False, None)
 
     def _finalize_arrow_click(self, res: object, *, fallback_js: str, step_dir: int) -> str:
         if not isinstance(res, dict):

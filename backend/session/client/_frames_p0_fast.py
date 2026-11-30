@@ -2,22 +2,43 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from typing import NoReturn, Protocol
 
 from backend.core.bounded_poll import (
     SyncBudgetTimeoutError,
     get_active_poll_deadline_remaining,
+    run_bounded_poll,
     was_active_poll_deadline_triggered,
 )
 from backend.core.hostile_fast import is_p0_escape_fast_active
+from backend.core.page_purpose import current_requested_page
+from backend.core.page_timing import dom_ipc_scope, normalize_page_kind, timed_deliberate_sleep
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._guards_diag import is_renderer_timeout
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    client_monotonic,
+    client_sleep,
+    is_real_selenium_driver,
+)
+
+NAV_TIMING_PROBE_JS: str = (
+    "if (typeof performance === 'undefined' || !performance.getEntriesByType) return null;"
+    "var e = performance.getEntriesByType('navigation')[0];"
+    "return e ? {rs: Number(e.responseStart || 0), re: Number(e.responseEnd || 0), "
+    "di: Number(e.domInteractive || 0), dc: Number(e.domComplete || 0)} : null;"
+)
 
 FRAME_PROBE_JS: str = (
     "return {"
     "ready: String(document.readyState || ''), "
     "href: String(location.href || ''), "
-    "token: (typeof window.__siNavToken === 'string') ? window.__siNavToken : null"
+    "token: (typeof window.__siNavToken === 'string') ? window.__siNavToken : null, "
+    "nav: (typeof performance !== 'undefined' && performance.getEntriesByType) "
+    "? (function(){var e = performance.getEntriesByType('navigation')[0]; "
+    "return e ? {rs: Number(e.responseStart || 0), re: Number(e.responseEnd || 0), "
+    "di: Number(e.domInteractive || 0), dc: Number(e.domComplete || 0)} : null;})() : null"
     "};"
 )
 
@@ -146,15 +167,95 @@ def recover_nav_timeout(
     return landed
 
 
+def extract_probe_nav_timing(probe: object) -> Mapping[str, object] | None:
+    """Extract `{rs, re, di, dc}` NavigationTiming dict from compound probe response when present."""
+    if not isinstance(probe, Mapping):
+        return None
+    raw_nav = probe.get("nav")
+    return raw_nav if isinstance(raw_nav, Mapping) else None
+
+
+def read_live_nav_timing(driver: object) -> Mapping[str, object] | None:
+    """Read `PerformanceNavigationTiming` in the current frame ONLY for real Selenium drivers."""
+    if not is_real_selenium_driver(driver):
+        return None
+    try:
+        with dom_ipc_scope():
+            raw = driver.execute_script(NAV_TIMING_PROBE_JS)  # type: ignore[attr-defined]
+        return raw if isinstance(raw, Mapping) else None
+    except SELENIUM_NAV_ERRORS:
+        return None
+
+
+def resolve_wait_page_kind(expected_action: object, href: str, frame_id: str) -> str:
+    """Resolve canonical low-cardinality `page_kind` for a frame wait completion."""
+    if expected_action:
+        return normalize_page_kind(expected_action)
+    if href:
+        by_href = normalize_page_kind(href, fallback="")
+        if by_href and by_href != "indexinternal.es":
+            return by_href
+    req = current_requested_page()
+    if req:
+        return normalize_page_kind(req)
+    return normalize_page_kind(frame_id)
+
+
+def timed_client_sleep(seconds: float) -> float:
+    """Sleep via `client_sleep` while attributing deliberate delay `(d)` onto the active page load."""
+    return timed_deliberate_sleep(client_sleep, seconds, clock_fn=client_monotonic)
+
+
+def make_poll_sleep_tracker(sleep_fn: Callable[[float], None]) -> tuple[Callable[[float], None], list[float]]:
+    """Wrap a poll `sleep_fn` so total sleep waiting inside `run_bounded_poll` is recorded cleanly."""
+    slept = [0.0]
+
+    def _tracked_sleep(secs: float) -> None:
+        slept[0] += max(0.0, float(secs))
+        sleep_fn(secs)
+
+    return _tracked_sleep, slept
+
+
+def poll_client_bounded(
+    step_fn: Callable[[], tuple[bool, str]],
+    *,
+    timeout_s: float,
+    poll_s: float,
+    max_timeout_s: float,
+    wait_label: str,
+    sleep_fn: Callable[[float], None],
+) -> tuple[str, bool]:
+    """Run bounded poll with `client_monotonic` and coerce result cleanly to `(str, timed_out)`."""
+    out, timed = run_bounded_poll(
+        step_fn,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        max_timeout_s=max_timeout_s,
+        wait_label=wait_label,
+        clock_fn=client_monotonic,
+        sleep_fn=sleep_fn,
+        emit_timeout_event=True,
+    )
+    return str(out or ""), timed
+
+
 __all__ = [
     "FRAME_PROBE_JS",
     "HF_SID_JS",
+    "NAV_TIMING_PROBE_JS",
+    "extract_probe_nav_timing",
     "frame_html_usable_after_probe",
     "frame_ready_for_wait",
     "is_p0_interactive_dom_usable",
+    "make_poll_sleep_tracker",
     "normalize_sid_query",
+    "poll_client_bounded",
     "raise_frame_wait_timeout",
     "raise_if_frame_sync_budget_low",
+    "read_live_nav_timing",
     "recover_nav_timeout",
+    "resolve_wait_page_kind",
     "resolve_wait_poll_interval",
+    "timed_client_sleep",
 ]

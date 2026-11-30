@@ -20,13 +20,14 @@ from backend.planner.heuristics._fleet_open_price import resolve_attack_open_pri
 from backend.planner.heuristics._fleet_raid_rules import _RaidRules
 
 if TYPE_CHECKING:
+    from backend.planner.heuristics._fleet_raid_eval import _BasePairScore
     from backend.planner.heuristics._fleet_slots import _SlotReservations
 
 
 @dataclass(frozen=True)
 class _AttackCandidate:
     planet: PlanetState
-    rec: RaidRecommendation
+    rec: RaidRecommendation | None
     total_res: int
     flight_s: float
     rph: float
@@ -45,6 +46,7 @@ class _AttackCandidate:
     priced_rph: float = 0.0
     hold_hub_slot_cost: tuple[float, float] | None = None
     hold_open_price: str = ""
+    base_score: _BasePairScore | None = None
 
 
 @dataclass(frozen=True)

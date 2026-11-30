@@ -42,6 +42,7 @@ from backend.core._limiter_recovery import (
     p0_limiter_exempt_scope,
     raise_limiter_acquire_timeout,
     seed_limiter_hour_buckets,
+    timed_limiter_sleep,
     wait_limiter_recovery_in_flight,
 )
 from backend.core.bounded_poll import (
@@ -322,7 +323,7 @@ class PageViewLimiter:
                 if (waited_total + wait_s) > safe_max or rem <= 0.0:
                     raise_limiter_acquire_timeout(self, clamped_dl, waited_total, eff_cap, wait_s)
                 sleep_chunk = min(wait_s, rem)
-            self._sleeper(sleep_chunk)
+            timed_limiter_sleep(self._sleeper, sleep_chunk, self._clock)
             waited_total += sleep_chunk
         emit_bounded_wait_timeout("page_view_limiter.acquire", waited_total, reason="max_iters")
         raise RateLimitError(

@@ -9,7 +9,6 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner.graph import build_action_graph
 from backend.planner.heuristics import merge_manual_queue_actions, plan_actions
-from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._boost_prep import attach_boost_prep_to_state, maybe_emit_boost_prep_t30_notification
 from backend.runtime.bridge._boot_warmup import refresh_state_for_boot_warmup
 from backend.runtime.bridge._commander_flow import observe_planned_raids_for_ctx
@@ -28,16 +27,17 @@ from backend.runtime.bridge._plan_hybrid import (
     record_manual_queue_metal_review,
     review_queue_metal_status,
 )
+from backend.runtime.bridge._plan_singleflight import (
+    build_heuristic_core_plan,
+    note_post_plan_db_token,
+    run_singleflight_core_plan,
+)
 from backend.runtime.bridge._planner_jobs_telemetry import evaluate_ai_planner_gate
 from backend.runtime.bridge._runtime_stats_flush import track_plan_build_timing
-from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._sweep_need import has_ready_p0_or_p1_action_for_ctx
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
-from backend.runtime.bridge.merchant_status import get_merchant_status
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.planner_jobs import PlannerJobService
-from backend.runtime.bridge.specialization import get_specialization_planner_status
-from backend.runtime.bridge.urplasma_status import get_active_co_planned_research_rows, get_urplasma_lab_ledger_input
 
 
 def apply_manual_queue_to_plan(
@@ -185,37 +185,53 @@ class PlanAssemblyService:
         active_result = gate.get("active_result")
         persist_auto = bool(record_summary and config is None)
 
-        now_wall: float | None = None
-        if eff_mode == "ai_planner" and isinstance(active_result, Mapping):
-            re_sort = False
-            with track_plan_build_timing(self._ctx, "hybrid"):
-                actions = self.plan_hybrid_ai_actions_locked(
-                    enriched_state,
-                    active_result,
-                    cfg,
-                    record_conflicts=persist_auto,
-                )
-        else:
-            re_sort = True
-            now_wall = time.time()
+        now_wall = time.time()
+        eff_active: Mapping[str, object] | None = (
+            active_result if (eff_mode == "ai_planner" and isinstance(active_result, Mapping)) else None
+        )
+        use_hybrid = eff_active is not None
+        re_sort = not use_hybrid
+        eff_mode_str = "ai_planner" if use_hybrid else str(eff_mode or "heuristic")
+
+        def _build_core() -> list[PlannedAction]:
+            if use_hybrid and eff_active is not None:
+                with track_plan_build_timing(self._ctx, "hybrid"):
+                    return self.plan_hybrid_ai_actions_locked(
+                        enriched_state,
+                        eff_active,
+                        cfg,
+                        record_conflicts=persist_auto,
+                    )
             with track_plan_build_timing(self._ctx, "heuristic"):
-                actions = plan_actions(
+                return build_heuristic_core_plan(
+                    self._ctx,
+                    self._ledgers,
                     enriched_state,
-                    config=cfg,
-                    scanned_systems=self._ledgers.get_scanned_systems(),
-                    throttle_cooldowns=self._ledgers.get_throttle_cooldowns(),
-                    throttle_events=self._ledgers.get_throttle_events(),
-                    now_ts=now_wall,
-                    transmitter_status=self._ledgers.get_transmitter_status_locked(),
-                    building_upgrades=self._ledgers.get_building_upgrade_status_locked(),
-                    synth_status=self._ledgers.get_synth_status_locked(),
-                    alien_status=get_alien_status(self._ctx),
-                    merchant_status=get_merchant_status(self._ctx, now_ts=now_wall),
-                    space_pass_status=get_space_pass_status(self._ctx, now_ts=now_wall),
-                    specialization_status=get_specialization_planner_status(self._ctx, now_ts=now_wall),
-                    planned_research_rows=get_active_co_planned_research_rows(self._ctx),
-                    urplasma_lab_ledger=get_urplasma_lab_ledger_input(self._ctx, now_ts=now_wall),
+                    cfg,
+                    now_wall=now_wall,
+                    plan_actions_fn=plan_actions,
                 )
+
+        actions, cache_entry = run_singleflight_core_plan(
+            self._ctx,
+            raw_state_in=state,
+            enriched_state=enriched_state,
+            cfg=cfg,
+            config_override=config,
+            eff_mode=eff_mode_str,
+            active_result=eff_active,
+            persist_auto=persist_auto,
+            now_wall=now_wall,
+            fn_refs=(
+                plan_actions,
+                plan_hybrid_ai_actions,
+                self.plan_hybrid_ai_actions_locked,
+                self._upsert_conflict_cb,
+                self._live_telemetry_cb,
+            ),
+            build_fn=_build_core,
+        )
+        overlay_now: float | None = None if use_hybrid else now_wall
         actions = self._ledgers.apply_fleet_slot_cooldowns(actions, re_sort_priority=re_sort)
         actions = self._ledgers.apply_fleet_slot_holds(enriched_state, actions, cfg=cfg, re_sort_priority=re_sort)
         if include_manual_queue:
@@ -232,14 +248,15 @@ class PlanAssemblyService:
             enriched_state,
             actions,
             cfg=cfg,
-            now_ts=now_wall,
+            now_ts=overlay_now,
             advance_flush_wait=advance_flush_wait,
         )
         if persist_auto:
             self._ledgers.note_live_plan_locked(enriched_state, actions, gate=gate, cfg=cfg)
             note_hub_truth_plan(self._ctx, enriched_state, actions)
             observe_planned_raids_for_ctx(self._ctx, actions)
-            maybe_emit_boost_prep_t30_notification(self._ctx, enriched_state, cfg, now_ts=now_wall)
+            maybe_emit_boost_prep_t30_notification(self._ctx, enriched_state, cfg, now_ts=overlay_now)
+        note_post_plan_db_token(self._ctx, cache_entry)
         return actions, None
 
     def plan_with_context(

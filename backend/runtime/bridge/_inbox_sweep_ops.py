@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 import logging
+import re
 import threading
 import time
 from weakref import WeakKeyDictionary
@@ -11,6 +12,7 @@ from weakref import WeakKeyDictionary
 from backend.core.inbox_sweep import (
     INBOX_SWEEP_ACTION_FOLDERS,
     INBOX_SWEEP_ALL_FOLDERS,
+    INBOX_SWEEP_DRY_OPEN_MIN_BUDGET_SECONDS,
     INBOX_SWEEP_META_KEY,
     INBOX_SWEEP_SLICE_MAX_PAGES,
     INBOX_SWEEP_SLICE_MAX_SECONDS,
@@ -39,11 +41,14 @@ from backend.runtime.bridge._hostile_lifecycle import (
 from backend.runtime.bridge._intel_messages import is_real_client_method
 from backend.runtime.bridge._intel_messages_ops import delete_persisted_messages_on_page
 from backend.runtime.bridge._intel_messages_window import (
+    record_inbox_folder_totals_from_html,
     record_session_main_window_handle,
     sync_session_main_window_handle,
 )
 from backend.runtime.bridge._message_budget import MessageSyncBudget
 from backend.session.client import GameBrowserClient, is_server_rate_limit_html
+
+_CHECKBOX_SID_RE = re.compile(r'name=["\']check_(\d+)["\']', re.IGNORECASE | re.ASCII)
 
 _LOGGER = logging.getLogger(__name__)
 _MEM_LOCK = threading.Lock()
@@ -188,49 +193,72 @@ def advance_folder_cursor(
         run_state.current_start = 0
 
 
-def recheck_and_delete_page(
+def _extract_dom_checkbox_sids(html: str) -> set[str]:
+    return {m.strip() for m in _CHECKBOX_SID_RE.findall(html or "") if m.strip()}
+
+
+def _read_open_messages_dom_html(client: GameBrowserClient, fallback_html: str) -> str:
+    if client.driver is not None and is_real_client_method(client, "read_page_frames"):
+        try:
+            snap = client.read_page_frames(frame="F_Hauptframe", include_html=True)
+            sel_html = str(snap.selected_html or "")
+            if sel_html.strip():
+                return sel_html
+        except BRIDGE_RUNTIME_ERRORS:
+            _LOGGER.debug("Live DOM frame read fallback to open HTML", exc_info=True)
+    return fallback_html
+
+
+def delete_current_page_from_open_dom(
     ctx: BridgeContext,
     client: GameBrowserClient,
     run_state: InboxSweepRunState,
     *,
     folder: str,
+    open_html: str,
     own_coords: set[str],
     priority: str,
     slice_budget: MessageSyncBudget,
     pager: InboxPagerInfo,
     should_yield_fn: Callable[[], bool] | None = None,
-) -> tuple[bool, int]:
-    """Re-read the active folder page, delete confirmed stored rows, and confirm absence."""
-    recheck_html, re_cnt = open_folder_page(client, folder, start=run_state.current_start, priority=priority)
-    recheck_msgs = parse_inbox_messages_html(recheck_html, folder_type=folder, exclude_coords=own_coords)
-    known_ids = page_known_complete_ids(ctx, folder, recheck_msgs)
-    stored_uids = stored_uids_for_page(ctx, folder, recheck_msgs)
+) -> bool:
+    """Verify stored messages against the open page's live DOM checkboxes, delete, confirm, and advance cursor."""
+    dom_html = _read_open_messages_dom_html(client, open_html)
+    if (not is_confirmed_messages_page_html(dom_html)) or is_server_rate_limit_html(dom_html):
+        return False
+    checkbox_sids = _extract_dom_checkbox_sids(dom_html)
+    dom_msgs = parse_inbox_messages_html(dom_html, folder_type=folder, exclude_coords=own_coords)
+    present_msgs = [
+        m for m in dom_msgs if (not checkbox_sids) or (bool(m.server_msg_id) and m.server_msg_id in checkbox_sids)
+    ]
+    known_ids = page_known_complete_ids(ctx, folder, present_msgs)
+    stored_uids = stored_uids_for_page(ctx, folder, present_msgs)
     uid_set = set(stored_uids)
     stored_on_page = [
         m
-        for m in recheck_msgs
+        for m in present_msgs
         if (ctx.db is None and (m.body_complete or m.server_msg_id in known_ids))
         or (m.msg_uid in uid_set)
         or (bool(m.server_msg_id) and m.server_msg_id in known_ids)
     ]
     if not stored_on_page:
         advance_folder_cursor(
-            run_state, deleted_now=0, post_html=recheck_html, pager=pager, folder=folder, own_coords=own_coords
+            run_state, deleted_now=0, post_html=dom_html, pager=pager, folder=folder, own_coords=own_coords
         )
-        return True, re_cnt
+        return True
 
     if (
         slice_budget.time_expired()
         or ctx.rate_limit_remaining() > 0.0
         or (should_yield_fn is not None and should_yield_fn())
     ):
-        return False, re_cnt
+        return False
 
     del_ok, post_del_html = delete_persisted_messages_on_page(
         ctx,
         client,
-        recheck_html,
-        recheck_msgs,
+        dom_html,
+        dom_msgs,
         stored_uids,
         is_real_method_fn=is_real_client_method,
         folder_type=folder,
@@ -242,7 +270,7 @@ def recheck_and_delete_page(
         known_only=True,
     )
     if (not del_ok) or not is_confirmed_messages_page_html(post_del_html) or is_server_rate_limit_html(post_del_html):
-        return False, re_cnt
+        return False
     after_sids = {
         str(m.server_msg_id).strip()
         for m in parse_inbox_messages_html(post_del_html, folder_type=folder)
@@ -250,15 +278,12 @@ def recheck_and_delete_page(
     }
     deleted_now = sum(1 for m in stored_on_page if not m.server_msg_id or m.server_msg_id not in after_sids)
     run_state.deleted += deleted_now
+    post_eff = post_del_html or dom_html
+    record_inbox_folder_totals_from_html(ctx, post_eff)
     advance_folder_cursor(
-        run_state,
-        deleted_now=deleted_now,
-        post_html=post_del_html or recheck_html,
-        pager=pager,
-        folder=folder,
-        own_coords=own_coords,
+        run_state, deleted_now=deleted_now, post_html=post_eff, pager=pager, folder=folder, own_coords=own_coords
     )
-    return True, re_cnt
+    return True
 
 
 def build_sweep_defer_payload(
@@ -311,6 +336,7 @@ def run_dry_sweep(
         record_session_main_window_handle(ctx, client)
         pinfo = parse_inbox_pager_info(html, folder_type=folder, default_start=0)
         pagers[folder] = inbox_pager_to_dict(pinfo)
+        record_inbox_folder_totals_from_html(ctx, html)
         for ft, _href, uc, tot in extract_message_folder_links(html):
             if ft:
                 folder_counts[ft] = {"unread": int(uc), "total": int(tot)}
@@ -327,14 +353,16 @@ def run_dry_sweep(
     for ft in INBOX_SWEEP_ALL_FOLDERS:
         if ft == "fleet":
             continue
+        if folder_counts.get(ft, {}).get("total", 0) <= 0:
+            continue
         if mid_check_fn is not None and (yr := mid_check_fn()) is not None:
             yield_reason = yr
             break
-        if mono_fn() >= deadline or pages_opened >= INBOX_SWEEP_SLICE_MAX_PAGES:
+        remaining = deadline - float(mono_fn())
+        if remaining < INBOX_SWEEP_DRY_OPEN_MIN_BUDGET_SECONDS or pages_opened >= INBOX_SWEEP_SLICE_MAX_PAGES:
             yield_reason = "slice_budget"
             break
-        if folder_counts.get(ft, {}).get("total", 0) > 0:
-            _inspect(ft)
+        _inspect(ft)
 
     fleet_p = pagers.get("fleet", {})
     payload: dict[str, object] = {
@@ -359,11 +387,11 @@ def run_dry_sweep(
 __all__ = [
     "advance_folder_cursor",
     "build_sweep_defer_payload",
+    "delete_current_page_from_open_dom",
     "get_inbox_sweep_status",
     "load_inbox_sweep_state",
     "open_folder_page",
     "page_known_complete_ids",
-    "recheck_and_delete_page",
     "run_dry_sweep",
     "save_inbox_sweep_state",
     "stored_uids_for_page",

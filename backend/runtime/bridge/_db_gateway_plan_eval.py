@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+import logging
 import time
 
 from backend.core import catalog as game_data
@@ -20,7 +21,21 @@ from backend.db.queries import (
 )
 from backend.db.queries.furnace_duty import FurnaceDutySummary
 from backend.db.queries.hub_ledger import HubShipInflowSeries
+from backend.db.store import DB_RUNTIME_ERRORS
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _loads_dict, _loads_list
+
+_LOGGER = logging.getLogger(__name__)
+_NON_TELEMETRY_RUNTIME_EVENTS: frozenset[str] = frozenset(
+    {
+        "api_boot",
+        "api_shutdown",
+        "auto_handoff",
+        "bounded_wait_timeout",
+        "lock_hold_long",
+        "runtime_stats",
+        "runtime_stats_sample",
+    }
+)
 
 
 class _PlanEvalGatewayMixin(_GatewayCore):
@@ -44,17 +59,23 @@ class _PlanEvalGatewayMixin(_GatewayCore):
             if isinstance(colonies, Sequence) and not isinstance(colonies, (str, bytes))
             else []
         )
-        inserted = self._store.try_record_plan_eval_sample(
-            planner_mode=planner_mode,
-            adaptive_execution=adaptive_execution,
-            plan_run_id=plan_run_id,
-            totals=totals if isinstance(totals, Mapping) else {},
-            empire=empire if isinstance(empire, Mapping) else {},
-            colonies=rows,
-            ts=ts,
-        )
+        try:
+            with self._store.repositories() as repos:
+                _rec, inserted = repos.plan_eval.record_sample(
+                    planner_mode=planner_mode,
+                    adaptive_execution=adaptive_execution,
+                    plan_run_id=plan_run_id,
+                    totals=totals if isinstance(totals, Mapping) else {},
+                    empire=empire if isinstance(empire, Mapping) else {},
+                    colonies=rows,
+                    ts=ts,
+                )
+                self._record_tx_own_xids(repos)
+        except DB_RUNTIME_ERRORS:
+            _LOGGER.warning("Plan evaluation sample was not stored", exc_info=True)
+            return False
         if inserted:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
         return inserted
 
     def record_runtime_event(
@@ -68,12 +89,19 @@ class _PlanEvalGatewayMixin(_GatewayCore):
         ts: float | None = None,
     ) -> bool:
         """Append one lifecycle event (boot, pause, resume, anti-bot gate); never raises on a database fault."""
-        stored = self._store.try_record_runtime_event(
-            kind, source=source, message=message, details=details, plan_run_id=plan_run_id, ts=ts
-        )
-        if stored:
-            self._bump_change()
-        return stored
+        try:
+            with self._store.repositories() as repos:
+                repos.plan_eval.record_event(
+                    kind, source=source, message=message, details=details, plan_run_id=plan_run_id, ts=ts
+                )
+                self._record_tx_own_xids(repos)
+        except DB_RUNTIME_ERRORS:
+            _LOGGER.warning("Runtime event %r was not stored", kind, exc_info=True)
+            return False
+        is_tel = str(kind or "").strip() not in _NON_TELEMETRY_RUNTIME_EVENTS
+        if is_tel:
+            self._bump_change(telemetry=True, raid_targets=False)
+        return True
 
     def get_plan_eval_samples(
         self,

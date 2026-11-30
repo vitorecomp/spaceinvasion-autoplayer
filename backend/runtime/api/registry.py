@@ -204,6 +204,11 @@ class CommandRegistry(Generic[B]):
             if (needs_browser_now and browser_lock is not None and bridge_ctx is not None)
             else nullcontext()
         )
+        page_scope: AbstractContextManager[None] = nullcontext()
+        if raw_ctx is not None:
+            from backend.runtime.bridge._runtime_stats_flush import page_timing_scope
+
+            page_scope = page_timing_scope(raw_ctx)
         try:
             with (
                 defer_scope,
@@ -212,6 +217,7 @@ class CommandRegistry(Generic[B]):
                 marker_scope,
                 command_context(cmd, overwrite=False),
                 timed_cmd_phase("handler_s"),
+                page_scope,
             ):
                 if needs_browser_now and raw_ctx is not None:
                     from backend.runtime.bridge._restart_priority import raise_if_bridge_restart_priority_hold

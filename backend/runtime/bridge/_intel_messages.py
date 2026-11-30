@@ -27,6 +27,7 @@ from backend.runtime.bridge._intel_messages_ops import (
     record_session_main_window_handle,
     sync_session_main_window_handle,
 )
+from backend.runtime.bridge._intel_messages_window import record_inbox_folder_totals_from_html
 from backend.runtime.bridge._message_budget import MessageSyncBudget
 from backend.runtime.bridge._message_detail_fallback import reconcile_messages_with_detail_fallback
 from backend.runtime.bridge.battle_loot_watchdog import check_battle_loot_watchdog
@@ -308,6 +309,7 @@ def ingest_page_messages_for_ctx(
     """Parse, persist, trigger side-effects, and batch-delete persisted inbox messages on one page."""
     if not isinstance(html, str) or not html.strip():
         return ([], 0, False, "")
+    record_inbox_folder_totals_from_html(ctx, html)
     excl = own_coords if own_coords is not None else own_planet_coords_for_ctx(ctx)
     known_ids: frozenset[str] = frozenset()
     if ctx.db is not None:

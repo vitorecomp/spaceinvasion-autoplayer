@@ -6,7 +6,8 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.page_purpose import note_requested_page
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, client_monotonic
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 
@@ -40,6 +41,7 @@ def open_alien_page_impl(
     """Open an `internalAlien*` page in `F_Hauptframe` using one paced view."""
     clean_action = str(action or "internalAlien").strip() or "internalAlien"
     note_requested_page(clean_action)
+    begin_page_load(clean_action)
     state.pace(priority=priority)
     sid_query = frames.resolve_sid_query()
     if sid_query:
@@ -53,10 +55,11 @@ def open_alien_page_impl(
         nav_token = frames.mark_frame_navigation("F_Hauptframe")
         frames.switch_frame(frame_id)
         state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
-        try:
-            link.click()
-        except ElementClickInterceptedException:
-            state.driver.execute_script("arguments[0].click();", link)
+        with page_nav_trigger_scope(clean_action, clock_fn=client_monotonic):
+            try:
+                link.click()
+            except ElementClickInterceptedException:
+                state.driver.execute_script("arguments[0].click();", link)
         return frames.wait_frame_ready("F_Hauptframe", expected_action=clean_action, nav_token=nav_token)
 
     fallback_url = frames.build_internal_url(f"action={clean_action}")

@@ -12,6 +12,7 @@ from selenium.common.exceptions import (
 )
 
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load
 from backend.core.redaction import redact_text
 from backend.parsing.models import GameState
 from backend.parsing.space_pass import (
@@ -20,7 +21,7 @@ from backend.parsing.space_pass import (
     SpacePassTask,
     parse_space_pass_with_blocks,
 )
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_state import (
     extract_selected_planet_id,
     pace_client_action,
@@ -109,11 +110,12 @@ class SpacePassOps:
                 validation_error=msg,
                 details=build_space_pass_claim_details(data=data, page_pid=page_pid, task=task, task_html=task_html),
             )
+        begin_page_load("internalSpacePass")
         pace_client_action(self._ctx, client, priority="interactive")
         nav_token = mark_frame_nav(client)
         sleep_action_delay(self._ctx)
         try:
-            safe_click(client, live_el)
+            timed_nav_safe_click(client, live_el, page_kind="internalSpacePass", clock_fn=self._ctx.clock)
         except UnexpectedAlertPresentException:
             pass
         except SECURITY_ERRORS:
@@ -132,22 +134,17 @@ class SpacePassOps:
             self._ctx, client, nav_token
         )
         if confirm_err is not None:
-            return self._abort(
-                resolved_act,
-                confirm_err,
-                dry_run=False,
-                validation_error=confirm_err,
-                details=build_space_pass_claim_details(
-                    data=data,
-                    page_pid=page_pid,
-                    task=task,
-                    task_html=task_html,
-                    control_disappeared=False,
-                    confirm_handled=confirm_handled,
-                    confirm_text=confirm_text,
-                    clicked_control=target_ctrl,
-                ),
+            err_det = build_space_pass_claim_details(
+                data=data,
+                page_pid=page_pid,
+                task=task,
+                task_html=task_html,
+                control_disappeared=False,
+                confirm_handled=confirm_handled,
+                confirm_text=confirm_text,
+                clicked_control=target_ctrl,
             )
+            return self._abort(resolved_act, confirm_err, dry_run=False, validation_error=confirm_err, details=err_det)
 
         after_html = read_after_space_pass_claim_html(
             client, nav_token=nav_token, expect_nav=bool(navigated or confirm_handled == "accepted")

@@ -70,8 +70,26 @@ _STATION_SHIP_TOKEN_RE = re.compile(r"\b(\d{1,9})\s*x\s*(s\d{1,3})\b", re.IGNORE
 
 def estimate_resource_per_hour(total_resources: object, flight_seconds: object) -> float:
     """Return expected resource throughput per hour (`total_resources / (flight_seconds / 3600)`)."""
-    res_f = safe_finite_float(total_resources, 0.0)
-    sec_f = safe_finite_float(flight_seconds, 0.0)
+    if (
+        isinstance(total_resources, (int, float))
+        and not isinstance(total_resources, bool)
+        and isinstance(flight_seconds, (int, float))
+        and not isinstance(flight_seconds, bool)
+    ):
+        try:
+            res_f = float(total_resources)
+            sec_f = float(flight_seconds)
+        except OverflowError:
+            res_f = safe_finite_float(total_resources, 0.0)
+            sec_f = safe_finite_float(flight_seconds, 0.0)
+        else:
+            if not math.isfinite(res_f):
+                res_f = 0.0
+            if not math.isfinite(sec_f):
+                sec_f = 0.0
+    else:
+        res_f = safe_finite_float(total_resources, 0.0)
+        sec_f = safe_finite_float(flight_seconds, 0.0)
     if res_f <= 0.0 or sec_f <= 0.0:
         return 0.0
     hours = max(sec_f / 3600.0, 1.0 / 3600.0)

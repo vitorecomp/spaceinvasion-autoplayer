@@ -33,7 +33,7 @@ from backend.core.page_cost import (
     extract_attack_page_cost_params,
 )
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
-from backend.core.spy_hygiene import extract_raids_24h
+from backend.core.spy_hygiene import extract_raids_24h, extract_recent_spy_launch_map
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import (
@@ -46,6 +46,18 @@ from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._fleet_open_price import (
     evaluate_discovery_spy_with_ev,
     resolve_spy_open_price_verdict,
+)
+from backend.planner.heuristics._fleet_open_price_fast import build_open_price_fast_context, eval_spy_open_price_fast
+from backend.planner.heuristics._fleet_respy_fast import build_respy_fast_tables
+from backend.planner.heuristics._fleet_respy_math import (
+    extract_discovery_refusal_state as _extract_discovery_refusal_state,
+)
+from backend.planner.heuristics._fleet_respy_math import (
+    extract_spy_budget_counts as _extract_spy_budget_counts,
+)
+from backend.planner.heuristics._fleet_respy_math import (
+    min_flight_times_from_parts,
+    s10_rt_seconds_fast,
 )
 from backend.planner.heuristics._fleet_spy_respy import (
     _should_respy_stale_target,
@@ -99,7 +111,22 @@ def _build_spy_context_meta(
             if inf_atk:
                 attack_origins.append((normalize_coords(_safe_strategy_str(ctx.pools.origin.coords)), inf_atk))
     margin = _safe_strategy_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
+    eff_margin = margin if margin > 0.0 else 1.4
     pc_on, pc_price, _est_atk, pc_thresh = extract_attack_page_cost_params(ctx.state, cfg)
+    probe_c = _safe_strategy_str(ctx.pools.probe_planet.coords) if ctx.pools.probe_planet is not None else ""
+    fast_tables = build_respy_fast_tables(
+        ctx.state,
+        cfg,
+        attack_origins=attack_origins,
+        raid_origins=raid_origins,
+        ref_raid_ships=ref_raid_ships,
+        probe_coords=probe_c,
+        plunder_pct=plunder_pct,
+        safety_margin=eff_margin,
+    )
+    op_ctx = build_open_price_fast_context(
+        ctx.state, ctx, night_pricing=bool(getattr(cfg, "open_price_night_pricing", False))
+    )
     return _SpyContextMeta(
         plunder_pct=plunder_pct,
         spacia_prior=spacia_prior,
@@ -110,7 +137,7 @@ def _build_spy_context_meta(
         capped_floor=capped_target_cargo_floor(fleet_cargo_capacity({k: v for k, v in hulls.items() if v > 0})),
         min_loot=max(0.0, _safe_strategy_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
         min_rph=max(0.0, _safe_strategy_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
-        safety_margin=margin if margin > 0.0 else 1.4,
+        safety_margin=eff_margin,
         page_cost_threshold=pc_thresh,
         recycle_floor_48h=extract_recycle_median_rph_48h(ctx.state),
         view_price_res=enforcement_view_price_res(ctx.state, cfg=cfg, now_ts=ctx.ref_now)[0],
@@ -121,6 +148,9 @@ def _build_spy_context_meta(
         page_cost_enabled=bool(pc_on),
         page_price_res=float(pc_price),
         home_galaxy=resolve_home_galaxy(ctx.state),
+        fast_tables=fast_tables,
+        open_price_ctx=op_ctx,
+        recent_spy_launches=extract_recent_spy_launch_map(ctx.stats_sources),
     )
 
 
@@ -137,6 +167,7 @@ def _enqueue_raid_spy_action(
     *,
     open_price_verdict: OpenPriceVerdict | None = None,
     ev_note: str = "",
+    s10_flight_s_override: float | None = None,
 ) -> None:
     probe_planet = ctx.pools.probe_planet
     if probe_planet is None:
@@ -146,8 +177,12 @@ def _enqueue_raid_spy_action(
     save_res = ctx.save_res_for(probe_planet)
     max_non_save_spy = max(0, max_spy_slots - save_res)
     used_spy = ctx.used_slots_for(probe_planet)
-    s10_flight_s = estimate_fleet_flight_seconds(
-        probe_planet.coords, norm_coords, {"s10": 1}, researches=ctx.state.researches, round_trip=True
+    s10_flight_s = (
+        s10_flight_s_override
+        if s10_flight_s_override is not None
+        else estimate_fleet_flight_seconds(
+            probe_planet.coords, norm_coords, {"s10": 1}, researches=ctx.state.researches, round_trip=True
+        )
     )
     open_blocked = bool(open_price_verdict is not None and not open_price_verdict.allowed)
     can_exec_spy = bool(
@@ -167,59 +202,18 @@ def _enqueue_raid_spy_action(
         spy_reason += " [Hold: allow_galaxy_scan=false in Config]"
     if open_blocked and open_price_verdict is not None and open_price_verdict.hold_reason:
         spy_reason += f" {open_price_verdict.hold_reason}"
-    target_list.append(
-        (
-            0 if can_exec_spy else 1,
-            t_gal,
-            t_sys,
-            s10_flight_s,
-            exp_rph,
-            norm_coords,
-            PlannedAction(
-                priority="P1",
-                kind="SPY",
-                planet_id=probe_planet.planet_id,
-                planet_coords=_safe_strategy_str(probe_planet.coords),
-                target_id=10,
-                target_level=1,
-                target_name=target_label,
-                reason=spy_reason,
-                executable_now=can_exec_spy,
-            ),
-        )
+    act = PlannedAction(
+        priority="P1",
+        kind="SPY",
+        planet_id=probe_planet.planet_id,
+        planet_coords=_safe_strategy_str(probe_planet.coords),
+        target_id=10,
+        target_level=1,
+        target_name=target_label,
+        reason=spy_reason,
+        executable_now=can_exec_spy,
     )
-
-
-def _extract_spy_budget_counts(stats_sources: Sequence[Mapping[str, object]]) -> tuple[int, int, int]:
-    for src in stats_sources:
-        raw_budget = src.get("spy_budget_24h")
-        if isinstance(raw_budget, Mapping):
-            return (
-                max(0, _safe_strategy_int(raw_budget.get("unspied", raw_budget.get("unspied_24h", 0)), 0)),
-                max(0, _safe_strategy_int(raw_budget.get("respy", raw_budget.get("respy_24h", 0)), 0)),
-                max(0, _safe_strategy_int(raw_budget.get("discovery_spies_1h", 0), 0)),
-            )
-    return 0, 0, 0
-
-
-def _extract_discovery_refusal_state(
-    stats_sources: Sequence[Mapping[str, object]],
-    *,
-    ref_now: float,
-) -> tuple[bool, float, int]:
-    for src in stats_sources:
-        raw_state = src.get("discovery_refusal_state")
-        if not isinstance(raw_state, Mapping):
-            continue
-        hour_end = _safe_strategy_float(raw_state.get("utc_hour_end"), 0.0)
-        if hour_end > 0.0 and ref_now >= hour_end:
-            return False, 0.0, 0
-        return (
-            bool(raw_state.get("paused", False)),
-            _safe_strategy_float(raw_state.get("paused_until_ts"), 0.0),
-            max(0, _safe_strategy_int(raw_state.get("consecutive_refusals"), 0)),
-        )
-    return False, 0.0, 0
+    target_list.append((0 if can_exec_spy else 1, t_gal, t_sys, s10_flight_s, exp_rph, norm_coords, act))
 
 
 def _merge_spy_actions_with_budget(
@@ -276,6 +270,25 @@ def _merge_spy_actions_with_budget(
     ]
 
 
+def _resolve_respy_open_price(
+    raw: Mapping[str, object], ctx: _FleetContext, meta: _SpyContextMeta, spied_res: Resources, res: Resources
+) -> OpenPriceVerdict:
+    if meta.open_price_ctx is not None:
+        pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
+        return eval_spy_open_price_fast(
+            meta.open_price_ctx,
+            probe_pid=pid,
+            raw=raw,
+            plunder_pct=meta.plunder_pct,
+            is_respy=True,
+            spied_res=spied_res,
+            res=res,
+        )
+    return resolve_spy_open_price_verdict(
+        raw, ctx, plunder_pct=meta.plunder_pct, is_respy=True, spied_res=spied_res, res=res
+    )
+
+
 def _handle_occupied_spy(
     raw: Mapping[str, object],
     coords: str,
@@ -301,17 +314,36 @@ def _handle_occupied_spy(
     """Consider queueing SPY for an eligible occupied target; return True if target should skip raiding."""
     is_unspied_or_tut = bool(ctx.tutorial_spy_pending or not has_intel)
     if is_occupied_spy_blocked_by_hygiene(
-        raw, norm_coords, slot, spied_ts=spied_ts, is_spacia=is_spacia, status_color=status_color, ctx=ctx
+        raw,
+        norm_coords,
+        slot,
+        spied_ts=spied_ts,
+        is_spacia=is_spacia,
+        status_color=status_color,
+        ctx=ctx,
+        recent_launches=meta.recent_spy_launches,
     ):
         return is_unspied_or_tut
+    ft = meta.fast_tables
+    pre_rt_s: float | None = None
     if not ctx.tutorial_spy_pending and meta.raid_origins:
-        out_s, _ = min_flight_times_seconds(
-            meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
-        )
+        if ft is not None and ft.raid_origin_parts:
+            out_s, pre_rt_s = min_flight_times_from_parts(
+                ft.raid_origin_parts, norm_coords, sqrt_speed=ft.ref_raid_sqrt_speed
+            )
+        else:
+            out_s, pre_rt_s = min_flight_times_seconds(
+                meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
+            )
         if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
             return is_unspied_or_tut
+    s10_rt = (
+        s10_rt_seconds_fast(ft.probe_origin_parts, norm_coords, s10_sqrt_speed=ft.s10_sqrt_speed)
+        if (ft is not None and ctx.pools.probe_planet is not None)
+        else None
+    )
     if is_unspied_or_tut:
-        disc_res = evaluate_discovery_spy_with_ev(raw, norm_coords, cfg, ctx, meta)
+        disc_res = evaluate_discovery_spy_with_ev(raw, norm_coords, cfg, ctx, meta, precomputed_rt_s=pre_rt_s)
         if disc_res is not None:
             op_verdict, ev_note, exp_rph_score = disc_res
             _enqueue_raid_spy_action(
@@ -326,6 +358,7 @@ def _handle_occupied_spy(
                 unspied_spies,
                 open_price_verdict=op_verdict,
                 ev_note=ev_note,
+                s10_flight_s_override=s10_rt,
             )
         return True
     if stale_intel:
@@ -333,9 +366,7 @@ def _handle_occupied_spy(
             raw, slot, spied_ts, spied_res, res, clean_fleet, clean_defense, cfg, ctx, meta
         )
         if respy_rph is not None:
-            op_verdict = resolve_spy_open_price_verdict(
-                raw, ctx, plunder_pct=meta.plunder_pct, is_respy=True, spied_res=spied_res, res=res
-            )
+            op_verdict = _resolve_respy_open_price(raw, ctx, meta, spied_res, res)
             _enqueue_raid_spy_action(
                 coords,
                 norm_coords,
@@ -347,6 +378,7 @@ def _handle_occupied_spy(
                 ctx,
                 respy_spies,
                 open_price_verdict=op_verdict,
+                s10_flight_s_override=s10_rt,
             )
     return False
 

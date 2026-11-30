@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from dataclasses import dataclass
+import inspect
 from pathlib import Path
 import threading
 import time
+from typing import Protocol
 
 from backend.core.bounded_poll import run_bounded_poll
+from backend.core.model import GameState
+from backend.session._browser_restart import verify_client_game_ready
 from backend.session.auth import (
     DEFAULT_SESSIONS_DIR,
     AntiBotChallengeError,
@@ -18,10 +23,104 @@ from backend.session.auth import (
     TwoFactorRequiredError,
 )
 from backend.session.browser import DEFAULT_DEBUG_HOST, DEFAULT_PROFILE_ROOT, BrowserConfig, BrowserLoginResult
-from backend.session.client import RateLimitError
+from backend.session.client import GameBrowserClient, RateLimitError
+from backend.session.limiter import PageViewLimiter
 
 _EXPECT_LOGIN_FORM_LOCAL = threading.local()
 _LAST_LOGIN_OUTCOME_LOCAL = threading.local()
+_VERIFIED_READY_LOCAL = threading.local()
+
+
+class _EnsureVerifyCtxProto(Protocol):
+    @property
+    def debug_port(self) -> int: ...
+    @property
+    def page_limiter(self) -> PageViewLimiter: ...
+    @property
+    def max_limiter_wait(self) -> float | None: ...
+    @property
+    def ensure_session_fn(self) -> Callable[[], None]: ...
+    @property
+    def client_factory(self) -> Callable[[int], AbstractContextManager[GameBrowserClient]]: ...
+
+
+@dataclass
+class _VerifiedReadyBox:
+    page_limiter: PageViewLimiter
+    max_limiter_wait: float | None
+    monotonic_fn: Callable[[], float]
+    captured: bool = False
+    snapshot: GameState | None = None
+    current_url: str | None = None
+    verify_seconds: float = 0.0
+
+
+def _supports_kw(fn: object, kw_name: str) -> bool:
+    if not callable(fn):
+        return False
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD:
+            return True
+        if param.name == kw_name and param.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+    return False
+
+
+def _capture_verified_client(box: _VerifiedReadyBox, client: object) -> None:
+    t0 = box.monotonic_fn()
+    snap, cur_url = verify_client_game_ready(client)
+    box.captured = True
+    box.snapshot = snap
+    box.current_url = cur_url
+    box.verify_seconds = max(0.0, box.monotonic_fn() - t0)
+
+
+def _verify_ready_driver_into_box(box: _VerifiedReadyBox, driver: object) -> None:
+    client = GameBrowserClient(
+        driver,  # type: ignore[arg-type]
+        detach_on_close=True,
+        page_limiter=box.page_limiter,
+        max_limiter_wait=box.max_limiter_wait,
+    )
+    _capture_verified_client(box, client)
+
+
+def ensure_verified_game_session(
+    ctx: _EnsureVerifyCtxProto,
+    *,
+    fresh_login: bool = False,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> tuple[GameState, str | None, float | None]:
+    """Ensure game session and verify frames/planets on the same attached driver when possible."""
+    box = _VerifiedReadyBox(
+        page_limiter=ctx.page_limiter,
+        max_limiter_wait=ctx.max_limiter_wait,
+        monotonic_fn=monotonic_fn,
+    )
+    prev = _VERIFIED_READY_LOCAL.__dict__.get("box")
+    _VERIFIED_READY_LOCAL.box = box
+    login_seconds: float | None = None
+    try:
+        t0 = monotonic_fn()
+        ctx.ensure_session_fn()
+        if fresh_login:
+            verify_s = box.verify_seconds if box.captured else 0.0
+            login_seconds = round(max(0.0, monotonic_fn() - t0 - verify_s), 3)
+    finally:
+        _VERIFIED_READY_LOCAL.box = prev
+
+    if box.captured and box.snapshot is not None:
+        return box.snapshot, box.current_url, login_seconds
+    with ctx.client_factory(ctx.debug_port) as client:
+        snap, cur_url = verify_client_game_ready(client)
+    return snap, cur_url, login_seconds
 
 
 @contextmanager
@@ -89,14 +188,18 @@ def _run_browser_login_attach(
         attach=attach,
         detach=True,
     )
-    res = login_fn(
-        creds=creds,
-        config=cfg,
-        session_dir=sessions_dir,
-        require_in_game=True,
-        fresh_login=fresh_login,
-        expect_login_form=expect_login_form,
-    )
+    login_kwargs: dict[str, object] = {
+        "creds": creds,
+        "config": cfg,
+        "session_dir": sessions_dir,
+        "require_in_game": True,
+        "fresh_login": fresh_login,
+        "expect_login_form": expect_login_form,
+    }
+    box = _VERIFIED_READY_LOCAL.__dict__.get("box")
+    if isinstance(box, _VerifiedReadyBox) and _supports_kw(login_fn, "on_session_ready"):
+        login_kwargs["on_session_ready"] = lambda drv, _res: _verify_ready_driver_into_box(box, drv)
+    res = login_fn(**login_kwargs)
     _record_login_outcome(res)
     record_universe_fn(eff_host, debug_port, res)
 
@@ -167,7 +270,11 @@ def run_ensure_debug_browser_ready(
             attach_fn(port=debug_port) if eff_host == "127.0.0.1" else attach_fn(port=debug_port, host=eff_host)
         )
         with attach_ctx as client:
-            client.ensure_in_game()  # type: ignore[attr-defined]
+            box = _VERIFIED_READY_LOCAL.__dict__.get("box")
+            if isinstance(box, _VerifiedReadyBox):
+                _capture_verified_client(box, client)
+            else:
+                client.ensure_in_game()  # type: ignore[attr-defined]
     except (RateLimitError, AntiBotChallengeError, TwoFactorRequiredError, LoginRejectedError):
         raise
     except SpaceInvasionAuthError:
@@ -189,6 +296,7 @@ def run_ensure_debug_browser_ready(
 __all__ = [
     "capture_browser_login_outcome",
     "consume_last_browser_login_outcome",
+    "ensure_verified_game_session",
     "expect_login_form_scope",
     "is_expect_login_form_scope",
     "run_ensure_debug_browser_ready",
