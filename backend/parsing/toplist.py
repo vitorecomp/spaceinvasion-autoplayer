@@ -266,10 +266,27 @@ def build_toplist_page_query(
     return f"action=internalToplist&playerType={clean_player}&pointType={clean_point}&place={clean_place}"
 
 
+def extract_toplist_selected_point_type(html: str) -> str | None:
+    """Return explicitly ``selected`` ``select[name='pointType']`` option value, or ``None``."""
+    raw_html = html if isinstance(html, str) else ""
+    if not raw_html.strip():
+        return None
+    soup = BeautifulSoup(raw_html, "html.parser")
+    sel_point = soup.find("select", attrs={"name": "pointType"})
+    if not isinstance(sel_point, Tag):
+        return None
+    for opt in sel_point.find_all("option"):
+        if opt.has_attr("selected"):
+            val = (attr_opt_str(opt, "value") or "").strip()
+            return val or None
+    return None
+
+
 __all__ = [
     "ToplistEntry",
     "ToplistPage",
     "build_toplist_page_query",
+    "extract_toplist_selected_point_type",
     "parse_toplist_html",
     "resolve_toplist_place_for_rank",
 ]

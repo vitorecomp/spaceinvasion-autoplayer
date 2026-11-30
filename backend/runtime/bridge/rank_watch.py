@@ -23,27 +23,28 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status, merge_ctx_hostile_state
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
+from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts
 from backend.runtime.bridge._intel_messages import is_real_client_method
+from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
 META_RANK_WATCH_STATUS: str = "rank_watch_status"
+_EMPTY_RW_STATUS: dict[str, object] = {
+    "day_utc": "",
+    "read_ts": 0.0,
+    "own_rank": None,
+    "pages_read": 0,
+    "targets_stored": 0,
+    "last_result": "",
+}
 
 
 @dataclass
 class _RankWatchRuntime:
     hydrated: bool = False
-    status: dict[str, object] = field(
-        default_factory=lambda: {
-            "day_utc": "",
-            "read_ts": 0.0,
-            "own_rank": None,
-            "pages_read": 0,
-            "targets_stored": 0,
-            "last_result": "",
-        }
-    )
+    status: dict[str, object] = field(default_factory=lambda: dict(_EMPTY_RW_STATUS))
     mem_samples: list[ToplistSample] = field(default_factory=list)
 
 
@@ -53,8 +54,7 @@ _RW_BY_CTX: WeakKeyDictionary[BridgeContext, _RankWatchRuntime] = WeakKeyDiction
 
 def _rw_rt(ctx: BridgeContext) -> _RankWatchRuntime:
     with _RW_LOCK:
-        rt = _RW_BY_CTX.get(ctx)
-        if rt is None:
+        if (rt := _RW_BY_CTX.get(ctx)) is None:
             rt = _RankWatchRuntime()
             _RW_BY_CTX[ctx] = rt
         return rt
@@ -62,14 +62,7 @@ def _rw_rt(ctx: BridgeContext) -> _RankWatchRuntime:
 
 def _normalize_status(raw: object) -> dict[str, object]:
     if not isinstance(raw, Mapping):
-        return {
-            "day_utc": "",
-            "read_ts": 0.0,
-            "own_rank": None,
-            "pages_read": 0,
-            "targets_stored": 0,
-            "last_result": "",
-        }
+        return dict(_EMPTY_RW_STATUS)
     rk = coerce_optional_int(raw.get("own_rank"), None)
     return {
         "day_utc": bounded_api_str(raw.get("day_utc"), default="")[:16],
@@ -161,6 +154,39 @@ def _menu_has_toplist_link(client: GameBrowserClient) -> bool:
         return True
 
 
+def check_toplist_read_guards(
+    ctx: BridgeContext,
+    state: GameState | None = None,
+    *,
+    now_ts: float | None = None,
+) -> tuple[bool, str, GameState | None]:
+    """Check gate/pause, rate-limit, hostile-alert, and probation guards shared by daily & manual reads."""
+    eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
+    eff_state = merge_ctx_hostile_state(ctx, state, now_ts=eff_now) or state
+    if is_universe_mismatch_blocked(ctx):
+        return False, "universe_mismatch", eff_state
+    if ctx.bot_control.get("captcha_blocked"):
+        return False, "captcha_blocked", eff_state
+    if ctx.bot_control.get("login_blocked"):
+        return False, "login_blocked", eff_state
+    if ctx.bot_control.get("paused"):
+        return False, "gate_or_paused", eff_state
+    if ctx.rate_limit_remaining() > 0.0:
+        return False, "rate_limited", eff_state
+    if has_active_hostile_attack(eff_state, now_ts=eff_now) or bool(
+        get_carried_hostile_alerts(ctx, eff_state, now_ts=eff_now)
+    ):
+        return False, "hostile_alert_open", eff_state
+    if eff_state is not None and any(
+        is_attack_alert_active(fa, now_ts=eff_now) or bool(fa.hostile) for fa in (eff_state.fleet_alerts or ())
+    ):
+        return False, "fleet_alert_open", eff_state
+    prob = get_ctx_gate_probation_status(ctx, state=eff_state, now_ts=eff_now)
+    if prob.active or prob.gate_active or prob.boot_active:
+        return False, "probation_active", eff_state
+    return True, "ok", eff_state
+
+
 def is_rank_watch_sync_due(
     ctx: BridgeContext,
     state: GameState | None = None,
@@ -173,22 +199,11 @@ def is_rank_watch_sync_due(
     today_utc = utc_day_key(eff_now)
     if priority != "normal":
         return False, "non_normal_priority", today_utc
-    if ctx.rate_limit_remaining() > 0.0:
-        return False, "rate_limited", today_utc
-    if ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked") or ctx.bot_control.get("paused"):
-        return False, "gate_or_paused", today_utc
-    eff_state = merge_ctx_hostile_state(ctx, state, now_ts=eff_now) or state
-    if has_active_hostile_attack(eff_state, now_ts=eff_now):
-        return False, "hostile_alert_open", today_utc
-    if eff_state is not None and any(
-        is_attack_alert_active(fa, now_ts=eff_now) or bool(fa.hostile) for fa in (eff_state.fleet_alerts or ())
-    ):
-        return False, "fleet_alert_open", today_utc
+    allowed, reason, _eff_state = check_toplist_read_guards(ctx, state, now_ts=eff_now)
+    if not allowed:
+        return False, reason, today_utc
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return False, "quiet_hours", today_utc
-    prob = get_ctx_gate_probation_status(ctx, state=eff_state, now_ts=eff_now)
-    if prob.active or prob.gate_active or prob.boot_active:
-        return False, "probation_active", today_utc
     cur = get_rank_watch_status(ctx)
     if str(cur.get("day_utc") or "") == today_utc:
         return False, "already_synced_today_utc", today_utc
@@ -220,32 +235,28 @@ def _open_page2(
     return raw if isinstance(raw, str) else ""
 
 
-def _store_parsed_page(
+def store_parsed_toplist_page(
     ctx: BridgeContext,
     page: ToplistPage,
     *,
-    today_utc: str,
+    day_utc: str,
     fallback_place: int,
+    point_type: str | None = None,
     ts: float,
 ) -> int:
+    """Persist one parsed `ToplistPage` to `toplist_snapshots` (keeping Total-only memory fallback isolated)."""
     if not page.entries:
         return 0
+    store_pt = str(point_type or page.point_type or "1").strip() or "1"
     page_place = page.place if page.place > 0 else fallback_place
     if ctx.db is not None:
         rows = [{"rank": e.rank, "name": e.name, "alliance": e.alliance, "points": e.points} for e in page.entries]
-        return ctx.db.record_toplist_snapshot(
-            rows, day_utc=today_utc, page_place=page_place, point_type=page.point_type, ts=ts
-        )
+        return ctx.db.record_toplist_snapshot(rows, day_utc=day_utc, page_place=page_place, point_type=store_pt, ts=ts)
+    if store_pt != "1":
+        return len(page.entries)
     rt = _rw_rt(ctx)
     samples = [
-        ToplistSample(
-            ts=ts,
-            day_utc=today_utc,
-            rank=e.rank,
-            name=e.name,
-            alliance=e.alliance,
-            points=e.points,
-        )
+        ToplistSample(ts=ts, day_utc=day_utc, rank=e.rank, name=e.name, alliance=e.alliance, points=e.points)
         for e in page.entries
     ]
     with _RW_LOCK:
@@ -288,7 +299,9 @@ def sync_rank_watch_if_due(
         if not page1.entries:
             return False
         pages_read += 1
-        stored_total += _store_parsed_page(ctx, page1, today_utc=today_utc, fallback_place=0, ts=eff_now)
+        stored_total += store_parsed_toplist_page(
+            ctx, page1, day_utc=today_utc, fallback_place=0, point_type="1", ts=eff_now
+        )
 
         target_place = resolve_toplist_place_for_rank(own_rank, page1.place_options)
         if (
@@ -300,11 +313,7 @@ def sync_rank_watch_if_due(
         ):
             try:
                 html2 = _open_page2(
-                    client,
-                    target_place,
-                    point_type=page1.point_type,
-                    player_type=page1.player_type,
-                    priority=priority,
+                    client, target_place, point_type="1", player_type=page1.player_type, priority=priority
                 )
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
                 raise
@@ -314,8 +323,8 @@ def sync_rank_watch_if_due(
             page2 = parse_toplist_html(html2)
             if page2.entries:
                 pages_read += 1
-                stored_total += _store_parsed_page(
-                    ctx, page2, today_utc=today_utc, fallback_place=target_place, ts=eff_now
+                stored_total += store_parsed_toplist_page(
+                    ctx, page2, day_utc=today_utc, fallback_place=target_place, point_type="1", ts=eff_now
                 )
 
     _record_status(
@@ -367,9 +376,11 @@ def load_rank_watch_inputs_for_ctx(
 
 __all__ = [
     "META_RANK_WATCH_STATUS",
+    "check_toplist_read_guards",
     "get_rank_watch_cache_sig",
     "get_rank_watch_status",
     "is_rank_watch_sync_due",
     "load_rank_watch_inputs_for_ctx",
+    "store_parsed_toplist_page",
     "sync_rank_watch_if_due",
 ]

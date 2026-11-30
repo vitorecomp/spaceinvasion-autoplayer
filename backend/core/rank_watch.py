@@ -26,6 +26,15 @@ MIN_OWN_PACE_SECONDS: float = 180.0
 PASS_DATE_NEVER_AT_THIS_PACE: str = "never at this pace"
 PASS_DATE_ALREADY_AHEAD: str = "passed"
 RANK_WATCH_PAGE_PURPOSE: str = "rank_watch"
+MAX_TOPLIST_READ_PAGE_VIEWS: int = 4
+ALLOWED_TOPLIST_POINT_TYPES: tuple[str, ...] = ("1", "2", "3", "4", "6")
+TOPLIST_POINT_TYPES: dict[str, str] = {
+    "1": "Total",
+    "2": "Spaceship/Defence",
+    "3": "Building",
+    "4": "Research",
+    "6": "Spice",
+}
 
 
 @dataclass(frozen=True)
@@ -323,13 +332,16 @@ def compute_rank_watch_payload(
 
 __all__ = [
     "AHEAD_WATCH_COUNT",
+    "ALLOWED_TOPLIST_POINT_TYPES",
     "BENCHMARK_WATCH_RANKS",
     "MAX_GAIN_WINDOW_DAYS",
     "MAX_PASS_HORIZON_DAYS",
+    "MAX_TOPLIST_READ_PAGE_VIEWS",
     "MIN_OWN_PACE_SECONDS",
     "PASS_DATE_ALREADY_AHEAD",
     "PASS_DATE_NEVER_AT_THIS_PACE",
     "RANK_WATCH_PAGE_PURPOSE",
+    "TOPLIST_POINT_TYPES",
     "ToplistSample",
     "compute_our_daily_gain",
     "compute_rank_watch_payload",

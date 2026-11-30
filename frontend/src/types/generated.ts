@@ -2790,6 +2790,39 @@ export interface SynthUpgradePayload {
   [key: string]: any;
 }
 
+export interface ToplistEntryPayload {
+  rank?: number;
+  name?: string;
+  alliance?: string;
+  points?: number;
+  [key: string]: any;
+}
+
+export interface ToplistReadPayload {
+  ok?: boolean;
+  command?: string;
+  action?: string;
+  dry_run?: boolean;
+  executed?: boolean;
+  allowed?: boolean;
+  blocked_reason?: string;
+  point_type?: string;
+  point_type_label?: string;
+  place?: number;
+  actual_place?: number;
+  place_options?: number[];
+  day_utc?: string;
+  query?: string;
+  max_page_views?: number;
+  page_views_used?: number;
+  would_store_rows?: boolean;
+  stored_rows?: number;
+  row_count?: number;
+  entries?: ToplistEntryPayload[];
+  message?: string;
+  [key: string]: any;
+}
+
 export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
   "schema_version": 1,
   "planner_modes": [

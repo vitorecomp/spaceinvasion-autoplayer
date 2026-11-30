@@ -22,6 +22,7 @@ from backend.runtime.api.handlers._exec_space_pass import register_space_pass_ha
 from backend.runtime.api.handlers._exec_synth import register_synth_handlers
 from backend.runtime.api.handlers._exec_synth_upgrade import register_synth_upgrade_handlers
 from backend.runtime.api.handlers._exec_teleporter import register_teleporter_handlers
+from backend.runtime.api.handlers._exec_toplist import register_toplist_handlers
 from backend.runtime.api.handlers.exec_specialization import register_specialization_handlers
 from backend.runtime.api.registry import CommandRegistry
 
@@ -48,3 +49,4 @@ def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
     register_missions_handlers(registry)
     register_inventory_handlers(registry)
     register_inventory_activate_handlers(registry)
+    register_toplist_handlers(registry)

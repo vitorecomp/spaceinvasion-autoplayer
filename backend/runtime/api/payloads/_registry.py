@@ -117,6 +117,8 @@ from backend.runtime.api.payloads.navigate import (
     ShopClaimReceivedPayload,
     ShopInspectPayload,
     ShopUpgradeItemPayload,
+    ToplistEntryPayload,
+    ToplistReadPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
@@ -358,6 +360,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SynthUpgradePlanItemPayload,
     SynthUpgradeStepPayload,
     SynthUpgradePayload,
+    ToplistEntryPayload,
+    ToplistReadPayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]
