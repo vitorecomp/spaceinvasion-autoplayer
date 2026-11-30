@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 import time
 
 from backend.core import catalog as game_data
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import merge_hostile_attack_alerts
 from backend.core.model import GameState, PlanetState, QueueJob, ResearchOffer
@@ -14,8 +15,12 @@ from backend.core.research_queue_state import active_research_queue_jobs, is_que
 from backend.core.shipyard_ledger import is_shipyard_queue_job
 from backend.planner.heuristics import _resources_from_dict
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float
-from backend.runtime.bridge._hostile_lifecycle import get_carried_hostile_alerts, resolve_bridge_now_wall
+from backend.runtime.bridge._helpers import safe_api_float, sanitize_json_dict
+from backend.runtime.bridge._hostile_lifecycle import (
+    get_carried_hostile_alerts,
+    resolve_bridge_now_wall,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._hostile_unseen_ttl import filter_carried_active_alerts
 from backend.runtime.bridge._state_raid_targets import enrich_raid_target_rows
 
@@ -323,8 +328,42 @@ def _stamp_and_merge_colony_building_queues(
     return replace(state, active_queues=tuple(stamped)) if changed else state
 
 
+def refresh_cached_economy_for_ctx(
+    ctx: BridgeContext,
+    state: GameState,
+    merge_economy_fn: Callable[[GameState], GameState],
+) -> GameState:
+    """Refresh economy rates onto a cached state while preserving `last_recorded_state_obj` identity."""
+    was_recorded = state is ctx.last_recorded_state_obj
+    merged = merge_economy_fn(state)
+    with ctx.state_lock:
+        if ctx.last_state is state:
+            ctx.last_state = merged
+            if was_recorded:
+                ctx.last_recorded_state_obj = merged
+    return merged
+
+
+def build_serialized_enriched_state(
+    ctx: BridgeContext,
+    *,
+    serialized: dict[str, object],
+    custom_names: Mapping[str, str],
+    sweep_in_progress: bool,
+) -> dict[str, object]:
+    """Attach bridge metadata fields onto serialized `GameState` payload inside `PreSanitizedJsonDict`."""
+    serialized["custom_planet_names"] = dict(custom_names)
+    serialized["buildings_fetched"] = bool(ctx.last_buildings_fetched)
+    serialized["seconds_since_last_valid_home_observation"] = resolve_seconds_since_last_valid_home_observation(ctx)
+    if sweep_in_progress:
+        serialized["sweep_in_progress"] = True
+    return PreSanitizedJsonDict(sanitize_json_dict(serialized))
+
+
 __all__ = [
+    "build_serialized_enriched_state",
     "carry_forward_prev_queues_and_metadata",
     "enrich_raid_target_rows",
     "merge_cached_offers_into_state",
+    "refresh_cached_economy_for_ctx",
 ]

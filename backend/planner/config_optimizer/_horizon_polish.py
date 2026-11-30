@@ -18,6 +18,7 @@ from backend.planner.config_optimizer._horizon_polish_moves import (
 from backend.planner.config_optimizer._horizon_tables import HorizonTables
 from backend.planner.config_optimizer.constants import IntArray
 from backend.planner.config_optimizer.horizon_sim import HorizonSimOutcome, simulate_horizon
+from backend.planner.parallel import PlannerPool
 
 
 def tighten_pig_balance(
@@ -218,6 +219,7 @@ def _run_planet_polish_rounds(
     progress_cb: Callable[[str, float], None] | None = None,
     prog_lo: float = 0.50,
     prog_hi: float = 0.90,
+    pool: PlannerPool | None = None,
 ) -> tuple[IntArray, HorizonSimOutcome, float, int]:
     evals = 0
     r_list = best_r.tolist()
@@ -274,6 +276,7 @@ def _run_planet_polish_rounds(
                 progress_cb=progress_cb,
                 phase="horizon_polish",
                 prog=cur_prog,
+                pool=pool,
             )
             evals += mev
             if mv_b is not None and mv_o is not None:
@@ -297,6 +300,7 @@ def polish_horizon_candidate(
     progress_cb: Callable[[str, float], None] | None = None,
     prog_lo: float = 0.50,
     prog_hi: float = 0.90,
+    pool: PlannerPool | None = None,
 ) -> tuple[IntArray, IntArray, HorizonSimOutcome, int]:
     """Run full-planet swap, shipyard-toggle, research, hub-lab, and Pig-balance polish on one Stage-1 seed."""
     best_b, best_r, best_out = start_b.copy(), start_r.copy(), start_out
@@ -318,10 +322,11 @@ def polish_horizon_candidate(
         progress_cb=progress_cb,
         prog_lo=prog_lo,
         prog_hi=prog_mid,
+        pool=pool,
     )
     evals += ep
     best_b, best_out, elab = polish_hub_lab(
-        tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_mid
+        tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_mid, pool=pool
     )
     evals += elab
     prev_r = best_r.copy()
@@ -330,7 +335,7 @@ def polish_horizon_candidate(
     )
     evals += er
     best_b, best_out, epr, pruned = prune_negative_roi_levels(
-        tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_tail
+        tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_tail, pool=pool
     )
     evals += epr
     if pruned or not (best_r == prev_r).all():
@@ -347,10 +352,11 @@ def polish_horizon_candidate(
             progress_cb=progress_cb,
             prog_lo=prog_tail,
             prog_hi=prog_hi,
+            pool=pool,
         )
         evals += e_post
         best_b, best_out, epr2, _ = prune_negative_roi_levels(
-            tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_hi
+            tables, best_b, best_r, best_out, horizon_years, objective, progress_cb=progress_cb, prog=prog_hi, pool=pool
         )
         evals += epr2
     best_b, best_out, e2 = tighten_pig_balance(

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 import json
 import math
 import threading
 import time
+from typing import Protocol
 
 from backend.core.catalog import cap_json_int
 from backend.core.catalog.json_sanitize import safe_key
@@ -142,6 +143,7 @@ class _GatewayCore:
     _own_non_telemetry_xids: set[int]
     _telemetry_accounted_xids: set[int]
     _last_slot_history_sig: tuple[float, tuple[str, ...]] | None
+    _last_recorded_exec_action_id: int
 
     def _bump_change(self, *, telemetry: bool = True) -> None:
         with self._change_lock:
@@ -242,6 +244,111 @@ class _GatewayCore:
             return query_executed_transmitter_bursts_in_window(session, since_ts=since_ts, until_ts=until_ts)
 
 
+class _ActionRowProto(Protocol):
+    @property
+    def id(self) -> int: ...
+
+    @property
+    def executed(self) -> bool: ...
+
+    @property
+    def dry_run(self) -> bool: ...
+
+
+class _TelemetryHwmRepoProto(Protocol):
+    def list_recent_actions(self, *, limit: int = 25) -> Sequence[_ActionRowProto]: ...
+
+    def record_tutorial_progress(
+        self,
+        *,
+        step: int,
+        total_steps: int,
+        tasks: Sequence[Mapping[str, object]],
+        reward_text: str,
+        can_complete: bool,
+        ts: float,
+    ) -> object: ...
+
+    def complete_open_tutorial_steps(self, *, ts: float) -> object: ...
+
+
+class _TutorialTaskProto(Protocol):
+    @property
+    def description(self) -> str: ...
+
+    @property
+    def category(self) -> str: ...
+
+    @property
+    def current(self) -> int: ...
+
+    @property
+    def target(self) -> int: ...
+
+    @property
+    def completed(self) -> bool: ...
+
+
+class _TutorialProto(Protocol):
+    @property
+    def step(self) -> int: ...
+
+    @property
+    def total_steps(self) -> int: ...
+
+    @property
+    def tasks(self) -> Sequence[_TutorialTaskProto]: ...
+
+    @property
+    def reward_text(self) -> str: ...
+
+    @property
+    def can_complete(self) -> bool: ...
+
+
+def sync_snapshot_tutorial_progress(
+    telemetry: _TelemetryHwmRepoProto,
+    tutorial: _TutorialProto | None,
+    now_ts: float,
+) -> None:
+    """Persist tutorial task state or complete open tutorial steps within the snapshot TX."""
+    if tutorial is None:
+        telemetry.complete_open_tutorial_steps(ts=now_ts)
+        return
+    tasks_payload = [
+        {
+            "description": t.description,
+            "category": t.category,
+            "current": cap_json_int(_safe_int(t.current, 0)),
+            "target": cap_json_int(_safe_int(t.target, 0)),
+            "completed": bool(t.completed),
+        }
+        for t in tutorial.tasks
+    ]
+    telemetry.record_tutorial_progress(
+        step=int(tutorial.step),
+        total_steps=int(tutorial.total_steps),
+        tasks=tasks_payload,
+        reward_text=str(tutorial.reward_text),
+        can_complete=bool(tutorial.can_complete),
+        ts=now_ts,
+    )
+
+
+def attach_escape_snapshot_hwm(
+    telemetry: _TelemetryHwmRepoProto,
+    latest_meta: dict[str, object],
+    recorded_exec_action_id: int,
+    now_ts: float,
+) -> None:
+    """Embed `escape_snapshot_hwm` inside `latest_meta` atomically before persisting `latest_game_state`."""
+    recent = telemetry.list_recent_actions(limit=10)
+    db_exec_id = max((int(r.id) for r in recent if r.executed and not r.dry_run), default=0)
+    hwm_id = max(int(recorded_exec_action_id) if recorded_exec_action_id > 0 else 0, db_exec_id)
+    if hwm_id > 0:
+        latest_meta["escape_snapshot_hwm"] = {"action_id": hwm_id, "ts": now_ts}
+
+
 __all__ = [
     "_GatewayCore",
     "_clean_str",
@@ -249,6 +356,8 @@ __all__ = [
     "_loads_list",
     "_safe_float",
     "_safe_int",
+    "attach_escape_snapshot_hwm",
     "notification_to_dict",
     "server_day_key",
+    "sync_snapshot_tutorial_progress",
 ]

@@ -12,6 +12,7 @@ from selenium.common.exceptions import (
 )
 
 from backend.core import catalog
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords
 from backend.parsing.models import GameState
 from backend.session.client._protocols import (
@@ -332,6 +333,19 @@ def navigate_and_select_planet_impl(
     reuse_current: bool = True,
 ) -> str:
     """Navigate `F_Hauptframe` to `menu_action` and switch to `planet_id` if needed."""
+    if menu_action == "internalFleet" and is_p0_escape_fast_active():
+        from backend.session.executor._fleet_p0_fast import is_p0_client_dom_warm, navigate_fleet_p0_warm
+
+        if is_p0_client_dom_warm(client):
+            return navigate_fleet_p0_warm(
+                ctx,
+                client,
+                state,
+                planet_id,
+                active_planet_confirmed=active_planet_confirmed,
+                reuse_current=reuse_current,
+                navigate_fleet_fn=_navigate_fleet_planet,
+            )
     call_with_interactive_priority(client.ensure_in_game)
     if menu_action == "internalFleet":
         return _navigate_fleet_planet(

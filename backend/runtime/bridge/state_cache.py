@@ -5,16 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 import time
 
-from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
+from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
-from backend.runtime.bridge._helpers import GalaxyScanInProgressError, sanitize_json_dict
+from backend.runtime.bridge._helpers import GalaxyScanInProgressError
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
-from backend.runtime.bridge._hostile_lifecycle import (
-    resolve_bridge_now_wall,
-    resolve_seconds_since_last_valid_home_observation,
-)
+from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_watch import (
     maybe_record_client_tutorial_capture,
     read_client_snapshot_meta,
@@ -28,6 +25,7 @@ from backend.runtime.bridge._lock_timing import (
     note_state_read_start,
     timed_state_phase,
 )
+from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager, flush_p0_deferred_persist
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
 from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
@@ -35,6 +33,7 @@ from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
     merge_economy_rates_for_ctx,
+    notify_snapshot_client_hooks,
     refresh_raid_targets_for_ctx,
     resolve_get_state_cache_hit,
     resolve_state_read_plan,
@@ -42,9 +41,11 @@ from backend.runtime.bridge._state_helpers import (
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
+    build_serialized_enriched_state,
     carry_forward_prev_queues_and_metadata,
     enrich_raid_target_rows,
     merge_cached_offers_into_state,
+    refresh_cached_economy_for_ctx,
 )
 from backend.runtime.bridge._tick_sync_budget import run_live_state_fetch_locked
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -146,17 +147,13 @@ class StateCacheService:
                 raise TypeError(f"Expected GameState from read_full_snapshot, got {type(raw_snap).__name__}")
             verify_or_stamp_live_universe(self._ctx, raw_snap)
             bonus_seen, bu_seen, tut_cap, _obs = read_client_snapshot_meta(client)
-            if bonus_seen is not None and self._on_note_daily_bonus is not None:
-                try:
-                    b_info: object = client.last_home_daily_bonus_info
-                except AttributeError:
-                    b_info = None
-                if isinstance(b_info, Mapping) and supports_kwarg(self._on_note_daily_bonus, "daily_info"):
-                    self._on_note_daily_bonus(bonus_seen, daily_info=b_info)
-                else:
-                    self._on_note_daily_bonus(bonus_seen)
-            if isinstance(bu_seen, Mapping) and bu_seen and self._on_note_building_upgrades is not None:
-                self._on_note_building_upgrades(bu_seen)
+            notify_snapshot_client_hooks(
+                client,
+                bonus_seen=bonus_seen,
+                bu_seen=bu_seen,
+                on_note_daily_bonus=self._on_note_daily_bonus,
+                on_note_building_upgrades=self._on_note_building_upgrades,
+            )
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)
             maybe_record_client_stacking_reading(self._ctx, client, state=raw_snap)
             sync_urplasma_client_balance(self._ctx, client)
@@ -173,8 +170,9 @@ class StateCacheService:
         priority: str = "interactive",
     ) -> str:
         """Open a galaxy page through `client.open_galaxy` with optional priority forwarding."""
-        res = call_with_optional_priority(client.open_galaxy, galaxy=galaxy, system=system, priority=priority)
-        return str(res or "")
+        return str(
+            call_with_optional_priority(client.open_galaxy, galaxy=galaxy, system=system, priority=priority) or ""
+        )
 
     def merge_cached_offers(self, state: GameState) -> GameState:
         """Carry forward cached offers from the previous state into `state`."""
@@ -214,15 +212,7 @@ class StateCacheService:
 
     def refresh_cached_economy(self, state: GameState) -> GameState:
         """Refresh economy rates onto a cached state while preserving `last_recorded_state_obj` identity."""
-        ctx = self._ctx
-        was_recorded = state is ctx.last_recorded_state_obj
-        merged = self.merge_economy_rates(state)
-        with ctx.state_lock:
-            if ctx.last_state is state:
-                ctx.last_state = merged
-                if was_recorded:
-                    ctx.last_recorded_state_obj = merged
-        return merged
+        return refresh_cached_economy_for_ctx(self._ctx, state, self.merge_economy_rates)
 
     def is_home_fresh(self, now_mono: float) -> bool:
         """Return True when cached `internalHome` is still within its freshness window."""
@@ -246,6 +236,7 @@ class StateCacheService:
     ) -> GameState:
         """Merge, stamp, persist, and publish a newly read `GameState`."""
         ctx = self._ctx
+        flush_p0_deferred_if_eager(ctx)
         verify_or_stamp_live_universe(ctx, state)
         prev = ctx.last_state
         if prev is None:
@@ -304,17 +295,14 @@ class StateCacheService:
             custom_names = self._names.get_custom_planet_names_locked()
             enriched = self._on_attach_raid_stats(state) if self._on_attach_raid_stats is not None else state
             serialized = self._names.serialize_state_with_custom_names(enriched, custom_names=custom_names)
-            serialized["custom_planet_names"] = custom_names
-            serialized["buildings_fetched"] = bool(self._ctx.last_buildings_fetched)
-            obs_age = resolve_seconds_since_last_valid_home_observation(self._ctx)
-            serialized["seconds_since_last_valid_home_observation"] = obs_age
-            if sweep_in_progress:
-                serialized["sweep_in_progress"] = True
-            return PreSanitizedJsonDict(sanitize_json_dict(serialized))
+            return build_serialized_enriched_state(
+                self._ctx, serialized=serialized, custom_names=custom_names, sweep_in_progress=sweep_in_progress
+            )
 
     def get_state(self, *, include_buildings: bool = True) -> dict[str, object]:
         """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
         ctx = self._ctx
+        flush_p0_deferred_persist(ctx)
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
         try:
             with browser_lock_context("get_state"), ctx.tracked_browser_lock:
@@ -325,10 +313,14 @@ class StateCacheService:
                 ctx.raise_if_rate_limited()
                 if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                     if ctx.last_state is not None:
-                        st_ec = self.refresh_cached_economy(ctx.last_state)
-                        return self._serialize_enriched_state(st_ec, sweep_in_progress=True)
-                    busy_fn = self._on_galaxy_scan_busy_msg
-                    raise GalaxyScanInProgressError(busy_fn() if busy_fn is not None else "Galaxy scan in progress.")
+                        return self._serialize_enriched_state(
+                            self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
+                        )
+                    raise GalaxyScanInProgressError(
+                        self._on_galaxy_scan_busy_msg()
+                        if self._on_galaxy_scan_busy_msg is not None
+                        else "Galaxy scan in progress."
+                    )
                 if ctx.last_state is None:
                     ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
                 now = time.monotonic()
@@ -361,7 +353,7 @@ class StateCacheService:
                 state_resp = self._serialize_enriched_state(merged)
             if self._on_refresh_bot_status is not None:
                 self._on_refresh_bot_status()
-            if self._on_maybe_trigger_ai_drift_replan is not None:
+            if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
                 self._on_maybe_trigger_ai_drift_replan()
             return state_resp
         finally:

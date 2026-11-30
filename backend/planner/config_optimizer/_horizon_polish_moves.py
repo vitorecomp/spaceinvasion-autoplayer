@@ -7,6 +7,7 @@ from collections.abc import Callable
 from backend.planner.config_optimizer._horizon_tables import MAX_B9_DIV, MAX_B17_DIV, HorizonTables
 from backend.planner.config_optimizer.constants import IntArray
 from backend.planner.config_optimizer.horizon_sim import HorizonSimOutcome, simulate_horizon
+from backend.planner.parallel import PlannerPool
 
 MoveSpec = tuple[tuple[int, int], ...]
 
@@ -192,15 +193,11 @@ def eval_best_planet_move(
     progress_cb: Callable[[str, float], None] | None = None,
     phase: str = "horizon_polish",
     prog: float = 0.50,
+    pool: PlannerPool | None = None,
 ) -> tuple[IntArray | None, HorizonSimOutcome | None, float, int]:
     """Evaluate candidate single-planet building moves and return the best strict improvement."""
-    best_cb: IntArray | None = None
-    best_o: HorizonSimOutcome | None = None
-    best_mv_sc = best_sc + 1e-2
-    evals = 0
+    valid_rows: list[list[int]] = []
     for mv in moves:
-        if progress_cb is not None:
-            progress_cb(phase, prog)
         row = best_b[pi].tolist()
         ok = True
         for bi, d in mv:
@@ -214,6 +211,39 @@ def eval_best_planet_move(
         row_s = tables.size_warehouses_for_planet(pi, row, r_list)
         if sum(row_s) > tables.fields_max[pi]:
             continue
+        valid_rows.append(row_s)
+
+    if not valid_rows:
+        return None, None, best_sc + 1e-2, 0
+
+    best_cb: IntArray | None = None
+    best_o: HorizonSimOutcome | None = None
+    best_mv_sc = best_sc + 1e-2
+    evals = 0
+    if pool is not None and len(valid_rows) >= 2:
+        from backend.planner.config_optimizer._horizon_parallel import eval_horizon_planet_move
+
+        if progress_cb is not None:
+            progress_cb(phase, prog)
+        tasks = [(best_b, best_r, pi, row_s, horizon_years) for row_s in valid_rows]
+        outcomes = pool.map(eval_horizon_planet_move, tasks)
+        if progress_cb is not None:
+            progress_cb(phase, prog)
+        best_row: list[int] | None = None
+        for row_s, o in zip(valid_rows, outcomes, strict=True):
+            evals += 1
+            if o.completed_all:
+                sc = horizon_objective_score(o, objective)
+                if sc > best_mv_sc:
+                    best_mv_sc, best_row, best_o = sc, row_s, o
+        if best_row is not None:
+            best_cb = best_b.copy()
+            best_cb[pi] = best_row
+        return best_cb, best_o, best_mv_sc, evals
+
+    for row_s in valid_rows:
+        if progress_cb is not None:
+            progress_cb(phase, prog)
         cb = best_b.copy()
         cb[pi] = row_s
         o = simulate_horizon(tables, cb, best_r, horizon_years)
@@ -235,6 +265,7 @@ def prune_negative_roi_levels(
     *,
     progress_cb: Callable[[str, float], None] | None = None,
     prog: float = 0.85,
+    pool: PlannerPool | None = None,
 ) -> tuple[IntArray, HorizonSimOutcome, int, bool]:
     """Prune single overbuilt levels whose capex exceeds their remaining horizon payback."""
     evals = 0
@@ -270,6 +301,7 @@ def prune_negative_roi_levels(
                 progress_cb=progress_cb,
                 phase="horizon_prune",
                 prog=prog,
+                pool=pool,
             )
             evals += mev
             if mv_b is not None and mv_o is not None:
@@ -290,6 +322,7 @@ def polish_hub_lab(
     *,
     progress_cb: Callable[[str, float], None] | None = None,
     prog: float = 0.85,
+    pool: PlannerPool | None = None,
 ) -> tuple[IntArray, HorizonSimOutcome, int]:
     """Tune hub Research lab (`b8`) up to its allowed ceiling using free fields or excess non-bottleneck fields."""
     lpi = tables.pays_research_idx
@@ -322,6 +355,7 @@ def polish_hub_lab(
             progress_cb=progress_cb,
             phase="horizon_hub_lab",
             prog=prog,
+            pool=pool,
         )
         evals += mev
         if mv_b is not None and mv_o is not None:
