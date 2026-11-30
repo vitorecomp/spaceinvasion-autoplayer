@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
-from sqlalchemy import case, func, select
-from sqlalchemy.orm import Session
+from collections.abc import Sequence
+import copy
+
+from sqlalchemy import Float, case, cast, func, select
+from sqlalchemy import text as sa_text
+from sqlalchemy.orm import InstrumentedAttribute, Session
+from sqlalchemy.sql import ColumnElement
 
 from backend.core.catalog import cap_json_int, safe_key
 from backend.core.model import normalize_planet_type
 from backend.db.models import ActionHistory, PlanetSnapshot, RankSnapshot, SpyTarget
+from backend.db.queries._query_watermark_cache import WatermarkedValueCache, cached_table_call
 from backend.db.repos._helpers import (
     loads_json_dict,
     sanitize_text,
@@ -15,6 +21,13 @@ from backend.db.repos._helpers import (
     to_float,
     to_int,
 )
+
+_PLANET_SNAP_SUMMARY_CACHE = WatermarkedValueCache()
+_RANK_SNAP_SUMMARY_CACHE = WatermarkedValueCache()
+
+
+def _clamped_nonneg_float(col: InstrumentedAttribute[int]) -> ColumnElement[float]:
+    return case((col <= 0, cast(0.0, Float)), else_=cast(col, Float))
 
 
 def summarize_spy_targets(session: Session) -> tuple[int, dict[str, object]]:
@@ -24,35 +37,23 @@ def summarize_spy_targets(session: Session) -> tuple[int, dict[str, object]]:
             func.count(),
             func.coalesce(func.sum(case((SpyTarget.is_inactive != 0, 1), else_=0)), 0),
             func.coalesce(func.sum(case((SpyTarget.is_spacia != 0, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((SpyTarget.last_spied_ts > 0.0, 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    _clamped_nonneg_float(SpyTarget.pig_iron) / 6.0
+                    + _clamped_nonneg_float(SpyTarget.metal) / 2.5
+                    + _clamped_nonneg_float(SpyTarget.kryptonite) / 3.0
+                    + _clamped_nonneg_float(SpyTarget.spice)
+                ),
+                0.0,
+            ),
         )
     ).one()
-    spy_count, inact_cnt, spacia_cnt = int(agg[0] or 0), int(agg[1] or 0), int(agg[2] or 0)
-    res_rows = session.execute(
-        select(
-            SpyTarget.last_spied_ts,
-            SpyTarget.pig_iron,
-            SpyTarget.metal,
-            SpyTarget.kryptonite,
-            SpyTarget.spice,
-        ).where(
-            (SpyTarget.last_spied_ts > 0.0)
-            | (SpyTarget.pig_iron != 0)
-            | (SpyTarget.metal != 0)
-            | (SpyTarget.kryptonite != 0)
-            | (SpyTarget.spice != 0)
-        )
-    ).all()
-    spied_cnt = 0
-    known_sp = 0.0
-    for r in res_rows:
-        if to_float(r[0], 0.0) > 0.0:
-            spied_cnt += 1
-        known_sp += spice_equivalent_from_counts(
-            cap_json_int(int(r[1] or 0)),
-            cap_json_int(int(r[2] or 0)),
-            cap_json_int(int(r[3] or 0)),
-            cap_json_int(int(r[4] or 0)),
-        )
+    spy_count = int(agg[0] or 0)
+    inact_cnt = int(agg[1] or 0)
+    spacia_cnt = int(agg[2] or 0)
+    spied_cnt = int(agg[3] or 0)
+    known_sp = to_float(agg[4], 0.0)
     return spy_count, {
         "count": spy_count,
         "inactive_count": inact_cnt,
@@ -62,8 +63,53 @@ def summarize_spy_targets(session: Session) -> tuple[int, dict[str, object]]:
     }
 
 
-def summarize_planet_snapshots(session: Session) -> tuple[int, dict[str, object]]:
-    """Summarize first and latest planet snapshot trends via PostgreSQL window functions."""
+def _fetch_planet_boundary_rows(session: Session) -> list[PlanetSnapshot]:
+    raw_pids: Sequence[object] = (
+        session.execute(
+            sa_text(
+                """
+                WITH RECURSIVE pids AS (
+                    (SELECT planet_id FROM planet_snapshots ORDER BY planet_id ASC LIMIT 1)
+                    UNION ALL
+                    SELECT (
+                        SELECT ps.planet_id FROM planet_snapshots ps
+                        WHERE ps.planet_id > pids.planet_id
+                        ORDER BY ps.planet_id ASC LIMIT 1
+                    )
+                    FROM pids WHERE pids.planet_id IS NOT NULL
+                )
+                SELECT planet_id FROM pids WHERE planet_id IS NOT NULL
+                """
+            )
+        )
+        .scalars()
+        .all()
+    )
+    pids: list[int] = [to_int(p, 0) for p in raw_pids if p is not None]
+    p_rows: list[PlanetSnapshot] = []
+    for pid_val in pids:
+        r_first = session.execute(
+            select(PlanetSnapshot)
+            .where(PlanetSnapshot.planet_id == int(pid_val))
+            .order_by(PlanetSnapshot.ts.asc(), PlanetSnapshot.id.asc())
+            .limit(1)
+        ).scalar_one_or_none()
+        r_last = session.execute(
+            select(PlanetSnapshot)
+            .where(PlanetSnapshot.planet_id == int(pid_val))
+            .order_by(PlanetSnapshot.ts.desc(), PlanetSnapshot.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if r_first is not None:
+            p_rows.append(r_first)
+        if r_last is not None and (r_first is None or int(r_last.id) != int(r_first.id)):
+            p_rows.append(r_last)
+    p_rows.sort(key=lambda row: (to_float(row.ts, 0.0), int(row.id or 0)))
+    return p_rows
+
+
+def _summarize_planet_snapshots_uncached(session: Session) -> tuple[int, dict[str, object]]:
+    """Summarize first and latest planet snapshot trends via PostgreSQL index skip scans."""
     p_count = int(session.execute(select(func.count()).select_from(PlanetSnapshot)).scalar_one() or 0)
     first_ts: float | None = None
     latest_ts: float | None = None
@@ -82,18 +128,7 @@ def summarize_planet_snapshots(session: Session) -> tuple[int, dict[str, object]
         first_ts = to_float(first_ts_raw, 0.0) if first_ts_raw is not None else None
         latest_ts = to_float(latest_ts_raw, 0.0) if latest_ts_raw is not None else None
 
-        rn_first = func.row_number().over(
-            partition_by=PlanetSnapshot.planet_id, order_by=(PlanetSnapshot.ts.asc(), PlanetSnapshot.id.asc())
-        )
-        rn_last = func.row_number().over(
-            partition_by=PlanetSnapshot.planet_id, order_by=(PlanetSnapshot.ts.desc(), PlanetSnapshot.id.desc())
-        )
-        ranked = select(PlanetSnapshot, rn_first.label("rn_first"), rn_last.label("rn_last")).subquery()
-        p_rows = session.execute(
-            select(ranked)
-            .where((ranked.c.rn_first == 1) | (ranked.c.rn_last == 1))
-            .order_by(ranked.c.ts.asc(), ranked.c.id.asc())
-        ).all()
+        p_rows = _fetch_planet_boundary_rows(session)
         first_sp_map: dict[int, float] = {}
         latest_sp_map: dict[int, float] = {}
         for row in p_rows:
@@ -155,21 +190,99 @@ def summarize_planet_snapshots(session: Session) -> tuple[int, dict[str, object]
     }
 
 
-def summarize_rank_snapshots(session: Session) -> tuple[int, int, float, float, float, dict[str, object]]:
-    """Summarize rank progression and return `(count, srv_delta, est_delta, latest_pph, pph_delta, payload)`."""
-    rows = session.execute(select(RankSnapshot).order_by(RankSnapshot.ts.asc(), RankSnapshot.id.asc())).scalars().all()
-    rk_count = len(rows)
-    est_vals = [to_float(r.estimated_points, 0.0) for r in rows]
-    sp_vals = [cap_json_int(to_int(r.server_points, 0)) for r in rows if r.server_points is not None]
-    sr_vals = [cap_json_int(to_int(r.server_rank, 0)) for r in rows if r.server_rank is not None]
-    pph_vals = [to_float(r.pts_per_hr, 0.0) for r in rows]
-    spice_vals = [to_float(r.spice_value, 0.0) for r in rows]
+def summarize_planet_snapshots(session: Session) -> tuple[int, dict[str, object]]:
+    """Summarize first and latest planet snapshot trends (cached by table watermark)."""
+    return copy.deepcopy(
+        cached_table_call(
+            _PLANET_SNAP_SUMMARY_CACHE,
+            session,
+            PlanetSnapshot.id,
+            PlanetSnapshot.ts,
+            lambda: _summarize_planet_snapshots_uncached(session),
+        )
+    )
 
-    est_delta = round(est_vals[-1] - est_vals[0], 3) if rk_count >= 1 else 0.0
-    srv_pts_delta = (sp_vals[-1] - sp_vals[0]) if sp_vals else 0
-    rank_climbed = (sr_vals[0] - sr_vals[-1]) if sr_vals else 0
-    pph_delta = round(pph_vals[-1] - pph_vals[0], 3) if rk_count >= 1 else 0.0
-    latest_pph = round(pph_vals[-1], 3) if rk_count >= 1 else 0.0
+
+def _load_rank_bounds_and_tail(
+    session: Session,
+    rk_count: int,
+) -> tuple[RankSnapshot | None, list[RankSnapshot], object, object, object, object]:
+    if rk_count <= 0:
+        return None, [], None, None, None, None
+    first_row = session.execute(
+        select(RankSnapshot).order_by(RankSnapshot.ts.asc(), RankSnapshot.id.asc()).limit(1)
+    ).scalar_one()
+    last_rows = list(
+        session.execute(select(RankSnapshot).order_by(RankSnapshot.ts.desc(), RankSnapshot.id.desc()).limit(240))
+        .scalars()
+        .all()
+    )
+    last_rows.reverse()
+    first_sp = session.execute(
+        select(RankSnapshot.server_points)
+        .where(RankSnapshot.server_points.is_not(None))
+        .order_by(RankSnapshot.ts.asc(), RankSnapshot.id.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+    last_sp = session.execute(
+        select(RankSnapshot.server_points)
+        .where(RankSnapshot.server_points.is_not(None))
+        .order_by(RankSnapshot.ts.desc(), RankSnapshot.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    first_sr = session.execute(
+        select(RankSnapshot.server_rank)
+        .where(RankSnapshot.server_rank.is_not(None))
+        .order_by(RankSnapshot.ts.asc(), RankSnapshot.id.asc())
+        .limit(1)
+    ).scalar_one_or_none()
+    last_sr = session.execute(
+        select(RankSnapshot.server_rank)
+        .where(RankSnapshot.server_rank.is_not(None))
+        .order_by(RankSnapshot.ts.desc(), RankSnapshot.id.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    return first_row, last_rows, first_sp, last_sp, first_sr, last_sr
+
+
+def _summarize_rank_snapshots_uncached(session: Session) -> tuple[int, int, float, float, float, dict[str, object]]:
+    agg = session.execute(
+        select(
+            func.count(),
+            func.min(RankSnapshot.estimated_points),
+            func.max(RankSnapshot.estimated_points),
+            func.min(RankSnapshot.server_points),
+            func.max(RankSnapshot.server_points),
+            func.min(RankSnapshot.server_rank),
+            func.max(RankSnapshot.server_rank),
+            func.min(RankSnapshot.pts_per_hr),
+            func.max(RankSnapshot.pts_per_hr),
+            func.avg(RankSnapshot.pts_per_hr),
+        )
+    ).one()
+    rk_count = int(agg[0] or 0)
+    first_row, last_rows, first_sp, last_sp, first_sr, last_sr = _load_rank_bounds_and_tail(session, rk_count)
+    last_row = last_rows[-1] if last_rows else None
+
+    first_est = to_float(first_row.estimated_points, 0.0) if first_row is not None else 0.0
+    last_est = to_float(last_row.estimated_points, 0.0) if last_row is not None else 0.0
+    est_delta = round(last_est - first_est, 3) if rk_count >= 1 else 0.0
+
+    fsp = cap_json_int(to_int(first_sp, 0)) if first_sp is not None else None
+    lsp = cap_json_int(to_int(last_sp, 0)) if last_sp is not None else None
+    fsr = cap_json_int(to_int(first_sr, 0)) if first_sr is not None else None
+    lsr = cap_json_int(to_int(last_sr, 0)) if last_sr is not None else None
+
+    srv_pts_delta = (lsp - fsp) if (fsp is not None and lsp is not None) else 0
+    rank_climbed = (fsr - lsr) if (fsr is not None and lsr is not None) else 0
+
+    first_pph = to_float(first_row.pts_per_hr, 0.0) if first_row is not None else 0.0
+    last_pph = to_float(last_row.pts_per_hr, 0.0) if last_row is not None else 0.0
+    latest_pph = round(last_pph, 3) if rk_count >= 1 else 0.0
+    pph_delta = round(last_pph - first_pph, 3) if rk_count >= 1 else 0.0
+    first_spice = to_float(first_row.spice_value, 0.0) if first_row is not None else 0.0
+    last_spice = to_float(last_row.spice_value, 0.0) if last_row is not None else 0.0
+
     trajectory = [
         {
             "ts": to_float(r.ts, 0.0),
@@ -180,7 +293,7 @@ def summarize_rank_snapshots(session: Session) -> tuple[int, int, float, float, 
             "spice_value": to_float(r.spice_value, 0.0),
             "planets": cap_json_int(max(1, to_int(r.planets, 1))),
         }
-        for r in rows[-240:]
+        for r in last_rows
     ]
     return (
         rk_count,
@@ -190,33 +303,46 @@ def summarize_rank_snapshots(session: Session) -> tuple[int, int, float, float, 
         pph_delta,
         {
             "count": rk_count,
-            "first_ts": to_float(rows[0].ts, 0.0) if rows else None,
-            "latest_ts": to_float(rows[-1].ts, 0.0) if rows else None,
-            "first_estimated_points": round(est_vals[0], 3) if est_vals else 0.0,
-            "latest_estimated_points": round(est_vals[-1], 3) if est_vals else 0.0,
-            "min_estimated_points": round(min(est_vals), 3) if est_vals else 0.0,
-            "max_estimated_points": round(max(est_vals), 3) if est_vals else 0.0,
+            "first_ts": to_float(first_row.ts, 0.0) if first_row is not None else None,
+            "latest_ts": to_float(last_row.ts, 0.0) if last_row is not None else None,
+            "first_estimated_points": round(first_est, 3) if rk_count else 0.0,
+            "latest_estimated_points": round(last_est, 3) if rk_count else 0.0,
+            "min_estimated_points": round(to_float(agg[1], 0.0), 3) if rk_count else 0.0,
+            "max_estimated_points": round(to_float(agg[2], 0.0), 3) if rk_count else 0.0,
             "estimated_points_delta": est_delta,
-            "first_server_points": sp_vals[0] if sp_vals else None,
-            "latest_server_points": sp_vals[-1] if sp_vals else None,
-            "min_server_points": min(sp_vals) if sp_vals else None,
-            "max_server_points": max(sp_vals) if sp_vals else None,
+            "first_server_points": fsp,
+            "latest_server_points": lsp,
+            "min_server_points": cap_json_int(to_int(agg[3], 0)) if agg[3] is not None else None,
+            "max_server_points": cap_json_int(to_int(agg[4], 0)) if agg[4] is not None else None,
             "server_points_delta": srv_pts_delta,
-            "first_server_rank": sr_vals[0] if sr_vals else None,
-            "latest_server_rank": sr_vals[-1] if sr_vals else None,
-            "best_server_rank": min(sr_vals) if sr_vals else None,
-            "worst_server_rank": max(sr_vals) if sr_vals else None,
+            "first_server_rank": fsr,
+            "latest_server_rank": lsr,
+            "best_server_rank": cap_json_int(to_int(agg[5], 0)) if agg[5] is not None else None,
+            "worst_server_rank": cap_json_int(to_int(agg[6], 0)) if agg[6] is not None else None,
             "rank_climbed": rank_climbed,
-            "first_pts_per_hr": round(pph_vals[0], 3) if pph_vals else 0.0,
+            "first_pts_per_hr": round(first_pph, 3) if rk_count else 0.0,
             "latest_pts_per_hr": latest_pph,
-            "min_pts_per_hr": round(min(pph_vals), 3) if pph_vals else 0.0,
-            "max_pts_per_hr": round(max(pph_vals), 3) if pph_vals else 0.0,
-            "avg_pts_per_hr": round(sum(pph_vals) / len(pph_vals), 3) if pph_vals else 0.0,
+            "min_pts_per_hr": round(to_float(agg[7], 0.0), 3) if rk_count else 0.0,
+            "max_pts_per_hr": round(to_float(agg[8], 0.0), 3) if rk_count else 0.0,
+            "avg_pts_per_hr": round(to_float(agg[9], 0.0), 3) if rk_count else 0.0,
             "pts_per_hr_delta": pph_delta,
-            "latest_spice_value": round(spice_vals[-1], 3) if spice_vals else 0.0,
-            "spice_value_delta": round(spice_vals[-1] - spice_vals[0], 3) if spice_vals else 0.0,
+            "latest_spice_value": round(last_spice, 3) if rk_count else 0.0,
+            "spice_value_delta": round(last_spice - first_spice, 3) if rk_count else 0.0,
             "trajectory": trajectory,
         },
+    )
+
+
+def summarize_rank_snapshots(session: Session) -> tuple[int, int, float, float, float, dict[str, object]]:
+    """Summarize rank progression and return `(count, srv_delta, est_delta, latest_pph, pph_delta, payload)`."""
+    return copy.deepcopy(
+        cached_table_call(
+            _RANK_SNAP_SUMMARY_CACHE,
+            session,
+            RankSnapshot.id,
+            RankSnapshot.ts,
+            lambda: _summarize_rank_snapshots_uncached(session),
+        )
     )
 
 

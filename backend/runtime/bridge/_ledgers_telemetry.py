@@ -25,6 +25,7 @@ from backend.core.starbase_hub_truth import HUB_TRUTH_META_KEY
 from backend.core.starbase_value_plan import VALUE_PLAN_META_KEY
 from backend.core.target_blocks import is_cant_be_attacked_reason, utc_hour_bounds
 from backend.planner.heuristics import FLEET_SLOT_LIMITS_KEY, _tutorial_colonize_task
+from backend.runtime._lock_timing import note_state_cache_stats, timed_state_phase
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_token_scope import read_raid_targets_change_token
@@ -89,6 +90,7 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
     rs_ckey = (tok, get_stats) if tok is not None else None
     now_wall = time.time()
     if rs_ckey is not None and ctx.raid_stats_cache_key == rs_ckey and ctx.raid_stats_cache is not None:
+        note_state_cache_stats(rs_hit=True)
         stats = ctx.raid_stats_cache
         raw_bt = stats.get("blocked_targets")
         raw_drs = stats.get("discovery_refusal_state")
@@ -136,7 +138,9 @@ def get_raid_stats_cached(ctx: BridgeContext, *, include_telemetry_summary: bool
             else get_stats()
         )
         return dict(raw_rs) if isinstance(raw_rs, Mapping) else {}
-    stats_raw = get_stats()
+    note_state_cache_stats(rs_hit=False)
+    with timed_state_phase("rs_sql_s"):
+        stats_raw = get_stats()
     stats_dict: dict[str, object] = dict(stats_raw) if isinstance(stats_raw, Mapping) else {}
     if rs_ckey is not None:
         ctx.raid_stats_cache_key = rs_ckey

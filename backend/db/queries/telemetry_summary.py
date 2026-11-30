@@ -3,25 +3,39 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-import json
+import copy
 import time
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
-from backend.db.models import ActionHistory, BashBlock, GalaxyScan, RaidHistory, SpyReportRecord
+from backend.db.models import ActionHistory, BashBlock, GalaxyScan, SpyReportRecord
+from backend.db.queries._action_window_cache import load_executed_actions_window
 from backend.db.queries._bash_queries import resolve_recent_raid_arrivals_by_id
 from backend.db.queries._blocked_targets import query_blocked_targets_map
 from backend.db.queries._colony_escape_reserve import query_colony_escape_reserve_payloads
 from backend.db.queries._hub_lender import query_hub_lender_payloads_24h
 from backend.db.queries._open_price import query_open_price_economics
 from backend.db.queries._page_cost import query_page_cost_economics_7d
+from backend.db.queries._per_target_raids import (
+    NormRaidRow,
+    query_per_target_raid_stats,
+)
+from backend.db.queries._per_target_raids import (
+    compute_per_target_raid_stats as _compute_per_target_stats,
+)
+from backend.db.queries._per_target_raids import (
+    load_norm_raid_rows as _load_norm_raid_rows,
+)
+from backend.db.queries._query_watermark_cache import (
+    WatermarkedValueCache,
+    cached_table_call,
+    db_watermark_cache_scope,
+)
 from backend.db.queries._raid_shortfalls import query_raid_shortfalls_24h
 from backend.db.queries._raid_stats_calc import (
     BattleSample,
-    LaunchSample,
     aggregate_raid_slice_dict,
     attach_battle_report_origins,
     load_norm_battle_samples,
@@ -37,94 +51,11 @@ from backend.db.queries._telemetry_summary_parts import (
     summarize_spy_targets,
 )
 from backend.db.queries.intel import query_discovery_refusal_state, query_spy_budget_24h
-from backend.db.repos._helpers import (
-    RESOURCE_KEYS,
-    normalize_coords,
-    normalize_loot_dict,
-    sanitize_text,
-    spice_equivalent_from_counts,
-    to_float,
-    to_int,
-)
-
-
-@dataclass(frozen=True)
-class _NormRaidRow:
-    row_id: int
-    target_coords: str
-    attacked_ts: float
-    is_exempt: bool
-    outcome: str
-    loot: dict[str, int]
-    loot_spice_eq: float
-    won: bool
-
-    def to_launch_sample(self) -> LaunchSample:
-        return LaunchSample(
-            target_coords=self.target_coords,
-            attacked_ts=self.attacked_ts,
-            outcome=self.outcome,
-        )
-
-    def to_dict(self, *, arrival_ts: float | None = None) -> dict[str, object]:
-        row: dict[str, object] = {
-            "id": self.row_id,
-            "target_coords": self.target_coords,
-            "attacked_ts": self.attacked_ts,
-            "is_exempt": self.is_exempt,
-            "outcome": self.outcome,
-            "loot": dict(self.loot),
-            "loot_spice_eq": self.loot_spice_eq,
-            "won": self.won,
-        }
-        if arrival_ts is not None and arrival_ts > self.attacked_ts:
-            row["arrival_ts"] = arrival_ts
-        return row
-
-
-def _load_norm_raid_rows(
-    session: Session,
-    *,
-    window_seconds: float | None = None,
-    now: float | None = None,
-) -> list[_NormRaidRow]:
-    stmt = select(
-        RaidHistory.id,
-        RaidHistory.target_coords,
-        RaidHistory.attacked_ts,
-        RaidHistory.is_exempt,
-        RaidHistory.outcome,
-        RaidHistory.loot_json,
-    )
-    win_f = to_float(window_seconds, -1.0) if window_seconds is not None else -1.0
-    if win_f >= 0.0:
-        ref = to_float(now, -1.0) if now is not None else -1.0
-        if ref < 0.0:
-            ref = time.time()
-        stmt = stmt.where(RaidHistory.attacked_ts >= ref - win_f)
-    rows = session.execute(stmt.order_by(RaidHistory.attacked_ts.asc(), RaidHistory.id.asc())).all()
-    out: list[_NormRaidRow] = []
-    for r in rows:
-        loot = normalize_loot_dict(str(r[5] or "{}"))
-        sp = round(spice_equivalent_from_counts(loot["pig_iron"], loot["metal"], loot["kryptonite"], loot["spice"]), 3)
-        outcome = sanitize_text(r[4] or "")
-        out.append(
-            _NormRaidRow(
-                row_id=cap_json_int(to_int(r[0], 0)),
-                target_coords=normalize_coords(str(r[1] or "")),
-                attacked_ts=to_float(r[2], 0.0),
-                is_exempt=bool(r[3]),
-                outcome=outcome,
-                loot=loot,
-                loot_spice_eq=sp,
-                won=False,
-            )
-        )
-    return out
+from backend.db.repos._helpers import RESOURCE_KEYS, normalize_coords, sanitize_text, to_float, to_int
 
 
 def _last_attack_dict(
-    norm_raids: Sequence[_NormRaidRow],
+    norm_raids: Sequence[NormRaidRow],
     norm_battles: Sequence[BattleSample],
 ) -> dict[str, object] | None:
     if norm_raids:
@@ -148,31 +79,55 @@ def _last_attack_dict(
     return None
 
 
-def query_full_history_summary(session: Session) -> dict[str, object]:
+_FULL_HIST_ACTIONS_CACHE = WatermarkedValueCache()
+_FULL_HIST_SPY_REP_CNT_CACHE = WatermarkedValueCache()
+
+
+def query_full_history_summary(
+    session: Session,
+    *,
+    norm_rows: Sequence[NormRaidRow] | None = None,
+    norm_battles: Sequence[BattleSample] | None = None,
+) -> dict[str, object]:
     """Compute the full longitudinal telemetry summary embedded inside `get_raid_stats()`."""
-    norm_raids = _load_norm_raid_rows(session)
-    norm_battles = load_norm_battle_samples(session)
-    launches = [r.to_launch_sample() for r in norm_raids]
-    max_ts = max(
-        [*(r.attacked_ts for r in norm_raids), *(b.ts for b in norm_battles)],
-        default=0.0,
-    )
-    raid_agg = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=max_ts)
-    all_coords = {r.target_coords for r in norm_raids if r.target_coords} | {
-        b.target_coords for b in norm_battles if b.target_coords
-    }
-    raid_summary: dict[str, object] = {
-        "count": len(norm_raids),
-        **raid_agg,
-        "targets_count": len(all_coords),
-        "last_attack": _last_attack_dict(norm_raids, norm_battles),
-    }
-    spy_count, spy_summary = summarize_spy_targets(session)
-    gal_scans_cnt = int(session.execute(select(func.count()).select_from(GalaxyScan)).scalar_one() or 0)
-    spy_rep_cnt = int(session.execute(select(func.count()).select_from(SpyReportRecord)).scalar_one() or 0)
-    p_count, planet_summary = summarize_planet_snapshots(session)
-    rk_count, srv_pts_delta, est_delta, latest_pph, pph_delta, rank_summary = summarize_rank_snapshots(session)
-    act_total, act_exec, act_sr, action_summary = summarize_actions(session)
+    with db_watermark_cache_scope():
+        eff_raids = norm_rows if norm_rows is not None else _load_norm_raid_rows(session)
+        eff_battles = norm_battles if norm_battles is not None else load_norm_battle_samples(session)
+        launches = [r.to_launch_sample() for r in eff_raids]
+        max_ts = max(
+            [*(r.attacked_ts for r in eff_raids), *(b.ts for b in eff_battles)],
+            default=0.0,
+        )
+        raid_agg = aggregate_raid_slice_dict(launches, eff_battles, ref_ts=max_ts)
+        all_coords = {r.target_coords for r in eff_raids if r.target_coords} | {
+            b.target_coords for b in eff_battles if b.target_coords
+        }
+        raid_summary: dict[str, object] = {
+            "count": len(eff_raids),
+            **raid_agg,
+            "targets_count": len(all_coords),
+            "last_attack": _last_attack_dict(eff_raids, eff_battles),
+        }
+        spy_count, spy_summary = summarize_spy_targets(session)
+        gal_scans_cnt = int(session.execute(select(func.count()).select_from(GalaxyScan)).scalar_one() or 0)
+        spy_rep_cnt = cached_table_call(
+            _FULL_HIST_SPY_REP_CNT_CACHE,
+            session,
+            SpyReportRecord.id,
+            SpyReportRecord.ts,
+            lambda: int(session.execute(select(func.count()).select_from(SpyReportRecord)).scalar_one() or 0),
+        )
+        p_count, planet_summary = summarize_planet_snapshots(session)
+        rk_count, srv_pts_delta, est_delta, latest_pph, pph_delta, rank_summary = summarize_rank_snapshots(session)
+        act_total, act_exec, act_sr, action_summary = copy.deepcopy(
+            cached_table_call(
+                _FULL_HIST_ACTIONS_CACHE,
+                session,
+                ActionHistory.id,
+                ActionHistory.ts,
+                lambda: summarize_actions(session),
+            )
+        )
     pts_delta = float(srv_pts_delta) if srv_pts_delta != 0 else est_delta
     return {
         "raid_history": raid_summary,
@@ -199,28 +154,14 @@ def query_full_history_summary(session: Session) -> dict[str, object]:
 def _query_hub_convoy_stats_24h(session: Session, *, now: float) -> dict[str, object]:
     """Summarize executed 24h hub convoy `TRANSPORT` flights and resources from `action_history`."""
     since_ts = max(0.0, float(now) - 86400.0)
-    rows = session.execute(
-        select(ActionHistory.reason, ActionHistory.details_json).where(
-            ActionHistory.kind == "TRANSPORT",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= since_ts,
-        )
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=since_ts, now=float(now))
     flights = 0
     sent: dict[str, int] = dict.fromkeys(RESOURCE_KEYS, 0)
-    for raw_reason, raw_details in rows:
-        reason_s = str(raw_reason or "")
-        details_obj: Mapping[str, object] = {}
-        if isinstance(raw_details, Mapping):
-            details_obj = raw_details
-        elif isinstance(raw_details, str) and raw_details.strip():
-            try:
-                parsed = json.loads(raw_details)
-                if isinstance(parsed, Mapping):
-                    details_obj = parsed
-            except (ValueError, TypeError):
-                details_obj = {}
+    for row in rows:
+        if row.kind != "TRANSPORT" or row.ts < since_ts:
+            continue
+        reason_s = row.reason
+        details_obj = row.details
         plan_obj = details_obj.get("plan")
         plan_tag = str(plan_obj.get("tag") or "") if isinstance(plan_obj, Mapping) else ""
         plan_reason = str(plan_obj.get("reason") or "") if isinstance(plan_obj, Mapping) else ""
@@ -241,22 +182,14 @@ def _query_hub_convoy_stats_24h(session: Session, *, now: float) -> dict[str, ob
 def _query_starbase_station_cooldowns(session: Session, *, now: float) -> dict[int, float]:
     """Return latest executed Starbase gather `STATION` timestamp per origin planet within trailing 2 hours."""
     since_ts = max(0.0, float(now) - 7200.0)
-    rows = session.execute(
-        select(ActionHistory.planet_id, ActionHistory.ts, ActionHistory.reason)
-        .where(
-            ActionHistory.kind == "STATION",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= since_ts,
-        )
-        .order_by(ActionHistory.ts.desc())
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=since_ts, now=float(now))
     out: dict[int, float] = {}
-    for raw_pid, raw_ts, raw_reason in rows:
-        pid = to_int(raw_pid, 0)
-        ts_val = to_float(raw_ts, 0.0)
-        reason_s = str(raw_reason or "")
-        if pid <= 0 or ts_val <= 0.0 or not reason_s.startswith("Starbase program:"):
+    for row in rows:
+        if row.kind != "STATION" or row.ts < since_ts:
+            continue
+        pid = to_int(row.planet_id, 0)
+        ts_val = row.ts
+        if pid <= 0 or ts_val <= 0.0 or not row.reason.startswith("Starbase program:"):
             continue
         if pid not in out or ts_val > out[pid]:
             out[pid] = ts_val
@@ -302,6 +235,22 @@ def query_raid_stats_detailed(
     include_telemetry_summary: bool = True,
 ) -> dict[str, object]:
     """Compute the full `get_raid_stats` payload from launch history and battle reports."""
+    with db_watermark_cache_scope():
+        return _query_raid_stats_detailed_scoped(
+            session,
+            window_seconds=window_seconds,
+            now=now,
+            include_telemetry_summary=include_telemetry_summary,
+        )
+
+
+def _query_raid_stats_detailed_scoped(
+    session: Session,
+    *,
+    window_seconds: float | None = None,
+    now: float | None = None,
+    include_telemetry_summary: bool = True,
+) -> dict[str, object]:
     now_f = to_float(now, -1.0) if now is not None else -1.0
     active_now = now_f if now_f >= 0.0 else time.time()
     norm_rows = _load_norm_raid_rows(session, window_seconds=window_seconds, now=now)
@@ -312,28 +261,7 @@ def query_raid_stats_detailed(
 
     overall = aggregate_raid_slice_dict(launches, norm_battles, ref_ts=ref_ts)
     overall["last_attack"] = _last_attack_dict(norm_rows, norm_battles)
-
-    launches_by_coord: dict[str, list[LaunchSample]] = {}
-    for l_item in launches:
-        if l_item.target_coords:
-            launches_by_coord.setdefault(l_item.target_coords, []).append(l_item)
-    battles_by_coord: dict[str, list[BattleSample]] = {}
-    for b_item in norm_battles:
-        if b_item.target_coords:
-            battles_by_coord.setdefault(b_item.target_coords, []).append(b_item)
-
-    per_target: dict[str, dict[str, object]] = {}
-    for coords in sorted(launches_by_coord.keys() | battles_by_coord.keys()):
-        t_launches = launches_by_coord.get(coords, [])
-        t_battles = battles_by_coord.get(coords, [])
-        t_agg = aggregate_raid_slice_dict(t_launches, t_battles, ref_ts=ref_ts)
-        t_agg["last_outcome"] = t_battles[-1].outcome if t_battles else (t_launches[-1].outcome if t_launches else "")
-        t_agg["last_attacked_ts"] = (
-            t_launches[-1].attacked_ts if t_launches else (t_battles[-1].ts if t_battles else 0.0)
-        )
-        t_agg["last_loot"] = dict(t_battles[-1].loot) if t_battles else {rk: 0 for rk in RESOURCE_KEYS}
-        t_agg["last_loot_spice_eq"] = t_battles[-1].loot_spice_eq if t_battles else 0.0
-        per_target[coords] = t_agg
+    per_target = _compute_per_target_stats(launches, norm_battles, ref_ts=ref_ts)
 
     bash_rows = (
         session.execute(select(BashBlock).order_by(BashBlock.blocked_ts.asc(), BashBlock.id.asc())).scalars().all()
@@ -375,7 +303,15 @@ def query_raid_stats_detailed(
         "spy_hygiene": query_spy_hygiene_state(session, now=active_now),
         "starbase_station_cooldowns": _query_starbase_station_cooldowns(session, now=active_now),
         "bash_blocks": bash_blocks,
-        "telemetry_summary": query_full_history_summary(session) if include_telemetry_summary else {},
+        "telemetry_summary": (
+            query_full_history_summary(
+                session,
+                norm_rows=norm_rows if window_seconds is None else None,
+                norm_battles=norm_battles if window_seconds is None else None,
+            )
+            if include_telemetry_summary
+            else {}
+        ),
         "blocked_targets": blocked_targets,
     }
     if (
@@ -387,4 +323,4 @@ def query_raid_stats_detailed(
     return summary_payload
 
 
-__all__ = ["query_full_history_summary", "query_raid_stats_detailed"]
+__all__ = ["query_full_history_summary", "query_per_target_raid_stats", "query_raid_stats_detailed"]

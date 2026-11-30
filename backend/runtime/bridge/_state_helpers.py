@@ -291,6 +291,10 @@ def commit_recorded_state_metadata(
     ctx.last_recorded_state_obj = merged
     ctx.invalidate_dashboard_cache()
     if update_snapshot_ts:
+        if ctx.last_snapshot_at <= 0.0:
+            from backend.runtime.bridge._alien_status import request_alien_navi_recheck
+
+            request_alien_navi_recheck(ctx)
         ctx.last_snapshot_at = now
         note_snapshot_wall_ts(ctx, now_wall=resolve_bridge_now_wall(ctx, merged))
     active_p = merged.active_planet()

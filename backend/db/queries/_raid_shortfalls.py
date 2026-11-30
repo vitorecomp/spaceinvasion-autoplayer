@@ -5,7 +5,6 @@ from __future__ import annotations
 from bisect import bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
-import json
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,7 +13,8 @@ from backend.core.battle_loot_fallback import has_unsplit_battle_loot
 from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 from backend.core.coords import extract_coords_from_text
 from backend.core.raid_ships import parse_raid_fleet_note
-from backend.db.models import ActionHistory, BattleReport, SpyReportRecord
+from backend.db.models import BattleReport, SpyReportRecord
+from backend.db.queries._action_window_cache import load_executed_actions_window
 from backend.db.repos._battle_loot import load_target_reference_loot_history, resolve_battle_row_with_history
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
@@ -72,19 +72,6 @@ def _fleet_base_cargo(ships: Mapping[str, int]) -> int:
     return sum(max(0, qty) * _ship_base_cargo(sk) for sk, qty in ships.items() if qty > 0)
 
 
-def _parse_details_dict(raw: object) -> Mapping[str, object]:
-    if isinstance(raw, Mapping):
-        return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            parsed = json.loads(raw)
-            if isinstance(parsed, Mapping):
-                return parsed
-        except (ValueError, TypeError):
-            return {}
-    return {}
-
-
 def _extract_dispatch_ships(details: Mapping[str, object], raw_reason: object) -> dict[str, int]:
     plan_obj = details.get("plan")
     plan_reason = plan_obj.get("reason") if isinstance(plan_obj, Mapping) else None
@@ -103,38 +90,22 @@ def _extract_dispatch_ships(details: Mapping[str, object], raw_reason: object) -
 
 
 def _load_attack_dispatches(session: Session, *, min_ts: float, max_ts: float) -> dict[str, list[_DispatchRow]]:
-    rows = session.execute(
-        select(
-            ActionHistory.id,
-            ActionHistory.ts,
-            ActionHistory.planet_coords,
-            ActionHistory.target_name,
-            ActionHistory.reason,
-            ActionHistory.details_json,
-        )
-        .where(
-            ActionHistory.kind == "ATTACK",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= min_ts,
-            ActionHistory.ts <= max_ts,
-        )
-        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
-    ).all()
+    cached_rows = load_executed_actions_window(session, min_ts=min_ts, now=max_ts)
     by_target: dict[str, list[_DispatchRow]] = {}
-    for row_id, raw_ts, raw_orig, raw_tgt, raw_reason, raw_details in rows:
-        target_c = normalize_coords(extract_coords_from_text(str(raw_tgt or "")))
+    for row in cached_rows:
+        if row.kind != "ATTACK" or row.ts < min_ts or row.ts > max_ts:
+            continue
+        target_c = normalize_coords(extract_coords_from_text(row.target_name))
         if not target_c:
             continue
-        details = _parse_details_dict(raw_details)
-        ships = _extract_dispatch_ships(details, raw_reason)
-        rt_s = max(0.0, to_float(details.get("flight_seconds_round_trip"), 0.0))
+        ships = _extract_dispatch_ships(row.details, row.reason)
+        rt_s = max(0.0, to_float(row.details.get("flight_seconds_round_trip"), 0.0))
         by_target.setdefault(target_c, []).append(
             _DispatchRow(
-                action_id=to_int(row_id, 0),
-                ts=to_float(raw_ts, 0.0),
+                action_id=row.id,
+                ts=row.ts,
                 target_coords=target_c,
-                origin_coords=normalize_coords(str(raw_orig or "")),
+                origin_coords=normalize_coords(row.planet_coords),
                 rt_s=rt_s,
                 ships=ships,
                 base_cargo=_fleet_base_cargo(ships),

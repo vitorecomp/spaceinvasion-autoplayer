@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, Double, Select, case, cast, func, literal, select, union_all
+from sqlalchemy import ColumnElement, Double, Select, UnaryExpression, case, cast, func, literal, select, union_all
 from sqlalchemy.orm import Session
 
 from backend.db.dto import ColonyCandidateRecord
@@ -123,6 +123,7 @@ def _build_tiered_candidate_rows(
         meets_val: bool,
         extra: ColumnElement[bool],
         primary_col: ColumnElement[float],
+        order_primary: ColumnElement[object] | UnaryExpression[int] | None = None,
     ) -> Select[str, float, bool, int, float]:
         return (
             select(
@@ -133,15 +134,31 @@ def _build_tiered_candidate_rows(
                 primary_col.label("primary_sort"),
             )
             .where(*base_conds, extra)
-            .order_by(primary_col.asc(), dist_col.asc(), ColonyCandidateHot.coords.asc())
+            .order_by(
+                order_primary if order_primary is not None else primary_col.asc(),
+                dist_col.asc(),
+                ColonyCandidateHot.coords.asc(),
+            )
             .limit(eff_limit)
         )
 
     neg_fields: ColumnElement[float] = cast(-eff_fields, Double[float]())
-    t0 = _branch(0, True, (ColonyCandidateHot.is_probed == 1) & (eff_fields >= min_tgt), neg_fields)
+    t0 = _branch(
+        0,
+        True,
+        (ColonyCandidateHot.is_probed == 1) & (eff_fields >= min_tgt),
+        neg_fields,
+        order_primary=eff_fields.desc(),
+    )
     t1 = _branch(1, False, (ColonyCandidateHot.is_probed == 0) & (pos >= 7) & (pos <= 12), dist_col)
     t2 = _branch(2, False, (ColonyCandidateHot.is_probed == 0) & ((pos < 7) | (pos > 12)), -unprobed_score)
-    t3 = _branch(3, False, (ColonyCandidateHot.is_probed == 1) & (eff_fields < min_tgt), neg_fields)
+    t3 = _branch(
+        3,
+        False,
+        (ColonyCandidateHot.is_probed == 1) & (eff_fields < min_tgt),
+        neg_fields,
+        order_primary=eff_fields.desc(),
+    )
 
     ranked = union_all(t0, t1, t2, t3).subquery("tiered_colonies")
     top_ranked = (
