@@ -21,6 +21,7 @@ from backend.runtime.bridge._browser_restart_state import (
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
+from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._session_loss_breadcrumb import (
     build_session_loss_breadcrumb,
     consume_pending_session_loss_breadcrumb,
@@ -322,6 +323,7 @@ def fetch_sweep_step_with_guards(
     priority: str,
     on_intermediate: Callable[[str, int, int], None],
     on_publish_snapshot: Callable[[], None] | None,
+    max_arrow_distance: int | None = None,
 ) -> tuple[str, int, int, int] | str:
     """Fetch one sweep sector page with self-restart recovery, rate-limit, and auth/anti-bot pauses."""
     if detect_and_recover_self_restart_locked(ctx, None, lifecycle, reason="self_restart"):
@@ -332,15 +334,20 @@ def fetch_sweep_step_with_guards(
         try:
             with client_cm as client:
                 try:
+                    fetch_kwargs: dict[str, object] = {
+                        "step_idx": step_idx,
+                        "cur_gal": cur_gal,
+                        "cur_sys": cur_sys,
+                        "priority": priority,
+                        "pure_arrows": pure_arrows,
+                        "on_intermediate": on_intermediate,
+                    }
+                    if max_arrow_distance is not None and supports_kwarg(fetch_page_fn, "max_arrow_distance"):
+                        fetch_kwargs["max_arrow_distance"] = max_arrow_distance
                     html, actual_gal, actual_sys, used_arrow = fetch_page_fn(
                         ctx,
                         client,
-                        step_idx=step_idx,
-                        cur_gal=cur_gal,
-                        cur_sys=cur_sys,
-                        priority=priority,
-                        pure_arrows=pure_arrows,
-                        on_intermediate=on_intermediate,
+                        **fetch_kwargs,
                     )
                 except SpaceInvasionAuthError:
                     note_client_url_on_auth_error(ctx, client)

@@ -22,7 +22,10 @@ from backend.core.page_purpose import (
     UNTAGGED,
     PageLedger,
     current_page_purpose,
+    export_spy_fleet_opens,
+    note_galaxy_views,
     note_page_views,
+    note_spy_fleet_open,
     page_purpose,
     total_galaxy_views,
 )
@@ -218,3 +221,15 @@ def test_the_plan_evaluation_sample_carries_the_ledger(tmp_path: Path) -> None:
         assert "boot_id" in empire["runtime"]  # says which process the running totals belong to
     finally:
         bridge.close()
+
+
+def test_global_page_ledger_pollution_from_prior_test_step_one() -> None:
+    PAGE_LEDGER.add(36, "recycle")
+    note_galaxy_views(7, kind="recycle")
+    note_spy_fleet_open()
+
+
+def test_global_page_ledger_is_isolated_between_tests_step_two() -> None:
+    assert PAGE_LEDGER.snapshot() == {"total": 0, "by_purpose": {}}
+    assert total_galaxy_views() == 0
+    assert export_spy_fleet_opens() == []

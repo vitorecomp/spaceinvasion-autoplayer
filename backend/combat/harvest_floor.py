@@ -11,8 +11,10 @@ from typing import Protocol
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
+    FLIGHT_SECONDS_SCALE,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
+    ship_effective_speed,
 )
 from backend.core._rubble_pace import (
     RUBBLE_EVENT_HIGH_VALUE_MIN,
@@ -21,7 +23,7 @@ from backend.core._rubble_pace import (
 )
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.config import StrategyConfig
-from backend.core.coords import normalize_coords
+from backend.core.coords import extract_coords_parts, flight_time_factor_parts, normalize_coords
 from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
 from backend.core.galaxy_budget import (
     resolve_recycle_galaxy_hit_price_res,
@@ -308,6 +310,63 @@ def _eval_target_floor_vs_page_cost(
     return ("page_cost", 0.0, best_page_flight_s) if saw_page_rej else ("floor", best_rej_rph, 0.0)
 
 
+def _eval_target_floor_vs_page_cost_fast(
+    rec_meta: list[tuple[int, tuple[int, int, int] | None, int | None, float]],
+    nc: str,
+    known: int,
+    *,
+    per_rec_cap: int,
+    base_s11_cargo: int,
+    spec_lvl: int,
+    s11_sqrt: float,
+    debris_count: int,
+    cost_gate: RecycleCostGate,
+    is_tut: bool,
+) -> tuple[str, float, float]:
+    any_valid = False
+    best_rej_rph = 0.0
+    saw_page_rej = False
+    best_page_flight_s = 0.0
+    t_parts = extract_coords_parts(nc)
+    m_tg = _GALAXY_PREFIX_RE.match(nc)
+    tg_gal = int(m_tg.group(1)) if m_tg else None
+    need_qty = (
+        math.ceil(known / per_rec_cap)
+        if known > 0
+        else max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap))
+    )
+    known_eff = known if known > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
+    for avail_s11, rp_parts, rp_gal, floor in rec_meta:
+        qty = avail_s11 if debris_count <= 1 else max(1, min(avail_s11, need_qty))
+        raw_cap = qty * base_s11_cargo
+        cap = (
+            (int(raw_cap * (1.0 + 0.05 * spec_lvl)) if raw_cap < 10**290 else (raw_cap * (100 + 5 * spec_lvl)) // 100)
+            if spec_lvl > 0
+            else raw_cap
+        )
+        exp_rubble = min(known_eff, cap)
+        flight_s = round(
+            max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * flight_time_factor_parts(rp_parts, t_parts) / s11_sqrt)), 2
+        )
+        if (flight_s / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+            continue
+        if flight_s > 12.0 * 3600.0 and rp_gal is not None and tg_gal is not None and rp_gal != tg_gal:
+            continue
+        rph = estimate_resource_per_hour(exp_rubble, flight_s)
+        any_valid = True
+        if floor > 0.0 and rph < floor - 1e-6:
+            best_rej_rph = max(best_rej_rph, rph)
+            continue
+        if cost_gate.rejects(known_debris=known, exp_rubble=exp_rubble, is_event=False, is_tutorial=is_tut):
+            saw_page_rej = True
+            best_page_flight_s = flight_s if best_page_flight_s <= 0.0 else min(best_page_flight_s, flight_s)
+            continue
+        return "accepted", 0.0, 0.0
+    if not any_valid:
+        return "none", 0.0, 0.0
+    return ("page_cost", 0.0, best_page_flight_s) if saw_page_rej else ("floor", best_rej_rph, 0.0)
+
+
 def summarize_recycle_rejections(
     state: GameState | None,
     cfg: StrategyConfig,
@@ -339,6 +398,8 @@ def summarize_recycle_rejections(
         return base_out
 
     miner_spec = safe_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    base_s11_cargo = fleet_cargo_capacity({"s11": 1})
+    spec_lvl = min(100_000, max(0, miner_spec))
     per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
     _, _price_res, est_pages_rec, _page_threshold = extract_recycle_page_cost_params(state, cfg)
     cost_gate = extract_recycle_cost_gate(state, cfg)
@@ -354,21 +415,37 @@ def summarize_recycle_rejections(
         cost_gate=cost_gate,
     )
     is_tut = bool(getattr(state, "tutorial", None) is not None and not getattr(state.tutorial, "can_complete", False))
+    s11_spd = ship_effective_speed("s11", state.researches)
+    s11_sqrt = math.sqrt(s11_spd if s11_spd > 0.0 else 3000.0)
+    rec_meta: list[tuple[int, tuple[int, int, int] | None, int | None, float]] = []
+    for rp in rec_planets:
+        avail_s11 = max(0, safe_int((rp.ships or {}).get("s11", 0), 0))
+        if avail_s11 <= 0:
+            continue
+        rp_c = str(rp.coords or "")
+        m_rp = _GALAXY_PREFIX_RE.match(rp_c.strip())
+        rec_meta.append(
+            (
+                avail_s11,
+                extract_coords_parts(rp_c),
+                int(m_rp.group(1)) if m_rp else None,
+                effective_colony_harvest_floor(cfg, yardstick, rp.planet_id),
+            )
+        )
     floor_cnt, floor_val_day, page_cnt, pages_saved_h = 0, 0.0, 0, 0.0
-
+    n_debris = len(debris_targets)
     for nc, known in debris_targets:
         if nc in ev_exempt:
             continue
-        verdict, rej_rph, page_flight_s = _eval_target_floor_vs_page_cost(
-            state,
-            cfg,
-            yardstick,
-            rec_planets,
+        verdict, rej_rph, page_flight_s = _eval_target_floor_vs_page_cost_fast(
+            rec_meta,
             nc,
             known,
             per_rec_cap=per_rec_cap,
-            miner_spec=miner_spec,
-            debris_count=len(debris_targets),
+            base_s11_cargo=base_s11_cargo,
+            spec_lvl=spec_lvl,
+            s11_sqrt=s11_sqrt,
+            debris_count=n_debris,
             cost_gate=cost_gate,
             is_tut=is_tut,
         )

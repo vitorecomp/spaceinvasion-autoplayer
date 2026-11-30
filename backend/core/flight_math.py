@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import math
 
-from backend.core.catalog import SHIP_SLUG_BY_KEY, resolve_unit, safe_int, safe_key
+from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS, resolve_unit, safe_int, safe_key
 from backend.core.coords import flight_time_factor
 
 ENGINE_RESEARCH_BY_NAME: dict[str, str] = {
@@ -18,11 +18,40 @@ ENGINE_RESEARCH_BY_NAME: dict[str, str] = {
 FLIGHT_SECONDS_SCALE: float = 1000.0
 
 
+def _build_ship_speed_spec() -> dict[str, tuple[float, str | None]]:
+    table: dict[str, tuple[float, str | None]] = {}
+    for slug, info in SHIPS.items():
+        stats = info.get("stats") if isinstance(info, Mapping) else None
+        if not isinstance(stats, Mapping):
+            continue
+        base_speed = float(max(0, safe_int(stats.get("speed", 0), 0)))
+        eng_name = str(stats.get("engine") or "").strip().lower()
+        table[slug] = (base_speed, ENGINE_RESEARCH_BY_NAME.get(eng_name))
+    for key, slug in SHIP_SLUG_BY_KEY.items():
+        if slug in table:
+            table[key] = table[slug]
+    return table
+
+
+_SHIP_SPEED_SPEC: dict[str, tuple[float, str | None]] = _build_ship_speed_spec()
+
+
 def ship_effective_speed(
     ship_key: object,
     researches: Mapping[str, object] | None = None,
 ) -> float:
     """Return effective SpaceInvasion ship speed (`base_speed * (1 + 0.10 * engine_level)`)."""
+    spec = _SHIP_SPEED_SPEC.get(ship_key) if type(ship_key) is str else None
+    if spec is not None:
+        base_speed, r_key = spec
+        if base_speed <= 0.0:
+            return 0.0
+        if r_key and isinstance(researches, Mapping):
+            raw_lvl = researches.get(r_key, 0)
+            lvl = raw_lvl if type(raw_lvl) is int else safe_int(raw_lvl, 0)
+            eng_lvl = 10_000 if lvl > 10_000 else (0 if lvl < 0 else lvl)
+            return base_speed * (1.0 + 0.10 * eng_lvl)
+        return base_speed
     key_s = safe_key(ship_key)
     slug = SHIP_SLUG_BY_KEY.get(key_s, key_s)
     info = resolve_unit("ships", slug)
@@ -51,9 +80,9 @@ def fleet_effective_speed(
         return 0.0
     slowest: float | None = None
     for key, count in ships.items():
-        if safe_int(count, 0) <= 0:
+        if (count if type(count) is int else safe_int(count, 0)) <= 0:
             continue
-        key_s = safe_key(key)
+        key_s = key if type(key) is str else safe_key(key)
         if key_s in ("s9", "solar-cells"):
             continue
         spd = ship_effective_speed(key_s, researches)

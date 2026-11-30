@@ -7,7 +7,6 @@ from collections.abc import Mapping, Sequence
 from backend.combat.scanner import (
     VALID_SWEEP_MODES,
     build_universe_serpentine_targets,
-    resolve_home_galaxy,
     select_strategic_spacia_sectors,
     serpentine_index_of,
 )
@@ -20,7 +19,6 @@ from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
-    owned_sweep_galaxies_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import (
     check_sweep_view_price_deferral,
@@ -31,7 +29,6 @@ from backend.runtime.bridge._sweep_format import (
 )
 from backend.runtime.bridge._sweep_guards import is_auto_sweep_gate_view_braked
 from backend.runtime.bridge._sweep_need import (
-    apply_auto_home_completion_updates,
     has_overdue_strategic_sweep_locked,
     has_stale_home_systems_locked,
     is_post_gate_sweep_hold_active,
@@ -39,6 +36,15 @@ from backend.runtime.bridge._sweep_need import (
     resolve_strategic_sweep_budget,
 )
 from backend.runtime.bridge._sweep_smart import store_smart_sweep_summary_for_ctx
+from backend.runtime.bridge._sweep_stage0 import (
+    build_inactive_stage0_sweep_targets,
+)
+from backend.runtime.bridge._sweep_stage0 import (
+    query_stage0_inactive_refresh_plan_for_ctx as query_stage0_inactive_refresh_plan_for_ctx,
+)
+from backend.runtime.bridge._sweep_stage0 import (
+    resolve_ctx_home_galaxy as resolve_ctx_home_galaxy,
+)
 
 
 def normalize_sweep_mode(raw_mode: object) -> str | None:
@@ -51,14 +57,6 @@ def normalize_sweep_mode(raw_mode: object) -> str | None:
     if txt in VALID_SWEEP_MODES:
         return txt
     raise ValueError(f"Unsupported galaxy sweep mode {txt!r}; expected one of {VALID_SWEEP_MODES}.")
-
-
-def resolve_ctx_home_galaxy(ctx: BridgeContext, *, state_override: GameState | None = None) -> int:
-    """Resolve the Homeworld galaxy (`1..max_g`) for `ctx`."""
-    max_g = max_galaxies_for_ctx(ctx)
-    st = state_override if state_override is not None else ctx.last_state
-    owned = owned_sweep_galaxies_for_ctx(ctx, state_override=st)
-    return resolve_home_galaxy(st, max_galaxies=max_g, default_galaxy=owned[0] if owned else 1)
 
 
 def query_strategic_plan_for_ctx(
@@ -140,73 +138,70 @@ def query_strategic_plan_for_ctx(
     return dict(plan)
 
 
-def build_mode_sweep_targets_locked(
+def _build_home_sweep_targets(
     ctx: BridgeContext,
     sw_state: Mapping[str, object],
     *,
-    mode: str,
-    pages: int | None,
     galaxy: int | None,
     start_system: int | None,
+    pages: int | None,
+    reset_cursor: bool,
+    is_manual: bool,
+    overdue_only: bool,
+    sweep_started_ts: float,
+    max_g: int,
+    home_gal: int,
+    home_exp: int,
+    uni_exp: int,
+    uni_tot: int,
+) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
+    eff_gal = max(1, min(max_g, int(galaxy))) if galaxy is not None else home_gal
+    if start_system is not None:
+        eff_start = max(1, min(400, int(start_system)))
+    elif reset_cursor or pages is not None:
+        eff_start = 1
+    else:
+        saved_hgal = safe_api_int(sw_state.get("home_galaxy"), eff_gal)
+        saved_hcur = safe_api_int(sw_state.get("home_cursor_system"), 1)
+        eff_start = max(1, min(400, saved_hcur)) if saved_hgal == eff_gal else 1
+    targets = resolve_home_sweep_targets_locked(
+        ctx,
+        eff_gal=eff_gal,
+        eff_start=eff_start,
+        pages=pages,
+        is_manual=is_manual,
+        now_ts=sweep_started_ts,
+        overdue_only=overdue_only,
+    )
+    plan_d = make_coverage_plan(
+        phase="home_galaxy",
+        galaxies=[eff_gal],
+        home_exp=home_exp,
+        uni_exp=uni_exp,
+        uni_tot=uni_tot,
+        exp_cnt=max(0, 400 - home_exp),
+        ref_cnt=home_exp,
+        samples=make_sample_targets(targets, "home_galaxy", f"Homeworld galaxy G{eff_gal} need-based sweep"),
+    )
+    summary = store_smart_sweep_summary_for_ctx(ctx, plan_d, selection_mode="home", now_ts=sweep_started_ts)
+    return targets, "home", "home_galaxy", True, plan_d, summary
+
+
+def _build_universe_sweep_targets(
+    ctx: BridgeContext,
+    sw_state: Mapping[str, object],
+    *,
+    galaxy: int | None,
+    start_system: int | None,
+    pages: int | None,
     reset_cursor: bool,
     sweep_started_ts: float,
-    is_manual: bool = False,
-    overdue_only: bool = False,
+    max_g: int,
+    home_exp: int,
+    uni_exp: int,
+    uni_tot: int,
+    block_sz: int,
 ) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
-    """Return `(targets, selection_mode, scan_phase, pure_arrows, plan_dict, summary_dict)`."""
-    max_g = max_galaxies_for_ctx(ctx)
-    home_gal = resolve_ctx_home_galaxy(ctx)
-    home_exp, uni_exp = count_scanned_in_galaxy(get_scanned_systems_for_ctx(ctx), home_gal, max_g=max_g)
-    uni_tot = max_g * 400
-    block_sz = max(1, min(400, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
-
-    if mode == "home":
-        eff_gal = max(1, min(max_g, int(galaxy))) if galaxy is not None else home_gal
-        if start_system is not None:
-            eff_start = max(1, min(400, int(start_system)))
-        elif reset_cursor or pages is not None:
-            eff_start = 1
-        else:
-            saved_hgal = safe_api_int(sw_state.get("home_galaxy"), eff_gal)
-            saved_hcur = safe_api_int(sw_state.get("home_cursor_system"), 1)
-            eff_start = max(1, min(400, saved_hcur)) if saved_hgal == eff_gal else 1
-        targets = resolve_home_sweep_targets_locked(
-            ctx,
-            eff_gal=eff_gal,
-            eff_start=eff_start,
-            pages=pages,
-            is_manual=is_manual,
-            now_ts=sweep_started_ts,
-            overdue_only=overdue_only,
-        )
-        plan_d = make_coverage_plan(
-            phase="home_galaxy",
-            galaxies=[eff_gal],
-            home_exp=home_exp,
-            uni_exp=uni_exp,
-            uni_tot=uni_tot,
-            exp_cnt=max(0, 400 - home_exp),
-            ref_cnt=home_exp,
-            samples=make_sample_targets(targets, "home_galaxy", f"Homeworld galaxy G{eff_gal} need-based sweep"),
-        )
-        summary = store_smart_sweep_summary_for_ctx(ctx, plan_d, selection_mode="home", now_ts=sweep_started_ts)
-        return targets, "home", "home_galaxy", True, plan_d, summary
-
-    if mode == "strategic":
-        strat_budget = resolve_strategic_sweep_budget(ctx, pages=pages, is_manual=is_manual)
-        plan_st = query_strategic_plan_for_ctx(ctx, now_ts=sweep_started_ts, budget_override=strat_budget)
-        raw_sel = plan_st.get("selected_sectors")
-        sel_seq = raw_sel if isinstance(raw_sel, Sequence) and not isinstance(raw_sel, (str, bytes)) else ()
-        targets = [
-            (safe_api_int(it.get("galaxy"), 0), safe_api_int(it.get("system"), 0))
-            for it in sel_seq
-            if isinstance(it, Mapping)
-            and 1 <= safe_api_int(it.get("galaxy"), 0) <= max_g
-            and 1 <= safe_api_int(it.get("system"), 0) <= 400
-        ]
-        summary = store_smart_sweep_summary_for_ctx(ctx, plan_st, selection_mode="strategic", now_ts=sweep_started_ts)
-        return targets, "strategic", "strategic_spacia", False, plan_st, summary
-
     saved_done = safe_api_int(sw_state.get("universe_pages_done"), 0)
     if reset_cursor or (saved_done >= uni_tot and galaxy is None and start_system is None):
         u_gal, u_sys = 1, 1
@@ -240,99 +235,76 @@ def build_mode_sweep_targets_locked(
     return targets, "universe", "universe_serpentine", True, plan_u, summary
 
 
-def apply_mode_sweep_completion_updates(
+def build_mode_sweep_targets_locked(
     ctx: BridgeContext,
-    updates: dict[str, object],
-    cur_prev: Mapping[str, object],
+    sw_state: Mapping[str, object],
     *,
-    sweep_mode: str,
-    start_sys: int,
-    planned_count: int,
-    pages_scanned: int,
-    is_chunked_cycle: bool,
-    is_manual_run: bool,
-    universe_next_coords: tuple[int, int] | None,
-    universe_pages_done: int | None,
+    mode: str,
+    pages: int | None,
+    galaxy: int | None,
+    start_system: int | None,
+    reset_cursor: bool,
     sweep_started_ts: float,
-    now_done: float,
-    aborted_reason: str | None,
-    next_cursor_sys: int | None = None,
-) -> None:
-    """Populate mode-specific block cursors, inter-block cooldowns, and daily schedules in `updates`."""
-    cfg = ctx.strategy_config
-    block_iv_s = max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
-    ab_low = (aborted_reason or "").lower()
-    hard_stop = bool(aborted_reason) and (
-        "anti-bot" in ab_low or "stopped by operator" in ab_low or "shutdown" in ab_low
+    is_manual: bool = False,
+    overdue_only: bool = False,
+) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
+    """Return `(targets, selection_mode, scan_phase, pure_arrows, plan_dict, summary_dict)`."""
+    max_g = max_galaxies_for_ctx(ctx)
+    home_gal = resolve_ctx_home_galaxy(ctx)
+    home_exp, uni_exp = count_scanned_in_galaxy(get_scanned_systems_for_ctx(ctx), home_gal, max_g=max_g)
+    uni_tot = max_g * 400
+    block_sz = max(1, min(400, safe_api_int(ctx.strategy_config.home_galaxy_block_size, 50)))
+
+    if mode == "home":
+        return _build_home_sweep_targets(
+            ctx,
+            sw_state,
+            galaxy=galaxy,
+            start_system=start_system,
+            pages=pages,
+            reset_cursor=reset_cursor,
+            is_manual=is_manual,
+            overdue_only=overdue_only,
+            sweep_started_ts=sweep_started_ts,
+            max_g=max_g,
+            home_gal=home_gal,
+            home_exp=home_exp,
+            uni_exp=uni_exp,
+            uni_tot=uni_tot,
+        )
+
+    if mode == "inactive_stage0":
+        return build_inactive_stage0_sweep_targets(ctx, sweep_started_ts=sweep_started_ts, pages=pages, max_g=max_g)
+
+    if mode == "strategic":
+        strat_budget = resolve_strategic_sweep_budget(ctx, pages=pages, is_manual=is_manual)
+        plan_st = query_strategic_plan_for_ctx(ctx, now_ts=sweep_started_ts, budget_override=strat_budget)
+        raw_sel = plan_st.get("selected_sectors")
+        sel_seq = raw_sel if isinstance(raw_sel, Sequence) and not isinstance(raw_sel, (str, bytes)) else ()
+        targets = [
+            (safe_api_int(it.get("galaxy"), 0), safe_api_int(it.get("system"), 0))
+            for it in sel_seq
+            if isinstance(it, Mapping)
+            and 1 <= safe_api_int(it.get("galaxy"), 0) <= max_g
+            and 1 <= safe_api_int(it.get("system"), 0) <= 400
+        ]
+        summary = store_smart_sweep_summary_for_ctx(ctx, plan_st, selection_mode="strategic", now_ts=sweep_started_ts)
+        return targets, "strategic", "strategic_spacia", False, plan_st, summary
+
+    return _build_universe_sweep_targets(
+        ctx,
+        sw_state,
+        galaxy=galaxy,
+        start_system=start_system,
+        pages=pages,
+        reset_cursor=reset_cursor,
+        sweep_started_ts=sweep_started_ts,
+        max_g=max_g,
+        home_exp=home_exp,
+        uni_exp=uni_exp,
+        uni_tot=uni_tot,
+        block_sz=block_sz,
     )
-    if sweep_mode == "home":
-        if is_chunked_cycle and not is_manual_run and not bool(cur_prev.get("home_manual_active")):
-            eff_next = (
-                next_cursor_sys
-                if next_cursor_sys is not None
-                else (max(1, int(start_sys)) + max(0, int(pages_scanned)))
-            )
-            apply_auto_home_completion_updates(
-                ctx,
-                updates,
-                next_cursor_sys=eff_next,
-                pages_scanned=pages_scanned,
-                now_done=now_done,
-                aborted_reason=aborted_reason,
-            )
-            return
-        runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
-        if not is_chunked_cycle:
-            if pages_scanned > 0:
-                updates["last_home_sweep_ts"] = now_done
-            if runs_day > 0:
-                partial = bool(aborted_reason) and pages_scanned < planned_count
-                updates["next_home_sweep_due_ts"] = round(
-                    (now_done + 120.0) if partial else (sweep_started_ts + (86400.0 / float(runs_day))), 3
-                )
-            return
-        eff_start = max(1, min(400, int(start_sys)))
-        prev_start = safe_api_float(cur_prev.get("home_cycle_started_ts"), 0.0)
-        cycle_start = sweep_started_ts if (eff_start <= 1 or prev_start <= 0.0) else prev_start
-        next_sys = eff_start + max(0, int(pages_scanned))
-        if next_sys > 400:
-            updates["home_cursor_system"], updates["home_pages_done"] = 1, 0
-            updates["home_cycle_started_ts"], updates["home_manual_active"] = 0.0, False
-            updates["last_home_sweep_ts"] = now_done
-            updates["next_home_sweep_due_ts"] = (
-                round(max(now_done + max(60.0, block_iv_s), cycle_start + (86400.0 / float(runs_day))), 3)
-                if runs_day > 0
-                else 0.0
-            )
-            return
-        updates["home_cursor_system"], updates["home_pages_done"] = next_sys, next_sys - 1
-        updates["home_cycle_started_ts"] = cycle_start
-        updates["home_manual_active"] = (
-            False if hard_stop else bool(is_manual_run or cur_prev.get("home_manual_active"))
-        )
-        updates["next_home_sweep_due_ts"] = round(
-            now_done + (max(120.0, block_iv_s) if aborted_reason else block_iv_s), 3
-        )
-        return
-    if sweep_mode == "strategic" and pages_scanned > 0:
-        min_iv_s = max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
-        updates["last_strategic_sweep_ts"] = now_done
-        updates["next_strategic_sweep_due_ts"] = round(now_done + min_iv_s, 3)
-        return
-    if sweep_mode == "universe":
-        if universe_next_coords is not None:
-            updates["universe_cursor_galaxy"], updates["universe_cursor_system"] = universe_next_coords
-        if universe_pages_done is not None:
-            updates["universe_pages_done"] = universe_pages_done
-        tot_uni = max_galaxies_for_ctx(ctx) * 400
-        done_u = safe_api_int(universe_pages_done, safe_api_int(cur_prev.get("universe_pages_done"), 0))
-        if (not is_chunked_cycle) or hard_stop or done_u >= tot_uni:
-            updates["universe_manual_active"], updates["next_universe_sweep_due_ts"] = False, 0.0
-        else:
-            updates["universe_manual_active"] = bool(is_manual_run or cur_prev.get("universe_manual_active"))
-            updates["next_universe_sweep_due_ts"] = round(
-                now_done + (max(120.0, block_iv_s) if aborted_reason else block_iv_s), 3
-            )
 
 
 def pick_due_worker_sweep_mode_locked(
@@ -365,6 +337,13 @@ def pick_due_worker_sweep_mode_locked(
     vp_deferred, _vp_reason = check_sweep_view_price_deferral(ctx, now_ts=now_ts)
     if vp_deferred:
         return None
+
+    if str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
+        next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
+        if now_ts >= next_s0_due:
+            s0_plan = query_stage0_inactive_refresh_plan_for_ctx(ctx, now_ts=now_ts)
+            if safe_api_int(s0_plan.get("refresh_count"), 0) > 0:
+                return "inactive_stage0"
 
     next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
     if now_ts >= next_home_due and has_stale_home_systems_locked(

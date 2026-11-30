@@ -18,7 +18,7 @@ from backend.db.repos._helpers import (
     to_int,
 )
 from backend.db.repos._intel_helpers import coalesce_legacy_spy_target_coords
-from backend.db.repos._target_block_sql import attackable_slot_sql, cant_attack_reason_sql
+from backend.db.repos._target_block_sql import attack_zone_reason_sql, attackable_slot_sql, cant_attack_reason_sql
 from backend.db.repos.settings import SettingsRepository
 
 
@@ -224,6 +224,21 @@ def _upsert_occupied_targets(session: Session, rows: list[dict[str, object]]) ->
             is_spacia_col=o_stmt.excluded.is_spacia,
         )
     )
+    slot_changed = (SpyTarget.is_inactive != o_stmt.excluded.is_inactive) | (
+        SpyTarget.is_spacia != o_stmt.excluded.is_spacia
+    )
+    for col, exc in (
+        (SpyTarget.owner, o_stmt.excluded.owner),
+        (SpyTarget.planet_name, o_stmt.excluded.planet_name),
+        (SpyTarget.status_color, o_stmt.excluded.status_color),
+    ):
+        slot_changed = slot_changed | (func.lower(func.coalesce(col, "")) != func.lower(func.coalesce(exc, "")))
+    az_clear = (
+        attack_zone_reason_sql(SpyTarget.block_reason)
+        & (o_stmt.excluded.last_scanned_ts > SpyTarget.last_blocked_ts)
+        & slot_changed
+    )
+    block_clear = cant_atk_clear | az_clear
     session.execute(
         o_stmt.on_conflict_do_update(
             index_elements=[SpyTarget.coords],
@@ -244,15 +259,17 @@ def _upsert_occupied_targets(session: Session, rows: list[dict[str, object]]) ->
                 "dug_in": case((reset_res, 0), else_=SpyTarget.dug_in),
                 "last_spied_ts": case((lost_spacia, 0.0), else_=SpyTarget.last_spied_ts),
                 "last_scanned_ts": o_stmt.excluded.last_scanned_ts,
-                "blocked_until_ts": case((cant_atk_clear, 0.0), else_=SpyTarget.blocked_until_ts),
-                "block_reason": case((cant_atk_clear, ""), else_=SpyTarget.block_reason),
+                "blocked_until_ts": case((block_clear, 0.0), else_=SpyTarget.blocked_until_ts),
+                "block_reason": case((block_clear, ""), else_=SpyTarget.block_reason),
             },
         )
     )
 
 
 def _reset_free_targets(session: Session, coords: Sequence[str], now_ts: float) -> None:
-    cant_atk_clear = cant_attack_reason_sql(SpyTarget.block_reason) & (now_ts > SpyTarget.last_blocked_ts)
+    cant_atk_clear = (
+        cant_attack_reason_sql(SpyTarget.block_reason) | attack_zone_reason_sql(SpyTarget.block_reason)
+    ) & (now_ts > SpyTarget.last_blocked_ts)
     session.execute(
         update(SpyTarget)
         .where(SpyTarget.coords.in_(coords), SpyTarget.is_own_planet == 0)
@@ -298,6 +315,10 @@ def _sync_debris_meta(
         settings.upsert_meta_json("galaxy_debris_amounts", deb_map, ts=now_ts)
 
 
+def _opt_i64(val: int | None) -> int | None:
+    return clamp_int64(int(val)) if val is not None else None
+
+
 def sync_slots_to_spy_targets_and_debris(
     session: Session,
     slots: Sequence[GalaxySlotInput],
@@ -316,12 +337,12 @@ def sync_slots_to_spy_targets_and_debris(
             continue
         has_deb = bool(sl.has_debris)
         if has_deb:
-            dp = max(0, clamp_int64(int(sl.debris_pig_iron)))
-            dm = max(0, clamp_int64(int(sl.debris_metal)))
-            dk = max(0, clamp_int64(int(sl.debris_kryptonite)))
-            ds = max(0, clamp_int64(int(sl.debris_spice)))
-            if dp + dm + dk + ds > 0:
-                debris_updates[nc] = [dp, dm, dk, ds, now_ts]
+            dvals = [
+                max(0, clamp_int64(int(x)))
+                for x in (sl.debris_pig_iron, sl.debris_metal, sl.debris_kryptonite, sl.debris_spice)
+            ]
+            if sum(dvals) > 0:
+                debris_updates[nc] = [*dvals, now_ts]
         else:
             debris_updates[nc] = None
 
@@ -337,16 +358,10 @@ def sync_slots_to_spy_targets_and_debris(
                     "is_spacia": 0,
                     "has_debris": 0,
                     "last_scanned_ts": now_ts,
-                    "uninhabited_fields": clamp_int64(int(sl.uninhabited_fields))
-                    if sl.uninhabited_fields is not None
-                    else None,
-                    "colonize_min_fields": clamp_int64(int(sl.colonize_min_fields))
-                    if sl.colonize_min_fields is not None
-                    else None,
-                    "colonize_max_fields": clamp_int64(int(sl.colonize_max_fields))
-                    if sl.colonize_max_fields is not None
-                    else None,
-                    "temperature": clamp_int64(int(sl.temperature)) if sl.temperature is not None else None,
+                    "uninhabited_fields": _opt_i64(sl.uninhabited_fields),
+                    "colonize_min_fields": _opt_i64(sl.colonize_min_fields),
+                    "colonize_max_fields": _opt_i64(sl.colonize_max_fields),
+                    "temperature": _opt_i64(sl.temperature),
                     "merged_into": "",
                 }
             else:

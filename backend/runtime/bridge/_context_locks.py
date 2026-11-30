@@ -12,6 +12,7 @@ from backend.core.config import StrategyConfig
 from backend.runtime.bridge._helpers import ensure_debug_browser_ready, is_expect_login_form_scope, safe_api_int
 from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
 from backend.runtime.bridge._lock_timing import AcquirableLock, acquire_timed_lock, timed_lock
+from backend.runtime.bridge._shutdown_state import raise_if_shutting_down
 from backend.session.client import GameBrowserClient, PageViewLimiter
 
 ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
@@ -32,14 +33,20 @@ class TrackedBrowserLock:
         self._target = target
 
     def __enter__(self) -> None:
+        raise_if_shutting_down(self._target)
         with timed_lock(self._target.state_lock, name="state_lock", caller="TrackedBrowserLock.enter"):
             self._target.inflight_browser_waiters += 1
         acquired = False
+        completed = False
         try:
             acquire_timed_lock(self._target.lock, name="browser_lock", caller="TrackedBrowserLock.enter")
             acquired = True
+            raise_if_shutting_down(self._target)
+            completed = True
         finally:
-            if not acquired:
+            if not completed:
+                if acquired:
+                    self._target.lock.release()
                 with self._target.state_lock:
                     self._target.inflight_browser_waiters = max(0, self._target.inflight_browser_waiters - 1)
 

@@ -10,7 +10,7 @@
 
 ## 1. The decision table (`31 Dec 2026` and `1 Year`, all capped to Config Optimizer Run `#32`)
 
-**Common starting anchor (`29 Nov` live dump, `run_row5_and_points.py`, `e57a1fe44`):** `14` live planets (`4,447` fields), **`97` Imperial starbases owned**, **`2.27M` account points**, `spice_first = 7.955T`, **CO Run `#32` goals as hard cap in all three positions** (`cap_buildings_to_co_targets = True`), real AI-Planner step lists (`94` steps `Starbases`, CO-capped `Growth`, `891` steps `Rank` under `valuation_mode = "points"` `1:1:1:0`), `2 h` colony reserve + Hub convoy flight times, and the **Page 22 §2.2 endogenous `+1%/24h` Speed-Up renewal conservation law** (`spice_own = spice_assets + spice_eq(stock)`, Merchant mined Spice in `m1`, raid loot in `e1`).
+**Common starting anchor (`29 Nov` live dump, `run_rank_focus_forecast.py`, `e57a1fe44`):** `14` live planets (`4,447` fields), **`97` Imperial starbases owned**, **`1.56M` account points** (`1,562,134` live `rank_snapshots` points at `29 Nov 22:14 UTC`), `spice_first = 7.955T`, **CO Run `#32` goals as hard cap in all three positions** (`cap_buildings_to_co_targets = True`), real AI-Planner step lists (`94` steps `Starbases`, CO-capped `Growth`, `891` steps `Rank` under `valuation_mode = "points"` `1:1:1:0`), `2 h` colony reserve + Hub convoy flight times, and the **Page 22 §2.2 endogenous `+1%/24h` Speed-Up renewal conservation law** (`spice_own = spice_assets + spice_eq(stock)`, Merchant mined Spice in `m1`, raid loot in `e1`).
 
 ### Table 1A — Pessimistic (`0.5×` furnace duty, `1.5×` L30+ build lag, `0.85×` haul, `+1%/24h` SU)
 
@@ -50,7 +50,7 @@ Unlike Page 20's naive `pb = 30` forecast (`485` vs `562` SB at `31 Dec`, break-
 
 ## 4. Short reconciliation with Page 22's pooled model
 
-Page 22's earlier pooled-empire draft (no Hub convoy flight times, continuous re-optimization) projected `Growth` at `33.8–47.4M` pts and `Rank` at `87.3–115.0M` (no Merch) / `104.7–145.9M` (+Merch) at Year 1. The unified `run_row5_and_points.py` replay above replaces those estimates and aligns tightly on **`Growth`** (`41.7–46.3M` pts) and **`Rank`** (`122.2–131.5M` pts — slightly higher without Merchant because the real `891`-step `points 1:1:1:0` AI-Planner schedules `b17` accelerators early, while the Merchant lift shrinks to `+1.5M–+3.9M` inside Year 1 because the live `0.95` warehouse cap and leftover `s16` sink keep less multi-week stock parked than Page 22's 4-week escape-save hold assumption), while correcting the pooled `Starbases` overestimate (`6,952–11,417` -> **`5,288–7,661` SB**) once real Hub convoy lag and the `94`-step `pb = 14` plan are enforced.
+Page 22's earlier pooled-empire draft (no Hub convoy flight times, continuous re-optimization) projected `Growth` at `33.8–47.4M` pts and `Rank` at `87.3–115.0M` (no Merch) / `104.7–145.9M` (+Merch) at Year 1. The unified `run_rank_focus_forecast.py` replay above replaces those estimates and aligns tightly on **`Growth`** (`41.7–46.3M` pts) and **`Rank`** (`122.2–131.5M` pts — slightly higher without Merchant because the real `891`-step `points 1:1:1:0` AI-Planner schedules `b17` accelerators early, while the Merchant lift shrinks to `+1.5M–+3.9M` inside Year 1 because the live `0.95` warehouse cap and leftover `s16` sink keep less multi-week stock parked than Page 22's 4-week escape-save hold assumption), while correcting the pooled `Starbases` overestimate (`6,952–11,417` -> **`5,288–7,661` SB**) once real Hub convoy lag and the `94`-step `pb = 14` plan are enforced.
 
 ---
 

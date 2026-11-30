@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
     sanitize_json_dict,
 )
+from backend.runtime.bridge._planet_switch_hold_state import active_hold_payload
 from backend.runtime.bridge._stacking_check import observe_economy_html
 from backend.runtime.bridge._state_freshness import note_planet_page_seen
 
@@ -82,6 +83,22 @@ def _cmd_sync_economy(bridge: BrowserBridgeFacade, params: SyncEconomyParams) ->
                     "economy_rates": {},
                     "blast_furnace_pct": 0,
                     "metal_production_enabled": False,
+                    "state": asdict(bridge.attach_raid_stats(state)),
+                }
+            )
+        if (hold_payload := active_hold_payload(ctx)) is not None:
+            cached_rates = dict(ctx.economy_rates.get(planet.planet_id) or {})
+            bf_pct = safe_api_int(cached_rates.get("resource2", 100), 100)
+            return sanitize_json_dict(
+                {
+                    "ok": True,
+                    "command": "sync_economy",
+                    "planet_id": planet.planet_id,
+                    "deferred": True,
+                    "planet_switch_hold": hold_payload,
+                    "economy_rates": cached_rates,
+                    "blast_furnace_pct": bf_pct,
+                    "metal_production_enabled": bf_pct > 0,
                     "state": asdict(bridge.attach_raid_stats(state)),
                 }
             )

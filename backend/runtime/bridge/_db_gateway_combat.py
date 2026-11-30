@@ -24,12 +24,14 @@ from backend.db.queries import (
     query_reconciled_raids_for_bash,
     query_ship_ledger,
     query_target_raid_risks,
+    query_target_spy_intel_flags,
 )
 from backend.db.repos import GameMessageInput
 from backend.db.repos._battle_loot import serialize_battle_reports_with_fallback
 from backend.parsing.inbox import is_non_recycle_fleet_notice_text
 from backend.parsing.models import InboxMessage
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _safe_float, _safe_int
+from backend.runtime.bridge._db_gateway_ops_fmt import _colony_attempts_summary_to_dict
 
 
 class _CombatGatewayMixin(_GatewayCore):
@@ -72,6 +74,11 @@ class _CombatGatewayMixin(_GatewayCore):
         """Map each target whose last battle was lost, or whose last spy report hides its defence, to those facts."""
         with self._store.session() as session:
             return {risk.target_coords: risk for risk in query_target_raid_risks(session)}
+
+    def get_target_spy_intel_flags(self) -> dict[str, tuple[bool, bool, float]]:
+        """Map each spied coordinate to ``(defence_hidden, has_known_mines, last_spy_ts)`` from its latest report."""
+        with self._store.session() as session:
+            return query_target_spy_intel_flags(session)
 
     def record_raid(
         self,
@@ -347,35 +354,7 @@ class _CombatGatewayMixin(_GatewayCore):
     def get_colony_attempts_summary(self) -> dict[str, object]:
         """Return aggregated colonization KPIs and per-coordinate attempt counters."""
         with self._store.session() as session:
-            summary = query_colony_attempts_summary(session)
-        return {
-            "total_events": cap_json_int(summary.total_events),
-            "unique_coords_tried": cap_json_int(summary.unique_coords_tried),
-            "dispatched_count": cap_json_int(summary.dispatched_count),
-            "deleted_undersized_count": cap_json_int(summary.deleted_undersized_count),
-            "kept_count": cap_json_int(summary.kept_count),
-            "failed_count": cap_json_int(summary.failed_count),
-            "by_coords": {
-                nc: {
-                    "coords": item.coords,
-                    "attempts_count": cap_json_int(item.attempts_count),
-                    "events_count": cap_json_int(item.events_count),
-                    "dispatched_count": cap_json_int(item.dispatched_count),
-                    "deleted_count": cap_json_int(item.deleted_count),
-                    "kept_count": cap_json_int(item.kept_count),
-                    "failed_count": cap_json_int(item.failed_count),
-                    "last_event_type": item.last_event_type,
-                    "last_fields_rolled": None
-                    if item.last_fields_rolled is None
-                    else cap_json_int(item.last_fields_rolled),
-                    "last_temperature": None if item.last_temperature is None else cap_json_int(item.last_temperature),
-                    "last_origin_coords": item.last_origin_coords,
-                    "last_status_message": item.last_status_message,
-                    "last_ts": item.last_ts,
-                }
-                for nc, item in summary.by_coords.items()
-            },
-        }
+            return _colony_attempts_summary_to_dict(query_colony_attempts_summary(session))
 
     def get_ship_ledger(
         self,

@@ -73,11 +73,9 @@ def _is_canonical_coords_str(text: str) -> bool:
         len(text) == 9
         and text[2] == ":"
         and text[6] == ":"
-        and text[0:2].isascii()
+        and text.isascii()
         and text[0:2].isdigit()
-        and text[3:6].isascii()
         and text[3:6].isdigit()
-        and text[7:9].isascii()
         and text[7:9].isdigit()
     )
 
@@ -213,7 +211,22 @@ def coord_query_variants(coords: object) -> tuple[str, list[str], str | None]:
     return norm, variants, f"%{g}%:%{s}%:%{p}%"
 
 
+def extract_coords_parts(raw: object) -> tuple[int, int, int] | None:
+    """Extract ``(galaxy, system, position)`` integers (clamped <= 999,999), or ``None`` if unreadable."""
+    if type(raw) is str and _is_canonical_coords_str(raw):
+        return (int(raw[0:2]), int(raw[3:6]), int(raw[7:9]))
+    if isinstance(raw, Coords):
+        return (min(999_999, raw.galaxy), min(999_999, raw.system), min(999_999, raw.position))
+    text = _safe_coord_text(raw)
+    toks = _ASCII_DIGITS_RE.findall(text)[:3]
+    if len(toks) < 3:
+        return None
+    return (min(999_999, int(toks[0][:9])), min(999_999, int(toks[1][:9])), min(999_999, int(toks[2][:9])))
+
+
 def _extract_three_parts(raw: object) -> list[int]:
+    if type(raw) is str and _is_canonical_coords_str(raw):
+        return [int(raw[0:2]), int(raw[3:6]), int(raw[7:9])]
     if isinstance(raw, Coords):
         return [min(999_999, raw.galaxy), min(999_999, raw.system), min(999_999, raw.position)]
     text = _safe_coord_text(raw)
@@ -240,11 +253,9 @@ def circular_system_distance(
     return min(ds, max(0, n_sys - ds))
 
 
-def coords_distance(a: object, b: object) -> float:
-    """Compute circular raid-scoring coordinate distance around the 400-system galaxy."""
-    pa = _extract_three_parts(a)
-    pb = _extract_three_parts(b)
-    if len(pa) < 3 or len(pb) < 3:
+def coords_distance_parts(pa: tuple[int, int, int] | None, pb: tuple[int, int, int] | None) -> float:
+    """Compute circular raid-scoring coordinate distance from pre-parsed `(g, s, p)` tuples."""
+    if pa is None or pb is None:
         return 100.0
     if pa[0] != pb[0]:
         return 20_000.0 * abs(pa[0] - pb[0])
@@ -253,15 +264,14 @@ def coords_distance(a: object, b: object) -> float:
     return 1000.0 + 5.0 * abs(pa[2] - pb[2])
 
 
-def flight_distance(origin: object, target: object) -> float:
-    """Return circular distance units of the AI-Planner's travel-time assumption between two planets.
+def coords_distance(a: object, b: object) -> float:
+    """Compute circular raid-scoring coordinate distance around the 400-system galaxy."""
+    return coords_distance_parts(extract_coords_parts(a), extract_coords_parts(b))
 
-    These units do not give real flight times: ``flight_time_factor`` holds the measured law. They
-    remain because the AI-Planner sizes the plan's cargo fleet from them.
-    """
-    pa = _extract_three_parts(origin)
-    pb = _extract_three_parts(target)
-    if len(pa) < 3 or len(pb) < 3:
+
+def flight_distance_parts(pa: tuple[int, int, int] | None, pb: tuple[int, int, int] | None) -> float:
+    """Compute circular flight-distance units from pre-parsed `(g, s, p)` tuples."""
+    if pa is None or pb is None:
         return 1000.0
     dg = abs(pa[0] - pb[0])
     if dg > 0:
@@ -273,6 +283,29 @@ def flight_distance(origin: object, target: object) -> float:
     if dp > 0:
         return 1000.0 + 5.0 * dp
     return 500.0
+
+
+def flight_distance(origin: object, target: object) -> float:
+    """Return circular distance units of the AI-Planner's travel-time assumption between two planets.
+
+    These units do not give real flight times: ``flight_time_factor`` holds the measured law. They
+    remain because the AI-Planner sizes the plan's cargo fleet from them.
+    """
+    return flight_distance_parts(extract_coords_parts(origin), extract_coords_parts(target))
+
+
+def flight_time_factor_parts(pa: tuple[int, int, int] | None, pb: tuple[int, int, int] | None) -> float:
+    """Compute flight-time distance factor ``F`` from pre-parsed `(g, s, p)` tuples."""
+    if pa is None or pb is None:
+        return FLIGHT_FACTOR_SAME_SYSTEM
+    galaxies = abs(pa[0] - pb[0])
+    if galaxies > 0:
+        return FLIGHT_FACTOR_PER_GALAXY * galaxies
+    systems = abs(pa[1] - pb[1])
+    if systems > 0:
+        short_way = circular_system_distance(pa[1], pb[1])
+        return FLIGHT_FACTOR_SYSTEM_BASE + FLIGHT_FACTOR_PER_SYSTEM * max(1, short_way)
+    return FLIGHT_FACTOR_SAME_SYSTEM if pa[2] != pb[2] else FLIGHT_FACTOR_SAME_PLANET
 
 
 def flight_time_factor(origin: object, target: object) -> float:
@@ -292,18 +325,7 @@ def flight_time_factor(origin: object, target: object) -> float:
     A flight to the fleet's own coordinates (a debris field in its orbit) was not measured and gets
     half of the same-system value. Unreadable coordinates count as the same system.
     """
-    pa = _extract_three_parts(origin)
-    pb = _extract_three_parts(target)
-    if len(pa) < 3 or len(pb) < 3:
-        return FLIGHT_FACTOR_SAME_SYSTEM
-    galaxies = abs(pa[0] - pb[0])
-    if galaxies > 0:
-        return FLIGHT_FACTOR_PER_GALAXY * galaxies
-    systems = abs(pa[1] - pb[1])
-    if systems > 0:
-        short_way = circular_system_distance(pa[1], pb[1])
-        return FLIGHT_FACTOR_SYSTEM_BASE + FLIGHT_FACTOR_PER_SYSTEM * max(1, short_way)
-    return FLIGHT_FACTOR_SAME_SYSTEM if pa[2] != pb[2] else FLIGHT_FACTOR_SAME_PLANET
+    return flight_time_factor_parts(extract_coords_parts(origin), extract_coords_parts(target))
 
 
 def galaxy_sector_distance(

@@ -53,6 +53,8 @@ class _AttackEntry:
     tag: str
     target_label: str
     res: Resources
+    defence_hidden: bool = False
+    has_known_mines: bool = False
 
 
 @dataclass
@@ -121,6 +123,8 @@ class _FleetContext:
     colony_escape_reserved_slots: int = DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS
     in_flight_recycle_s11: Mapping[str, int] = field(default_factory=dict)
     save_res_by_pid: Mapping[int, int] = field(default_factory=dict)
+    max_slots_by_pid: dict[int, int] = field(default_factory=dict)
+    raid_plan_cache: dict[object, object] = field(default_factory=dict)
 
     @property
     def tutorial_fight_pending(self) -> bool:
@@ -148,12 +152,18 @@ class _FleetContext:
 
     def max_slots_for(self, p_obj: PlanetState) -> int:
         """Non-escape fleet slots for planning, reserving P0/starbase escape slot(s)."""
-        return effective_non_escape_slots(
+        pid = p_obj.planet_id
+        cached = self.max_slots_by_pid.get(pid)
+        if cached is not None:
+            return cached
+        val = effective_non_escape_slots(
             self.physical_max_slots_for(p_obj),
             p_obj,
             state=self.state,
             colony_reserved=self.colony_escape_reserved_slots,
         )
+        self.max_slots_by_pid[pid] = val
+        return val
 
     def used_slots_for(self, p_obj: PlanetState) -> int:
         return cached_slot_count(self.state, p_obj, self.used_slots_by_pid, self.used_spy_slots_by_pid, spy=False)

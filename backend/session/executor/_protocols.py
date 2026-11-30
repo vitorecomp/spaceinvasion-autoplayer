@@ -162,6 +162,8 @@ class ExecutorContext:
     executed_timestamps: deque[float] = field(default_factory=deque)
     observed_active_planet_id: int | None = None
     observed_active_planet_confirmed: bool | None = None
+    last_planet_mismatch_case: str | None = None
+    last_planet_switch_attempts: int = 0
     last_action_at: float = 0.0
     fallback_notices: list[str] = field(default_factory=list)
 
@@ -182,6 +184,11 @@ class ExecutorContext:
     def reset_observed_planet(self) -> None:
         self.observed_active_planet_id = None
         self.observed_active_planet_confirmed = None
+        self.clear_planet_mismatch_diag()
+
+    def clear_planet_mismatch_diag(self) -> None:
+        self.last_planet_mismatch_case = None
+        self.last_planet_switch_attempts = 0
 
     def attach_observed_planet(self, result: ExecutionResult) -> ExecutionResult:
         obs_pid = result.observed_active_planet_id

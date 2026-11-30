@@ -1049,7 +1049,10 @@ class TestApiAndCommanderPart3(unittest.TestCase):
                     msg=f"5-planet dashboard(refresh=False) median={median_ms:.2f}ms samples={[round(x, 2) for x in samples_ms]}",
                 )
 
+                bridge.configure_snapshot_rebuild_interval(0.0)
                 bridge.handle_command({"command": "update_config", "config": {"playstyle": "miner"}})
+                bridge.dashboard(refresh=False)
+                bridge.wait_for_snapshot_rebuild()
                 after_cfg = bridge.dashboard(refresh=False)
                 self.assertEqual(after_cfg["action_graph"]["effective_config"]["playstyle"], "miner")
                 self.assertFalse(after_cfg["action_graph"]["is_dirty"])
@@ -3506,6 +3509,8 @@ class TestApiAndCommanderPart3(unittest.TestCase):
                 )
                 bridge.handle_command({"command": "rename_planet", "planet_id": 702, "name": "Smelter Prime"})
 
+                bridge.dashboard(refresh=False)
+                bridge.wait_for_snapshot_rebuild()
                 dash = bridge.dashboard(refresh=False)
                 self.assertFalse(dash["config"]["ai_adaptive_execution"])
                 self.assertGreaterEqual(len(dash["hourly_production_history"]), 160)

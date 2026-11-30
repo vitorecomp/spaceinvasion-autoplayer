@@ -120,6 +120,8 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 | `strategic_sweep_budget` | `int` | `50` | `0` .. `400` systems | Maximum out-of-galaxy Spacia-rich systems refreshed per Strategic Sweep batch. |
 | `strategic_sweep_min_interval_minutes` | `int` | `60` | `5` .. `1440` min | Minimum minutes between Strategic Sweep runs and minimum age per refreshed sector. |
 | `strategic_sweep_min_spacia` | `int` | `2` | `1` .. `16` Spacia | Minimum Spacia NPC planets in an out-of-galaxy system to qualify for Strategic Sweep. |
+| `inactive_refresh_daily_page_cap` | `int` | `42` | `0` .. `400` pages/d | Maximum rolling 24h galaxy page views spent by targeted Stage-0 inactive system refreshes. |
+| `inactive_refresh_interval_hours` | `int` | `12` | `1` .. `168` h | Minimum hours before a home-galaxy inactive system is queued for targeted Stage-0 refresh. |
 | `discovery_spies_per_hour` | `int` | `10` | `0` .. `200` spies/h | Maximum never-spied discovery SPY launches per rolling hour. |
 | `discovery_max_scan_age_hours` | `int` | `24` | `0` .. `720` h | Maximum age (hours) of a slot's latest galaxy scan for never-spied discovery SPY targets. |
 | `galaxy_scan_click_delay_seconds` | `float` | `1.5` | `0.2` .. `60.0` s | Base delay in seconds between consecutive Galaxy page navigation clicks. |
@@ -144,6 +146,8 @@ Blast furnace (b2) 2:1 Pig iron throttling, planetary power generation policy, w
 - **`strategic_sweep_budget` (Strategic Sector Sweep Budget (Systems / Run))**: Type 2 (Strategic Sector Sweep): maximum number of previously scanned solar systems outside your Homeworld galaxy with high Spacia concentration refreshed per batch, ranked by Spacia count × staleness and ordered along a smooth walk. Set to 0 to disable automatic Strategic Sweeps. Accepts integers from 0 to 400 systems.
 - **`strategic_sweep_min_interval_minutes` (Strategic Sweep Min Interval & Sector Cooldown (min))**: Type 2 cooldown in minutes enforced on both the minimum interval between consecutive Strategic Sector Sweep batches and the minimum staleness age required before any individual out-of-galaxy Spacia sector is eligible for refresh again. Accepts integers from 5 to 1440 minutes.
 - **`strategic_sweep_min_spacia` (Strategic Sweep Min Spacia Planets per System)**: Minimum number of Spacia NPC planets observed in a solar system outside your Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. Accepts integers from 1 to 16.
+- **`inactive_refresh_daily_page_cap` (Stage-0 Inactive Galaxy Refresh Daily Cap)**: Daily rolling 24h galaxy page budget for Stage-0 targeted refreshes of known home-galaxy inactive systems (counted under PAGE_LEDGER purpose inactive_galaxy_refresh). Default 42 (2 passes/day across ~21 home-galaxy inactive systems at a 12h refresh interval). Set 0 to disable.
+- **`inactive_refresh_interval_hours` (Stage-0 Inactive System Refresh Interval (h))**: Minimum age in hours before a scanned home-galaxy system containing yellow inactive planets becomes due in the Stage-0 targeted system-refresh queue. Accepts 1 to 168 hours.
 - **`discovery_spies_per_hour` (Max Never-Spied Discovery Spies / Hour)**: Caps new never-spied raid discovery SPY launches per rolling hour (discovery runs on the fleet-page path at 0 galaxy hits). Paused automatically during quiet hours. Set to 0 to pause autonomous discovery.
 - **`discovery_max_scan_age_hours` (Max Galaxy Scan Age for Discovery (h))**: Discovery skips never-spied slots whose latest galaxy scan is older than this many hours until background sweeps refresh the system (measured DB Spacia SPY refusal rate jumps from 2.42% at <=24h to 57.1% at 1-3d and 100% >48h). Set to 0 to disable the scan-age filter.
 - **`galaxy_scan_click_delay_seconds` (Time Between Galaxy Scan Clicks (s))**: Base delay in seconds waited between consecutive step_galaxy_system / si.navigate page clicks during multi-page Galaxy sweeps to stay safely under SpaceInvasion's 30-page-view rate-limit cooldown. Accepts floats from 0.2 to 60.0 seconds.
@@ -167,6 +171,7 @@ Reserved spy probe flight seats, spy origin colony selection, zero-rapidfire 1:1
 | Setting | Type | Default | Bounds / Choices | Summary |
 | :--- | :--- | :--- | :--- | :--- |
 | `allow_raids` | `bool` | `false` | `true` \| `false` | Enable P1 SPY scouting and P2 ATTACK/RECYCLE waves against farms and debris. |
+| `inactive_raid_stage` | `enum` | `off` | `off` \| `stage0` | Staged inactive-raid gate: 'stage0' enables home-galaxy undefended yellow raids with docked s3 on idle slots. |
 | `allow_transport` | `bool` | `false` | `true` \| `false` | Dispatch P1 TRANSPORT flights strictly between owned planets for shortages. |
 | `reserved_spy_slots` | `int` | `1` | `0` .. `10` slots | Fleet base (1 + b10) concurrent flight slots held exclusively for SPY missions. |
 | `spy_reserved_slots_only` | `bool` | `false` | `true` \| `false` | Cap SPY launches per planet to reserved_spy_slots without spilling into extra seats. |
@@ -213,6 +218,7 @@ Reserved spy probe flight seats, spy origin colony selection, zero-rapidfire 1:1
 | `colony_escape_reserve_max_per_planet` | `int` | `25` | `0` .. `500` ships | Maximum Transmitters (s3) reserved per non-hub colony for P0 hostile escape, sized from its 24h peak Metal + Kryptonite + Spice stock (0 disables). |
 
 - **`allow_raids` (Autonomous Espionage & Inactive/Spacia Raids)**: Enables P1 SPY scouting (s10 on inhabited planets and Spacia, refreshing intel older than 4h) and P2 ATTACK/RECYCLE harvest waves against yellow inactives, Spacia NPC planets, and rubble fields ranked by total resources per round-trip flight time (res/h), bounded by 1 + b10 concurrent fleet slots. Boolean toggle.
+- **`inactive_raid_stage` (Inactive Plundering Rollout Stage)**: Staged rollout control for yellow inactive raids. 'off' keeps legacy raid scoring. 'stage0' restricts yellow non-Spacia raids strictly to the home galaxy and strictly to clean reports with zero fleet and zero defence, dispatched only using docked Transmitters (s3) on remaining idle slots after harvests (RECYCLE) and Spacia raids above a net floor of page price + fuel.
 - **`allow_transport` (Autonomous Inter-Planet Resource Transport)**: Dispatches P1 TRANSPORT flights (s3/s2/s1) strictly between your own planets to supply P1/P2 resource shortfalls and bootstrap young colonies from surplus planets (respecting Spice fuel reserves and 85% recipient storage caps). Runs at Fleet Priority #2: after SPY (#1) and ahead of COLONIZE (#3) and ATTACK/RECYCLE (#4). Boolean toggle.
 - **`reserved_spy_slots` (Reserved Spy Fleet Slots)**: Number of Fleet base (1 + b10) concurrent flight seats held exclusively for SPY probe missions (#1) whenever ready spy targets and stationed s10 probes exist, enforcing the 4-tier fleet priority SPY (#1) → TRANSPORT (#2) → COLONIZE (#3) → ATTACK & RECYCLE (#4). Accepts integers from 0 to 10.
 - **`spy_reserved_slots_only` (Restrict Spy Probes to Reserved Slot(s) Only)**: When enabled, SPY probe launches on each planet are strictly capped to the Reserved Spy Fleet Slots count (reserved_spy_slots) and will never spill into extra unreserved fleet slots—keeping remaining Fleet base (1 + b10) slots free for TRANSPORT, COLONIZE, ATTACK, and RECYCLE flights. Boolean toggle.
@@ -351,6 +357,7 @@ Named presets (`safe` | `autonomous`) applied via `apply_profile` (a fresh Postg
 | `allow_colonize` | `false` | `true` |
 | `allow_galaxy_scan` | `false` | `true` |
 | `allow_raids` | `false` | `true` |
+| `inactive_raid_stage` | `off` | `off` |
 | `allow_transport` | `false` | `true` |
 | `allow_fleetsave` | `false` | `true` |
 | `allow_transmitter` | `false` | `true` |

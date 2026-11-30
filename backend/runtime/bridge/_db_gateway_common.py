@@ -116,6 +116,19 @@ def notification_to_dict(rec: NotificationRecord) -> dict[str, object]:
     }
 
 
+_NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
+    {
+        "bridge_runtime_state",
+        "config_hand_set_seed_keys",
+        "custom_planet_names",
+        "economy_focus_loan_waits",
+        "economy_focus_growth_progress",
+        "lock_hold_stats",
+        "urplasma_status",
+    }
+)
+
+
 class _GatewayCore:
     """Shared gateway store handle, monotonic change counter, and meta JSON helpers."""
 
@@ -123,11 +136,61 @@ class _GatewayCore:
     _postgres_url: str
     _change_lock: threading.Lock
     _change_counter: int
+    _telemetry_counter: int
+    _telemetry_last_xid: int | None
+    _telemetry_external_bumps: int
+    _own_non_telemetry_xids: set[int]
+    _telemetry_accounted_xids: set[int]
     _last_slot_history_sig: tuple[float, tuple[str, ...]] | None
 
-    def _bump_change(self) -> None:
+    def _bump_change(self, *, telemetry: bool = True) -> None:
         with self._change_lock:
             self._change_counter += 1
+            if telemetry:
+                self._telemetry_counter += 1
+
+    def _record_own_non_telemetry_xid(self, xid: int | None) -> None:
+        if xid is None:
+            return
+        with self._change_lock:
+            if len(self._own_non_telemetry_xids) >= 256:
+                self._own_non_telemetry_xids.discard(min(self._own_non_telemetry_xids))
+            self._own_non_telemetry_xids.add(xid)
+
+    def telemetry_change_token(self) -> tuple[int, int, int]:
+        """Return a monotonic telemetry change token unaffected by local config/meta-only writes."""
+        cur_xmin, cur_xmax, cur_xips = self._store.snapshot_xid_state()
+        with self._change_lock:
+            last = self._telemetry_last_xid
+            own = self._own_non_telemetry_xids
+            accounted = self._telemetry_accounted_xids
+            if last is None:
+                self._telemetry_last_xid = cur_xmin
+                accounted.clear()
+                if cur_xmax - cur_xmin <= 4096:
+                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
+                else:
+                    self._telemetry_last_xid = cur_xmax
+            elif cur_xmax - last > 4096:
+                self._telemetry_external_bumps += 1
+                self._telemetry_last_xid = cur_xmin
+                accounted.clear()
+                if cur_xmax - cur_xmin <= 4096:
+                    accounted.update(x for x in range(cur_xmin, cur_xmax) if x not in cur_xips)
+            else:
+                unseen = [x for x in range(last, cur_xmax) if x not in cur_xips and x not in own and x not in accounted]
+                if unseen:
+                    self._telemetry_external_bumps += 1
+                    accounted.update(unseen)
+                if cur_xmin > last:
+                    self._telemetry_last_xid = cur_xmin
+            cutoff = self._telemetry_last_xid
+            if cutoff is not None:
+                if accounted:
+                    self._telemetry_accounted_xids = {x for x in accounted if x >= cutoff}
+                if own:
+                    self._own_non_telemetry_xids = {x for x in own if x >= cutoff}
+            return (id(self), self._telemetry_counter, self._telemetry_external_bumps)
 
     def load_meta_json(self, key: str) -> object:
         """Load and JSON-decode any `meta` entry (dict, list, scalar), or `None`."""
@@ -143,16 +206,20 @@ class _GatewayCore:
     def save_meta_json(self, key: str, payload: object, *, ts: float | None = None) -> None:
         """Persist redacted JSON into `meta` (syncing discarded colony flags when applicable)."""
         eff_ts = round(_safe_float(ts, time.time()) if ts is not None else time.time(), 3)
+        clean_key = str(key).strip()
+        is_non_telemetry = clean_key in _NON_TELEMETRY_META_KEYS
         with self._store.repositories() as repos:
             repos.settings.upsert_meta_json(key, payload, ts=eff_ts)
-            if str(key).strip() == "discarded_colony_coords":
+            if clean_key == "discarded_colony_coords":
                 coords: list[str] = []
                 if isinstance(payload, Mapping):
                     coords = [str(k) for k in payload]
                 elif isinstance(payload, (list, tuple, set, frozenset)):
                     coords = [str(k) for k in payload]
                 repos.colonies.sync_discarded_coords(coords, ts=eff_ts)
-        self._bump_change()
+            if is_non_telemetry:
+                self._record_own_non_telemetry_xid(self._store.flush_and_current_xact_id(repos))
+        self._bump_change(telemetry=not is_non_telemetry)
 
     def get_executed_transmitter_actions_in_window(
         self,

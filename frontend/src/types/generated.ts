@@ -1676,6 +1676,12 @@ export interface BotControlPayload {
   operator_alerts?: OperatorAlertsStatusData | null;
   browser_restart_in_progress?: boolean;
   browser_restart?: BrowserRestartStatusData | null;
+  planet_switch_hold?: Record<string, any> | null;
+  planet_switch_blocked?: boolean;
+  planet_switch_hold_until_ts?: number | null;
+  planet_switch_hold_until_utc_hhmm?: string | null;
+  planet_switch_hold_remaining_seconds?: number | null;
+  planet_switch_hold_message?: string | null;
   [key: string]: any;
 }
 
@@ -3411,6 +3417,32 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "Spacia"
         },
         {
+          "key": "inactive_refresh_daily_page_cap",
+          "id": "cfg-inactive_refresh_daily_page_cap",
+          "title": "Stage-0 Inactive Galaxy Refresh Daily Cap",
+          "boundsLabel": "default: 42 · 0–400 pages/d",
+          "description": "Daily rolling 24h galaxy page budget for Stage-0 targeted refreshes of known home-galaxy inactive systems (counted under PAGE_LEDGER purpose inactive_galaxy_refresh). Default 42 (2 passes/day across ~21 home-galaxy inactive systems at a 12h refresh interval). Set 0 to disable.",
+          "control": "number",
+          "defaultValue": 42,
+          "min": 0,
+          "max": 400,
+          "step": 1,
+          "unit": "pages/d"
+        },
+        {
+          "key": "inactive_refresh_interval_hours",
+          "id": "cfg-inactive_refresh_interval_hours",
+          "title": "Stage-0 Inactive System Refresh Interval (h)",
+          "boundsLabel": "default: 12 · 1–168 h",
+          "description": "Minimum age in hours before a scanned home-galaxy system containing yellow inactive planets becomes due in the Stage-0 targeted system-refresh queue. Accepts 1 to 168 hours.",
+          "control": "number",
+          "defaultValue": 12,
+          "min": 1,
+          "max": 168,
+          "step": 1,
+          "unit": "h"
+        },
+        {
           "key": "discovery_spies_per_hour",
           "id": "cfg-discovery_spies_per_hour",
           "title": "Max Never-Spied Discovery Spies / Hour",
@@ -3496,6 +3528,25 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "description": "Enables P1 SPY scouting (s10 on inhabited planets and Spacia, refreshing intel older than 4h) and P2 ATTACK/RECYCLE harvest waves against yellow inactives, Spacia NPC planets, and rubble fields ranked by total resources per round-trip flight time (res/h), bounded by 1 + b10 concurrent fleet slots. Boolean toggle.",
           "control": "checkbox",
           "defaultValue": false
+        },
+        {
+          "key": "inactive_raid_stage",
+          "id": "cfg-inactive_raid_stage",
+          "title": "Inactive Plundering Rollout Stage",
+          "boundsLabel": "default: off · off | stage0",
+          "description": "Staged rollout control for yellow inactive raids. 'off' keeps legacy raid scoring. 'stage0' restricts yellow non-Spacia raids strictly to the home galaxy and strictly to clean reports with zero fleet and zero defence, dispatched only using docked Transmitters (s3) on remaining idle slots after harvests (RECYCLE) and Spacia raids above a net floor of page price + fuel.",
+          "control": "select",
+          "defaultValue": "off",
+          "options": [
+            {
+              "value": "off",
+              "label": "Off (Legacy Rule)"
+            },
+            {
+              "value": "stage0",
+              "label": "Stage 0 (Home Gal Undefended Only)"
+            }
+          ]
         },
         {
           "key": "allow_transport",
@@ -4516,6 +4567,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
+    "inactive_refresh_daily_page_cap",
+    "inactive_refresh_interval_hours",
     "discovery_spies_per_hour",
     "discovery_max_scan_age_hours",
     "galaxy_scan_click_delay_seconds",
@@ -4532,6 +4585,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "galaxy_scan_near_weight",
     "galaxy_scan_attack_weight",
     "allow_raids",
+    "inactive_raid_stage",
     "allow_transport",
     "reserved_spy_slots",
     "spy_reserved_slots_only",
@@ -4691,6 +4745,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
     "strategic_sweep_min_spacia": 2,
+    "inactive_refresh_daily_page_cap": 42,
+    "inactive_refresh_interval_hours": 12,
     "discovery_spies_per_hour": 10,
     "discovery_max_scan_age_hours": 24,
     "galaxy_scan_click_delay_seconds": 1.5,

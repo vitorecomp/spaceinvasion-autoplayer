@@ -291,12 +291,18 @@ def repair_spy_targets_sql(
 def load_game_messages_for_backfill(
     session: Session,
 ) -> tuple[int, tuple[GameMessageBackfillRow, ...], frozenset[str]]:
-    """Return `(max_id, messages, own_coords)` if `reports_backfill_v2` is behind `MAX(game_messages.id)`."""
+    """Return `(max_id, messages, own_coords)` for rows strictly newer than `reports_backfill_v2`.
+
+    When `reports_backfill_v2` is absent (or `<= 0`), performs the one-time full historical backfill.
+    Once stamped at `prev_id > 0`, scans only rows with `GameMessage.id > prev_id` so routine reloads
+    after new inbox messages never re-parse thousands of already-backfilled historical HTML rows.
+    """
     max_id = to_int(session.execute(select(func.coalesce(func.max(GameMessage.id), 0))).scalar_one(), 0)
     if max_id <= 0:
         return 0, (), frozenset()
     meta_row = session.get(MetaEntry, "reports_backfill_v2")
-    if meta_row is not None and str(meta_row.value) == str(max_id):
+    prev_id = to_int(meta_row.value, 0) if meta_row is not None else 0
+    if prev_id >= max_id:
         return 0, (), frozenset()
 
     own_coords: set[str] = set()
@@ -307,11 +313,10 @@ def load_game_messages_for_backfill(
         if nc := normalize_coords(str(raw_c or "")):
             own_coords.add(nc)
 
-    msg_rows = (
-        session.execute(select(GameMessage).where(~GameMessage.msg_uid.like("id:msg-%")).order_by(GameMessage.id.asc()))
-        .scalars()
-        .all()
-    )
+    stmt = select(GameMessage).where(~GameMessage.msg_uid.like("id:msg-%"))
+    if prev_id > 0:
+        stmt = stmt.where(GameMessage.id > prev_id)
+    msg_rows = session.execute(stmt.order_by(GameMessage.id.asc())).scalars().all()
     items = tuple(
         GameMessageBackfillRow(
             id=to_int(r.id, 0),

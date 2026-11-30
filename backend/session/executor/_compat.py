@@ -61,6 +61,11 @@ class ExecutorCompatMixin:
     _is_unattackable_target_html = staticmethod(is_unattackable_target_html)
     _extract_mission_forbidden_reason = staticmethod(extract_mission_forbidden_reason)
 
+    @property
+    def executor_context(self) -> ExecutorContext:
+        """Return the typed mutable runtime context backing this executor."""
+        return self._ctx
+
     def _pace_action(
         self,
         client: BrowserClientLike,
@@ -86,6 +91,24 @@ class ExecutorCompatMixin:
             planet_id,
             active_planet_confirmed=active_planet_confirmed,
         )
+
+    def _nav_hook(
+        self,
+        client: BrowserClientLike,
+        state: GameState,
+        menu_action: str,
+        planet_id: int,
+        *,
+        active_planet_confirmed: bool = True,
+    ) -> str:
+        res = self._navigate_and_select_planet(
+            client,
+            state,
+            menu_action,
+            planet_id,
+            active_planet_confirmed=active_planet_confirmed,
+        )
+        return res if isinstance(res, str) else str(res[0] if res else "")
 
     def _select_planet_if_needed(
         self,
