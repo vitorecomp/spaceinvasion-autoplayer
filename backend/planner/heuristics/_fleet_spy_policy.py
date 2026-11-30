@@ -9,7 +9,6 @@ from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import (
     MAX_RAID_OUTBOUND_SECONDS,
     estimate_fleet_flight_seconds,
-    estimate_resource_per_hour,
     normalize_coords,
 )
 from backend.combat.harvest_floor import ReadyHarvestDemand
@@ -20,7 +19,6 @@ from backend.combat.specs import plunder_percent_for_specs
 from backend.combat.target_discovery import (
     apply_discovery_cap_and_quiet,
     compute_unspied_loot_priors,
-    expected_target_loot,
     is_in_quiet_hours_utc,
     min_flight_times_seconds,
     order_discovery_targets_by_system,
@@ -33,12 +31,10 @@ from backend.core.open_price import OpenPriceVerdict, has_open_price_hold_marker
 from backend.core.page_cost import (
     enforcement_view_price_res,
     extract_attack_page_cost_params,
-    should_skip_discovery_probe_by_view_price,
 )
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
 from backend.core.spy_hygiene import extract_raids_24h
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
-from backend.core.target_blocks import is_discovery_scan_fresh
 from backend.planner.heuristics._cargo_helpers import _in_flight_ship_counts
 from backend.planner.heuristics._common import (
     _parse_gal_sys_pos,
@@ -47,7 +43,10 @@ from backend.planner.heuristics._common import (
     _safe_strategy_str,
 )
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
-from backend.planner.heuristics._fleet_open_price import resolve_spy_open_price_verdict
+from backend.planner.heuristics._fleet_open_price import (
+    evaluate_discovery_spy_with_ev,
+    resolve_spy_open_price_verdict,
+)
 from backend.planner.heuristics._fleet_spy_respy import (
     _should_respy_stale_target,
     apply_respy_budget_and_quiet,
@@ -137,6 +136,7 @@ def _enqueue_raid_spy_action(
     target_list: list[_RawSpyEntry],
     *,
     open_price_verdict: OpenPriceVerdict | None = None,
+    ev_note: str = "",
 ) -> None:
     probe_planet = ctx.pools.probe_planet
     if probe_planet is None:
@@ -147,11 +147,7 @@ def _enqueue_raid_spy_action(
     max_non_save_spy = max(0, max_spy_slots - save_res)
     used_spy = ctx.used_slots_for(probe_planet)
     s10_flight_s = estimate_fleet_flight_seconds(
-        probe_planet.coords,
-        norm_coords,
-        {"s10": 1},
-        researches=ctx.state.researches,
-        round_trip=True,
+        probe_planet.coords, norm_coords, {"s10": 1}, researches=ctx.state.researches, round_trip=True
     )
     open_blocked = bool(open_price_verdict is not None and not open_price_verdict.allowed)
     can_exec_spy = bool(
@@ -159,7 +155,7 @@ def _enqueue_raid_spy_action(
     )
     spy_reason = (
         f"{'Tutorial spy: ' if ctx.tutorial_spy_pending else ''}Send Spy probe (s10) to scout {tag} {coords}"
-        + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else " before raiding")
+        + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else f" before raiding{ev_note}")
     )
     if ctx.pools.designated_missing_probes:
         spy_reason += " [Hold: No Spy probes (s10) stationed on designated spy colony]"
@@ -315,44 +311,22 @@ def _handle_occupied_spy(
         if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
             return is_unspied_or_tut
     if is_unspied_or_tut:
-        max_scan_age_h = max(0, _safe_strategy_int(getattr(cfg, "discovery_max_scan_age_hours", 24), 24))
-        s_gal, s_sys, _ = _parse_gal_sys_pos(norm_coords)
-        raw_scan_ts = _safe_strategy_float(raw.get("last_scanned_ts"), 0.0)
-        eff_scan_ts = raw_scan_ts if raw_scan_ts > 0.0 else ctx.scanned_map.get(f"{s_gal:02d}:{s_sys:03d}", 0.0)
-        if not ctx.tutorial_spy_pending and not is_discovery_scan_fresh(
-            eff_scan_ts, max_age_hours=max_scan_age_h, now_ts=ctx.ref_now
-        ):
-            return True
-        exp_loot = expected_target_loot(
-            raw,
-            spacia_prior_loot=meta.spacia_prior,
-            yellow_prior_loot=meta.yellow_prior,
-            plunder_percent=meta.plunder_pct,
-        )
-        vp = meta.view_price_res
-        if should_skip_discovery_probe_by_view_price(
-            expected_loot=exp_loot,
-            view_price_res=vp,
-            spy_via_galaxy_bar=meta.spy_via_galaxy_bar,
-            is_tutorial=ctx.tutorial_spy_pending,
-        ):
-            return True
-        _, rt_s = min_flight_times_seconds(
-            meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
-        )
-        op_verdict = resolve_spy_open_price_verdict(raw, ctx, plunder_pct=meta.plunder_pct, is_respy=False)
-        _enqueue_raid_spy_action(
-            coords,
-            norm_coords,
-            tag,
-            target_label,
-            False,
-            estimate_resource_per_hour(exp_loot, rt_s),
-            cfg,
-            ctx,
-            unspied_spies,
-            open_price_verdict=op_verdict,
-        )
+        disc_res = evaluate_discovery_spy_with_ev(raw, norm_coords, cfg, ctx, meta)
+        if disc_res is not None:
+            op_verdict, ev_note, exp_rph_score = disc_res
+            _enqueue_raid_spy_action(
+                coords,
+                norm_coords,
+                tag,
+                target_label,
+                False,
+                exp_rph_score,
+                cfg,
+                ctx,
+                unspied_spies,
+                open_price_verdict=op_verdict,
+                ev_note=ev_note,
+            )
         return True
     if stale_intel:
         respy_rph = _should_respy_stale_target(
