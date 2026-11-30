@@ -16,12 +16,12 @@ from backend.core.model import PlannedAction
 from backend.parsing.models import GameState
 from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._planet_nav import navigate_and_select_planet_impl, select_planet_if_needed_impl
+from backend.session.executor._planet_overlay import build_mismatch_abort_result
 from backend.session.executor._planet_state import (
     ActionInput,
     as_planned_action,
     build_updated_state_impl,
     confirmed_planet_mismatch_id,
-    format_planet_mismatch_message,
     pace_client_action,
     sleep_action_delay,
 )
@@ -124,13 +124,14 @@ class PlanetSelector:
     ) -> str:
         """Navigate `F_Hauptframe` to `menu_action`, honoring optional facade hook patches."""
         if self._nav_hook is not None:
-            return self._nav_hook(
+            res = self._nav_hook(
                 client,
                 state,
                 menu_action,
                 planet_id,
                 active_planet_confirmed=active_planet_confirmed,
             )
+            return res if isinstance(res, str) else str(res[0] if res else "")
         return self.navigate_and_select_planet_impl(
             client,
             state,
@@ -144,14 +145,7 @@ class PlanetSelector:
         mismatch_pid = confirmed_planet_mismatch_id(self._ctx, action.planet_id)
         if mismatch_pid is None:
             return None
-        return ExecutionResult(
-            executed=False,
-            dry_run=False,
-            action=action,
-            message=format_planet_mismatch_message(mismatch_pid, action.planet_id),
-            observed_active_planet_id=mismatch_pid,
-            observed_active_planet_confirmed=True,
-        )
+        return build_mismatch_abort_result(self._ctx, action, mismatch_pid, fleet_origin=False)
 
     def click_dom_link_with_retry(
         self,

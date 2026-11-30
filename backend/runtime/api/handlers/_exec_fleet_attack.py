@@ -42,6 +42,7 @@ from backend.runtime.bridge._helpers import (
     safe_api_int,
 )
 from backend.runtime.bridge._lock_hold_meter import note_active_browser_lock_meta
+from backend.runtime.bridge._planet_switch_hold_state import has_pending_manual_p0_escape
 
 
 @dataclass(frozen=True)
@@ -310,8 +311,9 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         ):
             if val_f is not None and not isinstance(val_f, str):
                 raise ApiRequestError(f"'escape_flight' field '{field_n}' must be a string.")
-        urgent_pre = (not params.dry_run) and is_urgent_hostile_escape_command(
-            bridge.ctx.last_state, pid, reason=params.reason
+        urgent_pre = (not params.dry_run) and (
+            is_urgent_hostile_escape_command(bridge.ctx.last_state, pid, reason=params.reason)
+            or has_pending_manual_p0_escape(bridge.ctx, pid)
         )
         if urgent_pre:
             note_active_browser_lock_meta(bridge.ctx, priority="P0")
@@ -342,8 +344,12 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         if req_speed is not None and "[speed:" not in esc_reason.lower():
             esc_reason = f"{esc_reason} {format_escape_speed_note(req_speed)}".strip()
         is_standing = (not params.pack_cargo) or is_standing_save_reason(esc_reason)
+        urgent_exec = (not params.dry_run) and (
+            is_urgent_hostile_escape_command(state, planet.planet_id, reason=esc_reason)
+            or has_pending_manual_p0_escape(bridge.ctx, planet.planet_id)
+        )
         planned = PlannedAction(
-            priority="P1" if is_standing else "P2",
+            priority="P0" if urgent_exec else ("P1" if is_standing else "P2"),
             kind="ESCAPE_FLIGHT",
             planet_id=planet.planet_id,
             planet_coords=planet.coords,
@@ -353,9 +359,6 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
             executable_now=bool(params.dry_run or bridge.ctx.strategy_config.allow_fleetsave),
         )
         live_client = session.get_client() if params.dry_run else session.exec_client(planned)
-        urgent_exec = (not params.dry_run) and is_urgent_hostile_escape_command(
-            state, planet.planet_id, reason=esc_reason
-        )
         if urgent_exec:
             note_active_browser_lock_meta(bridge.ctx, priority="P0")
         return bridge.execute_and_summarize_browser(

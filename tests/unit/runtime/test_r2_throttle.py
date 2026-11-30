@@ -3550,6 +3550,7 @@ class TestR2ThrottleAndGalaxy(unittest.TestCase):
                     clock.advance(100.0)
                     lim.reset()
                     lim.record_view(18)
+                    bridge.ctx.planet_switch_hold.clear()
                     bridge.ctx.last_state = replace(bridge.ctx.last_state, active_planet_id=12477)
                     res = bridge.handle_command(payload)
                     self.assertTrue(res["ok"], payload)

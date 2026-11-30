@@ -12,13 +12,8 @@ from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
+from backend.runtime.bridge import _gate_hygiene as _gh
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_hygiene import (
-    PostGateSyncPermit,
-    consume_post_gate_tick_sync,
-    is_post_gate_sync_allowed,
-    post_gate_sync_scope,
-)
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._lock_timing import timed_state_phase
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
@@ -159,7 +154,7 @@ def run_post_state_record_syncs(
     consume_fast_resume_flag: bool = False,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
-    post_gate_permit: PostGateSyncPermit | None = None,
+    post_gate_permit: _gh.PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
     """Run unread-spio & space-pass syncs within tick lock budget, skipping completely during hostile attacks."""
@@ -180,9 +175,13 @@ def run_post_state_record_syncs(
         return merged
     from backend.runtime.bridge._boot_probation import is_boot_probation_active
     from backend.runtime.bridge._intel_spio_sync import is_overdue_fleet_sync_due
+    from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
     from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
     from backend.runtime.bridge.specialization import sync_specialization_if_due
+
+    if is_planet_switch_hold_active(ctx):
+        return merged
 
     def _record_after_spio(st: GameState) -> GameState:
         return record_state_fn(
@@ -214,7 +213,7 @@ def run_post_state_record_syncs(
             if catchup_ingested > 0:
                 merged = _record_after_spio(merged)
 
-    if is_post_gate_sync_allowed("space_pass"):
+    if _gh.is_post_gate_sync_allowed("space_pass"):
         budget.run_panel(
             ctx,
             merged,
@@ -226,7 +225,7 @@ def run_post_state_record_syncs(
         ctx, merged, lambda: sync_stacking_check_if_due(ctx, client, merged), counts_toward_panel_cap=False
     )
     if post_gate_permit is not None and post_gate_permit.active:
-        consume_post_gate_tick_sync(ctx, post_gate_permit)
+        _gh.consume_post_gate_tick_sync(ctx, post_gate_permit)
         if persist_runtime_fn is not None:
             persist_runtime_fn()
     return merged
@@ -242,7 +241,7 @@ def record_live_snapshot_and_post_syncs(
     requested_shipyard: bool,
     include_home: bool,
     fast_resume: bool,
-    permit: PostGateSyncPermit | None,
+    permit: _gh.PostGateSyncPermit | None,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
     persist_runtime_fn: Callable[[], None] | None,
@@ -331,7 +330,7 @@ def run_live_state_fetch_locked(
     need_research: bool,
     need_shipyard: bool,
     fast_resume: bool,
-    post_gate_permit: PostGateSyncPermit | None,
+    post_gate_permit: _gh.PostGateSyncPermit | None,
     research_planet_id: int | None,
     read_snapshot_fn: Callable[..., GameState],
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
@@ -341,11 +340,11 @@ def run_live_state_fetch_locked(
     on_publish_snapshot: Callable[[], None] | None,
 ) -> GameState:
     """Execute live browser state read + budgeted post-syncs with standardized error handling."""
-    permit = post_gate_permit or PostGateSyncPermit()
+    permit = post_gate_permit or _gh.PostGateSyncPermit()
     with (
         command_context("get_state", overwrite=False),
         browser_command_marker_scope(ctx, command="get_state"),
-        post_gate_sync_scope(permit),
+        _gh.post_gate_sync_scope(permit),
         tick_sync_budget_scope(),
     ):
         try:

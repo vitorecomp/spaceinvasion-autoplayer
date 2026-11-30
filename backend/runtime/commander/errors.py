@@ -15,6 +15,7 @@ import requests
 
 from backend.core.coercion import cap_json_int, coerce_int, coerce_optional_int
 from backend.core.env import get_env
+from backend.core.planet_switch_hold import is_p0_escape_action, parse_planet_switch_hold_active
 from backend.core.redaction import format_clean_error, redact_sensitive
 from backend.runtime._logs_helpers import safe_summary_text
 from backend.runtime.commander._types import (
@@ -23,9 +24,11 @@ from backend.runtime.commander._types import (
     DEFAULT_COMMANDER_COMMAND_TIMEOUT_S,
     LOOP_BOUNDARY_ERRORS,
     RATE_LIMIT_MARKERS,
+    BotControlSnapshot,
     CommanderApiLike,
     LoopRuntimeState,
 )
+from backend.runtime.commander_client import GameApiError
 from backend.runtime.reloader import discover_watch_paths
 
 _RETRY_AFTER_PATTERNS: tuple[str, ...] = (
@@ -274,8 +277,13 @@ def is_bot_control_stopped(bot_ctrl: Mapping[str, object]) -> bool:
     )
 
 
-def is_automation_paused_or_gated(api: object, *, logger: logging.Logger | None = None) -> bool:
-    """Poll `/bot_status` and return True if automation is currently paused or gated."""
+def is_automation_paused_or_gated(
+    api: object,
+    *,
+    logger: logging.Logger | None = None,
+    action: object | None = None,
+) -> bool:
+    """Poll `/bot_status` and return True if automation is paused, gated, or held (non-P0)."""
     if not isinstance(api, _BotControlProvider):
         return False
     bot_ctrl = api.get_bot_control()
@@ -285,6 +293,12 @@ def is_automation_paused_or_gated(api: object, *, logger: logging.Logger | None 
         if logger is not None:
             logger.info("[CMD] Pause or control gate active; stopping before next browser action.")
         return True
+    if action is not None and not is_p0_escape_action(action):
+        hold_active, hold_kind, _rem = parse_planet_switch_hold_active(bot_ctrl)
+        if hold_active:
+            if logger is not None:
+                logger.info("[CMD] Planet switch hold (%s) active; deferring non-P0 action.", hold_kind)
+            return True
     return False
 
 
@@ -293,3 +307,44 @@ def enter_automation_scope(api: object) -> contextlib.AbstractContextManager[Non
     if isinstance(api, _AutomationScopeProvider):
         return api.automation_scope()
     return contextlib.nullcontext()
+
+
+def maybe_run_hold_hostile_home_check(
+    api: CommanderApiLike,
+    snapshot: BotControlSnapshot,
+    rt_state: LoopRuntimeState,
+    *,
+    run_loop: bool,
+    monotonic_fn: Callable[[], float],
+    logger: logging.Logger,
+) -> tuple[bool, float | None]:
+    """Run periodic `home_check` during a pure planet-switch hold; return `(saw_attack, sleep_cap)`."""
+    blocked_other = (
+        snapshot.p0_escape_flight_ready
+        or snapshot.captcha_blocked
+        or snapshot.login_blocked
+        or snapshot.browser_restart_in_progress
+        or (run_loop and snapshot.paused)
+        or snapshot.galaxy_scan_blocking
+        or not snapshot.home_observation_known
+    )
+    if not snapshot.planet_switch_hold_active or blocked_other:
+        return False, None
+    cadence = 55.0 if snapshot.enemy_spy_watch_active else 60.0
+    obs_age = snapshot.seconds_since_last_valid_home_observation
+    now_m = monotonic_fn()
+    if (obs_age is None or obs_age >= cadence) and (
+        rt_state.last_hold_home_check_at <= 0.0 or (now_m - rt_state.last_hold_home_check_at) >= cadence
+    ):
+        rt_state.last_hold_home_check_at = now_m
+        try:
+            home_res = api.send_command({"command": "home_check"})
+        except (requests.RequestException, GameApiError) as hc_exc:
+            if is_captcha_error(safe_cmd_str(hc_exc)):
+                raise
+            logger.debug("Hold hostile-watch home_check failed: %s", format_clean_error(hc_exc))
+            return False, None
+        return isinstance(home_res, Mapping) and bool(home_res.get("hostile_attack")), None
+    if obs_age is not None and obs_age < cadence:
+        return False, max(2.0, cadence - obs_age)
+    return False, None
