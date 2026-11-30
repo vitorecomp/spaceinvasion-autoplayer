@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from backend.runtime.commander._types import PlannedActionCmdLike
+from backend.runtime.commander._types import PlannedActionCmdLike, ResourcesCmdLike
+from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_opt_int, safe_cmd_str
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
 _ALIEN_COORDS_RE = re.compile(r"g=(\d+),s=(\d+)", re.ASCII)
@@ -41,4 +42,28 @@ def build_alien_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_ru
     return payload_al
 
 
-__all__ = ["build_alien_action_payload"]
+def attach_fleet_action_provenance(payload: dict[str, object], action: PlannedActionCmdLike) -> dict[str, object]:
+    """Attach planner `reason`, `priority`, and `manual_queue_id` onto fleet HTTP payloads."""
+    reason = safe_cmd_str(action.reason).strip()
+    if reason:
+        payload["reason"] = reason
+    prio = safe_cmd_str(action.priority).strip().upper()
+    if prio in ("P0", "P1", "P2", "P3"):
+        payload["priority"] = prio
+    mq_id = safe_cmd_opt_int(action.manual_queue_id)
+    if mq_id is not None and mq_id > 0:
+        payload["manual_queue_id"] = mq_id
+    return payload
+
+
+def resources_cmd_dict(cost_obj: ResourcesCmdLike) -> dict[str, int]:
+    """Serialize `Resources` cargo fields as non-negative integer counts for fleet `/command`."""
+    return {
+        "pig_iron": max(0, safe_cmd_int(cost_obj.pig_iron, 0)),
+        "metal": max(0, safe_cmd_int(cost_obj.metal, 0)),
+        "kryptonite": max(0, safe_cmd_int(cost_obj.kryptonite, 0)),
+        "spice": max(0, safe_cmd_int(cost_obj.spice, 0)),
+    }
+
+
+__all__ = ["attach_fleet_action_provenance", "build_alien_action_payload", "resources_cmd_dict"]

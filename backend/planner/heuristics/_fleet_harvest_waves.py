@@ -161,6 +161,7 @@ def _fallback_held_recycle_wave(
         miner_spec=miner_spec,
         cost_gate=cost_gate,
         yardstick=yardstick,
+        allow_open_price_hold=True,
     )
     if dyn_h is None:
         return None

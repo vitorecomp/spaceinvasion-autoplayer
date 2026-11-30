@@ -9,9 +9,17 @@ from typing import TYPE_CHECKING
 from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 from backend.planner.heuristics._fleet_raid_eval import _RankKey, select_best_open_raid
 from backend.planner.heuristics._fleet_raid_fast import _RaidPlanCache, cached_raid_payloads
+from backend.planner.heuristics._fleet_raid_holds import (
+    _AttackCandidate as _AttackCandidate,
+)
+from backend.planner.heuristics._fleet_raid_holds import (
+    _AttackWorkPayload as _AttackWorkPayload,
+)
+from backend.planner.heuristics._fleet_raid_holds import is_threshold_held
 from backend.planner.heuristics._fleet_raid_prep import (
     _DockedPoolMeta,
     build_docked_origin_pools,
@@ -22,12 +30,6 @@ from backend.planner.heuristics._fleet_raid_prep import (
     hub_can_hold_for_origin,
 )
 from backend.planner.heuristics._fleet_raid_rules import _raid_rules
-from backend.planner.heuristics._fleet_raid_scoring import (
-    _AttackCandidate as _AttackCandidate,
-)
-from backend.planner.heuristics._fleet_raid_scoring import (
-    _AttackWorkPayload as _AttackWorkPayload,
-)
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -85,23 +87,8 @@ def _pick_unlaunched_raid_pair(
     low_taken: Mapping[int, int],
 ) -> _AttackCandidate:
     # A fleet that is large enough once its hulls are back is shown before one that is too small.
-    best = min(
-        options,
-        key=lambda option: (
-            option.hold_cargo_floor > 0
-            or option.hold_page_cost > 0.0
-            or option.hold_recycle_floor > 0.0
-            or option.hold_hub_slot_cost is not None,
-            _rank(option, target, tutorial_fight=tut_fight_active),
-        ),
-    )
-    passes_thresholds = (
-        best.hold_cargo_floor <= 0
-        and best.hold_page_cost <= 0.0
-        and best.hold_recycle_floor <= 0.0
-        and best.hold_hub_slot_cost is None
-    )
-    if not (has_fleet and passes_thresholds):
+    best = min(options, key=lambda o: (is_threshold_held(o), _rank(o, target, tutorial_fight=tut_fight_active)))
+    if not (has_fleet and not is_threshold_held(best)):
         return best
     if _has_docked(docked[best.planet.planet_id], best.ships):
         slot_ok = _origin_has_raid_slot(best.planet, best, ctx, slots, raids_taken, low_taken)
@@ -110,14 +97,7 @@ def _pick_unlaunched_raid_pair(
 
 
 def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
-    return {
-        target: cand
-        for target, cand in scored.items()
-        if cand.hold_cargo_floor <= 0
-        and cand.hold_page_cost <= 0.0
-        and cand.hold_recycle_floor <= 0.0
-        and cand.hold_hub_slot_cost is None
-    }
+    return {target: cand for target, cand in scored.items() if not is_threshold_held(cand)}
 
 
 def _get_or_build_raid_cache(
@@ -185,7 +165,12 @@ def _score_origin_targets(
                 cand
                 if has_fleet
                 else replace(
-                    cand, hold_page_cost=0.0, hold_fuel_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None
+                    cand,
+                    hold_page_cost=0.0,
+                    hold_fuel_cost=0.0,
+                    hold_recycle_floor=0.0,
+                    hold_hub_slot_cost=None,
+                    hold_open_price="",
                 )
             )
     return scored
@@ -338,45 +323,46 @@ def plan_raid_pairs(
     raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
     low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
     eligible_keys = list(cache.targets)
-    with_all_hulls = {
-        pid: _score_origin_targets(
-            cache,
-            ctx,
-            pid,
-            eligible_keys,
-            pools_by_pid[pid],
-            has_fleet=has_fleet,
-            slots=slots,
-            harvest_demand=harvest_demand,
-            raids_taken=raids_taken.get(pid, 0),
-            low_taken=low_taken.get(pid, 0),
-            hub_can_hold=hub_hold_by_pid[pid],
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        with_all_hulls = {
+            pid: _score_origin_targets(
+                cache,
+                ctx,
+                pid,
+                eligible_keys,
+                pools_by_pid[pid],
+                has_fleet=has_fleet,
+                slots=slots,
+                harvest_demand=harvest_demand,
+                raids_taken=raids_taken.get(pid, 0),
+                low_taken=low_taken.get(pid, 0),
+                hub_can_hold=hub_hold_by_pid[pid],
+            )
+            for pid in docked
+        }
+        open_pairs = {
+            pid: _launchable_candidates(scored)
+            for pid, scored in with_all_hulls.items()
+            if _origin_has_raid_slot(planet_of[pid], None, ctx, slots, raids_taken, low_taken)
+        }
+        chosen = (
+            _run_greedy_raid_pairing(
+                cache,
+                ctx,
+                planet_of,
+                docked,
+                pools_by_pid,
+                open_pairs,
+                slots=slots,
+                harvest_demand=harvest_demand,
+                hub_hold_by_pid=hub_hold_by_pid,
+                normal_res_by_pid=normal_res_by_pid,
+                raids_taken=raids_taken,
+                low_taken=low_taken,
+            )
+            if has_fleet
+            else {}
         )
-        for pid in docked
-    }
-    open_pairs = {
-        pid: _launchable_candidates(scored)
-        for pid, scored in with_all_hulls.items()
-        if _origin_has_raid_slot(planet_of[pid], None, ctx, slots, raids_taken, low_taken)
-    }
-    chosen = (
-        _run_greedy_raid_pairing(
-            cache,
-            ctx,
-            planet_of,
-            docked,
-            pools_by_pid,
-            open_pairs,
-            slots=slots,
-            harvest_demand=harvest_demand,
-            hub_hold_by_pid=hub_hold_by_pid,
-            normal_res_by_pid=normal_res_by_pid,
-            raids_taken=raids_taken,
-            low_taken=low_taken,
-        )
-        if has_fleet
-        else {}
-    )
     payloads = _finalize_raid_payloads(
         entry_of,
         chosen,

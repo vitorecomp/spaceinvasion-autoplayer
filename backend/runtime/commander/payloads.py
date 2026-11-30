@@ -19,7 +19,11 @@ from backend.core.model import PlannedAction, Resources
 from backend.core.standing_save import is_standing_save_reason, parse_escape_ships_note, parse_escape_speed_note
 from backend.core.standing_save_priority import apply_fleet_slot_or_priority_resort
 from backend.parsing.trade import decode_merchant_target_id
-from backend.runtime.commander._payloads_alien import build_alien_action_payload
+from backend.runtime.commander._payloads_alien import (
+    attach_fleet_action_provenance,
+    build_alien_action_payload,
+    resources_cmd_dict,
+)
 from backend.runtime.commander._types import FLEET_ACTION_KINDS, PlannedActionCmdLike
 from backend.runtime.commander.errors import safe_cmd_int, safe_cmd_opt_int, safe_cmd_str, safe_finite_float
 
@@ -229,31 +233,22 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
             "planet_id": pid,
             "dry_run": dry_run,
         }
-        if action.kind == "RECYCLE" and (rec_reason := safe_cmd_str(action.reason).strip()):
-            sr_payload["reason"] = rec_reason
-        return sr_payload
+        return attach_fleet_action_provenance(sr_payload, action)
     if action.kind == "TRANSPORT":
-        cost_obj = action.cost
         payload_tr: dict[str, object] = {
             "command": "transport",
             "target_coords": coords_or_name,
             "planet_id": pid,
-            "resources": {
-                "pig_iron": max(0, safe_cmd_int(cost_obj.pig_iron, 0)),
-                "metal": max(0, safe_cmd_int(cost_obj.metal, 0)),
-                "kryptonite": max(0, safe_cmd_int(cost_obj.kryptonite, 0)),
-                "spice": max(0, safe_cmd_int(cost_obj.spice, 0)),
-            },
+            "resources": resources_cmd_dict(action.cost),
             "dry_run": dry_run,
         }
         if action.target_id is not None and safe_cmd_int(action.target_id, 0) > 0:
             payload_tr["dest_planet_id"] = safe_cmd_int(action.target_id, 0)
-        rsn_tr = safe_cmd_str(action.reason)
-        if rsn_tr.startswith("Hub convoy:"):
-            ships_tr = parse_station_ships_spec(rsn_tr)
-            if ships_tr:
-                payload_tr["ships"] = ships_tr
-        return payload_tr
+        if (rsn_tr := safe_cmd_str(action.reason)).startswith("Hub convoy:") and (
+            ships_tr := parse_station_ships_spec(rsn_tr)
+        ):
+            payload_tr["ships"] = ships_tr
+        return attach_fleet_action_provenance(payload_tr, action)
     if action.kind == "STATION":
         ships_map = parse_station_ships_spec(t_name) or parse_station_ships_spec(safe_cmd_str(action.reason))
         payload_st: dict[str, object] = {
@@ -265,9 +260,13 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         }
         if action.target_id is not None and safe_cmd_int(action.target_id, 0) > 0:
             payload_st["dest_planet_id"] = safe_cmd_int(action.target_id, 0)
-        return payload_st
-    if action.kind in ("COLONIZE", "ATTACK"):
-        return {"command": action.kind.lower(), "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}
+        return attach_fleet_action_provenance(payload_st, action)
+    if action.kind == "COLONIZE":
+        return {"command": "colonize", "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}
+    if action.kind == "ATTACK":
+        return attach_fleet_action_provenance(
+            {"command": "attack", "target_coords": coords_or_name, "planet_id": pid, "dry_run": dry_run}, action
+        )
     if action.kind in ("ALIEN_ATTACK", "ALIEN_PROBE"):
         return build_alien_action_payload(action, pid, dry_run=dry_run)
     return None

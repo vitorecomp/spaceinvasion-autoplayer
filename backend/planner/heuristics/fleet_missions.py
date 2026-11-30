@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.core.raid_slots import keep_slots_for_large_raids
 from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._fleet_assembly import (
@@ -88,68 +89,71 @@ def _plan_combat_and_raid_actions(
     """Plan Galaxy exploration sweep, Spy probe scouting, Space Rubble recycling, and scored Attack targets."""
     if state.tutorial is not None and state.tutorial.can_complete:
         return []
-    if (
-        ctx := _build_fleet_context(
-            state, active, cfg, scanned_systems=scanned_systems, now_ts=now_ts, raid_stats=raid_stats
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        if (
+            ctx := _build_fleet_context(
+                state, active, cfg, scanned_systems=scanned_systems, now_ts=now_ts, raid_stats=raid_stats
+            )
+        ) is None:
+            return []
+        scanned = _collect_target_candidates(cfg, ctx)
+        res_spy_cfg = max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1))
+        spy_only_res = bool(getattr(cfg, "spy_reserved_slots_only", False))
+        colony_spy_actions, spy_actions = _apply_strict_spy_slot_gating(
+            ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
         )
-    ) is None:
-        return []
-    scanned = _collect_target_candidates(cfg, ctx)
-    res_spy_cfg = max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1))
-    spy_only_res = bool(getattr(cfg, "spy_reserved_slots_only", False))
-    colony_spy_actions, spy_actions = _apply_strict_spy_slot_gating(
-        ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
-    )
-    all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
-    primary_entries, stage0_entries = partition_stage0_entries(state, cfg, ctx, scanned.attack_entries)
-    base_slots = build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
-    slots, transport_actions, colonize_actions, station_actions, low_dispatched, raid_payloads = plan_pre_harvest_tiers(
-        state,
-        cfg,
-        ctx,
-        base_slots,
-        primary_entries,
-        scanned.debris_entries,
-        scanned.colonize_actions,
-        existing_plan,
-        priority_resource_need,
-        resource_weights,
-        planned_research_rows,
-    )
-    recycle_actions, scored_attacks = _plan_unified_harvest(
-        state,
-        cfg,
-        ctx,
-        slots,
-        scanned.debris_entries,
-        primary_entries,
-        raid_payloads=raid_payloads,
-    )
-    if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
-        return tut_rec_result
-    harvest_actions = gate_harvest_tier(ctx, slots, scored_attacks, recycle_actions, low_dispatched)
-    append_stage0_idle_raids(
-        state,
-        cfg,
-        ctx,
-        slots,
-        stage0_entries,
-        harvest_actions=harvest_actions,
-        transport_actions=transport_actions,
-        station_actions=station_actions,
-        low_dispatched=low_dispatched,
-        resource_weights=resource_weights,
-    )
-    return _finalize_combat_plan(
-        state,
-        cfg,
-        ctx,
-        colony_spy_actions=colony_spy_actions,
-        spy_actions=spy_actions,
-        transport_actions=transport_actions,
-        colonize_actions=colonize_actions,
-        station_actions=station_actions,
-        colony_ship_build_act=_build_colony_ship_action(state, active, cfg, ctx),
-        designated_probe_build_act=_build_designated_probe_action(state, cfg, ctx),
-        harvest_actions=harvest_actions,
-    )
+        all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
+        primary_entries, stage0_entries = partition_stage0_entries(state, cfg, ctx, scanned.attack_entries)
+        base_slots = build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
+        slots, transport_actions, colonize_actions, station_actions, low_dispatched, raid_payloads = (
+            plan_pre_harvest_tiers(
+                state,
+                cfg,
+                ctx,
+                base_slots,
+                primary_entries,
+                scanned.debris_entries,
+                scanned.colonize_actions,
+                existing_plan,
+                priority_resource_need,
+                resource_weights,
+                planned_research_rows,
+            )
+        )
+        recycle_actions, scored_attacks = _plan_unified_harvest(
+            state,
+            cfg,
+            ctx,
+            slots,
+            scanned.debris_entries,
+            primary_entries,
+            raid_payloads=raid_payloads,
+        )
+        if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
+            return tut_rec_result
+        harvest_actions = gate_harvest_tier(ctx, slots, scored_attacks, recycle_actions, low_dispatched)
+        append_stage0_idle_raids(
+            state,
+            cfg,
+            ctx,
+            slots,
+            stage0_entries,
+            harvest_actions=harvest_actions,
+            transport_actions=transport_actions,
+            station_actions=station_actions,
+            low_dispatched=low_dispatched,
+            resource_weights=resource_weights,
+        )
+        return _finalize_combat_plan(
+            state,
+            cfg,
+            ctx,
+            colony_spy_actions=colony_spy_actions,
+            spy_actions=spy_actions,
+            transport_actions=transport_actions,
+            colonize_actions=colonize_actions,
+            station_actions=station_actions,
+            colony_ship_build_act=_build_colony_ship_action(state, active, cfg, ctx),
+            designated_probe_build_act=_build_designated_probe_action(state, cfg, ctx),
+            harvest_actions=harvest_actions,
+        )

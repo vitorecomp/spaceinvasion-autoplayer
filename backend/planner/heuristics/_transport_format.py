@@ -18,6 +18,7 @@ from backend.combat.flight import (
     normalize_coords,
 )
 from backend.core import catalog
+from backend.core._open_price_missions import gate_station_action_open_price, gate_transport_action_open_price
 from backend.core.hub_drain import HUB_SURPLUS_DRAIN_MIN_S11, HUB_SURPLUS_STATION_TAG, resolve_hub_planet
 from backend.core.hub_slot_pricing import compute_station_slot_rph
 from backend.core.model import GameState, PlanetState, Resources
@@ -101,6 +102,8 @@ def format_transport_action(
     chosen_ships: Mapping[str, int],
     cargo_tot: int,
     extra_added: int,
+    *,
+    now_ts: float | None = None,
 ) -> PlannedAction:
     """Format a finalized inter-planet `TRANSPORT` `PlannedAction`."""
     flight_s = estimate_fleet_flight_seconds(
@@ -123,7 +126,7 @@ def format_transport_action(
         if trip.lent_tot > 0
         else ""
     )
-    return PlannedAction(
+    act = PlannedAction(
         priority="P1",
         kind="TRANSPORT",
         planet_id=trip.donor.planet_id,
@@ -141,6 +144,7 @@ def format_transport_action(
         ),
         executable_now=True,
     )
+    return gate_transport_action_open_price(state, act, cargo, now_ts=now_ts)
 
 
 def format_station_action(
@@ -151,6 +155,9 @@ def format_station_action(
     bundle: Mapping[str, int],
     *,
     force_hub_surplus: bool = False,
+    has_combat_need: bool = False,
+    horizon_hours: float = 2.0,
+    now_ts: float | None = None,
 ) -> PlannedAction:
     """Format a one-way `STATION` action (`P1 [Hub surplus]` when Hub drains surplus `s11`/`s3`, else `P2`)."""
     ship_spec = format_station_ships_spec(bundle)
@@ -184,8 +191,9 @@ def format_station_action(
         donor_planet_id=donor.planet_id,
     )
     rph_note = f" · {catalog.fmt_compact_int(round(station_rph), grouped=True)} res/h" if station_rph > 0.0 else ""
+    combat_note = " · combat support" if has_combat_need else ""
     prefix = f"{HUB_SURPLUS_STATION_TAG} " if is_hub_surplus else ""
-    return PlannedAction(
+    act = PlannedAction(
         priority="P1" if is_hub_surplus else "P2",
         kind="STATION",
         planet_id=donor.planet_id,
@@ -195,9 +203,13 @@ def format_station_action(
         target_name=f"Station -> {norm_dest} ({dest.name}) [{ship_spec}]",
         reason=(
             f"{prefix}One-way deploy {ship_spec} to {dest.name} [{norm_dest}] "
-            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · {dur_txt} one-way{rph_note})"
+            f"(b10 L{dest.building_level(FLEET_BASE)}, {dest_slots} independent flight slots · "
+            f"{dur_txt} one-way{combat_note}{rph_note})"
         ),
         executable_now=True,
+    )
+    return gate_station_action_open_price(
+        state, act, has_combat_need=has_combat_need, horizon_hours=horizon_hours, now_ts=now_ts
     )
 
 
