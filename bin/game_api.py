@@ -135,6 +135,9 @@ def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseExcep
     sessions_dir = Path(get_env("SPACEINVASION_SESSIONS_DIR", "data/sessions"))
     fresh_mode = fresh_login_flag_path(sessions_dir, args.account).exists()
     try:
+        # Check live session health first (`expect_login_form=False`) so API reloads never
+        # skip `ensure_in_game()` and trigger unnecessary portal logins; only fallback on auth loss
+        # uses `fresh_login=True` + login-form expectations.
         if args.debug_host == "127.0.0.1":
             ensure_debug_browser_ready(
                 debug_port=args.debug_port,
@@ -142,7 +145,7 @@ def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseExcep
                 account=args.account,
                 sessions_dir=sessions_dir,
                 fresh_login=fresh_mode,
-                expect_login_form=fresh_mode,
+                expect_login_form=False,
             )
         else:
             ensure_debug_browser_ready(
@@ -152,7 +155,7 @@ def _prepare_browser_or_defer(args: argparse.Namespace) -> tuple[bool, BaseExcep
                 account=args.account,
                 sessions_dir=sessions_dir,
                 fresh_login=fresh_mode,
-                expect_login_form=fresh_mode,
+                expect_login_form=False,
             )
         return True, None
     except _STARTUP_ERRORS as exc:
