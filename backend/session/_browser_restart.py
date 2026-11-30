@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.browser_restart import sanitize_account_filename
 from backend.parsing.models import GameState
 from backend.session._browser_driver import BROWSER_DOM_ERRORS, _resolve_cdp_host, finite_bounded_timeout
@@ -133,23 +134,35 @@ def wait_for_browser_restart_reopen(
     """Wait for Chromium/container bounce after `Browser.close` and detect whether container restarted."""
     eff_port_fn = port_open_fn or (lambda p, h: is_debug_port_open(p, h, timeout=1.0))
     eff_ver_fn = version_fn or (lambda p, h: read_cdp_version_info(p, h, timeout=1.5))
-    start_m = monotonic_fn()
-    deadline = start_m + max(1.0, float(timeout_s))
-    saw_drop = not pre_port_open
-    while monotonic_fn() < deadline:
+    saw_drop = [not pre_port_open]
+
+    def _step() -> tuple[bool, tuple[bool, bool, str]]:
         cur_boot = read_browser_container_boot_id(boot_id_path)
         boot_changed = bool(cur_boot and cur_boot != pre_boot_id)
         ver = eff_ver_fn(port, host)
         port_up = bool(eff_port_fn(port, host)) if port_open_fn is not None else (ver is not None)
         if not port_up:
-            saw_drop = True
-        else:
-            cur_ws = str(ver.get("webSocketDebuggerUrl") or "") if isinstance(ver, Mapping) else ""
-            ws_changed = bool(pre_ws_url and cur_ws and cur_ws != pre_ws_url)
-            if saw_drop or ws_changed or boot_changed:
-                container_restarted = (not req_path.exists()) and boot_changed
-                return True, container_restarted, ""
-        sleep_fn(max(0.01, float(poll_s)))
+            saw_drop[0] = True
+            return False, (False, False, "")
+        cur_ws = str(ver.get("webSocketDebuggerUrl") or "") if isinstance(ver, Mapping) else ""
+        ws_changed = bool(pre_ws_url and cur_ws and cur_ws != pre_ws_url)
+        if saw_drop[0] or ws_changed or boot_changed:
+            return True, (True, (not req_path.exists()) and boot_changed, "")
+        return False, (False, False, "")
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=max(1.0, float(timeout_s)),
+        poll_s=max(0.01, float(poll_s)),
+        min_timeout_s=1.0,
+        max_timeout_s=120.0,
+        wait_label="browser_restart.wait_port_reopen",
+        clock_fn=monotonic_fn,
+        sleep_fn=sleep_fn,
+        emit_timeout_event=True,
+    )
+    if not timed_out and res is not None:
+        return res
     return False, False, f"Timed out after {int(timeout_s)}s waiting for browser debug port {host}:{port} to reopen."
 
 

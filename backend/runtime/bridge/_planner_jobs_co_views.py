@@ -19,6 +19,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._planner_jobs_co_runner import enrich_co_payback_state
 from backend.runtime.bridge._planner_jobs_persist import persist_config_optimizer_result
 from backend.runtime.bridge._planner_jobs_state import (
     get_active_config_optimizer,
@@ -240,6 +241,9 @@ def handle_config_optimizer_update_planet(
             ctx.strategy_config,
             max_planets_cap=effective_max_planets(ctx),
         )
+        cfg_snap = ctx.strategy_config
+
+    snap_state = enrich_co_payback_state(ctx, snap_state, cfg_snap)
 
     try:
         updated_res = co_mod.apply_manual_planet_override(

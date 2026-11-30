@@ -5,15 +5,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 import logging
-import os
-from pathlib import Path
 import time
 from typing import Protocol, TypeVar
 
-from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED, fresh_login_flag_path
+from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
 from backend.core.redaction import redact_text
+from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome
 from backend.runtime.bridge._browser_restart_state import (
     _RestartLifecycle,
     handle_restart_failure,
@@ -21,10 +20,12 @@ from backend.runtime.bridge._browser_restart_state import (
 )
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    bounded_api_str,
-    expect_login_form_scope,
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
+from backend.runtime.bridge._session_relogin import (
+    extract_login_flags,
+    record_session_relogin_failure,
+    record_session_relogin_outcome,
+    sync_fresh_login_disk_state,
 )
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
 from backend.session._browser_restart import (
@@ -37,7 +38,6 @@ from backend.session.auth import (
     LoginRejectedError,
     SpaceInvasionAuthError,
     TwoFactorRequiredError,
-    delete_saved_session_cookies,
 )
 from backend.session.client import RateLimitError
 
@@ -55,17 +55,7 @@ _RECOVERY_ERRORS: tuple[type[BaseException], ...] = (
 
 
 class _RecoveryStateCache(Protocol):
-    def record_state(
-        self,
-        snap: GameState,
-        *,
-        fetched_buildings: bool = False,
-        fetched_research: bool = False,
-        fetched_shipyard: bool = False,
-        fetched_home: bool = False,
-        observed_active_planet: bool = False,
-        update_snapshot_ts: bool = True,
-    ) -> GameState: ...
+    def record_state(self, snap: GameState, *, update_snapshot_ts: bool = True) -> GameState: ...
 
 
 class _SweepCountersProto(Protocol):
@@ -81,41 +71,9 @@ class _RecoverableBridgeProto(Protocol):
     def state_cache(self) -> _RecoveryStateCache: ...
 
 
-def sync_fresh_login_disk_state(
-    sessions_dir: Path,
-    account: object,
-    *,
-    enabled: bool,
-    force_delete_cookies: bool = False,
-) -> bool:
-    """Create/remove `.browser_fresh_login_<acct>` flag and unlink saved cookie jar when armed."""
-    flag_path = fresh_login_flag_path(sessions_dir, account)
-    if not enabled:
-        try:
-            flag_path.unlink(missing_ok=True)
-        except OSError:
-            _LOGGER.debug("Failed to unlink fresh-login flag %s", redact_text(str(flag_path)), exc_info=True)
-        return False
-
-    was_absent = not flag_path.exists()
-    sessions_dir.mkdir(parents=True, exist_ok=True)
-    if was_absent:
-        tmp = sessions_dir / f".tmp_{flag_path.name}.{os.getpid()}"
-        tmp.write_text("1\n", encoding="utf-8")
-        try:
-            os.chmod(tmp, 0o644)
-        except OSError:
-            pass
-        os.replace(tmp, flag_path)
-    if force_delete_cookies or was_absent:
-        delete_saved_session_cookies(sessions_dir, account)
-    return True
-
-
 def seed_initial_browser_boot_id(ctx: BridgeContext) -> str:
     """Record current container `boot_id` on `ctx.browser_restart` if present."""
-    _req_path, boot_id_path = restart_sentinel_paths(ctx.sessions_dir, ctx.account)
-    cur_boot = str(read_browser_container_boot_id(boot_id_path) or "")
+    cur_boot = str(read_browser_container_boot_id(restart_sentinel_paths(ctx.sessions_dir, ctx.account)[1]) or "")
     if cur_boot:
         ctx.browser_restart.last_known_boot_id = cur_boot
     return cur_boot
@@ -123,16 +81,19 @@ def seed_initial_browser_boot_id(ctx: BridgeContext) -> str:
 
 def note_browser_login_success(ctx: BridgeContext) -> None:
     """Clear any per-boot failed-login latch and record the active container `boot_id`."""
-    _req_path, boot_id_path = restart_sentinel_paths(ctx.sessions_dir, ctx.account)
-    cur_boot = str(read_browser_container_boot_id(boot_id_path) or "")
-    if cur_boot:
-        ctx.browser_restart.last_known_boot_id = cur_boot
+    seed_initial_browser_boot_id(ctx)
     ctx.browser_restart.failed_fresh_login_boot_id = ""
 
 
 def clear_fresh_login_attempt_latch(ctx: BridgeContext) -> None:
     """Reset the single-attempt latch after operator resumes from a gate pause."""
     note_browser_login_success(ctx)
+
+
+def _restart_timing_metrics(start_m: float, before_pages: int, attempt_ts: float) -> tuple[float, int, float]:
+    elapsed_s = max(0.0, time.monotonic() - start_m)
+    pages_loaded = max(0, ledger_restart_pages() - before_pages)
+    return elapsed_s, pages_loaded, attempt_ts + elapsed_s
 
 
 def _perform_fresh_self_login_locked(
@@ -142,6 +103,7 @@ def _perform_fresh_self_login_locked(
     *,
     reason: str,
     cur_boot: str,
+    is_container_restart: bool,
 ) -> bool:
     attempt_ts = time.time()
     start_m = time.monotonic()
@@ -153,6 +115,7 @@ def _perform_fresh_self_login_locked(
             command_context("browser_restart"),
             page_purpose("browser_restart", rank=RANK_ACTION),
             expect_login_form_scope(),
+            capture_browser_login_outcome() as login_meta,
         ):
             login_start_m = time.monotonic()
             ctx.ensure_session_fn()
@@ -163,60 +126,80 @@ def _perform_fresh_self_login_locked(
             if cur_url:
                 ctx.last_url = cur_url
             if state_cache is not None:
-                state_cache.record_state(
-                    snap,
-                    fetched_buildings=False,
-                    fetched_research=False,
-                    fetched_shipyard=False,
-                    fetched_home=False,
-                    observed_active_planet=False,
-                    update_snapshot_ts=False,
-                )
+                state_cache.record_state(snap, update_snapshot_ts=False)
             else:
                 ctx.last_state = snap
         after_boot = str(read_browser_container_boot_id(restart_sentinel_paths(ctx.sessions_dir, ctx.account)[1]) or "")
         ctx.browser_restart.last_known_boot_id = after_boot or cur_boot or ctx.browser_restart.last_known_boot_id
         ctx.browser_restart.failed_fresh_login_boot_id = ""
-        elapsed_s = max(0.0, time.monotonic() - start_m)
-        pages_loaded = max(0, ledger_restart_pages() - before_pages)
-        end_ts = attempt_ts + elapsed_s
-        msg = (
-            f"Browser container self-restarted with fresh login and game session verified "
-            f"({pages_loaded} page(s), {elapsed_s:.1f}s)."
-        )
-        record_restart_outcome(
-            ctx,
-            lifecycle,
-            attempt_ts=end_ts,
-            reason=reason,
-            elapsed_s=elapsed_s,
-            pages_loaded=pages_loaded,
-            result=RESULT_RESTARTED,
-            message=msg,
-            fresh_login=True,
-            login_seconds=login_seconds,
-        )
-        ctx.invalidate_dashboard_cache()
+        elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
+        if is_container_restart:
+            msg = (
+                f"Browser container self-restarted with fresh login and game session verified "
+                f"({pages_loaded} page(s), {elapsed_s:.1f}s)."
+            )
+            record_restart_outcome(
+                ctx,
+                lifecycle,
+                attempt_ts=end_ts,
+                reason=reason,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                result=RESULT_RESTARTED,
+                message=msg,
+                fresh_login=True,
+                login_seconds=login_seconds,
+            )
+            ctx.invalidate_dashboard_cache()
+        else:
+            form_sub, portal_reused = extract_login_flags(login_meta)
+            record_session_relogin_outcome(
+                ctx,
+                lifecycle,
+                attempt_ts=end_ts,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                login_seconds=login_seconds,
+                form_submitted=form_sub,
+                portal_session_reused=portal_reused,
+            )
         return True
     except RateLimitError:
         ctx.browser_restart.failed_fresh_login_boot_id = ""
         raise
     except _RECOVERY_ERRORS as exc:
-        elapsed_s = max(0.0, time.monotonic() - start_m)
-        pages_loaded = max(0, ledger_restart_pages() - before_pages)
-        end_ts = attempt_ts + elapsed_s
-        handle_restart_failure(
-            ctx,
-            lifecycle,
-            exc=exc,
-            reason=reason,
-            elapsed_s=elapsed_s,
-            pages_loaded=pages_loaded,
-            now_ts=end_ts,
-            fresh_login=True,
-            login_seconds=None,
-        )
+        elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
+        if is_container_restart:
+            handle_restart_failure(
+                ctx,
+                lifecycle,
+                exc=exc,
+                reason=reason,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                now_ts=end_ts,
+                fresh_login=True,
+                login_seconds=None,
+            )
+        else:
+            record_session_relogin_failure(
+                ctx, lifecycle, exc=exc, elapsed_s=elapsed_s, pages_loaded=pages_loaded, now_ts=end_ts
+            )
         raise
+
+
+def _is_browser_currently_in_game(ctx: BridgeContext) -> bool:
+    """Probe the attached browser tab via `ensure_in_game()` without forcing a login."""
+    if ctx.debug_host not in ("127.0.0.1", "localhost", "::1") and not ctx.is_browser_port_open():
+        return False
+    try:
+        with ctx.client_factory(ctx.debug_port) as client:
+            client.ensure_in_game()
+        return True
+    except _RECOVERY_ERRORS as exc:
+        if isinstance(exc, (AntiBotChallengeError, TwoFactorRequiredError, LoginRejectedError, RateLimitError)):
+            raise
+        return False
 
 
 def detect_and_recover_self_restart_locked(
@@ -252,12 +235,16 @@ def detect_and_recover_self_restart_locked(
         if not cur_boot:
             return False
         if not last_boot:
-            ctx.browser_restart.last_known_boot_id = cur_boot
-            return False
-        if cur_boot == last_boot:
+            if _is_browser_currently_in_game(ctx):
+                ctx.browser_restart.last_known_boot_id = cur_boot
+                return False
+        elif cur_boot == last_boot:
             return False
 
-    return _perform_fresh_self_login_locked(ctx, state_cache, lifecycle, reason=reason, cur_boot=cur_boot)
+    is_container_restart = bool(cur_boot and (not last_boot or cur_boot != last_boot))
+    return _perform_fresh_self_login_locked(
+        ctx, state_cache, lifecycle, reason=reason, cur_boot=cur_boot, is_container_restart=is_container_restart
+    )
 
 
 def _resolve_recovery_target(

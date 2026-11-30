@@ -128,12 +128,15 @@ def build_bot_control_probation_fields(
     cleared_ts = resolve_ctx_last_gate_cleared_ts(ctx)
     boot_ts = get_api_boot_ts(ctx)
     status = get_ctx_gate_probation_status(ctx, now_ts=now_ts)
+    from backend.runtime.bridge._resume_safe import build_bot_control_resume_safe_fields
+
     return {
         "last_gate_cleared_ts": round(cleared_ts, 3) if cleared_ts > 0.0 else None,
         "seconds_since_gate_cleared": resolve_seconds_since_gate_cleared(cleared_ts, now_ts=eff_now),
         "api_boot_ts": round(boot_ts, 3) if boot_ts > 0.0 else None,
         "seconds_since_api_boot": resolve_seconds_since_api_boot(boot_ts, now_ts=eff_now),
         "gate_probation": status.to_payload(),
+        **build_bot_control_resume_safe_fields(ctx),
     }
 
 
@@ -174,25 +177,36 @@ def apply_ctx_probation_and_night_flush_holds(
     now_ts: float | None = None,
     advance_flush_wait: bool = False,
 ) -> list[PlannedAction]:
-    """Apply post-gate/boot probation filtering and bounded runtime night-flush save reconciliation."""
+    """Apply post-gate/boot probation filtering, stale-resume hold, and night-flush reconciliation."""
+    from backend.runtime.bridge._resume_safe import (
+        apply_ctx_stale_resume_filter,
+        is_home_observation_older_than_cooldown,
+        is_stale_resume_observe_only,
+    )
+
     eff_cfg = cfg or ctx.strategy_config
     status = get_ctx_gate_probation_status(ctx, state=state, cfg=eff_cfg, now_ts=now_ts, actions=actions)
     prob_filtered = filter_actions_for_gate_probation(actions, status)
+    stale_filtered = apply_ctx_stale_resume_filter(ctx, prob_filtered, cfg=eff_cfg, now_ts=now_ts)
     if not isinstance(state, GameState):
-        return prob_filtered
+        return stale_filtered
     paused = bool(
         ctx.bot_control.get("paused") or ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked")
     )
     budget_blocked = is_ctx_flush_page_budget_blocked(ctx)
+    home_stale = is_stale_resume_observe_only(ctx) or is_home_observation_older_than_cooldown(
+        ctx, state=state, now_ts=now_ts, allow_missing=False
+    )
     wait_rounds = ctx.plan_eval.night_flush_wait_rounds_by_pid
     attempted_pids = ctx.plan_eval.night_flush_attempted_pids
     return reconcile_night_standing_save_flush_holds(
         state,
-        prob_filtered,
+        stale_filtered,
         eff_cfg,
         now_ts=now_ts,
         paused=paused,
         page_budget_blocked=budget_blocked,
+        home_observation_stale=home_stale,
         probation_status=status,
         wait_rounds_by_pid=wait_rounds,
         attempted_pids=attempted_pids,

@@ -14,6 +14,8 @@ from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAutoReplanStatus,
     AiPlannerColonyDiag,
     AiPlannerGetPayload,
+    AiPlannerGrowthBuildout,
+    AiPlannerGrowthBuildoutPlanet,
     AiPlannerLiveBlastFurnace,
     AiPlannerSmeltingEvent,
     AiPlannerSmeltingPlanet,
@@ -115,9 +117,12 @@ from backend.runtime.api.payloads.navigate import (
     ShopClaimReceivedPayload,
     ShopInspectPayload,
     ShopUpgradeItemPayload,
+    ToplistEntryPayload,
+    ToplistReadPayload,
 )
 from backend.runtime.api.payloads.planners import (
     ConfigOptimizerActiveRun,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerGetPayload,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
@@ -235,6 +240,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     FieldConflictCandidate,
     FieldConflictItem,
     PlannerJobsStatusPayload,
+    ConfigOptimizerB10GoalDetail,
     ConfigOptimizerPlanetRecord,
     ConfigOptimizerResultData,
     YearlyShipsWeekPoint,
@@ -255,6 +261,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     AiPlannerAdaptiveStatus,
     AiPlannerLiveBlastFurnace,
     AiPlannerStepsPage,
+    AiPlannerGrowthBuildoutPlanet,
+    AiPlannerGrowthBuildout,
     AiPlannerGetPayload,
     FleetPlannerGetPayload,
     NotificationItem,
@@ -352,6 +360,8 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     SynthUpgradePlanItemPayload,
     SynthUpgradeStepPayload,
     SynthUpgradePayload,
+    ToplistEntryPayload,
+    ToplistReadPayload,
 )
 
 __all__ = ["PAYLOAD_MODELS"]

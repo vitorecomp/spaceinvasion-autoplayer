@@ -25,6 +25,7 @@ from backend.runtime.bridge._helpers_sig import (
     is_commander_automation_request,
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked, raise_if_automation_blocked
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import (
@@ -146,10 +147,12 @@ class BrowserCommandSession:
         if self._bridge.is_galaxy_scan_blocking_locked() and not self.force_refresh and ctx.last_state is not None:
             return sc.refresh_cached_economy(ctx.last_state)
         last_active = ctx.last_state.active_planet() if ctx.last_state is not None else None
+        all_light = not (include_buildings or include_research or include_shipyard or include_home)
+        cmd_warm_ttl = 120.0 if (is_commander_automation_request() and not self.dry_run and all_light) else 15.0
         if (
             not self.force_refresh
             and ctx.last_state is not None
-            and (self.now_mono - ctx.last_snapshot_at) <= 15.0
+            and (self.now_mono - ctx.last_snapshot_at) <= cmd_warm_ttl
             and (not include_buildings or ctx.last_buildings_fetched)
             and (not include_research or (bool(ctx.last_state.research_offers) and not ctx.research_offers_stale))
             and (not include_shipyard or bool(last_active is not None and last_active.ship_offers))
@@ -194,7 +197,8 @@ class BrowserCommandSession:
         if self.dry_run or self.force_refresh:
             return self._fetch_minimal_state()
         if ctx.last_state is not None and ctx.last_snapshot_at >= 0.0:
-            is_warm = (self.now_mono - ctx.last_snapshot_at) <= 15.0
+            warm_ttl = 120.0 if is_commander_automation_request() else 15.0
+            is_warm = (self.now_mono - ctx.last_snapshot_at) <= warm_ttl
             is_cross = target_pid is not None and target_pid != ctx.last_state.active_planet_id
             unconfirmed_multi = not ctx.active_planet_confirmed and len(ctx.last_state.planets) > 1
             urgent_warm = allow_warm_hostile and is_urgent_hostile_escape_command(ctx.last_state, target_pid)
@@ -348,6 +352,7 @@ def run_browser_command(
 
     def _run_once() -> dict[str, object]:
         with contextlib.ExitStack() as stack:
+            stack.enter_context(bind_bridge_bounded_wait_sink(ctx, command=cmd))
             session = BrowserCommandSession(
                 bridge, cmd=cmd, dry_run=dry_run, force_refresh=force_refresh, now_mono=now_mono, stack=stack
             )

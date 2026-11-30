@@ -203,7 +203,15 @@ class MessagesRepository:
             or_(
                 GameMessage.deleted_in_game == 1,
                 GameMessage.category.in_(("fleet_return", "fleet_transport")),
-                func.length(GameMessage.body_text) >= 120,
+                GameMessage.body_text.contains("[detail_missing:"),
+                (
+                    ~GameMessage.category.in_(("battle_report", "recycle_report", "colonize_report"))
+                    & (func.length(GameMessage.body_text) >= 120)
+                ),
+                (
+                    (GameMessage.category == "colonize_report")
+                    & (GameMessage.raw_html.contains("si-expanded-body") | (func.length(GameMessage.body_text) >= 120))
+                ),
             )
         )
         _collect(gm_stmt.order_by(GameMessage.ingested_ts.desc(), GameMessage.id.desc()).limit(lim))
@@ -218,7 +226,19 @@ class MessagesRepository:
         if f_low in ("", "battle", "inbox"):
             _collect(
                 select(BattleReport.server_msg_id)
+                .outerjoin(GameMessage, GameMessage.msg_uid == BattleReport.msg_uid)
                 .where(BattleReport.server_msg_id != "")
+                .where(
+                    or_(
+                        BattleReport.rounds > 0,
+                        BattleReport.pig_iron > 0,
+                        BattleReport.metal > 0,
+                        BattleReport.kryptonite > 0,
+                        BattleReport.spice > 0,
+                        BattleReport.raw_text.contains("[detail_missing:"),
+                        GameMessage.deleted_in_game == 1,
+                    )
+                )
                 .order_by(BattleReport.ts.desc(), BattleReport.id.desc())
                 .limit(lim)
             )

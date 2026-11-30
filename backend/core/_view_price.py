@@ -428,21 +428,25 @@ def should_hold_attack_candidate(
     status_color: str = "yellow",
     has_known_stock: bool = True,
     is_tutorial: bool = False,
+    fuel_cost: float = 0.0,
 ) -> float:
-    """Return holding threshold (> 0) if `ATTACK` fails page-cost or yellow view-price gate, else `0.0`."""
+    """Return holding threshold (> 0) if `ATTACK` fails page+fuel or yellow view-price+fuel gate, else `0.0`."""
+    if is_tutorial or not has_known_stock:
+        return 0.0
+    fuel_v = max(0.0, coerce_finite_float(fuel_cost, 0.0))
+    loot_v = coerce_finite_float(expected_loot, 0.0)
     hold_v = 0.0
-    if not is_tutorial and has_known_stock and page_threshold > 0.0:
-        if float(expected_loot) < float(page_threshold) - 1e-6:
-            hold_v = max(hold_v, float(page_threshold))
-    if should_hold_yellow_raid_by_view_price(
-        expected_loot=expected_loot,
-        view_price_res=view_price_res,
-        is_spacia=is_spacia,
-        status_color=status_color,
-        has_known_stock=has_known_stock,
-        is_tutorial=is_tutorial,
+    eff_page_floor = max(0.0, coerce_finite_float(page_threshold, 0.0)) + fuel_v
+    if eff_page_floor > 0.0 and loot_v < eff_page_floor - 1e-6:
+        hold_v = max(hold_v, eff_page_floor)
+    vp_v = max(0.0, coerce_finite_float(view_price_res, 0.0))
+    if (
+        not is_spacia
+        and str(status_color or "").strip().lower() == "yellow"
+        and vp_v > 0.0
+        and loot_v < (vp_v + fuel_v) - 1e-6
     ):
-        hold_v = max(hold_v, float(view_price_res))
+        hold_v = max(hold_v, vp_v + fuel_v)
     return hold_v
 
 

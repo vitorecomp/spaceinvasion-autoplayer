@@ -20,6 +20,12 @@ from backend.db.queries import (
     query_latest_assistant_pack_claim_ts,
     query_newest_snapshot_universe,
 )
+from backend.db.repos._battle_loot import (
+    get_latest_target_full_battle_loot as query_latest_target_full_battle_loot,
+)
+from backend.db.repos._battle_loot import (
+    query_recent_missing_detail_battle_wins,
+)
 from backend.db.repos.notifications import format_notification_code, parse_notification_id
 from backend.db.session import DEFAULT_MAX_OVERFLOW, DEFAULT_POOL_SIZE, DEFAULT_STATEMENT_TIMEOUT_MS
 from backend.db.store import DatabaseStore
@@ -29,6 +35,7 @@ from backend.runtime.bridge._db_gateway_intel import _IntelGatewayMixin
 from backend.runtime.bridge._db_gateway_meta import _MetaGatewayMixin, _sanitize_custom_planet_name
 from backend.runtime.bridge._db_gateway_ops import _OpsGatewayMixin
 from backend.runtime.bridge._db_gateway_plan_eval import _PlanEvalGatewayMixin
+from backend.runtime.bridge._db_gateway_rank_watch import _RankWatchGatewayMixin
 from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maintenance
 from backend.runtime.bridge._db_gateway_state import _StateGatewayMixin
 from backend.runtime.bridge._db_gateway_synth import _SynthGatewayMixin
@@ -42,6 +49,7 @@ class RuntimeDatabaseGateway(
     _StateGatewayMixin,
     _TelemetryGatewayMixin,
     _PlanEvalGatewayMixin,
+    _RankWatchGatewayMixin,
     _CombatGatewayMixin,
     _IntelGatewayMixin,
 ):
@@ -230,6 +238,21 @@ class RuntimeDatabaseGateway(
         """Return `(universe_id, ts)` from the newest snapshot row in this database, or `None`."""
         with self._store.session() as session:
             return query_newest_snapshot_universe(session)
+
+    def get_latest_target_full_battle_loot(self, target_coords: str) -> tuple[int, int, int, int] | None:
+        """Return `(pig, metal, kry, spice)` from the newest full battle report for `target_coords`."""
+        with self._store.session() as session:
+            return query_latest_target_full_battle_loot(session, target_coords)
+
+    def get_recent_missing_detail_battle_wins(
+        self,
+        *,
+        since_ts: float,
+        now_ts: float,
+    ) -> tuple[int, float, tuple[str, ...], float | None]:
+        """Return `(count, loot_spice_eq_sum, sample_ids, newest_ts)` for zero-booked-loot wins."""
+        with self._store.session() as session:
+            return query_recent_missing_detail_battle_wins(session, since_ts=since_ts, now_ts=now_ts)
 
     def verify_schema(self, *, full_integrity: bool = False) -> dict[str, object]:
         """Verify PostgreSQL catalog tables, ORM zero-drift equivalence, Alembic revision, and ledger."""

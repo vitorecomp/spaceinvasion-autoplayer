@@ -25,6 +25,7 @@ from backend.core.browser_restart import (
 )
 from backend.core.config import StrategyConfig, strategy_config_from_dict
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
+from backend.core.page_purpose import PAGE_LEDGER
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.api.http_server import create_api_server
 from backend.runtime.bridge import GameApiBridge, ensure_debug_browser_ready
@@ -989,4 +990,239 @@ def test_scheduler_guards_probation_and_quiet_hours_with_bot_status_blockers(pg_
     finally:
         server.shutdown()
         server.server_close()
+        bridge.close()
+
+
+def test_api_boot_fresh_mode_checks_in_game_before_login(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """API boot in fresh mode probes `ensure_in_game()` first (`0` logins/`0` pages if live) and logs in once if gone."""
+    from types import SimpleNamespace
+
+    from bin import game_api as game_api_cli
+
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    fresh_login_flag_path(sessions_dir, "default").write_text("1\n", encoding="utf-8")
+    env_file = _write_env_file(tmp_path / ".env", stay_logged_in=True)
+    monkeypatch.setenv("SPACEINVASION_SESSIONS_DIR", str(sessions_dir))
+
+    boot_state: dict[str, Any] = {
+        "in_game": True,
+        "ensure_calls": 0,
+        "login_calls": 0,
+        "driver_gets": 0,
+    }
+
+    class _BootAttachClient:
+        def __enter__(self) -> _BootAttachClient:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def ensure_in_game(self) -> None:
+            boot_state["ensure_calls"] += 1
+            if not boot_state["in_game"]:
+                raise SpaceInvasionAuthError("On portal login form")
+
+    def _fake_login_with_browser(**kwargs: Any) -> Any:
+        boot_state["login_calls"] += 1
+        assert kwargs.get("fresh_login") is True
+        assert kwargs.get("expect_login_form") is True
+        assert kwargs.get("require_in_game") is True
+        drv = _PortalStubDriver(scenario="login_ok", stay_preselected=True, already_in_game=False)
+        res = login_with_browser(
+            creds=kwargs["creds"],
+            config=BrowserConfig(profile_dir=tmp_path / "prof", timeout=1.0, typing_delay_range=(0.0, 0.0)),
+            session_dir=sessions_dir,
+            require_in_game=True,
+            driver_factory=lambda _c: drv,
+            fresh_login=True,
+            expect_login_form=True,
+        )
+        boot_state["driver_gets"] += len(drv.visited_urls)
+        boot_state["in_game"] = True
+        return res
+
+    monkeypatch.setattr("backend.runtime.bridge._helpers.is_debug_port_open", lambda *_a, **_kw: True)
+    monkeypatch.setattr("backend.runtime.bridge._helpers.GameBrowserClient.attach", lambda **_kw: _BootAttachClient())
+    monkeypatch.setattr("backend.runtime.bridge._helpers.login_with_browser", _fake_login_with_browser)
+
+    # 1. Live in-game tab on both local & remote container hosts: 0 logins and 0 pages loaded.
+    for host in ("127.0.0.1", "browser"):
+        pages_before = int(PAGE_LEDGER.snapshot()["total"])  # type: ignore[arg-type]
+        args = SimpleNamespace(account="default", debug_host=host, debug_port=19222, env_file=env_file)
+        ok_boot, exc_boot = game_api_cli._prepare_browser_or_defer(args)
+        assert (ok_boot, exc_boot) == (True, None)
+        assert boot_state["login_calls"] == 0
+        assert boot_state["driver_gets"] == 0
+        assert int(PAGE_LEDGER.snapshot()["total"]) == pages_before  # type: ignore[arg-type]
+    assert boot_state["ensure_calls"] == 2
+
+    # 2. Wiped browser on login form at API boot -> fallback logs in exactly once with fresh semantics.
+    boot_state["in_game"] = False
+    args_login = SimpleNamespace(account="default", debug_host="browser", debug_port=19222, env_file=env_file)
+    ok_relogin, exc_relogin = game_api_cli._prepare_browser_or_defer(args_login)
+    assert (ok_relogin, exc_relogin) == (True, None)
+    assert boot_state["ensure_calls"] == 3
+    assert boot_state["login_calls"] == 1
+    assert boot_state["driver_gets"] >= 1
+    assert boot_state["in_game"] is True
+    assert not (sessions_dir / "default.json").exists()
+
+    # 3. AntiBot at API boot -> container startup defers in paused state with 0 logins.
+    class _BootAntiBotClient(_BootAttachClient):
+        def ensure_in_game(self) -> None:
+            raise AntiBotChallengeError("Turnstile on boot")
+
+    monkeypatch.setattr("backend.runtime.bridge._helpers.GameBrowserClient.attach", lambda **_kw: _BootAntiBotClient())
+    monkeypatch.setattr(game_api_cli, "is_container_runtime", lambda: True)
+    monkeypatch.setattr(game_api_cli, "is_debug_port_open", lambda *_a, **_kw: True)
+    ok_ab, exc_ab = game_api_cli._prepare_browser_or_defer(args_login)
+    assert ok_ab is True
+    assert isinstance(exc_ab, AntiBotChallengeError)
+    assert boot_state["login_calls"] == 1
+
+
+def test_first_boot_id_while_not_in_game_triggers_fresh_restart_and_resets_timer(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """First boot_id with empty `last_known_boot_id` probes tab state: logs in/records/resets timer if not in game."""
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    env_file = _write_env_file(tmp_path / ".env", stay_logged_in=True)
+    boot_id_path = sessions_dir / ".browser_container_boot_id_default"
+    # Note: boot_id_path is intentionally absent at API boot so last_known_boot_id starts "".
+
+    live_state: dict[str, Any] = {"in_game": True, "login_calls": 0}
+    monkeypatch.setattr("backend.runtime.bridge._helpers.is_debug_port_open", lambda *_a, **_kw: True)
+
+    class _ProbeClient:
+        def __init__(self) -> None:
+            self.driver: Any = _PortalStubDriver(scenario="login_ok", already_in_game=True)
+            self.current_url = "https://w1-spaceinvasion.bitmeup.com/indexGame.es?sid=bootfirst1"
+
+        def __enter__(self) -> _ProbeClient:
+            return self
+
+        def __exit__(self, *_a: object) -> None:
+            return None
+
+        def ensure_in_game(self, priority: str = "normal") -> None:
+            _ = priority
+            if not live_state["in_game"]:
+                raise SpaceInvasionAuthError("On portal login form")
+
+        def read_planets_overview(self, refresh: bool = False, priority: str = "normal") -> GameState:
+            _ = (refresh, priority)
+            return _sample_state(now_ts=time.time())
+
+        def read_full_snapshot(self, **_kw: object) -> GameState:
+            self.ensure_in_game()
+            return _sample_state(now_ts=time.time())
+
+    def _fake_login(**kwargs: Any) -> Any:
+        live_state["login_calls"] += 1
+        drv = _PortalStubDriver(scenario="login_ok", stay_preselected=True, already_in_game=False)
+        res = login_with_browser(
+            creds=kwargs["creds"],
+            config=BrowserConfig(profile_dir=tmp_path / "prof", timeout=1.0, typing_delay_range=(0.0, 0.0)),
+            session_dir=sessions_dir,
+            require_in_game=True,
+            driver_factory=lambda _c: drv,
+            fresh_login=True,
+            expect_login_form=True,
+        )
+        live_state["in_game"] = True
+        return res
+
+    monkeypatch.setattr("backend.runtime.bridge._helpers.GameBrowserClient.attach", lambda **_kw: _ProbeClient())
+    monkeypatch.setattr("backend.runtime.bridge._helpers.login_with_browser", _fake_login)
+
+    bridge = GameApiBridge(
+        debug_port=19222,
+        env_file=env_file,
+        db_path=pg_dsn,
+        db_backend="postgres",
+        sessions_dir=sessions_dir,
+        client_factory=lambda _p: _ProbeClient(),  # type: ignore[arg-type]
+        page_limiter=PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=1000),
+    )
+    try:
+        bridge.handle_command({"command": "update_config", "config": {"browser_fresh_login_on_restart": True}})
+        assert bridge.ctx.browser_restart.last_known_boot_id == ""
+        old_anchor = time.time() - 7200.0
+        bridge.ctx.browser_restart.last_restart_ts = old_anchor
+        bridge.ctx.browser_restart.timer_anchor_ts = old_anchor
+
+        # Subcase A: boot_id appears while already in game -> stamp ID only, zero logins/restarts.
+        boot_id_path.write_text("boot-already-in-game\n", encoding="utf-8")
+        res_ok = bridge.handle_command({"command": "ensure_session"})
+        assert res_ok["ok"] is True
+        assert live_state["login_calls"] == 0
+        assert bridge.ctx.browser_restart.last_known_boot_id == "boot-already-in-game"
+        assert bridge.ctx.browser_restart.timer_anchor_ts == pytest.approx(old_anchor)
+        assert bridge.ctx.db is not None
+        assert bridge.ctx.db.get_latest_runtime_event(kinds=("browser_restart",)) is None
+
+        # Subcase B (#1444): last_known_boot_id == "", boot_id appears while tab is NOT in game -> restart + event + timer reset!
+        bridge.ctx.browser_restart.last_known_boot_id = ""
+        live_state["in_game"] = False
+        boot_id_path.write_text("boot-recreated-pod\n", encoding="utf-8")
+        t_before = time.time()
+        res_recreated = bridge.handle_command({"command": "ensure_session"})
+        assert res_recreated["ok"] is True
+        assert live_state["login_calls"] == 1
+        assert bridge.ctx.browser_restart.last_known_boot_id == "boot-recreated-pod"
+        assert bridge.ctx.browser_restart.last_restart_ts is not None
+        assert bridge.ctx.browser_restart.last_restart_ts >= t_before - 1.0
+        assert bridge.ctx.browser_restart.timer_anchor_ts >= t_before - 1.0
+        ev = bridge.ctx.db.get_latest_runtime_event(kinds=("browser_restart",))
+        assert ev is not None
+        assert ev["source"] == "self_restart"
+        assert ev["details"]["fresh_login"] is True
+        assert isinstance(ev["details"]["login_seconds"], float)
+
+        # Subcase C (#1439 + #1463): mid-session crash (boot_id unchanged) emits session_relogin and preserves restart timers.
+        saved_restart_ts = bridge.ctx.browser_restart.last_restart_ts
+        saved_anchor_ts = bridge.ctx.browser_restart.timer_anchor_ts
+        saved_next_ts = bridge.get_bot_control()["browser_restart"]["next_restart_ts"]
+        live_state["in_game"] = False
+        snap_res = bridge.handle_command({"command": "plan", "refresh": True})
+        assert snap_res["ok"] is True
+        assert live_state["login_calls"] == 2
+        ev_restart_after = bridge.ctx.db.get_latest_runtime_event(kinds=("browser_restart",))
+        assert ev_restart_after is not None and ev_restart_after["id"] == ev["id"]
+        ev_crash = bridge.ctx.db.get_latest_runtime_event(kinds=("session_relogin",))
+        assert ev_crash is not None
+        assert ev_crash["details"]["fresh_login"] is True
+        assert ev_crash["details"]["boot_id_unchanged"] is True
+        assert isinstance(ev_crash["details"]["login_seconds"], float)
+        assert isinstance(ev_crash["details"]["pages_loaded"], int)
+        assert isinstance(ev_crash["details"]["seconds_since_prev_login"], float)
+        assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
+        assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor_ts
+        assert bridge.get_bot_control()["browser_restart"]["next_restart_ts"] == saved_next_ts
+
+        # Single-attempt protection when mid-session crash login hits 2FA with boot_id unchanged:
+        live_state["in_game"] = False
+        monkeypatch.setattr(
+            "backend.runtime.bridge._helpers.login_with_browser",
+            lambda **_kw: (_ for _ in ()).throw(TwoFactorRequiredError("2FA on crash recovery")),
+        )
+        with pytest.raises(TwoFactorRequiredError):
+            bridge.handle_command({"command": "plan", "refresh": True})
+        assert live_state["login_calls"] == 2
+        assert bridge.ctx.bot_control.get("login_blocked") is True
+        assert bridge.ctx.browser_restart.failed_fresh_login_boot_id == "boot-recreated-pod"
+        assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
+        assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor_ts
+        assert bridge.get_bot_control()["browser_restart"]["next_restart_ts"] == saved_next_ts
+        ev_fail = bridge.ctx.db.get_latest_runtime_event(kinds=("session_relogin",))
+        assert ev_fail is not None and ev_fail["details"]["result"] == "failed"
+    finally:
         bridge.close()

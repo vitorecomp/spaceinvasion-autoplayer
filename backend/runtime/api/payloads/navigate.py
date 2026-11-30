@@ -287,3 +287,44 @@ class ShopClaimFreePayload:
     notification_id: int | None = field(default=None, metadata=OPT)
     critical_alert: bool = field(default=False, metadata=OPT)
     message: str = field(default="", metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ToplistEntryPayload:
+    """Single parsed player ranking row returned by `toplist_read`."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    rank: int = field(default=0, metadata=OPT)
+    name: str = field(default="", metadata=OPT)
+    alliance: str = field(default="", metadata=OPT)
+    points: int = field(default=0, metadata=OPT)
+
+
+@dataclass(frozen=True)
+class ToplistReadPayload:
+    """Response envelope for guarded operator `toplist_read` command."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    ok: bool = field(default=True, metadata=OPT)
+    command: str = field(default="toplist_read", metadata=OPT)
+    action: str = field(default="internalToplist", metadata=OPT)
+    dry_run: bool = field(default=True, metadata=OPT)
+    executed: bool = field(default=False, metadata=OPT)
+    allowed: bool = field(default=True, metadata=OPT)
+    blocked_reason: str = field(default="", metadata=OPT)
+    point_type: str = field(default="1", metadata=OPT)
+    point_type_label: str = field(default="Total", metadata=OPT)
+    place: int = field(default=0, metadata=OPT)
+    actual_place: int = field(default=0, metadata=OPT)
+    place_options: list[int] = field(default_factory=list, metadata=OPT)
+    day_utc: str = field(default="", metadata=OPT)
+    query: str = field(default="", metadata=OPT)
+    max_page_views: int = field(default=4, metadata=OPT)
+    page_views_used: int = field(default=0, metadata=OPT)
+    would_store_rows: bool = field(default=False, metadata=OPT)
+    stored_rows: int = field(default=0, metadata=OPT)
+    row_count: int = field(default=0, metadata=OPT)
+    entries: list[ToplistEntryPayload] = field(default_factory=list, metadata=OPT)
+    message: str = field(default="", metadata=OPT)

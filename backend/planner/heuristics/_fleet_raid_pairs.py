@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
@@ -97,6 +98,17 @@ def _pick_unlaunched_raid_pair(
     return replace(best, can_exec=False, hold_ships=True, large=False)
 
 
+def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
+    return {
+        target: cand
+        for target, cand in scored.items()
+        if cand.hold_cargo_floor <= 0
+        and cand.hold_page_cost <= 0.0
+        and cand.hold_recycle_floor <= 0.0
+        and cand.hold_hub_slot_cost is None
+    }
+
+
 def plan_raid_pairs(
     state: GameState,
     cfg: StrategyConfig,
@@ -105,6 +117,7 @@ def plan_raid_pairs(
     *,
     slots: _SlotReservations | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    harvest_demand: ReadyHarvestDemand | None = None,
 ) -> list[_AttackWorkPayload]:
     """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
     has_fleet = ctx.pools.has_attack_fleet
@@ -120,29 +133,30 @@ def plan_raid_pairs(
         scored: dict[str, _AttackCandidate] = {}
         for target in targets:
             cand = score_raid_pair(
-                state, cfg, ctx, rules, entry_of[target], planet_of[origin_id], docked[origin_id], slots=slots
+                state,
+                cfg,
+                ctx,
+                rules,
+                entry_of[target],
+                planet_of[origin_id],
+                docked[origin_id],
+                slots=slots,
+                harvest_demand=harvest_demand,
+                raids_taken=raids_taken.get(origin_id, 0),
+                low_taken=low_taken.get(origin_id, 0),
             )
             if cand is not None:
-                scored[target] = (
-                    cand
-                    if has_fleet
-                    else replace(cand, hold_page_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None)
-                )
+                if has_fleet:
+                    scored[target] = cand
+                else:
+                    scored[target] = replace(
+                        cand, hold_page_cost=0.0, hold_fuel_cost=0.0, hold_recycle_floor=0.0, hold_hub_slot_cost=None
+                    )
         return scored
-
-    def launchable(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
-        return {
-            target: cand
-            for target, cand in scored.items()
-            if cand.hold_cargo_floor <= 0
-            and cand.hold_page_cost <= 0.0
-            and cand.hold_recycle_floor <= 0.0
-            and cand.hold_hub_slot_cost is None
-        }
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
     open_pairs = {
-        origin_id: launchable(scored)
+        origin_id: _launchable_candidates(scored)
         for origin_id, scored in with_all_hulls.items()
         if _origin_has_raid_slot(planet_of[origin_id], None, ctx, slots, raids_taken, low_taken)
     }
@@ -171,7 +185,7 @@ def plan_raid_pairs(
             if other_id == origin_id:
                 has_slot = _origin_has_raid_slot(planet_of[other_id], None, ctx, slots, raids_taken, low_taken)
                 open_pairs[other_id] = (
-                    launchable(score(other_id, list(scored))) if (docked[other_id] and has_slot) else {}
+                    _launchable_candidates(score(other_id, list(scored))) if (docked[other_id] and has_slot) else {}
                 )
 
     payloads: list[_AttackWorkPayload] = []

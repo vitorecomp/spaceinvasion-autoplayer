@@ -10,10 +10,12 @@ import json
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.core.battle_loot_fallback import has_unsplit_battle_loot
 from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 from backend.core.coords import extract_coords_from_text
 from backend.core.raid_ships import parse_raid_fleet_note
 from backend.db.models import ActionHistory, BattleReport, SpyReportRecord
+from backend.db.repos._battle_loot import load_target_reference_loot_history, resolve_battle_row_with_history
 from backend.db.repos._helpers import (
     RESOURCE_KEYS,
     clamp_int64,
@@ -152,25 +154,64 @@ def _load_battles(session: Session, *, min_ts: float, max_ts: float) -> list[_Ba
             BattleReport.metal,
             BattleReport.kryptonite,
             BattleReport.spice,
+            BattleReport.rounds,
+            BattleReport.loot_spice_eq,
         )
         .where(BattleReport.ts >= min_ts, BattleReport.ts <= max_ts)
         .order_by(BattleReport.ts.asc(), BattleReport.id.asc())
     ).all()
+    stub_coords = {
+        str(r[2] or "")
+        for r in rows
+        if has_unsplit_battle_loot(
+            rounds=to_int(r[8], 0),
+            pig_iron=to_int(r[4], 0),
+            metal=to_int(r[5], 0),
+            kryptonite=to_int(r[6], 0),
+            spice=to_int(r[7], 0),
+            loot_spice_eq=to_float(r[9], 0.0),
+        )
+    }
+    hist_map = load_target_reference_loot_history(session, target_coords=stub_coords) if stub_coords else {}
     out: list[_BattleRow] = []
-    for rid, ts_v, coords, outcome, pig, met, kry, spi in rows:
+    for row in rows:
+        rid, ts_v, coords, outcome, pig, met, kry, spi, rnd, speq = (
+            row[0],
+            row[1],
+            row[2],
+            row[3],
+            row[4],
+            row[5],
+            row[6],
+            row[7],
+            row[8],
+            row[9],
+        )
         target_c = normalize_coords(str(coords or ""))
         if not target_c:
             continue
+        ts_val = to_float(ts_v, 0.0)
+        ep, em, ek, es, _eq, _fb = resolve_battle_row_with_history(
+            target_coords=target_c,
+            ts=ts_val,
+            rounds=to_int(rnd, 0),
+            pig_iron=to_int(pig, 0),
+            metal=to_int(met, 0),
+            kryptonite=to_int(kry, 0),
+            spice=to_int(spi, 0),
+            loot_spice_eq=to_float(speq, 0.0),
+            target_history_map=hist_map,
+        )
         loot = (
-            clamp_int64(max(0, to_int(pig, 0))),
-            clamp_int64(max(0, to_int(met, 0))),
-            clamp_int64(max(0, to_int(kry, 0))),
-            clamp_int64(max(0, to_int(spi, 0))),
+            clamp_int64(ep),
+            clamp_int64(em),
+            clamp_int64(ek),
+            clamp_int64(es),
         )
         out.append(
             _BattleRow(
                 report_id=to_int(rid, 0),
-                ts=to_float(ts_v, 0.0),
+                ts=ts_val,
                 target_coords=target_c,
                 won=is_battle_win(sanitize_text(outcome or "")),
                 loot=loot,

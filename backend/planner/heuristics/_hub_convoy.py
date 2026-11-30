@@ -12,6 +12,7 @@ from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import compute_colony_escape_reserves
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import resolve_hostile_locked_planet_ids
 from backend.core.hub_convoy_policy import resolve_convoy_launch_reason
@@ -257,7 +258,7 @@ def plan_hub_convoys(
     ready_rubble = ready_rubble_rph_by_pid(state, cfg, now_ts=now_ts) if rubble_week else {}
     warn_ratio = _resolve_storage_warn_ratio(cfg, None)
     reserve_max_wait_s = colony_reserve_max_wait_seconds(
-        payback_window_days=getattr(cfg, "payback_window_days", 14.0),
+        payback_window_days=effective_payback_window_days(cfg, default=14.0),
         valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
         has_end_date=(rem_end_h is not None),
     )
@@ -337,7 +338,7 @@ def summarize_hub_convoy(
             skip_spice, _ = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=actions, now_ts=now_ts)
             rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=now_ts)
             reserve_max_wait_s = colony_reserve_max_wait_seconds(
-                payback_window_days=getattr(cfg, "payback_window_days", 14.0),
+                payback_window_days=effective_payback_window_days(cfg, default=14.0),
                 valuation_mode=getattr(cfg, "planner_valuation", "starbase"),
                 has_end_date=(rem_end_h is not None),
             )

@@ -333,6 +333,8 @@ def merge_starbase_program_actions(
     *,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None = None,
+    plan_result: Mapping[str, object] | None = None,
+    include_sink: bool = True,
 ) -> list[PlannedAction]:
     """Merge Starbase program actions into `actions`, replacing duplicate `(planet, target, level)` rows."""
     from typing import cast
@@ -347,9 +349,16 @@ def merge_starbase_program_actions(
         planned_research_rows=planned_research_rows,
         existing_plan=actions,
         now_ts=now_ts,
+        plan_result=plan_result,
     )
     sb_actions = starbase_program.plan_starbase_program_actions(
-        state, config, existing_plan=actions, reserved_cost=sb_res_cost, now_ts=now_ts
+        state,
+        config,
+        existing_plan=actions,
+        reserved_cost=sb_res_cost,
+        include_sink=include_sink,
+        now_ts=now_ts,
+        plan_result=plan_result,
     )
     if not sb_actions:
         return actions

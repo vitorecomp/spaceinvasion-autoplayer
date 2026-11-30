@@ -424,13 +424,61 @@ def summarize_harvest_floor_rejections(
     return safe_int(info.get("floor_rejected_count"), 0), safe_int(info.get("floor_rejected_value_per_day"), 0)
 
 
+@dataclass(frozen=True)
+class ReadyHarvestDemand:
+    """Per-origin ready RECYCLE slot and `s11` demand used to detect raid-vs-harvest contention."""
+
+    ready_slots_by_pid: Mapping[int, int]
+    ready_low_slots_by_pid: Mapping[int, int]
+    ready_s11_by_pid: Mapping[int, int]
+    docked_s11_by_pid: Mapping[int, int]
+
+
+def raid_competes_with_ready_harvest(
+    demand: ReadyHarvestDemand | None,
+    *,
+    planet_id: int,
+    ships: Mapping[str, int],
+    free_slots: int,
+    free_low_slots: int | None = None,
+    is_low_value: bool = False,
+    docked_s11: int | None = None,
+) -> bool:
+    """Return True only when an ATTACK contests BOTH a ready harvest slot AND ready harvest `s11` hulls."""
+    if demand is None:
+        return False
+    raid_s11 = max(0, safe_int(ships.get("s11", 0), 0))
+    if raid_s11 <= 0:
+        return False
+    ready_slots = max(0, safe_int(demand.ready_slots_by_pid.get(planet_id, 0), 0))
+    if ready_slots <= 0:
+        return False
+    avail_s11 = (
+        max(0, safe_int(docked_s11, 0))
+        if docked_s11 is not None
+        else max(0, safe_int(demand.docked_s11_by_pid.get(planet_id, 0), 0))
+    )
+    ready_s11 = max(0, safe_int(demand.ready_s11_by_pid.get(planet_id, 0), 0))
+    if avail_s11 >= ready_s11 + raid_s11:
+        return False
+    if free_slots <= ready_slots:
+        return True
+    if is_low_value and free_low_slots is not None:
+        ready_low = max(0, safe_int(demand.ready_low_slots_by_pid.get(planet_id, 0), 0))
+        if ready_low > 0 and free_low_slots <= ready_low:
+            return True
+    return False
+
+
 __all__ = [
     "MAX_RECYCLE_OUTBOUND_SECONDS",
+    "ReadyHarvestDemand",
     "RecycleCostGate",
     "debris_known_amount",
     "effective_colony_harvest_floor",
     "extract_recycle_cost_gate",
     "extract_yardstick_page_cost_meta",
+    "raid_competes_with_ready_harvest",
     "summarize_harvest_floor_rejections",
     "summarize_recycle_rejections",
 ]

@@ -155,4 +155,75 @@ describe("RankingView sign formatting, extreme/NaN sample resilience, and SVG ch
     expect(svgHtml).not.toContain("NaN");
     expect(svgHtml).not.toContain("Infinity");
   });
+
+  it("renders #rnk-watch-table rows with points, daily gains, and pass dates", async () => {
+    const dashWatch = createBaseDashboard({
+      ranking: {
+        current: {
+          server_rank: 150,
+          server_points: 10000,
+          estimated_points: 10000,
+          buildings_points: 6000,
+          research_points: 2000,
+          spice_value: 50000,
+          newbie_protected: false,
+          attack_zone: { label: "AZ 3", range_text: "5,000 - 25,000" },
+        },
+        rates: {
+          pts_per_hr_steady: 50,
+          net_resources_per_hr: 100000,
+          speedup_factor: 5,
+        },
+        horizons: [],
+        milestones: [],
+        observed_trend: { sample_count: 2, delta_points: 2000, observed_pts_per_hr: 83.3, elapsed_hours: 24, rank_climbed: 1, samples: [] },
+        rank_watch: {
+          our_rank: 150,
+          our_points: 10000,
+          our_gain_per_day: 2000,
+          observed_days: 2,
+          targets: [
+            {
+              rank: 1,
+              group: "benchmark",
+              name: "Leader",
+              alliance: "TOP",
+              points: 100000,
+              gain_per_day: 3000,
+              pass_date: "never at this pace",
+              days_to_pass: null,
+            },
+            {
+              rank: 149,
+              group: "ahead",
+              name: "Neighbor",
+              alliance: "",
+              points: 12000,
+              gain_per_day: 1000,
+              pass_date: "2026-12-01",
+              days_to_pass: 2,
+            },
+          ],
+        },
+      },
+    });
+
+    const { container } = render(
+      <SeededConsole page="ranking" dashboard={dashWatch}>
+        <RankingView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("#rnk-watch-tbody")?.textContent).toContain("Leader");
+    });
+
+    const watchTxt = container.querySelector("#rnk-watch-tbody")?.textContent || "";
+    expect(watchTxt).toContain("100,000");
+    expect(watchTxt).toContain("+3,000/d");
+    expect(watchTxt).toContain("never at this pace");
+    expect(watchTxt).toContain("Neighbor");
+    expect(watchTxt).toContain("2026-12-01");
+    expect(container.querySelector("#rnk-watch-meta")?.textContent).toContain("+2,000/d");
+  });
 });

@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import safe_cfg_bool
+from backend.core.economy_focus import effective_payback_window_days
 from backend.planner._starbase_pig_value import compute_build_pig_unblock_value
 from backend.planner._starbase_prices import (
     STARBASE_PIG_METAL_RATIO,
@@ -303,15 +304,14 @@ def payback_settings_effective_key(source: object) -> tuple[str, float]:
     """
     if isinstance(source, PaybackConfigLike):
         val = normalize_planner_valuation(source.planner_valuation, default=DEFAULT_PLANNER_VALUATION)
-        win = round(max(0.0, coerce_finite_float(source.payback_window_days, DEFAULT_PAYBACK_WINDOW_DAYS)), 4)
+        win = effective_payback_window_days(source, default=DEFAULT_PAYBACK_WINDOW_DAYS)
         return val, win
     if isinstance(source, Mapping):
         if "planner_valuation" not in source and "payback_window_days" not in source:
             return "merchant", 0.0
         val = normalize_planner_valuation(source.get("planner_valuation"), default=DEFAULT_PLANNER_VALUATION)
         fallback_win = 0.0 if val == "merchant" else DEFAULT_PAYBACK_WINDOW_DAYS
-        raw_win = source.get("payback_window_days")
-        win = round(max(0.0, coerce_finite_float(raw_win, fallback_win)), 4) if raw_win is not None else fallback_win
+        win = effective_payback_window_days(source, default=fallback_win)
         return val, win
     return "merchant", 0.0
 

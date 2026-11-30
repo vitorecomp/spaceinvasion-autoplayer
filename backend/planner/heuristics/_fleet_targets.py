@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from backend.combat.cargo import extract_target_debris_resources, fleet_cargo_capacity
 from backend.combat.flight import normalize_coords
 from backend.combat.simulator import CombatReport
+from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.target_blocks import (
@@ -28,6 +29,8 @@ from backend.planner.heuristics._fleet_context import (
     _FleetContext,
     _TargetSlot,
 )
+from backend.planner.heuristics._fleet_harvest import estimate_ready_harvest_demand
+from backend.planner.heuristics._fleet_harvest_demand import build_yardstick_base_slots
 from backend.planner.heuristics._fleet_helper_builds import (
     _classify_free_colony_slot,
     _ColonizeSortKey,
@@ -215,12 +218,32 @@ def _record_target_telemetry_and_debris(
     return eff_blocked_until
 
 
+def _build_respy_meta(
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
+    debris_entries: list[_DebrisEntry],
+    has_occupied: bool,
+) -> _SpyContextMeta:
+    if not (has_occupied and debris_entries and extract_recycle_median_rph_48h(ctx.state) > 0.0):
+        return _build_spy_context_meta(cfg, ctx)
+    res_spy_cfg = max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1))
+    spy_only_res = bool(getattr(cfg, "spy_reserved_slots_only", False))
+    spy_pids = {
+        sa.planet_id for _, sa in colony_spy_actions if sa.executable_now or cfg.allow_galaxy_scan or cfg.allow_colonize
+    }
+    if ctx.pools.can_plan_spy and ctx.pools.probe_planet is not None and (cfg.allow_galaxy_scan or cfg.allow_raids):
+        spy_pids.add(ctx.pools.probe_planet.planet_id)
+    prelim_slots = build_yardstick_base_slots(ctx.state, cfg, ctx, res_spy_cfg, spy_only_res, spy_pids)
+    harvest_demand = estimate_ready_harvest_demand(ctx.state, cfg, ctx, prelim_slots, debris_entries)
+    return _build_spy_context_meta(cfg, ctx, slots=prelim_slots, harvest_demand=harvest_demand)
+
+
 def _collect_target_candidates(
     cfg: StrategyConfig,
     ctx: _FleetContext,
 ) -> _TargetScanResults:
     """Scan `state.raid_targets` to collect debris, colony, spy, and attack candidates."""
-    meta = _build_spy_context_meta(cfg, ctx)
     unspied_spies: list[_RawSpyEntry] = []
     respy_spies: list[_RawSpyEntry] = []
     colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]] = []
@@ -229,6 +252,7 @@ def _collect_target_candidates(
     attack_entries: list[_AttackEntry] = []
     seen_recycle_coords: set[str] = set()
     seen_colony_coords: set[str] = set()
+    occupied_targets: list[tuple[Mapping[str, object], str, str, int, str, str, str, bool, float]] = []
 
     for raw in ctx.raid_targets:
         if not isinstance(raw, Mapping):
@@ -271,6 +295,12 @@ def _collect_target_candidates(
             continue
         if not is_spacia and status_color in ("free", "blue", "green", "white", "purple", "dark_red"):
             continue
+        occupied_targets.append(
+            (raw, coords, norm_coords, pos, owner, pname, status_color, is_spacia, raw_blocked_until)
+        )
+
+    meta = _build_respy_meta(cfg, ctx, colony_spy_actions, debris_entries, bool(occupied_targets))
+    for raw, coords, norm_coords, pos, owner, pname, status_color, is_spacia, raw_blocked_until in occupied_targets:
         _classify_occupied_target(
             raw,
             coords,

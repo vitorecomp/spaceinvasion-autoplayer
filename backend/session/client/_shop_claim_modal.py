@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from selenium.common.exceptions import NoAlertPresentException, UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
 
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.redaction import redact_text
 from backend.parsing.shop_free import (
     ShopBalanceSnapshot,
@@ -198,16 +199,12 @@ def settle_after_claim_and_read(
     snap_box: dict[str, str],
 ) -> tuple[str, str, str]:
     """Handle any post-click JS/modal confirmation safely, wait for settle, and validate HTML."""
-    confirm_handled = "none"
-    confirm_text = ""
-    active_tok: str | None = nav_token
-    deadline = client_monotonic() + 2.5
+    active_box: list[str | None] = [nav_token]
 
-    while True:
+    def _step() -> tuple[bool, tuple[str, str]]:
         js_hit = _check_js_confirm(driver, snap_box)
         if js_hit is not None:
-            confirm_handled, confirm_text = js_hit
-            break
+            return True, js_hit
         frames.switch_frame("F_Hauptframe")
         cur_html = str(driver.page_source or "")
         if cur_html:
@@ -221,23 +218,33 @@ def settle_after_claim_and_read(
             already_claimed=already_claimed,
         )
         if modal_hit is not None:
-            confirm_handled, confirm_text, active_tok = modal_hit
-            break
+            c_h, c_t, a_tok = modal_hit
+            active_box[0] = a_tok
+            return True, (c_h, c_t)
         try:
             cur_tok = driver.execute_script(
                 "return (typeof window.__siNavToken === 'string') ? window.__siNavToken : null;"
             )
         except UnexpectedAlertPresentException:
-            continue
+            return False, ("none", "")
         except SELENIUM_NAV_ERRORS:
             cur_tok = None
-        if active_tok is not None and cur_tok != active_tok:
-            break
-        if already_claimed:
-            break
-        if client_monotonic() >= deadline:
-            break
-        client_sleep(0.1)
+        if (active_box[0] is not None and cur_tok != active_box[0]) or already_claimed:
+            return True, ("none", "")
+        return False, ("none", "")
+
+    res, _ = run_bounded_poll(
+        _step,
+        timeout_s=2.5,
+        poll_s=0.1,
+        max_timeout_s=2.5,
+        wait_label="shop.claim_settle",
+        clock_fn=client_monotonic,
+        sleep_fn=client_sleep,
+        emit_timeout_event=False,
+    )
+    confirm_handled, confirm_text = res if res is not None else ("none", "")
+    active_tok = active_box[0]
 
     if active_tok is not None:
         try:

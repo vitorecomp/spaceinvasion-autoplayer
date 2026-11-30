@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core import catalog
 from backend.core.action_priority import is_own_planet_high_value_recycle
-from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
+from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
@@ -106,7 +106,7 @@ def fleet_subrank(
             return (0, 2)
         if is_hub_surplus_recycler_station(act):
             return (0, 3)
-        if act.kind == "TRANSPORT" or is_colony_escape_reserve_station(act):
+        if act.kind == "TRANSPORT" or is_p1_colony_escape_reserve_station(act):
             return (0, 4)
         if act.kind == "BUILD_SHIP":
             tid = catalog.safe_optional_int(act.target_id, None)
@@ -179,7 +179,7 @@ def plan_band_subrank(
             return (0, 3)
         if is_hub_surplus_recycler_station(act):
             return (0, 4)
-        if is_colony_escape_reserve_station(act):
+        if is_p1_colony_escape_reserve_station(act):
             return (0, 5)
         rsn_s = _safe_strategy_str(act.reason)
         rsn_l = rsn_s.lower()

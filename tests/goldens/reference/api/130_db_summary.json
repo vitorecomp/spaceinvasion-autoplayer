@@ -42,12 +42,13 @@
     "rank_snapshots": 2,
     "recycle_reports": 0,
     "runtime_events": 4,
-    "schema_migration_events": 5,
+    "schema_migration_events": 6,
     "schema_migrations": 0,
     "spy_reports": 1,
     "spy_targets": 9,
     "state_snapshots": 1,
     "strategy_config_store": 1,
+    "toplist_snapshots": 0,
     "tutorial_progress": 1,
     "ui_notifications": 0,
     "universe_research_max": 16,
@@ -65,6 +66,7 @@
     "discarded_colony_coords",
     "galaxy_sweep_state",
     "latest_game_state",
+    "lock_hold_stats",
     "merchant_status",
     "program_phase_latched",
     "strategy_config",
@@ -436,6 +438,7 @@
    "table_tiers": {
     "history": [
      "rank_snapshots",
+     "toplist_snapshots",
      "planet_snapshots",
      "state_snapshots",
      "action_history",
@@ -479,12 +482,13 @@
      "rank_snapshots": 2,
      "recycle_reports": 0,
      "runtime_events": 4,
-     "schema_migration_events": 5,
+     "schema_migration_events": 6,
      "spy_reports": 1,
      "state_snapshots": 1,
+     "toplist_snapshots": 0,
      "universe_research_max_history": 0
     },
-    "history_total_rows": 110,
+    "history_total_rows": 111,
     "hot": [
      "meta",
      "latest_state_hot",
@@ -519,7 +523,7 @@
      "latest_state_hot": 1,
      "loot_recycle_hourly": 0,
      "manual_queue": 2,
-     "meta": 13,
+     "meta": 14,
      "schema_migrations": 0,
      "spy_targets": 9,
      "strategy_config_store": 1,
@@ -527,7 +531,7 @@
      "ui_notifications": 0,
      "universe_research_max": 16
     },
-    "hot_total_rows": 142
+    "hot_total_rows": 143
    },
    "tutorial_history": [
     {

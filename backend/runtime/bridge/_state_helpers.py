@@ -7,11 +7,10 @@ from dataclasses import replace
 
 from backend.combat.points import record_rank_snapshot
 from backend.core import catalog as game_data
-from backend.core.hostile_fast import has_active_hostile_attack, has_docked_hostile_escape_target
+from backend.core.hostile_fast import has_docked_hostile_escape_target
 from backend.core.model import GameState
 from backend.core.research_queue_state import is_research_slot_busy
 from backend.runtime.bridge._boot_probation import (
-    is_boot_probation_active,
     is_snapshot_cache_fresh,
     note_snapshot_wall_ts,
 )
@@ -22,7 +21,6 @@ from backend.runtime.bridge._gate_hygiene import (
     PostGateSyncPermit,
     build_post_gate_sync_eligibility,
     has_post_gate_deferred_syncs,
-    is_post_gate_sync_allowed,
     plan_post_gate_tick_sync,
 )
 from backend.runtime.bridge._helpers import safe_api_int
@@ -39,7 +37,6 @@ from backend.runtime.bridge._state_freshness import (
 )
 from backend.runtime.bridge._state_offers import enrich_raid_target_rows
 from backend.runtime.bridge._state_raid_targets import load_ranked_raid_targets_for_ctx
-from backend.runtime.bridge._tick_sync_budget import active_or_new_tick_sync_budget
 from backend.session.client import GameBrowserClient
 
 
@@ -48,7 +45,10 @@ def resolve_state_read_plan(
 ) -> tuple[bool, bool, bool, bool, bool, PostGateSyncPermit]:
     """Resolve `(eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit)`."""
     from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+    from backend.runtime.bridge._resume_safe import is_stale_resume_observe_only
 
+    if (not include_buildings) and is_stale_resume_observe_only(ctx, now_mono=now):
+        return False, True, False, False, True, PostGateSyncPermit()
     fast_resume = is_post_gate_fast_resume(ctx)
     if fast_resume and can_use_fast_resume_planets_only(ctx):
         return False, False, False, False, True, PostGateSyncPermit()
@@ -60,14 +60,8 @@ def resolve_state_read_plan(
         return eff_buildings, eff_home, False, False, True, PostGateSyncPermit()
     if has_post_gate_deferred_syncs(ctx):
         permit = plan_post_gate_tick_sync(ctx, eligible_syncs=build_post_gate_sync_eligibility(ctx))
-        return (
-            eff_buildings,
-            eff_home,
-            permit.allowed_sync == "research",
-            permit.allowed_sync == "shipyard",
-            False,
-            permit,
-        )
+        p_res, p_ship = (permit.allowed_sync == "research"), (permit.allowed_sync == "shipyard")
+        return eff_buildings, eff_home, p_res, p_ship, False, permit
     need_res, need_ship = compute_snapshot_sync_flags(ctx, include_buildings=include_buildings, now=now)
     return eff_buildings, eff_home, need_res, need_ship, False, PostGateSyncPermit()
 
@@ -344,33 +338,10 @@ def run_post_snapshot_syncs(
     except AttributeError:
         pass
     from backend.runtime.bridge._intel_messages_ops import record_session_main_window_handle
+    from backend.runtime.bridge._ledgers_universe import run_post_snapshot_panel_syncs
 
     record_session_main_window_handle(ctx, client)
-    from backend.runtime.bridge._alien_status import sync_alien_status_if_due
-    from backend.runtime.bridge._ledgers_universe import sync_universe_status_if_due
-    from backend.runtime.bridge._lifecycle_gates import is_post_gate_fast_resume
-    from backend.runtime.bridge.merchant_status import sync_merchant_status_if_due
-    from backend.runtime.bridge.teleporter_status import sync_teleporter_status_if_due
-
-    if is_post_gate_fast_resume(ctx):
-        return
-    budget = active_or_new_tick_sync_budget()
-    if has_active_hostile_attack(raw_snap):
-        budget.mark_hostile()
-        return
-    budget.run_panel(ctx, raw_snap, lambda: sync_universe_status_if_due(ctx, client, raw_snap, priority=priority))
-    budget.run_panel(ctx, raw_snap, lambda: sync_alien_status_if_due(ctx, client, raw_snap, priority=priority))
-    if is_post_gate_sync_allowed("merchant"):
-        budget.run_panel(
-            ctx,
-            raw_snap,
-            lambda: sync_merchant_status_if_due(ctx, client, raw_snap, priority=priority),
-            counts_toward_panel_cap=is_boot_probation_active(ctx),
-        )
-    if is_post_gate_sync_allowed("teleporter") and (
-        not is_boot_probation_active(ctx) or budget.can_run_panel(raw_snap)
-    ):
-        budget.run_panel(ctx, raw_snap, lambda: sync_teleporter_status_if_due(ctx, client, raw_snap, priority=priority))
+    run_post_snapshot_panel_syncs(ctx, client, raw_snap, priority=priority)
 
 
 def resolve_get_state_cache_hit(
