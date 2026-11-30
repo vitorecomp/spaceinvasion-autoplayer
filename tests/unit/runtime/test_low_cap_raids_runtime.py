@@ -29,7 +29,13 @@ def _make_bridge(tmp_path: Path, **cfg_overrides: object) -> GameApiBridge:
         )
 
 
-def _state(now_ts: float) -> GameState:
+def _state(
+    now_ts: float,
+    *,
+    ships: dict[str, int] | None = None,
+    fleet_base: int = 9,
+    include_debris: bool = False,
+) -> GameState:
     p1 = PlanetState(
         planet_id=101,
         name="Hub",
@@ -39,12 +45,12 @@ def _state(now_ts: float) -> GameState:
         fields_max=300,
         energy=EnergyBalance(5_000, 4_000),
         planet_type="normal",
-        buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b9": 12, "b10": 9},
+        buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 10, "b9": 12, "b10": fleet_base},
         resources=Resources(0, 1_000_000, 1_000_000, 1_000_000),
         storage=Resources(50_000_000, 50_000_000, 50_000_000, 50_000_000),
-        ships={"s2": 20},
+        ships={"s2": 20} if ships is None else dict(ships),
     )
-    targets = (
+    targets: list[dict[str, object]] = [
         {
             "coords": "02:381:05",
             "owner": "Spacia",
@@ -71,7 +77,22 @@ def _state(now_ts: float) -> GameState:
             "spy_ts": now_ts - 600.0,
             "spy_fresh": True,
         },
-    )
+    ]
+    if include_debris:
+        targets.append(
+            {
+                "coords": "02:380:13",
+                "owner": "Debris",
+                "planet_name": "Debris",
+                "status_color": "free",
+                "is_inactive": False,
+                "is_spacia": False,
+                "debris": {"pig_iron": 50_000, "metal": 50_000},
+                "resources": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+                "ships": {},
+                "defense": {},
+            }
+        )
     return GameState(
         universe_id=31,
         user_id=1,
@@ -80,7 +101,7 @@ def _state(now_ts: float) -> GameState:
         active_planet_id=101,
         planets=(p1,),
         researches={"r4": 8, "r5": 8, "r6": 8},
-        raid_targets=targets,
+        raid_targets=tuple(targets),
     )
 
 
@@ -137,6 +158,7 @@ def test_db_48h_recycle_median_gates_low_yield_attack_via_bridge(tmp_path: Path)
         stats = bridge.ctx.db.get_raid_stats()
         assert extract_recycle_median_rph_48h(stats) == pytest.approx(15_000.0, abs=0.01)
 
+        # 1) Non-competing s2 raid (zero ready harvests) passes above page+fuel even below 48h recycle median.
         st = bridge.ledgers.attach_raid_stats(_state(now_ts))
         bridge.state_cache.record_state(st, fetched_home=True)
         bridge.dashboard(refresh=False)
@@ -146,7 +168,43 @@ def test_db_48h_recycle_median_gates_low_yield_attack_via_bridge(tmp_path: Path)
         by_coord = {str(a.get("target_name", "")).split()[0]: a for a in acts}
 
         assert by_coord["02:381:05"]["executable_now"] is True
-        assert by_coord["02:100:09"]["executable_now"] is False
-        assert hold_labels(str(by_coord["02:100:09"].get("reason") or "")) == ["yield below res/h recycle median"]
+        assert by_coord["02:100:09"]["executable_now"] is True
+
+        # 2) Distant guarded target whose expected loot (9,000) is below heavy fleet fuel (~24,734) is held!
+        st_unprof = _state(now_ts, ships={"s5": 100}, fleet_base=9, include_debris=False)
+        st_unprof = GameState(
+            universe_id=st_unprof.universe_id,
+            user_id=st_unprof.user_id,
+            nickname=st_unprof.nickname,
+            timestamp=st_unprof.timestamp,
+            active_planet_id=st_unprof.active_planet_id,
+            planets=st_unprof.planets,
+            researches=st_unprof.researches,
+            raid_targets=(
+                {
+                    "coords": "02:050:09",
+                    "owner": "Spacia",
+                    "planet_name": "Spacia",
+                    "status_color": "inactive",
+                    "is_inactive": True,
+                    "is_spacia": True,
+                    "resources": {"pig_iron": 6_000, "metal": 6_000, "kryptonite": 6_000, "spice": 0},
+                    "ships": {},
+                    "defense": {"d1": 5},
+                    "spy_ts": now_ts - 600.0,
+                    "spy_fresh": True,
+                },
+            ),
+        )
+        bridge.state_cache.record_state(bridge.ledgers.attach_raid_stats(st_unprof), fetched_home=True)
+        bridge.dashboard(refresh=False)
+        bridge.wait_for_snapshot_rebuild()
+        dash_unprof = bridge.dashboard(refresh=False)
+        acts_unprof = [
+            row for row in (dash_unprof.get("plan") or []) if isinstance(row, dict) and row.get("kind") == "ATTACK"
+        ]
+        by_coord_unprof = {str(a.get("target_name", "")).split()[0]: a for a in acts_unprof}
+        assert by_coord_unprof["02:050:09"]["executable_now"] is False
+        assert hold_labels(str(by_coord_unprof["02:050:09"].get("reason") or "")) == ["expected loot below fuel cost"]
     finally:
         bridge.close()

@@ -8,6 +8,8 @@ from typing import TYPE_CHECKING
 
 from backend.combat._loot_split import weighted_resource_value
 from backend.combat.flight import estimate_fleet_flight_seconds, estimate_resource_per_hour
+from backend.combat.fuel import estimate_escape_fuel_spice
+from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import is_large_raid_loot, select_raid_fleet, too_small_for_capped_target
 from backend.combat.simulator import RaidRecommendation, score_raid_target
 from backend.combat.specs import plunder_percent_for_specs
@@ -42,6 +44,7 @@ class _AttackCandidate:
     hold_slots: bool = False
     hold_cargo_floor: int = 0
     hold_page_cost: float = 0.0
+    hold_fuel_cost: float = 0.0
     hold_recycle_floor: float = 0.0
     large: bool = False
     undefended: bool = False
@@ -59,6 +62,8 @@ class _AttackWorkPayload:
 
 
 def _low_yield_hold_candidate(
+    state: GameState,
+    ctx: _FleetContext,
     origin: PlanetState,
     rec: RaidRecommendation,
     rules: _RaidRules,
@@ -72,9 +77,17 @@ def _low_yield_hold_candidate(
     rph: float,
     weighted_res: float,
     priced_rph: float = 0.0,
+    slots: _SlotReservations | None = None,
+    harvest_demand: ReadyHarvestDemand | None = None,
+    docked_s11: int | None = None,
+    raids_taken: int = 0,
+    low_taken: int = 0,
 ) -> _AttackCandidate | None:
     if tutorial_fight_pending or entry.res.is_zero():
         return None
+    fuel_spice = estimate_escape_fuel_spice(
+        ships, origin_coords=origin.coords, dest_coords=entry.norm_coords, researches=state.researches
+    )
     page_hold = should_hold_attack_candidate(
         expected_loot=weighted_res,
         page_threshold=rules.page_cost_threshold,
@@ -83,12 +96,28 @@ def _low_yield_hold_candidate(
         status_color=entry.slot.status_color,
         has_known_stock=True,
         is_tutorial=False,
+        fuel_cost=float(fuel_spice),
     )
-    rec_hold = (
-        rules.recycle_floor_48h
-        if (rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6)
-        else 0.0
-    )
+    rec_hold = 0.0
+    if rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6:
+        if slots is not None:
+            free_s = max(0, slots.free_harvest_slots(ctx, origin) - max(0, int(raids_taken)))
+            raw_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken)
+            is_low = slots.is_low_value_for(origin, kind="ATTACK", priority="P2", rph=rph)
+        else:
+            free_s = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - max(0, int(raids_taken)))
+            raw_low = None
+            is_low = False
+        if raid_competes_with_ready_harvest(
+            harvest_demand,
+            planet_id=origin.planet_id,
+            ships=ships,
+            free_slots=free_s,
+            free_low_slots=raw_low,
+            is_low_value=is_low,
+            docked_s11=docked_s11,
+        ):
+            rec_hold = rules.recycle_floor_48h
     if page_hold <= 0.0 and rec_hold <= 0.0:
         return None
     return _AttackCandidate(
@@ -101,6 +130,7 @@ def _low_yield_hold_candidate(
         hold_tut,
         ships,
         hold_page_cost=page_hold,
+        hold_fuel_cost=float(fuel_spice) if page_hold > 0.0 else 0.0,
         hold_recycle_floor=rec_hold,
         weighted_res=weighted_res,
         priced_rph=priced_rph,
@@ -118,6 +148,10 @@ def _check_attack_holds(
     *,
     plunder_pct: int,
     slots: _SlotReservations | None,
+    harvest_demand: ReadyHarvestDemand | None = None,
+    docked_s11: int | None = None,
+    raids_taken: int = 0,
+    low_taken: int = 0,
     hold_tut: bool,
     total_res: int,
     flight_s: float,
@@ -147,6 +181,8 @@ def _check_attack_holds(
             priced_rph=eff_priced,
         )
     held = _low_yield_hold_candidate(
+        state,
+        ctx,
         origin,
         rec,
         rules,
@@ -159,6 +195,11 @@ def _check_attack_holds(
         rph=rph,
         weighted_res=weighted_res,
         priced_rph=eff_priced,
+        slots=slots,
+        harvest_demand=harvest_demand,
+        docked_s11=docked_s11,
+        raids_taken=raids_taken,
+        low_taken=low_taken,
     )
     if held is not None:
         return replace(held, priced_rph=eff_priced)
@@ -202,6 +243,10 @@ def _build_attack_candidate(
     *,
     plunder_pct: int,
     slots: _SlotReservations | None = None,
+    harvest_demand: ReadyHarvestDemand | None = None,
+    docked_s11: int | None = None,
+    raids_taken: int = 0,
+    low_taken: int = 0,
 ) -> _AttackCandidate | None:
     hold_tut = bool(ctx.tutorial_fight_pending and has_in_flight_fleet_from_planet(state, origin))
     hold_esc = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
@@ -234,6 +279,10 @@ def _build_attack_candidate(
         ships,
         plunder_pct=plunder_pct,
         slots=slots,
+        harvest_demand=harvest_demand,
+        docked_s11=docked_s11,
+        raids_taken=raids_taken,
+        low_taken=low_taken,
         hold_tut=hold_tut,
         total_res=total_res,
         flight_s=flight_s,
@@ -283,6 +332,9 @@ def score_raid_pair(
     docked: Mapping[str, int],
     *,
     slots: _SlotReservations | None = None,
+    harvest_demand: ReadyHarvestDemand | None = None,
+    raids_taken: int = 0,
+    low_taken: int = 0,
 ) -> _AttackCandidate | None:
     """Score a raid from `origin` on the target of `entry` with the hulls still `docked` there."""
     plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
@@ -317,7 +369,20 @@ def score_raid_pair(
     if rec is None:
         return None
     return _build_attack_candidate(
-        state, cfg, ctx, rules, entry, origin, rec, ships, plunder_pct=plunder_pct, slots=slots
+        state,
+        cfg,
+        ctx,
+        rules,
+        entry,
+        origin,
+        rec,
+        ships,
+        plunder_pct=plunder_pct,
+        slots=slots,
+        harvest_demand=harvest_demand,
+        docked_s11=max(0, int(docked.get("s11", 0))),
+        raids_taken=raids_taken,
+        low_taken=low_taken,
     )
 
 

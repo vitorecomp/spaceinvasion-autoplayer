@@ -4,12 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 from backend.combat.flight import (
     MAX_RAID_OUTBOUND_SECONDS,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
 )
+from backend.combat.fuel import estimate_escape_fuel_spice
+from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import select_raid_fleet, too_small_for_capped_target
 from backend.combat.raid_risk import raid_risk_reason
 from backend.combat.simulator import CombatReport, score_raid_target
@@ -25,6 +28,9 @@ from backend.core.spy_hygiene import (
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._types import PlannedAction
+
+if TYPE_CHECKING:
+    from backend.planner.heuristics._fleet_slots import _SlotReservations
 
 _RawSpyEntry = tuple[int, int, int, float, float, str, PlannedAction]
 
@@ -45,6 +51,9 @@ class _SpyContextMeta:
     recycle_floor_48h: float
     view_price_res: int
     spy_via_galaxy_bar: bool
+    origin_pids_by_coords: Mapping[str, int] | None = None
+    slots: _SlotReservations | None = None
+    harvest_demand: ReadyHarvestDemand | None = None
 
 
 def _best_respy_rph_for_report(
@@ -100,6 +109,9 @@ def _best_respy_rph_for_report(
         if total_res <= 0:
             loot = rec.combat.expected_loot
             total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
+        fuel_spice = estimate_escape_fuel_spice(
+            ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
+        )
         if (
             should_hold_attack_candidate(
                 expected_loot=total_res,
@@ -107,16 +119,39 @@ def _best_respy_rph_for_report(
                 view_price_res=meta.view_price_res,
                 is_spacia=is_spacia,
                 status_color=status_color,
+                fuel_cost=float(fuel_spice),
             )
             > 0.0
         ):
             continue
         rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)
         rph = estimate_resource_per_hour(total_res, rt_s)
-        if (meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6) or (
-            meta.recycle_floor_48h > 0.0 and rph < meta.recycle_floor_48h - 1e-6
-        ):
+        if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
             continue
+        if meta.recycle_floor_48h > 0.0 and rph < meta.recycle_floor_48h - 1e-6:
+            orig_pid = (meta.origin_pids_by_coords or {}).get(orig_coords)
+            orig_planet = ctx.planet_by_id.get(orig_pid) if orig_pid is not None else None
+            if orig_planet is not None and meta.slots is not None:
+                free_s = meta.slots.free_harvest_slots(ctx, orig_planet)
+                free_low = meta.slots.free_low_slots(ctx, orig_planet)
+                is_low = meta.slots.is_low_value_for(orig_planet, kind="ATTACK", priority="P2", rph=rph)
+            elif orig_planet is not None:
+                free_s = max(0, ctx.max_slots_for(orig_planet) - ctx.used_slots_for(orig_planet))
+                free_low = None
+                is_low = False
+            else:
+                free_s = 0
+                free_low = None
+                is_low = False
+            if orig_pid is not None and raid_competes_with_ready_harvest(
+                meta.harvest_demand,
+                planet_id=orig_pid,
+                ships=ships,
+                free_slots=free_s,
+                free_low_slots=free_low,
+                is_low_value=is_low,
+            ):
+                continue
         best_rph = rph if best_rph is None else max(best_rph, rph)
     return best_rph
 
