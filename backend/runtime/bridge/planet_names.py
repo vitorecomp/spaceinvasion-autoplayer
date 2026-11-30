@@ -12,6 +12,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._helpers_queue import extract_coords_from_text
+from backend.runtime.bridge._state_fast_cache import invalidate_state_response_cache
 
 
 def _patch_co_planet_row(
@@ -71,6 +72,7 @@ class PlanetNameService:
             else:
                 self._ctx.custom_planet_names.pop(str(pid), None)
         self._ctx.invalidate_dashboard_cache()
+        invalidate_state_response_cache(self._ctx)
         self.patch_last_dashboard_custom_names_locked()
         return dict(self._ctx.custom_planet_names)
 
@@ -92,6 +94,7 @@ class PlanetNameService:
                 else:
                     self._ctx.custom_planet_names.pop(str(pid), None)
         self._ctx.invalidate_dashboard_cache()
+        invalidate_state_response_cache(self._ctx)
         self.patch_last_dashboard_custom_names_locked()
         return dict(self._ctx.custom_planet_names)
 
@@ -148,7 +151,13 @@ class PlanetNameService:
             else (self.apply_custom_planet_names_to_state(raw_state, names_map) or raw_state)
         )
         raw_by_pid = {int(p.planet_id): str(p.name or "") for p in (raw_state.planets or ())}
-        out: dict[str, object] = asdict(eff_state)
+        out: dict[str, object] = asdict(replace(eff_state, raid_targets=(), raid_stats={}))
+        out["raid_targets"] = [dict(r) if isinstance(r, Mapping) else r for r in (eff_state.raid_targets or ())]
+        out["raid_stats"] = (
+            {k: (dict(v) if isinstance(v, Mapping) else v) for k, v in eff_state.raid_stats.items()}
+            if isinstance(eff_state.raid_stats, Mapping)
+            else {}
+        )
         planets_list = out.get("planets")
         if isinstance(planets_list, (list, tuple)):
             planets_out: list[object] = []

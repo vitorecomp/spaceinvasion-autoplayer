@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import logging
 
+from backend.core.bounded_poll import SyncBudgetTimeoutError, was_active_poll_deadline_triggered
 from backend.parsing import InboxMessage, SpyReport, extract_message_folder_links
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
@@ -94,11 +95,12 @@ def sync_discovered_secondary_folders(
     spio_urgent: bool,
     battle_urgent: bool,
     rubble_goal_open: bool,
-) -> tuple[int, bool, str]:
+) -> tuple[int, bool, str, bool]:
     """Crawl eligible discovered secondary message folder links up to budget."""
     added = 0
     any_del = False
     last_post = ""
+    timed_out = False
     opened_extra = 0
     sec_order = {"battle": 0, "spio": 1, "fleet": 2}
     ordered_links = sorted(
@@ -106,11 +108,10 @@ def sync_discovered_secondary_folders(
         key=lambda item: (sec_order.get(normalize_message_folder(item[1][0]), 3), item[0]),
     )
     for _idx, (ftype, ucnt) in ordered_links:
-        if (
-            opened_extra >= 3
-            or fs.ctx.rate_limit_remaining() > 0.0
-            or (fs.budget is not None and fs.budget.time_expired())
-        ):
+        if was_active_poll_deadline_triggered() or (fs.budget is not None and fs.budget.time_expired()):
+            timed_out = True
+            break
+        if opened_extra >= 3 or fs.ctx.rate_limit_remaining() > 0.0:
             break
         norm_ft = normalize_message_folder(ftype)
         if norm_ft in opened:
@@ -127,17 +128,25 @@ def sync_discovered_secondary_folders(
         ):
             continue
         if fs.budget is not None and not fs.budget.try_open_folder(norm_ft):
+            if fs.budget.time_expired():
+                timed_out = True
+                break
             continue
-        opened.add(norm_ft)
         opened_extra += 1
         try:
             _html, _reps, f_ing, f_del, f_post = open_and_ingest_folder(fs, norm_ft, expected_unread=ucnt)
-            added += f_ing
-            if f_del:
-                any_del = True
-                last_post = f_post or last_post
+        except SyncBudgetTimeoutError:
+            _LOGGER.debug("Secondary unread folder sync (%s) stopped at poll deadline", norm_ft, exc_info=True)
+            timed_out = True
+            break
         except (RateLimitError, AntiBotChallengeError):
             raise
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Secondary unread folder sync (%s) failed", norm_ft, exc_info=True)
-    return added, any_del, last_post
+            continue
+        opened.add(norm_ft)
+        added += f_ing
+        if f_del:
+            any_del = True
+            last_post = f_post or last_post
+    return added, any_del, last_post, timed_out

@@ -8,6 +8,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import time
 
+from backend.core.bounded_poll import SyncBudgetTimeoutError, run_with_poll_deadline
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_purpose import command_context
@@ -17,6 +18,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._lock_timing import timed_state_phase
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
+from backend.runtime.bridge._runtime_persist_scope import is_sync_state_snapshot_forced, live_state_persist_scope
 from backend.runtime.bridge._session_loss_breadcrumb import auth_url_capture_scope, handle_live_state_auth_loss
 from backend.runtime.bridge._shutdown import browser_command_marker_scope
 from backend.runtime.bridge._standing_save_hub_read import fetch_hub_or_full_snapshot_locked
@@ -117,8 +119,10 @@ class TickSyncBudget:
         """Execute `sync_fn` only if budget permits; count background panels against `max_panels`."""
         if not self.can_run_panel(state, counts_toward_panel_cap=counts_toward_panel_cap):
             return False
+        if self.max_seconds >= 2.0 and self.remaining_seconds() < 0.75:
+            return False
         views_before = _safe_total_views(ctx)
-        res = sync_fn()
+        res = run_with_poll_deadline(self.started_mono + self.max_seconds, sync_fn, default=False, label="panel_sync")
         ran = (res is True) or (_safe_total_views(ctx) > views_before)
         if ran and counts_toward_panel_cap:
             self.panels_run += 1
@@ -126,10 +130,11 @@ class TickSyncBudget:
 
     def run_messages(self, ctx: BridgeContext, state: GameState | None, sync_fn: Callable[[], int]) -> int:
         """Execute `sync_fn` only if budget permits; mark ran when pages were read or rows ingested."""
-        if not self.can_run_messages(state):
+        if not self.can_run_messages(state) or (self.max_seconds >= 2.0 and self.remaining_seconds() < 0.75):
             return 0
         views_before = _safe_total_views(ctx)
-        ingested = int(sync_fn() or 0)
+        dl = self.started_mono + self.max_seconds
+        ingested = int(run_with_poll_deadline(dl, sync_fn, default=0, label="tick_messages") or 0)
         if ingested > 0 or _safe_total_views(ctx) > views_before:
             self.message_sync_ran = True
         return ingested
@@ -205,7 +210,10 @@ def run_post_state_record_syncs(
         ):
             views_before = _safe_total_views(ctx)
             with overdue_fleet_catchup_scope():
-                catchup_ingested = int(sync_spio_fn(client, merged, "normal") or 0)
+                try:
+                    catchup_ingested = int(sync_spio_fn(client, merged, "normal") or 0)
+                except SyncBudgetTimeoutError:
+                    catchup_ingested = 0
             if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
                 budget.message_sync_ran = True
             if catchup_ingested > 0:
@@ -293,26 +301,27 @@ def current_tick_sync_budget() -> TickSyncBudget | None:
 
 
 def active_or_new_tick_sync_budget(
-    *, max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK, max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK
+    *, max_seconds: float | None = None, max_panels: int | None = None
 ) -> TickSyncBudget:
     """Return the active tick budget or a fresh standalone instance when called outside a scope."""
+    eff_s = SYNC_BUDGET_MAX_SECONDS_PER_TICK if max_seconds is None else float(max_seconds)
+    eff_p = SYNC_MAX_BACKGROUND_PANELS_PER_TICK if max_panels is None else int(max_panels)
     return _ACTIVE_TICK_BUDGET.get() or TickSyncBudget(
-        started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels
+        started_mono=time.monotonic(), max_seconds=eff_s, max_panels=eff_p
     )
 
 
 @contextmanager
 def tick_sync_budget_scope(
-    budget: TickSyncBudget | None = None,
-    *,
-    max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK,
-    max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK,
+    budget: TickSyncBudget | None = None, *, max_seconds: float | None = None, max_panels: int | None = None
 ) -> Iterator[TickSyncBudget]:
     """Bind or reuse a shared per-tick `TickSyncBudget` for nested sync stages under `ctx.lock`."""
     if budget is None and (existing := _ACTIVE_TICK_BUDGET.get()) is not None:
         yield existing
         return
-    eff = budget or TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
+    eff_s = SYNC_BUDGET_MAX_SECONDS_PER_TICK if max_seconds is None else float(max_seconds)
+    eff_p = SYNC_MAX_BACKGROUND_PANELS_PER_TICK if max_panels is None else int(max_panels)
+    eff = budget or TickSyncBudget(started_mono=time.monotonic(), max_seconds=eff_s, max_panels=eff_p)
     tok = _ACTIVE_TICK_BUDGET.set(eff)
     try:
         yield eff
@@ -339,11 +348,13 @@ def run_live_state_fetch_locked(
 ) -> GameState:
     """Execute live browser state read + budgeted post-syncs with standardized error handling."""
     permit = post_gate_permit or _gh.PostGateSyncPermit()
+    defer_live_persist = (not is_sync_state_snapshot_forced()) and bool(ctx.rank_samples)
     with (
         command_context("get_state", overwrite=False),
         browser_command_marker_scope(ctx, command="get_state"),
         _gh.post_gate_sync_scope(permit),
         tick_sync_budget_scope(),
+        live_state_persist_scope(ctx, flush_fn=persist_runtime_fn, enabled=defer_live_persist),
     ):
         try:
             with (

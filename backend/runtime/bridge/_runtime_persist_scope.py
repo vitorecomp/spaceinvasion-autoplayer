@@ -134,6 +134,43 @@ def persist_on_unexpected_crash(
                 mark_runtime_persist_deferred(ctx)
 
 
+_SYNCHRONOUS_STATE_SNAPSHOT: ContextVar[bool] = ContextVar("si_sync_state_snapshot", default=False)
+
+
+def is_sync_state_snapshot_forced() -> bool:
+    """Return True inside an explicit `GET /state?refresh=1` request requiring synchronous snapshots."""
+    return bool(_SYNCHRONOUS_STATE_SNAPSHOT.get())
+
+
+@contextmanager
+def synchronous_state_snapshot_scope(active: bool = True) -> Iterator[None]:
+    """Force synchronous `record_state_snapshot` inside explicit `/state?refresh=1` requests."""
+    tok = _SYNCHRONOUS_STATE_SNAPSHOT.set(bool(active))
+    try:
+        yield
+    finally:
+        _SYNCHRONOUS_STATE_SNAPSHOT.reset(tok)
+
+
+@contextmanager
+def live_state_persist_scope(
+    ctx: object | None,
+    *,
+    flush_fn: Callable[[], None] | None,
+    enabled: bool,
+) -> Iterator[None]:
+    """Coalesce PG snapshot and runtime persistence during steady-state `GET /state` fetches."""
+    if not enabled or ctx is None or flush_fn is None:
+        yield
+        return
+    with (
+        skip_hot_flush_on_persist_scope(True),
+        deferred_hot_snapshot_scope(True),
+        deferred_runtime_persist_scope(ctx, flush_fn=flush_fn, always_flush=False),
+    ):
+        yield
+
+
 @contextmanager
 def action_execution_persist_scope(
     ctx: object | None,
@@ -182,8 +219,11 @@ __all__ = [
     "is_hot_flush_deferred_on_persist",
     "is_hot_snapshot_deferred",
     "is_runtime_persist_deferred",
+    "is_sync_state_snapshot_forced",
+    "live_state_persist_scope",
     "mark_runtime_persist_deferred",
     "persist_on_unexpected_crash",
     "persist_or_defer_runtime_state",
     "skip_hot_flush_on_persist_scope",
+    "synchronous_state_snapshot_scope",
 ]

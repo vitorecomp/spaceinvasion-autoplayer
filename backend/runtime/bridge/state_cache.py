@@ -28,6 +28,7 @@ from backend.runtime.bridge._lock_timing import (
 from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager, flush_p0_deferred_persist
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
+from backend.runtime.bridge._state_fast_cache import build_fast_serialized_state, get_state_lock_scopes
 from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
@@ -41,7 +42,6 @@ from backend.runtime.bridge._state_helpers import (
     sync_observed_active_planet_for_ctx,
 )
 from backend.runtime.bridge._state_offers import (
-    build_serialized_enriched_state,
     carry_forward_prev_queues_and_metadata,
     enrich_raid_target_rows,
     merge_cached_offers_into_state,
@@ -292,11 +292,13 @@ class StateCacheService:
 
     def _serialize_enriched_state(self, state: GameState, *, sweep_in_progress: bool = False) -> dict[str, object]:
         with timed_state_phase("serialize_s"):
-            custom_names = self._names.get_custom_planet_names_locked()
-            enriched = self._on_attach_raid_stats(state) if self._on_attach_raid_stats is not None else state
-            serialized = self._names.serialize_state_with_custom_names(enriched, custom_names=custom_names)
-            return build_serialized_enriched_state(
-                self._ctx, serialized=serialized, custom_names=custom_names, sweep_in_progress=sweep_in_progress
+            return build_fast_serialized_state(
+                self._ctx,
+                raw_state=state,
+                custom_names=self._names.get_custom_planet_names_locked(),
+                sweep_in_progress=sweep_in_progress,
+                attach_raid_stats_fn=self._on_attach_raid_stats,
+                apply_names_fn=self._names.apply_custom_planet_names_to_state,
             )
 
     def get_state(self, *, include_buildings: bool = True) -> dict[str, object]:
@@ -305,22 +307,27 @@ class StateCacheService:
         flush_p0_deferred_persist(ctx)
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
         try:
-            with browser_lock_context("get_state"), ctx.tracked_browser_lock:
+            with get_state_lock_scopes(ctx), browser_lock_context("get_state"), ctx.tracked_browser_lock:
                 raise_if_automation_blocked(ctx)
                 if ctx.bot_control.get("login_blocked"):
-                    default_msg = "Log in / join universe in the browser, then Resume."
-                    raise SpaceInvasionAuthError(str(ctx.bot_control.get("login_message") or default_msg))
+                    raise SpaceInvasionAuthError(
+                        str(
+                            ctx.bot_control.get("login_message")
+                            or "Log in / join universe in the browser, then Resume."
+                        )
+                    )
                 ctx.raise_if_rate_limited()
                 if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                     if ctx.last_state is not None:
                         return self._serialize_enriched_state(
                             self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
                         )
-                    raise GalaxyScanInProgressError(
+                    busy_msg = (
                         self._on_galaxy_scan_busy_msg()
                         if self._on_galaxy_scan_busy_msg is not None
                         else "Galaxy scan in progress."
                     )
+                    raise GalaxyScanInProgressError(busy_msg)
                 if ctx.last_state is None:
                     ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
                 now = time.monotonic()
@@ -351,8 +358,6 @@ class StateCacheService:
                     research_planet_id=eff_research_pid if need_research else None,
                 )
                 state_resp = self._serialize_enriched_state(merged)
-            if self._on_refresh_bot_status is not None:
-                self._on_refresh_bot_status()
             if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
                 self._on_maybe_trigger_ai_drift_replan()
             return state_resp

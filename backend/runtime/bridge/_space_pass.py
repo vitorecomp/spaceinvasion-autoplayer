@@ -15,6 +15,7 @@ from backend.core.redaction import redact_text
 from backend.parsing.space_pass import SpacePassData, parse_space_pass, space_pass_task_to_dict
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway_common import _clean_str, server_day_key
+from backend.runtime.bridge._db_token_scope import load_meta_json_cached
 from backend.runtime.bridge._event_calendar import is_rubble_space_pass_recheck_due, mark_rubble_goal_recheck_done
 from backend.runtime.bridge._gate_hygiene import is_post_gate_sync_allowed
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
@@ -161,12 +162,17 @@ def build_space_pass_status(
 
 def _load_raw_meta(ctx: BridgeContext) -> Mapping[str, object]:
     if ctx.db is not None:
-        raw = ctx.db.load_meta_json(SPACE_PASS_META_KEY)
+        raw = load_meta_json_cached(ctx, SPACE_PASS_META_KEY)
         if isinstance(raw, Mapping):
             _SPACE_PASS_MEM[ctx] = dict(raw)
             return raw
         return {}
     return _SPACE_PASS_MEM.get(ctx, {})
+
+
+def has_space_pass_mem_status(ctx: BridgeContext) -> bool:
+    """Return True once Space Pass status has been observed/hydrated into `ctx`'s memory mirror."""
+    return ctx in _SPACE_PASS_MEM
 
 
 def get_space_pass_mem_status(ctx: BridgeContext) -> dict[str, object]:
@@ -319,6 +325,7 @@ __all__ = [
     "build_space_pass_status",
     "get_space_pass_mem_status",
     "get_space_pass_status",
+    "has_space_pass_mem_status",
     "is_space_pass_status_due",
     "record_space_pass_observed",
     "space_pass_notif_dedupe_key",

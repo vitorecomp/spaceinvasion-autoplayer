@@ -15,7 +15,9 @@ from backend.core._limiter_persist import compute_acquire_wait_seconds
 from backend.core.bounded_poll import (
     RECOVERY_HARD_MAX_WAIT_SECONDS,
     RECOVERY_MAX_WAIT_ITERS,
+    SyncBudgetTimeoutError,
     emit_bounded_wait_timeout,
+    get_active_poll_deadline_remaining,
 )
 
 
@@ -273,9 +275,34 @@ def compute_limiter_acquire_step(
     return eff_cap, wait_s
 
 
+def clamp_limiter_acquire_wait(safe_max: float, clock_fn: Callable[[], float]) -> tuple[float, bool]:
+    """Clamp `safe_max` when inside an active `bind_poll_deadline`, returning `(eff_max, was_clamped)`."""
+    dl_rem = get_active_poll_deadline_remaining(clock_fn=clock_fn)
+    if dl_rem is not None and dl_rem < safe_max:
+        return max(0.0, float(dl_rem)), True
+    return safe_max, False
+
+
+def raise_limiter_acquire_timeout(
+    limiter: _RecoveryLimiterHost,
+    clamped_dl: bool,
+    waited_total: float,
+    eff_cap: int,
+    wait_s: float,
+) -> None:
+    """Raise `SyncBudgetTimeoutError` under active poll deadline, else emit timeout event & raise `RateLimitError`."""
+    if clamped_dl:
+        raise SyncBudgetTimeoutError("Page-view limiter wait clamped by active sync budget.")
+    emit_bounded_wait_timeout("page_view_limiter.acquire", waited_total, reason="max_wait")
+    win_s = max(1, int(round(limiter.window_seconds)))
+    msg = f"Page-view budget reached ({len(limiter._views)}/{eff_cap} in {win_s}s); retry after {wait_s:.1f}s."
+    raise RateLimitError(msg, retry_after=wait_s, server_throttle=False)
+
+
 __all__ = [
     "activate_limiter_resume_ramp",
     "begin_limiter_recovery_or_wait",
+    "clamp_limiter_acquire_wait",
     "compute_limiter_acquire_step",
     "compute_limiter_effective_cap",
     "finish_limiter_recovery",
@@ -283,6 +310,7 @@ __all__ = [
     "limiter_resume_ramp_remaining",
     "limiter_stats",
     "p0_limiter_exempt_scope",
+    "raise_limiter_acquire_timeout",
     "seed_limiter_hour_buckets",
     "wait_limiter_recovery_in_flight",
 ]
