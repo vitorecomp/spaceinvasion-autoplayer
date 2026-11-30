@@ -321,6 +321,8 @@
   "ai_use_measured_travel_law": true,
   "attacks_per_day": null,
   "critical_queue_share": 0.9,
+  "economy_focus": "starbases",
+  "economy_focus_growth_payback_days": 30.0,
   "fleet_command_center_level": null,
   "ga_crossover_rate": 0.9,
   "ga_elite_count": 2,

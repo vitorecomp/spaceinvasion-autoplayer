@@ -126,11 +126,12 @@ def _unlock_wf_if_feasible(
     tgt_b7: int,
     r2_target: int,
     trimmed_b5: int,
+    allow_wf_unlock: bool = True,
 ) -> tuple[bool, bool]:
     needs_b9_unlock = max(cur_b9, tgt_b9) < 1
     if not needs_b9_unlock:
         return True, False
-    if r2_target < 1:
+    if not allow_wf_unlock or r2_target < 1:
         return False, False
     fields_max = coerce_int(p_entry.get("fields_max"), 0)
     extra_b7 = max(0, 3 - max(cur_b7, tgt_b7))
@@ -183,11 +184,12 @@ def _apply_solar_planet_transform(
     research_target: Mapping[str, int],
     in_prog_b_max: Mapping[tuple[int, str], int],
     solar_settings: game_data.SolarSettings,
+    allow_wf_unlock: bool = True,
 ) -> None:
     pid = coerce_int(p_entry.get("planet_id"), 0)
-    if not game_data.solar_cells_planet_enabled(solar_settings, pid):
-        return
-    if live_planet is not None and normalize_planet_type(live_planet) != "normal":
+    if not game_data.solar_cells_planet_enabled(solar_settings, pid) or (
+        live_planet is not None and normalize_planet_type(live_planet) != "normal"
+    ):
         return
 
     queued_s9 = (
@@ -196,19 +198,16 @@ def _apply_solar_planet_transform(
     if queued_s9 > 0:
         p_entry["queued_solar_cells"] = queued_s9
 
-    raw_lvls = p_entry.get("levels")
-    raw_tlvls = p_entry.get("target_levels")
+    raw_lvls, raw_tlvls = p_entry.get("levels"), p_entry.get("target_levels")
     if not isinstance(raw_lvls, Mapping) or not isinstance(raw_tlvls, dict):
         return
 
-    stationed_s9 = max(0, coerce_int(p_entry.get("solar_cells"), 0))
-    already_s9 = stationed_s9 + queued_s9
+    already_s9 = max(0, coerce_int(p_entry.get("solar_cells"), 0)) + queued_s9
     temp_c = coerce_int(p_entry.get("temperature_c"), 0)
     r2_target = max(0, coerce_int(research_target.get("r2", research_now.get("r2", 0)), 0))
     cur_b9 = max(coerce_int(raw_lvls.get("b9", 0), 0), coerce_int(in_prog_b_max.get((idx, "b9"), 0), 0))
-    tgt_b9 = coerce_int(raw_tlvls.get("b9", 0), 0)
+    tgt_b9, tgt_b7 = coerce_int(raw_tlvls.get("b9", 0), 0), coerce_int(raw_tlvls.get("b7", 0), 0)
     cur_b7 = max(coerce_int(raw_lvls.get("b7", 0), 0), coerce_int(in_prog_b_max.get((idx, "b7"), 0), 0))
-    tgt_b7 = coerce_int(raw_tlvls.get("b7", 0), 0)
     include_wf_unlock = cur_b9 < 1 and tgt_b9 < 1
 
     crossover = game_data.solar_crossover_fusion_level(
@@ -259,6 +258,7 @@ def _apply_solar_planet_transform(
         tgt_b7=tgt_b7,
         r2_target=r2_target,
         trimmed_b5=trimmed_b5,
+        allow_wf_unlock=allow_wf_unlock,
     )
     if ok_wf:
         _finalize_solar_target_entry(
@@ -282,6 +282,7 @@ def apply_solar_cells_plan_transforms(
     research_target: Mapping[str, int],
     in_prog_b_max: Mapping[tuple[int, str], int],
     solar_settings: game_data.SolarSettings | None,
+    allow_wf_unlock: bool = True,
 ) -> None:
     """Trim unbuilt post-crossover ``b5`` targets and register needed ``s9`` cells per planet."""
     if solar_settings is None or solar_settings.mode == "off":
@@ -301,6 +302,7 @@ def apply_solar_cells_plan_transforms(
             research_target=research_target,
             in_prog_b_max=in_prog_b_max,
             solar_settings=solar_settings,
+            allow_wf_unlock=allow_wf_unlock,
         )
 
 

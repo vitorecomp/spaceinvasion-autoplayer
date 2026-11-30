@@ -11,6 +11,7 @@ from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.boost_prep import BOOST_PREP_REASON_PREFIX
 from backend.core.config import StrategyConfig
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.ship_timing import (
@@ -248,7 +249,7 @@ def lender_end_date_limits(
     ref_now: float,
 ) -> tuple[float | None, float]:
     """Return ``(rem_end_h, max_payback_days)`` capped to ``account_end_utc``."""
-    max_pb = max(0.0, _safe_strategy_float(getattr(cfg, "payback_window_days", 14.0), 14.0))
+    max_pb = max(0.0, effective_payback_window_days(cfg, default=14.0))
     rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now)
     if rem_end_h is not None and rem_end_h > 0.0:
         max_pb = min(max_pb, rem_end_h / 24.0) if max_pb > 0.0 else (rem_end_h / 24.0)

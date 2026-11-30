@@ -27,6 +27,7 @@ from backend.runtime.bridge._planner_jobs_telemetry import (
     evaluate_ai_planner_gate,
     get_planner_jobs_snapshot,
 )
+from backend.runtime.bridge.economy_focus import build_growth_buildout_payload
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.planet_names import PlanetNameService
 
@@ -321,6 +322,9 @@ def handle_ai_planner_get(
             "transport_demand": transport_demand_snap,
             "search": _extract_search_snap(active_result),
             "adaptive_status": adaptive_status,
+            "growth_buildout": build_growth_buildout_payload(
+                ctx, eff_display, active_result, custom_names=custom_names
+            ),
             "graph": graph_obj,
             "steps_page": {"items": page_items, "total": total_steps, "page": page, "page_size": page_size},
             "job": jobs_snap["ai_planner_job"],

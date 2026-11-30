@@ -11,6 +11,7 @@ from typing import Protocol, runtime_checkable
 from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_income_horizon import (
     cap_battle_reports_24h_per_hour,
     extract_event_income_windows_from_state,
@@ -356,7 +357,11 @@ def evaluate_starbase_capacity(
     col_on = bool(config.starbase_colony_shipyards_enabled) if isinstance(config, _CapConfigProto) else True
     hub = select_hub_planet(state)  # type: ignore[arg-type]
     hub_pid = int(hub.planet_id) if hub is not None else -1
-    pb_h = max(0.0, float(config.payback_window_days)) * 24.0 if isinstance(config, _CapConfigProto) else 336.0
+    pb_h = (
+        max(0.0, effective_payback_window_days(config, default=14.0)) * 24.0
+        if isinstance(config, _CapConfigProto)
+        else 336.0
+    )
     eff_pot, auto_w, _ = empire_potential_and_weights(state, payback_window_hours=pb_h, now_ts=now_ts)
     pot = max(0.0, float(potential_s16_per_day)) if potential_s16_per_day is not None else eff_pot
     w = price_weights if price_weights is not None else auto_w
@@ -594,7 +599,7 @@ def select_starbase_capacity_upgrade(
     max_ship = max(0, config.starbase_shipyard_max_planets) if isinstance(config, _CapConfigProto) else 0
     min_col_f = max(50, config.min_colony_fields) if isinstance(config, _CapConfigProto) else 300
     pb_win_h = (
-        max(0.0, coerce_finite_float(config.payback_window_days, 14.0)) * 24.0
+        max(0.0, effective_payback_window_days(config, default=14.0)) * 24.0
         if isinstance(config, _CapConfigProto) and str(config.planner_valuation).strip().lower() == "starbase"
         else 0.0
     )

@@ -286,16 +286,18 @@ def append_starbase_sink_with_research_reserve(
 ) -> None:
     """Append Starbase sink orders while reserving Hub working research costs."""
     from backend.planner import starbase_program
+    from backend.planner.economy_focus import compute_growth_sink_extra_reserve
 
     sb_res_cost = compute_hub_research_reserved_total(
         state, config, planned_research_rows=planned_research_rows, existing_plan=plan, now_ts=now_ts
     )
+    eff_res, _ = compute_growth_sink_extra_reserve(state, plan, config, base_reserve=sb_res_cost, now_ts=now_ts)
     plan.extend(
         starbase_program.plan_starbase_program_actions(
             state_for_plan,
             config,
             existing_plan=plan,
-            reserved_cost=sb_res_cost,
+            reserved_cost=eff_res,
             include_factory=False,
             include_squadron=False,
             include_sink=True,

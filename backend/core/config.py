@@ -234,6 +234,9 @@ class StrategyConfig:
     planner_mode: str = "priority"
     planner_valuation: str = "starbase"
     payback_window_days: float = 14.0
+    economy_focus: str = "starbases"
+    economy_focus_growth_payback_days: float = 30.0
+    economy_focus_loan_starvation_hours: float = 168.0
     account_end_utc: str = ""
     ai_resource_spare_pct: float = 10.0
     ai_adaptive_execution: bool = False
