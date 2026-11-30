@@ -31,7 +31,7 @@ from backend.planner.heuristics._fleet_raid_prep import (
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
 
-_RankKey = tuple[float, float, float, int, str]
+_RankKey = tuple[float, float, float, float, int, str]
 
 
 @dataclass(frozen=True)

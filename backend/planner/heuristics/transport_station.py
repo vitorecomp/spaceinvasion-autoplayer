@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from backend.combat.flight import normalize_coords
 from backend.combat.fuel import compute_planet_escape_fuel_floor
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core.account_end import resolve_remaining_end_hours
@@ -22,16 +21,15 @@ from backend.planner.heuristics._end_date import filter_plan_for_end_date
 from backend.planner.heuristics._escape_reserve import plan_colony_escape_station_actions
 from backend.planner.heuristics._hub_lender import is_hub_lender_qualified, plan_hub_lender_loans
 from backend.planner.heuristics._hub_raid_s3_station import plan_hub_raid_s3_stationing
+from backend.planner.heuristics._probe_station import plan_probe_stationing
 from backend.planner.heuristics._rubble_fleet_avail import configured_recycler_reserve, ready_rubble_rph_by_pid
-from backend.planner.heuristics._rubble_spread import compute_spread_keep_by_pid
 from backend.planner.heuristics._station_dispatch import (
-    pick_station_donor,
+    plan_spread_station_deployments,
     resolve_station_spread_context,
-    select_station_recipients_and_donors,
 )
-from backend.planner.heuristics._station_rules import build_station_pools, planet_rec_count, station_combat_keys
+from backend.planner.heuristics._station_rules import planet_rec_count
 from backend.planner.heuristics._transport_dispatch import _plan_pass1_trips, _top_up_trip_cargo
-from backend.planner.heuristics._transport_format import format_station_action, format_transport_action
+from backend.planner.heuristics._transport_format import format_transport_action
 from backend.planner.heuristics._transport_helpers import (
     _build_donor_pools,
     _build_plan_order_context,
@@ -245,65 +243,6 @@ def plan_interplanet_transports(
     return [*lender_loans, *tr_acts]
 
 
-def _dispatch_station_deployments(
-    state: GameState,
-    cfg: StrategyConfig,
-    recipients: Sequence[PlanetState],
-    donors: Sequence[PlanetState],
-    rec_need_by_pid: Mapping[int, int],
-    atk_need_pids: set[int],
-    combat_keys: Sequence[str],
-    *,
-    ready_rubble: Mapping[int, float],
-    spread_keep: Mapping[int, int] | None,
-    rem_end_h: float | None,
-    now_ts: float | None = None,
-) -> list[PlannedAction]:
-    donor_pool, donor_keep_min = build_station_pools(
-        state, donors, combat_keys, ready_rubble_rph=ready_rubble, spread_keep_by_pid=spread_keep
-    )
-    needy_atk_count = len(atk_need_pids)
-    out_stations: list[PlannedAction] = []
-    for dest in recipients:
-        if len(out_stations) >= 3:
-            break
-        norm_dest = normalize_coords(dest.coords)
-        picked = pick_station_donor(
-            state,
-            dest,
-            norm_dest,
-            donors,
-            donor_pool,
-            donor_keep_min,
-            want_rec_need=rec_need_by_pid.get(dest.planet_id, 0),
-            want_atk=dest.planet_id in atk_need_pids,
-            needy_atk_count=needy_atk_count,
-            combat_keys=combat_keys,
-            rem_end_h=rem_end_h,
-        )
-        if picked is None:
-            continue
-        best_donor, best_bundle = picked
-        need_combat = dest.planet_id in atk_need_pids and any(k in best_bundle for k in combat_keys)
-        st_act = format_station_action(
-            state,
-            best_donor,
-            dest,
-            norm_dest,
-            best_bundle,
-            has_combat_need=need_combat,
-            horizon_hours=min(4.0, rem_end_h) if rem_end_h is not None else 4.0,
-            now_ts=now_ts,
-        )
-        if st_act.executable_now:
-            for skey, qty in best_bundle.items():
-                donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
-            if any(k in best_bundle for k in combat_keys):
-                needy_atk_count = max(0, needy_atk_count - 1)
-        out_stations.append(st_act)
-    return out_stations
-
-
 def plan_interplanet_stationing(
     state: GameState,
     cfg: StrategyConfig,
@@ -348,52 +287,33 @@ def plan_interplanet_stationing(
         existing_plan=existing_plan,
         exclude_dest_pids=esc_dest_pids,
         gather_pids=gather_pids,
+        p1_transports=p1_transports,
+        raid_s3_by_pid=raid_s3_by_pid,
         yardstick=eff_ys,
         now_ts=now_ts,
     )
-    combat_keys = station_combat_keys(cfg)
-    recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
+    probe_stations = plan_probe_stationing(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        exclude_dest_pids=esc_dest_pids,
+        gather_pids=gather_pids,
+        yardstick=eff_ys,
+        now_ts=now_ts,
+    )
+    spread_actions = plan_spread_station_deployments(
         state,
         cfg,
         existing_plan=existing_plan,
         now_ts=now_ts,
         spread_active=spread_active,
         target_wave=target_wave,
-        own_debris_by_pid=own_debris,
-        ready_rubble_by_pid=ready_rubble,
-        yardstick=eff_ys,
+        own_debris=own_debris,
+        ready_rubble=ready_rubble,
+        eff_ys=eff_ys,
         hub_pid=hub_pid,
+        hub=hub,
+        gather_pids=gather_pids,
+        rem_end_h=rem_end_h,
     )
-    donors = [d for d in donors if d.planet_id not in gather_pids]
-    if not recipients or not donors:
-        return [*gather_actions, *esc_stations, *raid_s3_stations]
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
-        spread_keep = (
-            compute_spread_keep_by_pid(
-                state,
-                donors,
-                cfg,
-                hub=hub,
-                target_wave=target_wave,
-                ready_rubble=ready_rubble,
-                own_debris=own_debris,
-                yardstick=eff_ys,
-                now_ts=now_ts,
-            )
-            if spread_active
-            else None
-        )
-        out_stations = _dispatch_station_deployments(
-            state,
-            cfg,
-            recipients,
-            donors,
-            rec_need_by_pid,
-            atk_need_pids,
-            combat_keys,
-            ready_rubble=ready_rubble,
-            spread_keep=spread_keep,
-            rem_end_h=rem_end_h,
-            now_ts=now_ts,
-        )
-    return [*gather_actions, *esc_stations, *raid_s3_stations, *out_stations]
+    return [*gather_actions, *esc_stations, *raid_s3_stations, *probe_stations, *spread_actions]

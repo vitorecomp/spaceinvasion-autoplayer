@@ -12,20 +12,21 @@ from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_
 from backend.combat.raid_fleet import select_raid_fleet, too_small_for_capped_target
 from backend.combat.raid_risk import SPY_HIDDEN_COOLDOWN_SECONDS
 from backend.combat.simulator import CombatReport, score_raid_target
+from backend.combat.spacia_cadence import extract_spacia_refill_map, spacia_multi_attack_supported
 from backend.core.config import StrategyConfig
 from backend.core.model import Resources
 from backend.core.page_cost import should_hold_attack_candidate
-from backend.core.spy_hygiene import (
-    check_hostile_target_precheck,
-    check_spy_probe_hygiene,
-    extract_recent_spy_launch_map,
-    soft_spy_budget_24h,
-)
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._fleet_open_price_fast import _OpenPriceFastContext
 from backend.planner.heuristics._fleet_raid_rules import is_stage0_enabled, is_stage0_yellow_target
 from backend.planner.heuristics._fleet_respy_fast import _RespyFastTables, best_respy_rph_fast
+from backend.planner.heuristics._fleet_spy_hygiene import (
+    apply_respy_budget_and_quiet as apply_respy_budget_and_quiet,
+)
+from backend.planner.heuristics._fleet_spy_hygiene import (
+    is_occupied_spy_blocked_by_hygiene as is_occupied_spy_blocked_by_hygiene,
+)
 from backend.planner.heuristics._types import PlannedAction
 
 if TYPE_CHECKING:
@@ -91,21 +92,126 @@ def _respy_competes_with_harvest(
     )
 
 
-def _eval_respy_origin_slow(
+def _respy_eval_report(
+    slot: _TargetSlot,
+    report: CombatReport,
+    meta: _SpyContextMeta,
+    ctx: _FleetContext,
+    *,
+    spied_ts: float,
+    spied_res: Resources,
+) -> CombatReport:
+    """Estimate current regenerated Spacia stock when evaluating stale Spacia re-spy value."""
+    if not slot.is_spacia:
+        return report
+    latest_own_ts = max((r.launched_ts for r in ctx.own_raids.get(slot.coords, ())), default=0.0)
+    stale_h = max(4.0, (ctx.ref_now - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
+    r_cur, r_sp = report.resources, spied_res
+    cur_tot = max(0, r_cur.pig_iron) + max(0, r_cur.metal) + max(0, r_cur.kryptonite) + max(0, r_cur.spice)
+    sp_tot = float(max(0, r_sp.pig_iron) + max(0, r_sp.metal) + max(0, r_sp.kryptonite) + max(0, r_sp.spice))
+    plunder_ratio = max(0.01, float(meta.plunder_pct) / 100.0)
+    grown_tot = (
+        (float(meta.spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
+        if meta.spacia_prior > 0
+        else (sp_tot * min(1.0, stale_h / 24.0) if report.resources.is_zero() else 0.0)
+    )
+    if grown_tot <= float(cur_tot):
+        return report
+    each = max(1, int(round(grown_tot / 4.0)))
+    return replace(report, resources=Resources(pig_iron=each, metal=each, kryptonite=each, spice=each))
+
+
+def _respy_cand_passes_floors(
+    slot: _TargetSlot,
+    rec: object,
+    ships: Mapping[str, int],
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
     orig_coords: str,
-    avail_ships: Mapping[str, int],
+    out_s: float,
+    *,
+    stage0_yellow: bool,
+    atk_24h: int,
+    needs_post_battle_probe: bool,
+    spacia_refill: Mapping[str, float] | None,
+    miner_spec: int,
+) -> float | None:
+    norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
+    total_res = max(0, int(rec.total_plunder_resources))  # type: ignore[attr-defined]
+    if total_res <= 0:
+        loot = rec.combat.expected_loot  # type: ignore[attr-defined]
+        total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
+    fuel_spice = estimate_escape_fuel_spice(
+        ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
+    )
+    eff_threshold = (
+        meta.page_cost_threshold
+        if meta.page_cost_threshold > 0.0
+        else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
+    )
+    if (
+        should_hold_attack_candidate(
+            expected_loot=total_res,
+            page_threshold=eff_threshold,
+            view_price_res=meta.view_price_res,
+            is_spacia=is_spacia,
+            status_color=status_color,
+            fuel_cost=float(fuel_spice),
+        )
+        > 0.0
+    ):
+        return None
+    rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)  # type: ignore[attr-defined]
+    if (
+        is_spacia
+        and not needs_post_battle_probe
+        and not spacia_multi_attack_supported(
+            is_spacia=True,
+            attacks_24h=atk_24h,
+            target_coords=norm_coords,
+            spacia_refill_rph=spacia_refill,
+            ref_plunder_pct=meta.plunder_pct,
+            flight_s=rt_s,
+            ships=ships,
+            origin_coords=orig_coords,
+            researches=ctx.state.researches,
+            page_cost_res=meta.view_price_res,
+            rph_floor=meta.min_rph,
+            miner_spec_level=miner_spec,
+        )
+    ):
+        return None
+    rph = estimate_resource_per_hour(total_res, rt_s)
+    if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
+        return None
+    if (
+        not stage0_yellow
+        and meta.recycle_floor_48h > 0.0
+        and rph < meta.recycle_floor_48h - 1e-6
+        and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
+    ):
+        return None
+    return rph
+
+
+def _respy_eval_candidate(
     slot: _TargetSlot,
     report: CombatReport,
     cfg: StrategyConfig,
     ctx: _FleetContext,
     meta: _SpyContextMeta,
+    orig_coords: str,
+    avail_ships: Mapping[str, int],
     *,
     stage0_yellow: bool,
     allow_sb: bool,
     capped: bool,
-    eff_threshold: float,
+    atk_24h: int,
+    needs_post_battle_probe: bool,
+    spacia_refill: Mapping[str, float] | None,
+    miner_spec: int,
 ) -> float | None:
-    norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
+    norm_coords = slot.coords
     cand_pool = {"s3": max(0, _safe_strategy_int(avail_ships.get("s3", 0), 0))} if stage0_yellow else avail_ships
     ships = select_raid_fleet(
         cand_pool,
@@ -141,69 +247,23 @@ def _eval_respy_origin_slow(
     if (
         capped
         and too_small_for_capped_target(ships, report, meta.capped_floor, plunder_percent=meta.plunder_pct)
-        and ctx.bash_tracker.attacks_last_24h(norm_coords, timestamp=ctx.ref_now) > 0
+        and atk_24h > 0
     ):
         return None
-    total_res = max(0, int(rec.total_plunder_resources))
-    if total_res <= 0:
-        loot = rec.combat.expected_loot
-        total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
-    fuel_spice = estimate_escape_fuel_spice(
-        ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
+    return _respy_cand_passes_floors(
+        slot,
+        rec,
+        ships,
+        ctx,
+        meta,
+        orig_coords,
+        out_s,
+        stage0_yellow=stage0_yellow,
+        atk_24h=atk_24h,
+        needs_post_battle_probe=needs_post_battle_probe,
+        spacia_refill=spacia_refill,
+        miner_spec=miner_spec,
     )
-    if (
-        should_hold_attack_candidate(
-            expected_loot=total_res,
-            page_threshold=eff_threshold,
-            view_price_res=meta.view_price_res,
-            is_spacia=is_spacia,
-            status_color=status_color,
-            fuel_cost=float(fuel_spice),
-        )
-        > 0.0
-    ):
-        return None
-    rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)
-    rph = estimate_resource_per_hour(total_res, rt_s)
-    if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
-        return None
-    if (
-        not stage0_yellow
-        and meta.recycle_floor_48h > 0.0
-        and rph < meta.recycle_floor_48h - 1e-6
-        and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
-    ):
-        return None
-    return rph
-
-
-def _respy_eval_report(
-    slot: _TargetSlot,
-    report: CombatReport,
-    meta: _SpyContextMeta,
-    ctx: _FleetContext,
-    *,
-    spied_ts: float,
-    spied_res: Resources,
-) -> CombatReport:
-    """Estimate current regenerated Spacia stock when evaluating stale Spacia re-spy value."""
-    if not slot.is_spacia:
-        return report
-    latest_own_ts = max((r.launched_ts for r in ctx.own_raids.get(slot.coords, ())), default=0.0)
-    stale_h = max(4.0, (ctx.ref_now - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
-    r_cur, r_sp = report.resources, spied_res
-    cur_tot = max(0, r_cur.pig_iron) + max(0, r_cur.metal) + max(0, r_cur.kryptonite) + max(0, r_cur.spice)
-    sp_tot = float(max(0, r_sp.pig_iron) + max(0, r_sp.metal) + max(0, r_sp.kryptonite) + max(0, r_sp.spice))
-    plunder_ratio = max(0.01, float(meta.plunder_pct) / 100.0)
-    grown_tot = (
-        (float(meta.spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
-        if meta.spacia_prior > 0
-        else (sp_tot * min(1.0, stale_h / 24.0) if report.resources.is_zero() else 0.0)
-    )
-    if grown_tot <= float(cur_tot):
-        return report
-    each = max(1, int(round(grown_tot / 4.0)))
-    return replace(report, resources=Resources(pig_iron=each, metal=each, kryptonite=each, spice=each))
 
 
 def _best_respy_rph_for_report(
@@ -212,10 +272,19 @@ def _best_respy_rph_for_report(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     meta: _SpyContextMeta,
+    *,
+    spied_ts: float = 0.0,
 ) -> float | None:
     if meta.fast_tables is not None:
         return best_respy_rph_fast(
-            slot, report, cfg, ctx, meta, meta.fast_tables, respy_competes_fn=_respy_competes_with_harvest
+            slot,
+            report,
+            cfg,
+            ctx,
+            meta,
+            meta.fast_tables,
+            respy_competes_fn=_respy_competes_with_harvest,
+            spied_ts=spied_ts,
         )
     norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
     stage0_enabled = is_stage0_enabled(cfg) and not ctx.tutorial_fight_pending
@@ -235,26 +304,34 @@ def _best_respy_rph_for_report(
     ):
         return None
     allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
-    capped = is_spacia or status_color != "yellow"
-    eff_threshold = (
-        meta.page_cost_threshold
-        if meta.page_cost_threshold > 0.0
-        else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
+    capped = is_spacia or (status_color != "yellow")
+    spacia_refill = extract_spacia_refill_map(ctx.stats_sources) if is_spacia else None
+    atk_24h = ctx.bash_tracker.attacks_last_24h(norm_coords, timestamp=ctx.ref_now) if capped else 0
+    latest_atk_ts = max((r.launched_ts for r in ctx.own_raids.get(norm_coords, ())), default=0.0) if is_spacia else 0.0
+    needs_post_battle_probe = bool(
+        is_spacia
+        and atk_24h == 1
+        and latest_atk_ts > spied_ts
+        and (spacia_refill is None or norm_coords not in spacia_refill)
     )
+    miner_spec = _safe_strategy_int((getattr(ctx.state, "specs", None) or {}).get("miner", 0), 0)
     best_rph: float | None = None
     for orig_coords, avail_ships in meta.attack_origins:
-        rph = _eval_respy_origin_slow(
-            orig_coords,
-            avail_ships,
+        rph = _respy_eval_candidate(
             slot,
             report,
             cfg,
             ctx,
             meta,
+            orig_coords,
+            avail_ships,
             stage0_yellow=stage0_yellow,
             allow_sb=allow_sb,
             capped=capped,
-            eff_threshold=eff_threshold,
+            atk_24h=atk_24h,
+            needs_post_battle_probe=needs_post_battle_probe,
+            spacia_refill=spacia_refill,
+            miner_spec=miner_spec,
         )
         if rph is not None:
             best_rph = rph if best_rph is None else max(best_rph, rph)
@@ -312,92 +389,4 @@ def _should_respy_stale_target(
         spied_ts=spied_ts,
         spied_res=spied_res,
     )
-    return _best_respy_rph_for_report(slot, report, cfg, ctx, meta)
-
-
-def apply_respy_budget_and_quiet(
-    respy_exec: list[_RawSpyEntry],
-    respy_hold: list[_RawSpyEntry],
-    *,
-    quiet_active: bool,
-    quiet_window: str,
-    tutorial_spy_pending: bool,
-    recent_u: int,
-    recent_r: int,
-    planned_unspied_exec: int,
-    raids_24h: int,
-) -> tuple[list[_RawSpyEntry], list[_RawSpyEntry]]:
-    """Apply operator quiet hours and soft 24h `SPY` cap to `respy_spies`."""
-    if not respy_exec:
-        return respy_exec, respy_hold
-    held_extra: list[_RawSpyEntry] = []
-    if quiet_active and not tutorial_spy_pending:
-        suffix = f" [Hold: Quiet hours UTC ({quiet_window or 'active'})]"
-        for hold, tag, prio, s10_s, score, nc, act in respy_exec:
-            held_act = replace(act, executable_now=False, reason=f"{act.reason}{suffix}")
-            held_extra.append((1 if hold == 0 else hold, tag, prio, s10_s, score, nc, held_act))
-        return [], sorted([*respy_hold, *held_extra], key=lambda x: (-x[4], x[3], x[5]))
-    soft_cap = soft_spy_budget_24h(raids_24h)
-    used_before = max(0, recent_u) + max(0, recent_r) + max(0, planned_unspied_exec)
-    rem_slots = max(0, soft_cap - used_before)
-    if len(respy_exec) <= rem_slots:
-        return respy_exec, respy_hold
-    kept = respy_exec[:rem_slots]
-    used_total = used_before + len(kept)
-    suffix = f" [Hold: Soft 24h SPY budget ({used_total}/{soft_cap} for {raids_24h} raids)]"
-    for hold, tag, prio, s10_s, score, nc, act in respy_exec[rem_slots:]:
-        held_act = replace(act, executable_now=False, reason=f"{act.reason}{suffix}")
-        held_extra.append((1 if hold == 0 else hold, tag, prio, s10_s, score, nc, held_act))
-    return kept, sorted([*respy_hold, *held_extra], key=lambda x: (-x[4], x[3], x[5]))
-
-
-def is_occupied_spy_blocked_by_hygiene(
-    raw: Mapping[str, object],
-    norm_coords: str,
-    slot: _TargetSlot,
-    *,
-    spied_ts: float,
-    is_spacia: bool,
-    status_color: str,
-    ctx: _FleetContext,
-    recent_launches: Mapping[str, float] | None = None,
-) -> bool:
-    """Return True if an occupied target should not emit a `SPY` action due to hygiene or eligibility rules."""
-    eff_recent = recent_launches if recent_launches is not None else extract_recent_spy_launch_map(ctx.stats_sources)
-    if (
-        check_spy_probe_hygiene(
-            coords=norm_coords,
-            in_flight=(norm_coords in ctx.in_flight_spy_coords),
-            last_spied_ts=spied_ts,
-            last_spy_launch_ts=eff_recent.get(norm_coords, 0.0),
-            now_ts=ctx.ref_now,
-        )
-        is not None
-    ):
-        return True
-    if ctx.tutorial_spy_pending:
-        return False
-    tgt_inactive = bool(raw.get("is_inactive", False) or status_color == "yellow")
-    raw_pts = raw.get("points")
-    tgt_pts = _safe_strategy_int(raw_pts, -1) if raw_pts is not None else None
-    if tgt_pts is not None and tgt_pts < 0:
-        tgt_pts = None
-    if (
-        check_hostile_target_precheck(
-            kind="SPY",
-            target_coords=norm_coords,
-            own_newbie_protection=bool(ctx.state.newbie_protection),
-            own_points=ctx.state.account_points,
-            target_status_color=status_color,
-            target_is_inactive=tgt_inactive,
-            target_is_spacia=is_spacia,
-            target_points=tgt_pts,
-            target_owner=slot.owner,
-            target_planet_name=slot.name,
-        )
-        is not None
-    ):
-        return True
-    return not ctx.bash_tracker.can_attack(
-        norm_coords, is_inactive=tgt_inactive, is_spacia=is_spacia, timestamp=ctx.ref_now
-    )
+    return _best_respy_rph_for_report(slot, report, cfg, ctx, meta, spied_ts=spied_ts)
