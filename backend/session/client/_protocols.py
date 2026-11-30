@@ -207,6 +207,12 @@ def is_real_selenium_driver(driver: object) -> bool:
     return type(driver).__module__.startswith("selenium")
 
 
+def supports_direct_dom_selectors(driver: object) -> bool:
+    """Return True for real WebDrivers or stateful harness drivers, excluding `unittest.mock` stubs."""
+    mod = type(driver).__module__
+    return mod.startswith("selenium") or mod.startswith("tests.e2e.harness")
+
+
 def safe_bounded_float(val: object, default: float, *, min_val: float = 0.05, max_val: float = 300.0) -> float:
     base = min_val if not math.isfinite(default) else max(min_val, min(max_val, float(default)))
     if isinstance(val, bool) or not isinstance(val, (int, float, str, bytes, bytearray)):

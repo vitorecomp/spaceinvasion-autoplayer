@@ -8,6 +8,7 @@ import re
 
 from selenium.webdriver.common.by import By
 
+from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_requested_page
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client._frames_inspect import frame_matches_expected_action
@@ -106,4 +107,23 @@ def open_linked_page_impl(
     raise SpaceInvasionAuthError(f"Renderer timed out opening {target_action} from {parent_action}.")
 
 
-__all__ = ["find_visible_action_link_impl", "open_linked_page_impl"]
+def open_internal_fleet_impl(
+    state: ClientSessionState,
+    frames: FrameNavigator,
+    planet_id: int | None = None,
+    *,
+    priority: str = "normal",
+) -> str:
+    """Open `internalFleet` directly on `planet_id` via `newPlanet=<id>` in one GET when `sid` is available."""
+    pid = cap_json_int(coerce_int(planet_id, 0)) if planet_id is not None else 0
+    if pid > 0:
+        sid_query = frames.resolve_sid_query()
+        if sid_query:
+            note_requested_page("internalFleet")
+            state.pace(priority=priority)
+            target_url = frames.build_internal_url(f"action=internalFleet&newPlanet={pid}&{sid_query}")
+            return frames.open_frame_url_with_retry(target_url, expected_action="internalFleet")
+    return frames.navigate_menu("internalFleet", priority=priority)
+
+
+__all__ = ["find_visible_action_link_impl", "open_internal_fleet_impl", "open_linked_page_impl"]

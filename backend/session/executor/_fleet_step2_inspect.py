@@ -11,10 +11,14 @@ from selenium.webdriver.common.by import By
 from backend.core.model import PlannedAction
 from backend.parsing.fleet_page import parse_send_fleet_mission_block
 from backend.parsing.models import Resources
-from backend.session.client._protocols import WebElementLike
+from backend.session.client._protocols import WebElementLike, supports_direct_dom_selectors
 from backend.session.executor._dom import click_visible_element, safe_click
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
-from backend.session.executor._fleet_radio import collect_available_mission_radio_values, match_mission_radio
+from backend.session.executor._fleet_radio import (
+    collect_available_mission_radio_values,
+    match_mission_radio,
+    resolve_mission_radio_selector,
+)
 from backend.session.executor._fleet_step2 import (
     build_launch_css,
     collect_cargo_input_names,
@@ -41,11 +45,20 @@ def _select_step2_radio(
     form_css: str,
     mission_kind: str,
 ) -> tuple[WebElementLike | None, bool, str | None, str | None, str | None]:
-    try:
-        radios = list(client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]'))
-    except WebDriverException:
-        radios = []
-    mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
+    mission_radio = None
+    if supports_direct_dom_selectors(client.driver):
+        if radio_css := resolve_mission_radio_selector(send_soup, form_css, mission_kind):
+            try:
+                matched = list(client.driver.find_elements(By.CSS_SELECTOR, radio_css))
+                mission_radio = matched[0] if len(matched) == 1 else None
+            except WebDriverException:
+                mission_radio = None
+    if mission_radio is None:
+        try:
+            radios = list(client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]'))
+        except WebDriverException:
+            radios = []
+        mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
     if mission_radio is None:
         return None, False, None, None, None
     radio_val: str | None = None
@@ -72,6 +85,8 @@ def _fill_inspect_cargo(
     eff_form_css: str,
     mission_kind: str,
     cargo_resources: Resources | None,
+    *,
+    send_soup: BeautifulSoup | None = None,
 ) -> tuple[bool, list[str], dict[str, int] | None, dict[str, str] | None]:
     if cargo_resources is None or cargo_resources.is_zero():
         return True, [], None, None
@@ -82,6 +97,7 @@ def _fill_inspect_cargo(
             eff_form_css,
             cargo_resources,
             require_visible=(mission_kind in ("COLONIZE", "COLONIZE-RK")),
+            send_soup=send_soup,
         )
     except WebDriverException:
         return False, [], cargo_requested, {}
@@ -118,7 +134,7 @@ def inspect_step2_mission_form(
     eff_launch_css = build_launch_css(eff_form_css)
 
     cargo_ok, seen_cargo_inputs, cargo_requested, filled_cargo = _fill_inspect_cargo(
-        client, eff_form_css, mission_kind, cargo_resources
+        client, eff_form_css, mission_kind, cargo_resources, send_soup=eff_soup
     )
     try:
         launch_btn_found = bool(list(client.driver.find_elements(By.CSS_SELECTOR, eff_launch_css)))
