@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
+from backend.runtime.api.handlers._exec_advent import register_advent_handlers
 from backend.runtime.api.handlers._exec_alien import register_alien_handlers
 from backend.runtime.api.handlers._exec_alien_attack import register_alien_attack_handlers
 from backend.runtime.api.handlers._exec_build import register_build_handlers
@@ -30,6 +31,7 @@ from backend.runtime.api.registry import CommandRegistry
 def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
     """Register all browser execution commands onto `registry`."""
     register_nav_handlers(registry)
+    register_advent_handlers(registry)
     register_alien_handlers(registry)
     register_alien_attack_handlers(registry)
     register_synth_handlers(registry)

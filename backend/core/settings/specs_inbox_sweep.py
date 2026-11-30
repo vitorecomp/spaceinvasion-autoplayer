@@ -40,6 +40,22 @@ INBOX_SWEEP_SPECS: tuple[SettingSpec, ...] = (
             "the game. Turn On only if you want those folders cleaned in-game after archival."
         ),
     ),
+    SettingSpec(
+        key="advent_calendar_auto_open",
+        title="Auto-Open Daily Advent Calendar Doors",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: On",
+        summary="Automatically click free openable Advent Calendar doors on internalHome targeting the Hub or a planet with warehouse headroom.",
+        mechanics_help=(
+            "Detects clickable Advent Calendar doors (xmasCalender=<N>) during existing internalHome reads "
+            "without extra page views. When On (default) and no hostile attack alert, gate, or probation is active, "
+            "Commander opens the next unopened door targeting the empire Hub or another normal planet with "
+            "warehouse headroom, records the reward, and emits a bell notification (zero Urplasma). Boolean toggle."
+        ),
+    ),
 )
 
 __all__ = ["INBOX_SWEEP_SPECS"]

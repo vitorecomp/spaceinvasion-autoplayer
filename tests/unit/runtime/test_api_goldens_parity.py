@@ -88,10 +88,10 @@ def test_modular_bridge_matches_all_94_api_goldens() -> None:
     """Prove ModularGameApiBridge + create_modular_api_server match 94/94 reference API goldens."""
     api_ref_dir = REFERENCE_DIR / "api"
     expected_files = sorted(api_ref_dir.glob("*.json"))
-    assert len(expected_files) == 129, f"Expected 129 reference API goldens, found {len(expected_files)}"
+    assert len(expected_files) == 130, f"Expected 130 reference API goldens, found {len(expected_files)}"
 
     captured = _run_modular_api_session()
-    assert len(captured) == 129
+    assert len(captured) == 130
 
     mismatches: list[str] = []
     for ref_path in expected_files:

@@ -56,6 +56,7 @@ Generated automatically from `CommandRegistry`.
 | `notification_get` | No | No | `NotificationGetParams` | Fetch a single operator notification by numeric ID or NTF-XXXX code. |
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark active notifications in scope ('unread', 'read', 'all') as read or dismissed. |
 | `notifications_list` | No | No | `NotificationsListParams` | List persisted operator notifications (active by default) and unread count. |
+| `open_advent_door` | Yes | Yes | `OpenAdventDoorParams` | Inspect or open one free Advent Calendar door on internalHome (dry_run defaults to true). |
 | `operator_alert_test` | No | No | `OperatorAlertTestParams` | Send a test alert to the configured operator webhook without blocking Chrome. |
 | `page_frames` | Yes | No | `PageFramesParams` | Inspect open game-window frames without loading any page. |
 | `plan` | Yes | No | `PlanParams` | Compute prioritized next actions for the active planner mode. |
@@ -639,6 +640,18 @@ List persisted operator notifications (active by default) and unread count.
 | --- | --- | :---: | --- | --- |
 | `limit` | `int` | No | `50` | min=1, max=200 |
 | `status` | `str | None` | No | `'active'` | — |
+
+## `open_advent_door`
+
+Inspect or open one free Advent Calendar door on internalHome (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `door` | `object` | No | `None` | min=1, max=24 |
+| `planet_id` | `object` | No | `None` | — |
+| `dry_run` | `bool` | No | `True` | — |
+| `refresh` | `bool` | No | `False` | — |
+| `auto` | `bool` | No | `False` | — |
 
 ## `operator_alert_test`
 

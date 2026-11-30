@@ -1,0 +1,43 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "open_advent_door",
+   "dry_run": true
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "already_opened": false,
+  "command": "open_advent_door",
+  "door": null,
+  "dry_run": true,
+  "enemy_spy_watch_active": false,
+  "ok": true,
+  "opened": false,
+  "seconds_since_last_valid_home_observation": 60.0,
+  "status": {
+   "calendar_present": false,
+   "daily_login_bonus_present": false,
+   "due": false,
+   "enabled": true,
+   "header_event_shop_present": false,
+   "last_error": "",
+   "last_error_ts": 0.0,
+   "last_opened_day": "",
+   "last_opened_door": null,
+   "last_opened_ts": 0.0,
+   "last_reward_text": "",
+   "last_seen_ts": 1700000000.0,
+   "last_target_coords": "",
+   "last_target_planet_id": null,
+   "openable_doors": [],
+   "opened_doors": [],
+   "pending_door": null
+  },
+  "target_coords": "03:120:07",
+  "target_planet_id": 20001,
+  "would_open": false
+ }
+}
