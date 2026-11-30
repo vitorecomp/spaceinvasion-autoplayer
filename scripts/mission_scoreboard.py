@@ -38,6 +38,7 @@ from scripts import _mission_scoreboard_fleet as _msfl  # noqa: E402
 from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
 from scripts import mission_scoreboard_rank as _msr  # noqa: E402
+import scripts._mission_scoreboard_inbox as _msi  # noqa: E402
 import scripts._mission_scoreboard_lock_hold as _lh_mod  # noqa: E402
 from scripts._mission_scoreboard_metrics import (  # noqa: E402
     CHURN_RETURN_WINDOW_SECONDS,
@@ -184,6 +185,7 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             until_only,
         ),
         "lock_hold_stats": ("SELECT value FROM meta WHERE key = %s", ("lock_hold_stats",)),
+        "inbox_sweep_events": _msi.inbox_sweep_query(exact),
         "economy_focus_samples": _mse.sample_query(span),
         "rank_snapshots": _msr.rank_snapshots_query((lo - 86_400.0, hi)),
     }
@@ -393,6 +395,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     lh_by_day, lh_summary = _lh_mod.build_lock_hold_scoreboard_fields(
         raw.get("lock_hold_stats", ()), [d.label for d in days]
     )
+    inbox_sweep_events = _msi.unpack_inbox_sweep_events(raw.get("inbox_sweep_events", ()))
 
     win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
     day_out: list[dict[str, object]] = []
@@ -414,11 +417,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "end": day.end,
                 "hours": day.hours,
                 "running_hours": inc["running_hours"],
-                "income_per_running_hour": {
-                    "mines": inc["mines_per_running_hour"],
-                    "fleet": inc["fleet_per_running_hour"],
-                    "total": inc["total_per_running_hour"],
-                },
+                "income_per_running_hour": {k: inc[f"{k}_per_running_hour"] for k in ("mines", "fleet", "total")},
                 "starbases": starbases_for_day(sb_orders, sb_samples, day),
                 "raids": raids_for_day(attack_ts, battles, day, missing_detail_events=missing_detail),
                 "builders": builder_waits_for_day(colonies, bindings, day),
@@ -445,6 +444,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                     running_hours=inc["running_hours"],
                 ),
                 "manual_settings": manual_settings_for_day(manual_changes, day),
+                "inbox_sweep": _msi.inbox_sweep_for_day(inbox_sweep_events, day.start, day.end),
                 "lock_hold_stats": lh_by_day.get(day.label, {}),
             }
         )
@@ -530,6 +530,16 @@ def _format_raids_line(raids: Mapping[str, object]) -> str:
     )
 
 
+def _format_gv_line(gv: Mapping[str, object]) -> str:
+    gv_by_k = _json_obj(gv.get("by_kind"))
+    gv_parts = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in gv_by_k.items()) or "-"
+    return (
+        f"{_num(gv.get('total'))} (non-sweep {_num(gv.get('non_sweep_total'))}): {gv_parts}"
+        if bool(gv.get("has_galaxy_views_ledger"))
+        else "-"
+    )
+
+
 def _format_day(rec: Mapping[str, object]) -> list[str]:
     start = dt.datetime.fromtimestamp(_f(rec.get("start"), 0.0), dt.timezone.utc)
     end = dt.datetime.fromtimestamp(_f(rec.get("end"), 0.0), dt.timezone.utc)
@@ -559,14 +569,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         if bool(pg.get("has_page_ledger"))
         else f"- (pre-ledger; {int(_f(pg.get('galaxy_scan_rows'), 0.0))} galaxy scan rows)"
     )
-    gv = _json_obj(rec.get("galaxy_views"))
-    gv_by_k = _json_obj(gv.get("by_kind"))
-    gv_parts = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in gv_by_k.items()) or "-"
-    gv_line = (
-        f"{_num(gv.get('total'))} (non-sweep {_num(gv.get('non_sweep_total'))}): {gv_parts}"
-        if bool(gv.get("has_galaxy_views_ledger"))
-        else "-"
-    )
+    gv_line = _format_gv_line(_json_obj(rec.get("galaxy_views")))
     per_col_raw = bld.get("per_colony")
     col_items = per_col_raw if isinstance(per_col_raw, Sequence) and not isinstance(per_col_raw, (str, bytes)) else ()
     col_bits = [
@@ -627,6 +630,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"(n={int(_f(cf.get('raid_wait_samples'), 0.0))}); "
         f"sweep-deferred {int(_f(cf.get('sweep_deferred_ticks'), 0.0))}",
         f"  settings changed by hand     {int(_f(ms.get('count'), 0.0))} ({key_txt})",
+        _msi.format_inbox_sweep_day_line(_json_obj(rec.get("inbox_sweep"))),
         _lh_mod.format_lock_hold_day_line(_json_obj(rec.get("lock_hold_stats"))),
         "",
     ]

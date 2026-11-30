@@ -10,8 +10,10 @@ from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._exec_nav_frames import register_page_frames_handler
 from backend.runtime.api.handlers._exec_nav_pages import (
+    InboxSweepParams,
     NavigateParams,
     SyncMessagesParams,
+    cmd_inbox_sweep,
     cmd_navigate,
     cmd_sync_messages,
 )
@@ -389,3 +391,10 @@ def register_nav_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> Non
         summary="Ingest spy, battle, fleet, and inbox messages into PostgreSQL and clean processed pages.",
         params=SyncMessagesParams,
     )(cmd_sync_messages)
+    registry.command(
+        "inbox_sweep",
+        needs_browser=True,
+        mutates=True,
+        summary="Run one resumable slice across spio, battle, fleet, normal, alliance, and admin folders.",
+        params=InboxSweepParams,
+    )(cmd_inbox_sweep)

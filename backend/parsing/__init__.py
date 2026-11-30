@@ -20,10 +20,7 @@ from backend.parsing.account_pages import (
     parse_universe_planet_limit,
     parse_universe_research_records,
 )
-from backend.parsing.alien import (
-    extract_visible_main_text,
-    parse_alien_page,
-)
+from backend.parsing.alien import extract_visible_main_text, parse_alien_page
 from backend.parsing.alien_scanner import parse_alien_scanner
 from backend.parsing.fleet_page import (
     extract_internal_fleet_planet_coords,
@@ -45,6 +42,7 @@ from backend.parsing.inbox import (
     is_non_recycle_fleet_notice_text,
     parse_inbox_messages_html,
 )
+from backend.parsing.inbox_pager import InboxPagerInfo, inbox_pager_to_dict, parse_inbox_pager_info
 from backend.parsing.inventory import (
     BonusInventoryPanelState,
     EcoOverviewTimers,
@@ -246,6 +244,7 @@ __all__ = [
     "GameStatistics",
     "HeaderPlanetOption",
     "InboxMessage",
+    "InboxPagerInfo",
     "InventoryItemRow",
     "InventoryStockSection",
     "JsonObject",
@@ -319,6 +318,7 @@ __all__ = [
     "has_game_statistics",
     "has_visible_mission_modal",
     "home_origin_coords",
+    "inbox_pager_to_dict",
     "inspect_dialog_close_candidates",
     "inspect_missions_card_target",
     "inspect_shop_free_offer",
@@ -347,6 +347,7 @@ __all__ = [
     "parse_header_urplasma_balance",
     "parse_home_metadata",
     "parse_inbox_messages_html",
+    "parse_inbox_pager_info",
     "parse_internal_fleet_docked_ships",
     "parse_internal_fleet_slot_status",
     "parse_menu_messages",

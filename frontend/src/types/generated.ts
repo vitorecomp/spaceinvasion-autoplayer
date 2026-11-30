@@ -685,6 +685,8 @@ export interface StrategyConfigData {
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
   space_pass_auto_claim?: boolean;
+  inbox_sweep_hour_utc?: number;
+  inbox_sweep_delete_personal?: boolean;
   merchant_auto?: boolean;
   merchant_pig_floor?: number;
   merchant_min_trade?: number;
@@ -774,6 +776,7 @@ export interface StrategyConfigData {
   harvest_floor_r_hi_share?: number;
   flight_page_cost_enabled?: boolean;
   recycle_hit_price_enabled?: boolean;
+  open_price_night_pricing?: boolean;
   event_calendar_enabled?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
@@ -3738,6 +3741,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "open_price_night_pricing",
+          "id": "cfg-open_price_night_pricing",
+          "title": "Open-Price Night Tiering (23:00–06:00 UTC)",
+          "boundsLabel": "default: false · boolean",
+          "description": "When disabled (default), open-price gating evaluates all scheduled ATTACK, RECYCLE, SPY, TRANSPORT, and STATION opens against the measured daytime price at all hours so night plans match daytime rules. When enabled, opens inside 23:00–06:00 UTC use the measured night stop duration and night hazard rate.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "event_calendar_enabled",
           "id": "cfg-event_calendar_enabled",
           "title": "Weekly Event Calendar Dispatch",
@@ -4237,6 +4249,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "inbox_sweep_hour_utc",
+          "id": "cfg-inbox_sweep_hour_utc",
+          "title": "Daily Inbox Sweep Hour (UTC)",
+          "boundsLabel": "default: 15 (12:00 BRT) · -1–23 (-1 = off)",
+          "description": "Scheduled UTC hour (0..23; default 15 UTC = 12:00 local) for the resumable once-daily inbox_sweep across spio, battle, fleet, normal, alliance, and admin folders. Set to -1 to disable automatic daily sweeps. Always defers to P0 escape, hostile alerts, standing saves, due research, anti-bot/gate/boot probation, and 12 minutes before predicted waves.",
+          "control": "number",
+          "defaultValue": 15,
+          "min": -1,
+          "max": 23,
+          "step": 1,
+          "unit": "UTC hour"
+        },
+        {
+          "key": "inbox_sweep_delete_personal",
+          "id": "cfg-inbox_sweep_delete_personal",
+          "title": "Delete Personal/Alliance/Admin Mail on Sweep",
+          "boundsLabel": "default: Off",
+          "description": "When Off (default), inbox_sweep stores new normal, alliance, and admin messages into PostgreSQL and emits one UI bell notification per message while leaving them intact in the game. Turn On only if you want those folders cleaned in-game after archival.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "merchant_auto",
           "id": "cfg-merchant_auto",
           "title": "Auto Merchant Trades",
@@ -4613,6 +4647,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "harvest_floor_r_hi_share",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
+    "open_price_night_pricing",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -4655,6 +4690,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
+    "inbox_sweep_hour_utc",
+    "inbox_sweep_delete_personal",
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
@@ -4711,6 +4748,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "slot_yardstick_enabled",
     "flight_page_cost_enabled",
     "recycle_hit_price_enabled",
+    "open_price_night_pricing",
     "event_calendar_enabled",
     "rubble_event_enabled",
     "rubble_event_bypass_low_cap",
@@ -4725,6 +4763,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
+    "inbox_sweep_delete_personal",
     "merchant_auto",
     "merchant_recipe_balance",
     "browser_fresh_login_on_restart",
@@ -4796,6 +4835,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_alert_loss_min_resources": 1000000,
     "quiet_hours_galaxy_hit_budget": 300,
     "gate_probation_minutes": 45,
+    "inbox_sweep_hour_utc": 15,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "merchant_spice_reserve": 2000000,

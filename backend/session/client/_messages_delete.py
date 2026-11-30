@@ -9,22 +9,14 @@ import time
 
 from selenium.webdriver.common.by import By
 
-from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client._messages_delete_dom import (
-    checkbox_msg_id,
-    collect_html_row_checkboxes,
-    extract_msg_id_fields,
-    find_messages_form,
-    find_visible_select_all,
-    find_visible_submit,
-    has_visible_row_checkbox,
-    is_select_all_el,
-    is_select_all_fields,
-    make_checkbox_finder,
-    make_select_all_finder,
-    pick_preferred_select_all,
-    select_delete_marked_option,
+from backend.parsing.inbox import is_confirmed_messages_page_html
+from backend.session.auth import (
+    AntiBotChallengeError,
+    LoginRejectedError,
+    SpaceInvasionAuthError,
+    TwoFactorRequiredError,
 )
+from backend.session.client import _messages_delete_dom as _del_dom
 from backend.session.client._messages_dom import click_with_scroll_retry, first_visible_element
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike
 from backend.session.client._state import ClientSessionState
@@ -32,7 +24,6 @@ from backend.session.client.frames import FrameNavigator
 from backend.session.limiter import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
-_DELETE_WAIT_FALLBACK_ERRORS: tuple[type[BaseException], ...] = (SpaceInvasionAuthError,) + SELENIUM_NAV_ERRORS
 _DEFAULT_MAX_CHECKBOX_CLICKS: int = 20
 
 
@@ -46,19 +37,19 @@ def _click_select_all_fast(
     now_fn: Callable[[], float],
 ) -> tuple[int, int, tuple[str, ...], str] | None:
     """Try targeted `select_all` lookup + HTML row IDs before falling back to scanning all inputs."""
-    select_all_cb = find_visible_select_all(form)
+    select_all_cb = _del_dom.find_visible_select_all(form)
     if select_all_cb is None:
         return None
     if deadline_mono is not None and now_fn() >= deadline_mono:
         return 0, 0, (), ""
-    if not has_visible_row_checkbox(form, html_rows):
+    if not _del_dom.has_visible_row_checkbox(form, html_rows):
         return 0, 0, (), ""
     if deadline_mono is not None and now_fn() >= deadline_mono:
         return 0, 0, (), ""
     if not select_all_cb.is_selected():
         ok, warn = click_with_scroll_retry(
             driver,
-            make_select_all_finder(form, select_all_cb),
+            _del_dom.make_select_all_finder(form, select_all_cb),
             label="messages:select_all",
         )
         if not ok:
@@ -75,10 +66,10 @@ def _click_select_all_fast(
     for cb in cbs:
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             nm = str(cb.get_attribute("name") or "").strip()
-            if not cb.is_displayed() or is_select_all_el(cb, known_name=nm):
+            if not cb.is_displayed() or _del_dom.is_select_all_el(cb, known_name=nm):
                 continue
             row_count += 1
-            if mid := checkbox_msg_id(cb, known_name=nm):
+            if mid := _del_dom.checkbox_msg_id(cb, known_name=nm):
                 row_ids.append(mid)
     all_ids = tuple(row_ids) or tuple(sorted(clean_ids))
     return row_count, 0, all_ids, ""
@@ -120,7 +111,7 @@ def _click_html_targets_partial(
         single_clicks += 1
         ok, warn = click_with_scroll_retry(
             driver,
-            make_checkbox_finder(form, driver, cb, cb_name),
+            _del_dom.make_checkbox_finder(form, driver, cb, cb_name),
             label=f"messages:checkbox:{mid or cb_name}",
         )
         if not ok:
@@ -154,28 +145,28 @@ def _click_checkboxes_fallback_scan(
             if not all_on_page_persisted:
                 if cb_name.lower() in ("check", "checktop"):
                     continue
-                quick_mid = extract_msg_id_fields(name=cb_name, elem_id="", value="")
-                if quick_mid and quick_mid not in clean_ids and not is_select_all_fields(name=cb_name):
+                quick_mid = _del_dom.extract_msg_id_fields(name=cb_name, elem_id="", value="")
+                if quick_mid and quick_mid not in clean_ids and not _del_dom.is_select_all_fields(name=cb_name):
                     continue
             if not cb.is_displayed():
                 continue
-            if is_select_all_el(cb, known_name=cb_name):
+            if _del_dom.is_select_all_el(cb, known_name=cb_name):
                 select_all_cands.append(cb)
             else:
-                mid = checkbox_msg_id(cb, known_name=cb_name)
+                mid = _del_dom.checkbox_msg_id(cb, known_name=cb_name)
                 if all_on_page_persisted or (mid and mid in clean_ids):
                     row_items.append((cb, cb_name, mid))
     if not row_items:
         return 0, 0, (), ""
 
-    select_all_cb = pick_preferred_select_all(select_all_cands)
+    select_all_cb = _del_dom.pick_preferred_select_all(select_all_cands)
     if all_on_page_persisted and select_all_cb is not None:
         if deadline_mono is not None and now_fn() >= deadline_mono:
             return 0, 0, (), ""
         if not select_all_cb.is_selected():
             ok, warn = click_with_scroll_retry(
                 driver,
-                make_select_all_finder(form, select_all_cb),
+                _del_dom.make_select_all_finder(form, select_all_cb),
                 label="messages:select_all",
             )
             if not ok:
@@ -201,7 +192,7 @@ def _click_checkboxes_fallback_scan(
         single_clicks += 1
         ok, warn = click_with_scroll_retry(
             driver,
-            make_checkbox_finder(form, driver, cb, cb_name),
+            _del_dom.make_checkbox_finder(form, driver, cb, cb_name),
             label=f"messages:checkbox:{mid or cb_name}",
         )
         if not ok:
@@ -222,12 +213,19 @@ def _click_checkboxes_for_delete(
     max_checkbox_clicks: int = _DEFAULT_MAX_CHECKBOX_CLICKS,
     deadline_mono: float | None = None,
     clock_fn: Callable[[], float] | None = None,
+    start_mono: float | None = None,
 ) -> tuple[int, int, tuple[str, ...], str]:
     now_fn = time.monotonic if clock_fn is None else clock_fn
-    if deadline_mono is not None and now_fn() >= deadline_mono:
+    t_now = start_mono if start_mono is not None else now_fn()
+    if deadline_mono is not None and t_now >= deadline_mono:
         return 0, 0, (), ""
     click_cap = max(0, int(max_checkbox_clicks))
-    html_rows = collect_html_row_checkboxes(current_html)
+    click_deadline = (
+        deadline_mono - min(2.0, 0.5 * (deadline_mono - t_now))
+        if (deadline_mono is not None and not all_on_page_persisted)
+        else deadline_mono
+    )
+    html_rows = _del_dom.collect_html_row_checkboxes(current_html)
     if all_on_page_persisted:
         fast_all = _click_select_all_fast(
             driver,
@@ -246,7 +244,7 @@ def _click_checkboxes_for_delete(
             clean_ids=clean_ids,
             html_rows=html_rows,
             click_cap=click_cap,
-            deadline_mono=deadline_mono,
+            deadline_mono=click_deadline,
             now_fn=now_fn,
         )
         if fast_partial is not None:
@@ -257,9 +255,52 @@ def _click_checkboxes_for_delete(
         clean_ids=clean_ids,
         all_on_page_persisted=all_on_page_persisted,
         click_cap=click_cap,
-        deadline_mono=deadline_mono,
+        deadline_mono=click_deadline,
         now_fn=now_fn,
     )
+
+
+def _wait_post_delete_html(
+    state: ClientSessionState,
+    frames: FrameNavigator,
+    *,
+    nav_token: str,
+    current_html: str,
+    checked_ids: tuple[str, ...],
+    clean_ids: set[str],
+    wait_cap: float | None,
+) -> tuple[bool, str, tuple[str, ...]]:
+    timeout_exc: SpaceInvasionAuthError | None = None
+    try:
+        new_html = frames.wait_frame_ready(
+            "F_Hauptframe", expected_action="internalMessages", nav_token=nav_token, max_wait_seconds=wait_cap
+        )
+        if not is_confirmed_messages_page_html(new_html):
+            state.last_deleted_server_msg_ids = ()
+            return (False, new_html, ("messages: post-delete page is not internalMessages",))
+        return (True, new_html, ())
+    except (RateLimitError, AntiBotChallengeError, TwoFactorRequiredError, LoginRejectedError):
+        raise
+    except SpaceInvasionAuthError as exc:
+        if not _del_dom.is_frame_wait_timeout_auth_error(exc):
+            raise
+        timeout_exc = exc
+    except SELENIUM_NAV_ERRORS:
+        timeout_exc = None
+
+    with state.driver_lock:
+        try:
+            frames.switch_frame("F_Hauptframe")
+            fb_html = str(state.driver.page_source or "")
+        except SELENIUM_NAV_ERRORS:
+            state.last_deleted_server_msg_ids = ()
+            return (False, current_html, ("messages: post-delete frame wait failed",))
+    ok, out_html, warns = _del_dom.verify_post_delete_fallback_html(
+        current_html, fb_html, checked_ids=checked_ids, clean_ids=clean_ids, timeout_exc=timeout_exc
+    )
+    if not ok:
+        state.last_deleted_server_msg_ids = ()
+    return (ok, out_html, warns)
 
 
 def delete_messages_webdriver(
@@ -288,12 +329,13 @@ def delete_messages_webdriver(
         try:
             frames.switch_frame("F_Hauptframe")
             current_html = str(driver.page_source or "")
-            if deadline_mono is not None and now_fn() >= deadline_mono:
+            t_start = now_fn()
+            if deadline_mono is not None and t_start >= deadline_mono:
                 return (False, current_html, ())
-            form = find_messages_form(driver)
+            form = _del_dom.find_messages_form(driver)
             if form is None:
                 return (False, current_html, ())
-            if find_visible_submit(form) is None:
+            if _del_dom.find_visible_submit(form) is None:
                 return (False, current_html, ("messages: delete submit button not visible",))
             checked_count, single_clicks, checked_ids, cb_warn = _click_checkboxes_for_delete(
                 driver,
@@ -304,41 +346,42 @@ def delete_messages_webdriver(
                 max_checkbox_clicks=max_checkbox_clicks,
                 deadline_mono=deadline_mono,
                 clock_fn=now_fn,
+                start_mono=t_start,
             )
             state.last_delete_single_clicks = single_clicks
             if cb_warn:
                 return (False, current_html, (cb_warn,))
             if checked_count <= 0:
                 return (False, current_html, ())
-            sel_ok, prefer_top, sel_warn = select_delete_marked_option(driver, form)
+            sel_ok, prefer_top, sel_warn = _del_dom.select_delete_marked_option(driver, form)
             if not sel_ok:
                 return (False, current_html, (sel_warn,))
             state.last_deleted_server_msg_ids = checked_ids
         except SELENIUM_NAV_ERRORS as exc:
             return (False, current_html, (f"messages: delete setup failed ({type(exc).__name__})",))
 
-    state.pace(priority=priority)
+    if not state.pace_within_deadline(priority=priority, deadline_mono=deadline_mono, now_fn=now_fn):
+        state.last_deleted_server_msg_ids = ()
+        return (False, current_html, ())
     nav_token = frames.mark_frame_navigation("F_Hauptframe")
     with state.driver_lock:
         frames.switch_frame("F_Hauptframe")
         ok_sub, sub_warn = click_with_scroll_retry(
             driver,
-            lambda: find_visible_submit(find_messages_form(driver) or driver, prefer_top=prefer_top),
+            lambda: _del_dom.find_visible_submit(_del_dom.find_messages_form(driver) or driver, prefer_top=prefer_top),
             label="messages:delete_submit",
         )
         if not ok_sub:
             state.last_deleted_server_msg_ids = ()
             return (False, current_html, (sub_warn,))
 
-    try:
-        new_html = frames.wait_frame_ready("F_Hauptframe", expected_action="internalMessages", nav_token=nav_token)
-        return (True, new_html, ())
-    except (RateLimitError, AntiBotChallengeError):
-        raise
-    except _DELETE_WAIT_FALLBACK_ERRORS:
-        with state.driver_lock:
-            try:
-                frames.switch_frame("F_Hauptframe")
-                return (True, str(driver.page_source or ""), ())
-            except SELENIUM_NAV_ERRORS:
-                return (True, current_html, ())
+    wait_cap = max(0.05, float(deadline_mono) - now_fn()) if deadline_mono is not None else None
+    return _wait_post_delete_html(
+        state,
+        frames,
+        nav_token=nav_token,
+        current_html=current_html,
+        checked_ids=checked_ids,
+        clean_ids=clean_ids,
+        wait_cap=wait_cap,
+    )

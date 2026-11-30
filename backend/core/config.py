@@ -143,6 +143,8 @@ class StrategyConfig:
     allow_synth_nodes: bool = False
     space_pass_status_enabled: bool = True
     space_pass_auto_claim: bool = True
+    inbox_sweep_hour_utc: int = 15
+    inbox_sweep_delete_personal: bool = False
     merchant_auto: bool = False
     merchant_pig_floor: int = 500_000
     merchant_min_trade: int = 3_000_000
@@ -166,6 +168,7 @@ class StrategyConfig:
     harvest_floor_r_hi_share: float = 0.0
     flight_page_cost_enabled: bool = True
     recycle_hit_price_enabled: bool = True
+    open_price_night_pricing: bool = False
     event_calendar_enabled: bool = True
     rubble_event_enabled: bool = True
     rubble_event_bypass_low_cap: bool = True

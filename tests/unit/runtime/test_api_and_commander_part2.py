@@ -1791,7 +1791,7 @@ class TestApiAndCommanderPart2(unittest.TestCase):
                         and all_on_page_persisted
                     )
                     deleted_batches.append(list(server_msg_ids))
-                    return (True, "<html><body>No messages</body></html>")
+                    return (True, "<html><body><form name='messages'>No messages</form></body></html>")
 
             holder: list[Any] = [None]
             client = _FakeDeletingClient(holder)

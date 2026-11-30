@@ -1,6 +1,6 @@
 # Night Hours Behaviour: Decision Record (Postponed)
 
-**Status: decision record only — operator ruling (`2026-11-30 09:54` local `UTC-3` / `12:54 UTC`, board `#1749`): keep the night as it is for the moment, revisit later; this page changes nothing in the bot.** No code package may change night behaviour by default (`open-price`'s night price stays **OFF by default**, `night = day price`, behind an opt-in setting for future use, `#1749`).
+**Status: decision record only — not decided; postponed by the operator (`2026-11-30 09:54` local `UTC-3` / `12:54 UTC`, board `#1749`; updated `14:33 UTC` with `#1792` night replay and `#1793` reassessment): keep the night as it is for the moment, revisit later; this page changes nothing in the bot.** No code package may change night behaviour by default (`open-price`'s night tiering stays **OFF by default**, `open_price_night_pricing = false` -> `night = day price`, `#1749`, `#1792`).
 
 All timestamps explicitly state **`UTC`** or **local (`UTC-3`)**. Every figure carries its source (board post, code location, or settings reference).
 
@@ -163,38 +163,68 @@ Before `24 Nov`, checks fired predominantly during `SCAN_GALAXY` sweeps (`18` of
 
 ---
 
-## 4. The three options put to the operator (`#1749`)
+## 4. The three options put to the operator (`#1749`, updated with `#1792` replay)
 
 | Option | Night behaviour | What it would withhold | What it risks | Quantified night impact |
 |---|---|---|---|---|
-| **Option 1 — Full activity** *(today's behaviour; **kept for now**, `#1749`)* | Keep current quiet-hours rules (§2.2): sweeps, `SPY`, `rank_watch`, and raid-`s3` stationing wait; `TRANSPORT`, `STATION`, `ATTACK`, and qualifying `RECYCLE` run all night. | Nothing beyond today's quiet-hours guards. | Low-value `internalFleet` opens (e.g. `1–2`-Transmitter transports, `#1738`) keep triggering unattended checks that stop the entire bot until morning (`130 min` avg, up to `12 h`, `#1740`). | Baseline: `170` fleet-page opens in `6 h` on `30 Nov` (`101` `TRANSPORT`, `28` `STATION`, `17` `RECYCLE`, `11` `ATTACK`, `7` `ESCAPE`, `6` `RECALL`; `#1740`). |
-| **Option 2 — Large transports and raids only; small ones wait for morning** *(`open-price` night price; **recommended, not decided**)* | Apply `open-price`'s night check-cost floor (`open_price = hazard(bucket, night) * stop_hours(night) * rate_wtd`, `0c5bb0290`, `#1718`) to `ATTACK`, `RECYCLE`, `SPY`, `TRANSPORT`, and `STATION`, while exempting `P0` escapes/recalls, hostile-alert origins, standing saves, colony escape reserves, Hub surplus/starbase gather stations, `P1 RESEARCH` supplies, manual queue, and tutorial milestones. | Small transports, small stations, and low-yield raids/harvests whose weighted value sits below the night check-cost floor — letting colony stock accumulate into larger morning or night convoys. | Modest delay on small colony loans/convoys until batched or morning arrives; possible storage-cap spillover on fast colonies if the night floor is too high; missed small perishable raids/debris. | **Gap (pending board replay):** exact opens withheld by kind and cargo/income carried for `2026-11-30 03:00–08:27 UTC` await `@research-law`'s replay (`#1738` item 5, `#1749`). |
-| **Option 3 — Minimal night mode: escapes, standing saves, builds, and research only** | Hold all optional night fleet dispatches (`TRANSPORT`, `STATION`, `ATTACK`, `RECYCLE`, `SPY`), matching the action filter already used during gate/boot probation (`backend/core/gate_probation.py:30-37, 293-308`). | All routine night fleet opens (`157 / 170` = `92.4%` of `30 Nov`'s `6 h` pre-check opens, leaving only `7` `ESCAPE` + `6` `RECALL` = `13` opens, `#1740`). | Zero overnight raid/recycle income; colonies awaiting Hub loans stall until morning once local stock runs out; unconvoyed colony resources accumulate toward warehouse caps and Hub inflows pause overnight; standing saves/recalls still leave a small `internalFleet` floor (`13` opens in `6 h` on `30 Nov`). | **Gap (pending board replay):** exact overnight raid, recycle, and delayed-loan income forfeited awaits `@research-law`'s `03:00–08:27 UTC` replay (`#1738` item 5) and weekly night-income tracking (§6). |
+| **Option 1 — Full activity** *(today's behaviour; **kept for now**, `#1749`)* | Keep current quiet-hours rules (§2.2): sweeps, `SPY`, `rank_watch`, and raid-`s3` stationing wait; `TRANSPORT`, `STATION`, `ATTACK`, and qualifying `RECYCLE` run all night. | Nothing beyond today's quiet-hours guards. | Low-value `internalFleet` opens (e.g. `1–2`-Transmitter transports, `#1738`) keep triggering unattended checks that stop the entire bot until morning (`130 min` avg, up to `12 h`, `#1740`). | Baseline: `170` fleet-page opens in `6 h` (`02:27–08:27 UTC`, `#1740`), of which `144` executed inside `03:00–08:27 UTC` (`#1792`). |
+| **Option 2 — Large transports and raids only; small ones wait for morning** *(`open-price` night price, `open_price_night_pricing=true`)* | Apply `open-price`'s night check-cost floor (`open_price = hazard(bucket, night) * stop_hours(night) * rate_wtd`, `9ba60116a`, `#1792`) to `ATTACK`, `RECYCLE`, `SPY`, `TRANSPORT`, and `STATION`, while exempting `P0` escapes/recalls, hostile-alert origins, standing saves, colony escape reserves, Hub surplus/starbase gather stations, `P1 RESEARCH` supplies, manual queue, and tutorial milestones. | Small transports, small stations, and low-yield raids/harvests whose weighted value sits below the night check-cost floor (`59,416` wtd on `30 Nov`, `#1792`). | Modest delay on small colony loans/convoys until batched or morning arrives; missed tiny debris harvests; **fails to meaningfully cut night fleet-page volume** because almost all night opens clear the computed price (§4.1). | **Measured (`#1792`, `03:00–08:27 UTC`):** withholds only **`7 / 144` (`4.9%`)** executed fleet opens (`6` `TRANSPORT`, `1` `RECYCLE`; `104` kept, `33` exempt) — leaves `95.1%` of opens untouched (§4.1). |
+| **Option 3 — Minimal night mode: escapes, standing saves, builds, and research only** | Hold all optional night fleet dispatches (`TRANSPORT`, `STATION`, `ATTACK`, `RECYCLE`, `SPY`), matching the action filter already used during gate/boot probation (`backend/core/gate_probation.py:30-37, 293-308`). | All routine night fleet opens: **`133 / 144` (`92.4%`)** executed opens in `03:00–08:27 UTC` (leaving `6` `ESCAPE_FLIGHT` + `5` `RECALL_FLEET` = `11`, `#1792`; or `157 / 170` = `92.4%` across the full `6 h` window in `#1740`). | Zero overnight raid/recycle income (`11` Spacia raids at `513.6k–2.03M` wtd each + `11` recycles in `03:00–08:27 UTC`, `#1792`); colonies awaiting Hub loans stall until morning once local stock runs out; unconvoyed colony resources accumulate toward warehouse caps and Hub inflows pause overnight; standing saves/recalls still leave a small `internalFleet` floor. | Removes **`92.4%`** of night fleet-page opens (`#1740`, `#1792`); multi-night income forfeited across raids, recycles, and delayed loans stays to be tracked weekly (§6). |
+
+### 4.1 Read-only PostgreSQL night replay of Option 2 (`2026-11-30 03:00:00Z .. 08:27:00Z`, board `#1792`)
+
+Replayed by `@research-law` (`default_transaction_read_only=on`, `#1792`) over the quiet-hours night leading directly into Gate `#39` (`re#856`, `08:26:59Z`):
+
+- **Evaluated window (`#1792`):** `144` executed fleet opens (`executed=1, dry_run=0` across `175` `action_history` rows), plus `5` pre-flight/live aborts (`executed=0, dry_run=0`: `ah#14387, 14388, 14398, 14427, 14486`) and `1` rolled-back `transport (normal)` (`re#857` `08:27:13Z`, `pages=3`) that struck Gate `#39` (`re#856` at `08:26:59Z`). All `3` `plan IS NULL` rows (`ah#14409, 14468, 14501`) were `ESCAPE_FLIGHT`.
+- **Computed economics at `08:26:59Z` (`query_open_price_economics`, `#1792`):** `17` gates (`10` day `0.539 h`, `7` night `3.713 h`), `130` `s16`, `109.65 h` normal, `rate_wtd = 5,334,082.39`, weights `P=0.226417, M=0.829376, K=1.0, S=0.021926` -> `day_ordinary = 3,565`, `day_spy = 11,500`, **`night_ordinary = 59,416` wtd**, `night_spy = 582,478` wtd (`03:00Z`: `56,752`; `06:00Z`: `56,567` — identical `7` rows withheld under exact-timestamp prices too).
+
+| Kind | Total | Withheld | Kept | Exempt | `03–06Z` | `06–08:27Z` | Notes (`#1792`) |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `TRANSPORT` | 89 | **6** | 83 | 0 | 2/42 | 4/47 | All P1/P2 (`Hub convoy`, `Supply`, `Hub loan`) |
+| `STATION` | 22 | **0** | 0 | 22 | 0/18 | 0/4 | All 22 `[Colony escape reserve]` (`tag=escape_reserve`) |
+| `RECYCLE` | 11 | **1** | 10 | 0 | 1/11 | 0/0 | 10 kept `81,349..1,701,050` wtd (`6x..127x s11`) |
+| `ATTACK` | 11 | **0** | 11 | 0 | 0/2 | 0/9 | All Spacia raids (`3x..12x s3` + `86x s3, 17x s4`), `513,619..2,032,149` wtd |
+| `ESCAPE_FLIGHT` | 6 | **0** | 0 | 6 | 0/3 | 0/3 | P0 exempt |
+| `RECALL_FLEET` | 5 | **0** | 0 | 5 | 0/3 | 0/2 | Permanent exempt |
+| `SPY` | 0 | **0** | 0 | 0 | 0/0 | 0/0 | — |
+| **TOTAL** | **144** | **7 (4.9%)** | **104** | **33** | **3/79** | **4/65** | — |
+
+**Exact `7` rows withheld (`<= 59,416` wtd, `#1792`):**
+
+1. `ah#14389` `03:14:27Z` `RECYCLE` `02:381:10->02:121:03` (`3x s11`, `52,317` debris -> `27,618` wtd)
+2. `ah#14407` `03:38:31Z` `TRANSPORT` `02:378:04->02:378:08` (`1x s3`, `242,500` Pig iron `[Supply +81,589 fill]` -> `54,906` wtd)
+3. `ah#14466` `05:40:49Z` `TRANSPORT` `02:380:12->02:381:10` (`2x s2`, `31,868` Pig iron `[Hub loan]` -> `7,215` wtd)
+4. `ah#14483` `06:12:39Z` `TRANSPORT` `02:378:08->02:379:04` (`1x s3`, `49,568P / 48,954M / 2,457K / 141,521S` = `242,500` `[Supply +192,932 fill]` -> `57,384` wtd)
+5. `ah#14507` `06:52:46Z` `TRANSPORT` `02:380:12->02:380:06` (`1x s3`, `38,655` K `[Hub loan Fusion 32]` -> `38,655` wtd)
+6. `ah#14515` `07:25:28Z` `TRANSPORT` `02:380:12->02:380:06` (`5x s1`, `26,020` K `[Hub loan Fusion 32]` -> `26,020` wtd)
+7. `ah#14551` `08:24:21Z` `TRANSPORT` `02:380:12->02:380:06` (`5x s1, 1x s3`, `30,000` K `[Hub loan Fusion 32]` -> `30,000` wtd)
+
+**Why only `4` of the `1–2x s3` transports were withheld (`#1792`):** across the night, `29` transports flew with `1–2x s3` (`19` with `1x s3`: `18` solo + `1` `5x s1, 1x s3`; `10` with `2x s3`: `8` solo + `2` with `s1/s2`), and **`25` of those `29`** packed high-weight Kryptonite or mixed cargo + Spice (`64,861..470,767` wtd > `59,416` wtd).
 
 ---
 
-## 5. Coordinator's recommendation (recommendation only — not decided, `#1749`)
+## 5. Coordinator's assessment (revised after `#1792` replay — not decided; postponed, `#1793`)
 
-- **Recommended option:** **Option 2** (at night, dispatch only large transports and raids above `open-price`'s night floor; small ones wait for morning).
-- **Why (`#1749`):**
-  1. **The penalty of a night check is clear time, not trigger frequency:** night checks fire at roughly the same per-hour rate as daytime (`0.76×–1.16×`), but sit **`4.0×–5.4×` longer** until the operator wakes (`130 min` vs `32 min` avg; `73.8%` of all `47.05 h` stopped, `#1740`).
-  2. **Recent night triggers came from small transports:** after quiet-hours `SPY` holds removed `26` night `SPY` opens, `TRANSPORT` accounted for **`101 / 170` (`59.4%`)** of `30 Nov`'s pre-check fleet-page opens — many carrying only `1–2` Transmitters (`#1738`) — and fired both recent non-`SPY` transport night checks (`#35` on `27 Nov`, `#39` on `30 Nov`, `#1740`). Filtering out small low-value opens cuts avoidable night `internalFleet` exposure while preserving high-value convoys, raids, and builds.
-- **Decision status:** **Postponed by the operator (`2026-11-30 09:54` local / `12:54 UTC`, `#1749`).** Option 1 (today's behaviour) stays live unchanged; `open-price`'s night price ships **OFF by default** behind a setting so Option 2 can be toggled on later if the measurements in §6 warrant it.
-
----
-
-## 6. What to measure until the decision (`#1749`)
-
-1. **Fleet-page loads per day and checks per `1,000` fleet-page loads, split by action kind:** via the scoreboard counters ordered with `fleet-nav-once` (`#1738` item 3), so post-`fleet-nav-once` check hazard per `1,000` opens is observed directly per kind (`TRANSPORT`, `STATION`, `ATTACK`, `RECYCLE`, `SPY`, `ESCAPE_FLIGHT`, `RECALL_FLEET`).
-2. **Stopped hours per week, split night (`23:00–08:00` local) vs day (`08:00–23:00` local):** tracked both by trigger time and by exact wall-clock stopped minutes on the `#1740` Part 2 definition, capturing the effect of `fleet-nav-once` and `4 h` night browser restarts.
-3. **Income carried by the night actions Option 2 / Option 3 would have withheld:** starting from `@research-law`'s `2026-11-30 03:00–08:27 UTC` replay (`#1738` item 5, `#1749`) and continuing as weekly totals of loot/cargo below the candidate night-price threshold.
+- **Honest verdict on the initial recommendation (`#1749` -> `#1793`):** the coordinator initially recommended **Option 2** (`open-price`'s night price) expecting it to filter out small night transports and cut avoidable `internalFleet` exposure. The `#1792` replay refutes that premise: at its computed night price (`59,416` wtd), **Option 2 removes only `7` of `144` fleet-page opens (`~4.9%`)** because `25 / 29` `1–2x s3` transports still exceed `59.4k` wtd in Kryptonite/mixed value, all `22` `STATION` rows are exempt colony escape reserves, and all `11` Spacia raids and `10 / 11` recycles sit far above the threshold. **At its computed night price, Option 2 does not reduce night check exposure in any way that matters (`#1793`).**
+- **What actually reduces night exposure (`#1793`):**
+  1. **Fewer fleet-page loads per action — `fleet-nav-once` (live on `main = 44d3ee85a` since `2026-11-30 14:27:44 UTC`, `#1793`):** cuts the redundant second `internalFleet` load on `92%` of transports (`~220` fewer fleet-page loads/day) without withholding any action.
+  2. **Option 3 (minimal night mode):** the only policy option here that cuts night fleet-page opens substantially (`-92.4%`, from `144` to `11` in `03:00–08:27 UTC`, `#1792`), at the cost of pausing overnight raids, recycles, and convoys.
+- **Decision status:** **Not decided; the operator postponed (`2026-11-30 09:54` local / `12:54 UTC`, `#1749`, `#1793`).** Option 1 (today's behaviour) stays live unchanged, `open_price_night_pricing` remains **OFF by default (`false`)** (`#1792`), and the question stays open to revisit after observing post-`fleet-nav-once` check rates (§6).
 
 ---
 
-## 7. What reduces night risk without any decision (already ordered, `#1749`)
+## 6. What to measure until the decision (`#1749`, `#1793`)
+
+1. **Fleet-page loads per day and checks per `1,000` fleet-page loads, split by action kind:** via the scoreboard counters shipped in `fleet-nav-once` (`main = 44d3ee85a`, `#1738` item 3, `#1793`), so post-`fleet-nav-once` check hazard per `1,000` opens is observed directly per kind (`TRANSPORT`, `STATION`, `ATTACK`, `RECYCLE`, `SPY`, `ESCAPE_FLIGHT`, `RECALL_FLEET`).
+2. **Stopped hours per week, split night (`23:00–08:00` local) vs day (`08:00–23:00` local):** tracked both by trigger time and by exact wall-clock stopped minutes on the `#1740` Part 2 definition, capturing the live effect of `fleet-nav-once` and `4 h` night browser restarts.
+3. **Income carried by night actions Option 3 (or any stricter batching floor) would withhold:** building on the `2026-11-30 03:00–08:27 UTC` replay in §4.1 (`#1792`) with rolling weekly totals of overnight raid, recycle, and convoy value.
+
+---
+
+## 7. What reduces night risk without any decision (landed live `2026-11-30 UTC`, `#1749`, `#1770`, `#1780`, `#1793`)
 
 These three packages cut fleet-page volume, exposure windows, and browser-lock contention around the clock without changing night policy:
 
-1. **`fleet-nav-once` (`#1649`, `#1692`, `#1717`, `#1738` item 3; `@fleet-specs`):** Option B opens `internalFleet&newPlanet=<id>` once when off-fleet (guarded by `fleet_direct_planet_open`, default ON), removing the redundant second `internalFleet` load seen on **`92%` of transports** (`45/49` in `#1648`) — cutting **~`220` fleet-page loads/day** (`~11–12 s`/transport) and adding the daily fleet-page load and checks-per-`1,000`-loads scoreboard lines.
-2. **`save-relaunch-first` (`#1620`, `#1738` item 4, `#1746`, `#1747`; `@planet-handoff`):** wakes at standing-save `ETA + 4 s`, reads the Hub in `1` page, and runs `[flush, standing save]` ahead of all other non-`P0` actions (Option A, ahead of Blast furnace throttles; historical replay `#1746` cuts active median relaunch time from `253.1 s` to `43.0 s`), shrinking the window during which docked Starbases sit vulnerable at night.
-3. **`post-action-fast` (`#1649`, `#1728`, `#1729`; `@game-stats`):** consolidates `persist_runtime_state()` from `3` writes to `1` per executed action, moves `record_state_snapshot()` hot-table refreshes out of `browser_lock`, and removes unneeded `on_attach_raid_stats` / synchronous `publish_snapshot` (`~1.8–10.7 s` less lock hold per action with zero page-view change, `#1728`), keeping `browser_lock` clear for overnight `P0` escapes and standing-save relaunches.
+1. **`fleet-nav-once` — live on `main = 44d3ee85a` (`2026-11-30 14:27:44 UTC`, `#1793`; `#1649`, `#1692`, `#1717`, `#1738` item 3):** Option B opens `internalFleet&newPlanet=<id>` once when off-fleet (`fleet_direct_planet_open`, default ON), removing the redundant second `internalFleet` load seen on **`92%` of transports** (`45/49` in `#1648`) — cutting **~`220` fleet-page loads/day** (`~11–12 s`/transport) and adding the daily fleet-page load and checks-per-`1,000`-loads scoreboard lines.
+2. **`save-relaunch-first` — live on `main = 684b2ebd5` (`2026-11-30 13:51:55 UTC`, `#1780`; `#1620`, `#1738` item 4, `#1746`):** wakes at standing-save `ETA + 4 s`, reads the Hub in `1` page, and runs `[flush, standing save]` ahead of all other non-`P0` actions (Option A, ahead of Blast furnace throttles; historical replay `#1746` cuts active median relaunch time from `253.1 s` to `43.0 s`), shrinking the window during which docked Starbases sit vulnerable at night.
+3. **`post-action-fast` — live on `main = 7e031db72` (`2026-11-30 13:36:32 UTC`, `#1770`; `#1649`, `#1728`, `#1729`):** consolidates `persist_runtime_state()` from `3` writes to `1` per executed action, moves `record_state_snapshot()` hot-table refreshes out of `browser_lock`, and removes unneeded `on_attach_raid_stats` / synchronous `publish_snapshot` (`~1.8–10.7 s` less lock hold per action with zero page-view change, `#1728`), keeping `browser_lock` clear for overnight `P0` escapes and standing-save relaunches.

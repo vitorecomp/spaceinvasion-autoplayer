@@ -35,7 +35,7 @@ from backend.runtime.bridge._helpers import (
     redact_api_payload,
     sanitize_json_dict,
 )
-from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._helpers_sig import call_with_optional_priority, is_commander_automation_request
 from backend.runtime.bridge._ledgers_transmitter import observe_transmitter_html
 from backend.runtime.bridge._ledgers_universe import ingest_universe_page_for_ctx
 from backend.runtime.bridge._message_budget import (
@@ -97,6 +97,13 @@ class SyncMessagesParams:
             )
         },
     )
+
+
+@dataclass(frozen=True)
+class InboxSweepParams:
+    """Parameters for `inbox_sweep`."""
+
+    dry_run: bool = True
 
 
 def _navigate_open_html(client: GameBrowserClient, action: str, params: NavigateParams) -> str:
@@ -343,5 +350,26 @@ def cmd_sync_messages(bridge: BrowserBridgeFacade, params: SyncMessagesParams) -
         bridge,
         "sync_messages",
         {"max_seconds": params.max_seconds, "max_pages": params.max_pages},
+        _run,
+    )
+
+
+def cmd_inbox_sweep(bridge: BrowserBridgeFacade, params: InboxSweepParams) -> dict[str, object]:
+    """Handle `inbox_sweep` command."""
+    scheduled = bool(is_commander_automation_request())
+
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        return bridge.inbox_sweep_locked(
+            session.get_client(),
+            bridge.ctx.last_state,
+            dry_run=params.dry_run,
+            scheduled=scheduled,
+            priority="interactive",
+        )
+
+    return run_browser_command(
+        bridge,
+        "inbox_sweep",
+        {"dry_run": params.dry_run},
         _run,
     )

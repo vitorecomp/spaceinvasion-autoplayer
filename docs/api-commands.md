@@ -45,6 +45,7 @@ Generated automatically from `CommandRegistry`.
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
 | `home_check` | Yes | No | `HomeCheckParams` | Reload only internalHome once to check hostile alerts and active queues without full state sync. |
+| `inbox_sweep` | Yes | Yes | `InboxSweepParams` | Run one resumable slice across spio, battle, fleet, normal, alliance, and admin folders. |
 | `inventory_activate` | Yes | Yes | `InventoryActivateParams` | Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true). |
 | `inventory_inspect` | Yes | No | `InventoryInspectParams` | Read-only operator inspection of internalEconomy Bonus Inventory (#setting-multi stock & SI_TPL.ecoOverview timers; never clicks activation/conversion/use controls). |
 | `menu_refresh` | Yes | No | `MenuRefreshParams` | Reload only the Navi menu frame once and return its current and diffed links. |
@@ -219,6 +220,9 @@ Dispatch an attack fleet after protection, bash, and 1:1 combat safety checks.
 | --- | --- | :---: | --- | --- |
 | `target_coords` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 
@@ -529,6 +533,14 @@ Reload only internalHome once to check hostile alerts and active queues without 
 | Parameter | Type | Required | Default | Constraints |
 | --- | --- | :---: | --- | --- |
 
+## `inbox_sweep`
+
+Run one resumable slice across spio, battle, fleet, normal, alliance, and admin folders.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `dry_run` | `bool` | No | `True` | — |
+
 ## `inventory_activate`
 
 Inspect or click 'activate' on one uniquely matched Bonus Inventory item in internalEconomy (#setting-multi; dry_run defaults to true).
@@ -736,6 +748,8 @@ Dispatch recyclers to harvest a rubble field.
 | `quantity` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
 | `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 
@@ -906,6 +920,9 @@ Dispatch spy probe(s) to target coordinates.
 | `target_coords` | `object` | No | `None` | — |
 | `quantity` | `object` | No | `1` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 
@@ -920,6 +937,9 @@ Rebase ships permanently to another owned non-raid planet.
 | `ships` | `object` | No | `None` | — |
 | `ships_spec` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 
@@ -1038,6 +1058,9 @@ Transport resources between own planets.
 | `resources` | `object` | No | `None` | — |
 | `ships` | `object` | No | `None` | — |
 | `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
 | `dry_run` | `bool` | No | `False` | — |
 | `refresh` | `bool` | No | `False` | — |
 

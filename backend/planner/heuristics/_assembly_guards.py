@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from backend.core import catalog
 from backend.core.config import StrategyConfig
@@ -287,3 +287,37 @@ def _append_post_throttle_actions(
             state_for_plan, cfg, space_pass_status=space_pass_status, merchant_status=merchant_status, now_ts=now_ts
         )
     )
+
+
+def _apply_plan_throttles(
+    state: GameState,
+    planets_to_check: Sequence[PlanetState],
+    plan: list[PlannedAction],
+    cfg: StrategyConfig,
+    *,
+    throttle_cooldowns: Mapping[int, float] | None,
+    throttle_events: Mapping[int, object] | None,
+    warn_ratio: float,
+    pre_throttle_plan_fn: Callable[..., tuple[list[PlannedAction], list[PlanetState]]],
+    now_ts: float | None,
+) -> None:
+    """Append Blast-furnace throttle advisories for planets whose storage exceeds warn thresholds."""
+    if not (cfg.auto_throttle_blast_furnace and not cfg.merchant_mode):
+        return
+    from backend.planner.heuristics.blast_furnace import _plan_blast_furnace_throttle
+
+    cooldown_map = throttle_cooldowns or {}
+    for planet in planets_to_check:
+        throttle_act = _plan_blast_furnace_throttle(
+            state,
+            planet,
+            plan,
+            cfg,
+            last_throttle_ts=cooldown_map.get(planet.planet_id),
+            now_ts=now_ts,
+            storage_warn_ratio=warn_ratio,
+            pre_throttle_plan_fn=pre_throttle_plan_fn,
+            throttle_events=throttle_events,
+        )
+        if throttle_act is not None:
+            plan.append(throttle_act)

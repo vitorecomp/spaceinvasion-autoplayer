@@ -15,6 +15,7 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._exec_preflight_hygiene import check_target_points_and_az_abort_msg
 from backend.runtime.bridge._helpers import (
+    bounded_api_str,
     parse_command_int,
     safe_api_float,
     safe_api_int,
@@ -348,3 +349,30 @@ def resolve_escape_target_coords(
     if m_origin:
         return f"{int(m_origin.group(1)):02d}:{int(m_origin.group(2)):03d}:{(int(m_origin.group(3)) % 16) + 1:02d}"
     return "01:001:02"
+
+
+def apply_command_provenance(
+    planned: PlannedAction,
+    *,
+    cmd: str,
+    reason: object = None,
+    priority: object = None,
+    manual_queue_id: object = None,
+) -> PlannedAction:
+    """Apply optional `reason`, `priority`, and `manual_queue_id` from a fleet command payload."""
+    if reason is not None and not isinstance(reason, str):
+        raise ApiRequestError(f"'{cmd}' field 'reason' must be a string.")
+    raw_reason = reason.strip() if isinstance(reason, str) else ""
+    eff_reason = bounded_api_str(raw_reason, default=planned.reason) if raw_reason else planned.reason
+    eff_priority = planned.priority
+    if priority is not None:
+        if not isinstance(priority, str) or priority.strip().upper() not in ("P0", "P1", "P2", "P3"):
+            raise ApiRequestError(f"'{cmd}' field 'priority' must be one of P0, P1, P2, P3.")
+        eff_priority = priority.strip().upper()
+    mq_id = parse_command_int("manual_queue_id", manual_queue_id, allow_none=True, min_val=1, max_val=2**63 - 1)
+    return replace(
+        planned,
+        priority=eff_priority,
+        reason=eff_reason,
+        manual_queue_id=planned.manual_queue_id if mq_id is None else mq_id,
+    )

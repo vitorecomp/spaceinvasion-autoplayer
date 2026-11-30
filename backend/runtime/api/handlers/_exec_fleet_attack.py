@@ -28,6 +28,7 @@ from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.handlers._exec_fleet_helpers import (
     aborted_action_response,
+    apply_command_provenance,
     check_attack_slot_status,
     check_target_protection_cooldown,
     lookup_target_slot_and_row,
@@ -35,11 +36,7 @@ from backend.runtime.api.handlers._exec_fleet_helpers import (
 )
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
-from backend.runtime.bridge._helpers import (
-    bounded_api_str,
-    parse_command_int,
-    safe_api_int,
-)
+from backend.runtime.bridge._helpers import bounded_api_str, parse_command_int, safe_api_int
 from backend.runtime.bridge._helpers_sig import is_commander_automation_request
 from backend.runtime.bridge._lock_hold_meter import note_active_browser_lock_meta
 from backend.runtime.bridge._planet_switch_hold_state import has_pending_manual_p0_escape
@@ -52,6 +49,9 @@ class AttackParams:
 
     target_coords: object = None
     planet_id: object = None
+    reason: object = None
+    priority: object = None
+    manual_queue_id: object = None
     dry_run: bool = False
     refresh: bool = False
 
@@ -194,14 +194,8 @@ def _check_attack_combat_safety(
         plunder_percent=plunder_percent_for_specs(state.specs),
     )
     if not sim.safe_to_attack:
-        return aborted_action_response(
-            bridge,
-            cmd="attack",
-            dry_run=dry_run,
-            message=f"Aborted: combat safety check failed ({sim.reason}).",
-            planned=planned,
-            state=state,
-        )
+        msg = f"Aborted: combat safety check failed ({sim.reason})."
+        return aborted_action_response(bridge, cmd="attack", dry_run=dry_run, message=msg, planned=planned, state=state)
     return None
 
 
@@ -216,14 +210,20 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
         state = session.resolve_fleet_command_state(pid, is_spy=False)
         planet = bridge.ctx.resolve_planet(state, pid)
-        planned = PlannedAction(
-            priority="P2",
-            kind="ATTACK",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_name=norm_target,
-            reason="API attack command",
-            executable_now=True,
+        planned = apply_command_provenance(
+            PlannedAction(
+                priority="P2",
+                kind="ATTACK",
+                planet_id=planet.planet_id,
+                planet_coords=planet.coords,
+                target_name=norm_target,
+                reason="API attack command",
+                executable_now=True,
+            ),
+            cmd="attack",
+            reason=params.reason,
+            priority=params.priority,
+            manual_queue_id=params.manual_queue_id,
         )
         if not params.dry_run and not bridge.ctx.live_executor.allow_raids:
             return bridge.execute_and_summarize_browser(
@@ -287,7 +287,8 @@ def _cmd_attack(bridge: BrowserBridgeFacade, params: AttackParams) -> dict[str, 
             return aborted_action_response(
                 bridge, cmd="attack", dry_run=params.dry_run, message=fleet_abort, planned=planned, state=state
             )
-        planned = replace(planned, reason=f"{planned.reason} {format_raid_fleet_note(fleet)}".rstrip())
+        base_atk_reason = re.sub(r"\s*\[Fleet: [^\]]*\]", "", planned.reason).strip()
+        planned = replace(planned, reason=f"{base_atk_reason} {format_raid_fleet_note(fleet)}".strip())
         sim_abort = _check_attack_combat_safety(
             bridge, state=state, planned=planned, dry_run=params.dry_run, report=report, fleet=fleet
         )

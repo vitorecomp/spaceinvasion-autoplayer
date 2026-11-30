@@ -20,7 +20,7 @@ from backend.core.model import GameState
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime import reloader as _reloader
 from backend.runtime.commander import wakeup as _wakeup
-from backend.runtime.commander._browser_restart import maybe_trigger_scheduled_browser_restart
+from backend.runtime.commander._inbox_sweep import run_post_tick_maintenance
 from backend.runtime.commander._loop_recovery import (
     handle_api_tick_error,
     handle_unexpected_tick_error,
@@ -35,15 +35,10 @@ from backend.runtime.commander._types import (
     CommanderOptions,
     LoopRuntimeState,
 )
-from backend.runtime.commander.errors import (
-    discover_commander_watch_paths as discover_commander_watch_paths,
-)
+from backend.runtime.commander.errors import discover_commander_watch_paths as discover_commander_watch_paths
 from backend.runtime.commander.errors import resolve_commander_command_timeout, safe_finite_float
 from backend.runtime.commander.executor import run_commander_tick
-from backend.runtime.commander.summary import (
-    next_full_buildings_at_after_tick,
-    summarize_and_log_tick,
-)
+from backend.runtime.commander.summary import next_full_buildings_at_after_tick, summarize_and_log_tick
 from backend.runtime.commander_client import GameApiClient, GameApiError
 
 LOGGER = logging.getLogger("backend.runtime.commander")
@@ -210,16 +205,19 @@ def _execute_and_summarize_tick(
     )
     if control_stops:
         return max(3.0, min(8.0, eff_min_interval_s)) if run_loop else None
-    return maybe_trigger_scheduled_browser_restart(
+    return run_post_tick_maintenance(
         api,
         snapshot=snapshot,
+        state=state,
         actual_action=actual_action,
         actual_result=actual_result,
+        next_action=next_action,
         outcomes=outcomes,
         sleep_s=sleep_s,
         eff_min_interval_s=eff_min_interval_s,
         run_loop=run_loop,
         effective_live=effective_live,
+        probation_active=prob_status.active,
         logger=logger,
     )
 
