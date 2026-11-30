@@ -59,6 +59,7 @@ class _AdaptiveEmpireContext:
     pig_lookahead_by_pid: Mapping[int, PlanetPigLookahead] = field(default_factory=dict)
     projected_energy_net_by_pid: Mapping[int, int] = field(default_factory=dict)
     jit_ctx: JitValueContext = field(default_factory=JitValueContext)
+    fleet_actions: Sequence[PlannedAction] = ()
 
 
 def _fallback_queue_remaining_seconds(state: GameState, now_ts: float) -> tuple[dict[int, float], float]:
@@ -315,6 +316,7 @@ def _build_adaptive_empire_context(
     starbase_value_saturated: bool = False,
     starbase_pig_weight: float = 0.0,
     jit_ctx: JitValueContext = DEFAULT_JIT_VALUE_CTX,
+    fleet_actions: Sequence[PlannedAction] = (),
 ) -> _AdaptiveEmpireContext:
     fb_build_rem, fb_res_rem = _fallback_queue_remaining_seconds(state, ref_now)
     rem_q_map = in_progress_rem_by_planet if in_progress_rem_by_planet is not None else fb_build_rem
@@ -335,6 +337,7 @@ def _build_adaptive_empire_context(
             starbase_value_saturated=starbase_value_saturated,
             starbase_pig_weight=starbase_pig_weight,
             jit_ctx=jit_ctx,
+            fleet_actions=fleet_actions,
         )
 
     flying_cargo = [cargo for cargo, _d, _o, _r in _friendly_cargo_flights(state)]
@@ -383,4 +386,5 @@ def _build_adaptive_empire_context(
         pig_lookahead_by_pid=lookahead,
         projected_energy_net_by_pid=proj_e,
         jit_ctx=jit_ctx,
+        fleet_actions=fleet_actions,
     )

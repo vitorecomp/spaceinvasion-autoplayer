@@ -233,7 +233,7 @@ def _prepare_step_need(
     h0, h1, h2, h3 = ps_dst[0] + in_dst[0], ps_dst[1] + in_dst[1], ps_dst[2] + in_dst[2], ps_dst[3] + in_dst[3]
     if h0 >= f0 and h1 >= f1 and h2 >= f2 and h3 >= f3:
         return None
-    pig_unprof = (
+    pig_unprof = data.valuation_mode == "points" or (
         data.pig_build_value_enabled
         and data.valuation_mode == "starbase"
         and pig_smelting_unprofitable(data.price_weights)

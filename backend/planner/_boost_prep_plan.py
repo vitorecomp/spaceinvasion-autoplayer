@@ -16,6 +16,7 @@ from backend.core.boost_prep import (
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.economy_focus import uses_demand_driven_furnaces
 from backend.core.model import (
     BuildingOffer,
     GameState,
@@ -304,7 +305,7 @@ def plan_boost_prep_furnace_lock(
     now_ts: float | None = None,
 ) -> tuple[bool, PlannedAction | None]:
     """Return `(lock_engaged, action)` for Phase 4 (`T-30m..T+24h`) or live surprise multi-production."""
-    if b2_lvl <= 0 or normalize_planet_type(planet) != "normal":
+    if uses_demand_driven_furnaces(cfg) or b2_lvl <= 0 or normalize_planet_type(planet) != "normal":
         return False, None
     stacking_state = extract_economy_stacking_state(state)
     if not str(getattr(cfg, "boost_day_start_utc", "") or "").strip() and not stacking_state:

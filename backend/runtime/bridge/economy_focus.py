@@ -13,13 +13,13 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.economy_focus import (
     ECONOMY_FOCUS_EVENT_KIND,
-    ECONOMY_FOCUS_GROWTH,
     ECONOMY_FOCUS_LOAN_WAITS_META_KEY,
     ECONOMY_FOCUS_SAMPLE_EVENT_KIND,
     effective_loan_starvation_hours,
     effective_payback_window_days,
     format_economy_focus_label,
-    is_growth_economy_focus,
+    is_growth_or_rank_economy_focus,
+    is_rank_economy_focus,
     resolve_economy_focus,
 )
 from backend.core.model import GameState, PlannedAction, Resources
@@ -28,8 +28,10 @@ from backend.planner._urplasma_co import compute_hub_research_reserved_total
 from backend.planner.economy_focus import (
     ColonyLoanWaitSnapshot,
     add_resources,
+    compute_rank_lender_horizon_reserve,
     evaluate_colony_loan_waits,
     extract_fifo1_starved_pid,
+    is_rank_sink_paused_for_merchant,
     planned_hub_loan_reserved_cost,
 )
 from backend.planner.eta import attach_action_etas
@@ -174,10 +176,11 @@ def apply_growth_sink_and_record_loan_waits(
     fleet_actions: Sequence[PlannedAction],
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     prev_waits: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
     now_ts: float | None = None,
     persist: bool = True,
 ) -> tuple[list[PlannedAction], ColonyLoanWaitSnapshot]:
-    """Update loan-short wait timers and, in `'growth'` mode, append leftovers `P2` Starbase sink actions."""
+    """Update loan-short wait timers and, in `'growth'`/`'rank'` mode, append leftovers `P2` Starbase sink actions."""
     eff_now = _resolve_eff_now(now_ts)
     base_waits: Mapping[str, object] = prev_waits if prev_waits is not None else {}
     combined_plan = [*ai_actions, *fleet_actions]
@@ -200,7 +203,11 @@ def apply_growth_sink_and_record_loan_waits(
             eff_now=eff_now,
         )
     out_actions = list(ai_actions)
-    if not is_growth_economy_focus(cfg) or not starbase_program.program_unlock_active(enriched_state, cfg):
+    if (
+        not is_growth_or_rank_economy_focus(cfg)
+        or not starbase_program.program_unlock_active(enriched_state, cfg)
+        or is_rank_sink_paused_for_merchant(cfg, merchant_status, now_ts=eff_now)
+    ):
         return out_actions, wait_snap
 
     hub = starbase_program.select_hub_planet(enriched_state)
@@ -213,7 +220,10 @@ def apply_growth_sink_and_record_loan_waits(
         plan_result=active_plan_result,
     )
     loan_res = planned_hub_loan_reserved_cost(int(hub.planet_id), fleet_actions) if hub is not None else Resources()
-    total_extra_reserved = add_resources(sb_res_cost, loan_res, wait_snap.starvation_reserve)
+    colony_reserve = (
+        compute_rank_lender_horizon_reserve(wait_snap) if is_rank_economy_focus(cfg) else wait_snap.starvation_reserve
+    )
+    total_extra_reserved = add_resources(sb_res_cost, loan_res, colony_reserve)
     sink_acts = starbase_program.plan_starbase_program_actions(
         enriched_state,
         cfg,
@@ -246,7 +256,7 @@ def record_economy_focus_change(
     ctx.last_auto_ai_replan_ts = 0.0
     ctx.last_drift_check_mono = 0.0
     eff_now = _resolve_eff_now(now_ts)
-    if new_mode == ECONOMY_FOCUS_GROWTH:
+    if is_growth_or_rank_economy_focus(new_cfg):
         reset_growth_buildout_session(ctx, eff_now=eff_now)
     eff_pb = effective_payback_window_days(new_cfg)
     starv_h = effective_loan_starvation_hours(new_cfg)

@@ -87,29 +87,47 @@ describe("EconomyFocusToggle in ScannerHud", () => {
 
     const btnStarbases = container.querySelector("#btn-focus-starbases") as HTMLButtonElement;
     const btnGrowth = container.querySelector("#btn-focus-growth") as HTMLButtonElement;
+    const btnRank = container.querySelector("#btn-focus-rank") as HTMLButtonElement;
     expect(btnStarbases.className).toContain("btn btn-secondary btn-sm");
     expect(btnGrowth.className).toContain("btn btn-secondary btn-sm");
+    expect(btnRank.className).toContain("btn btn-secondary btn-sm");
     expect(btnStarbases.getAttribute("aria-pressed")).toBe("true");
     expect(btnGrowth.getAttribute("aria-pressed")).toBe("false");
+    expect(btnRank.getAttribute("aria-pressed")).toBe("false");
 
     // Clicking already-active option does not open confirmation dialog.
     fireEvent.click(btnStarbases);
     expect(container.querySelector("#economy-focus-confirm-modal")).toBeNull();
 
-    // Clicking inactive Growth opens dialog with BOTH Pessimistic and Clean Endogenous lines.
+    // Clicking inactive Growth opens dialog with BOTH Pessimistic and Clean Endogenous lines + renewal dates.
     fireEvent.click(btnGrowth);
     const modal = container.querySelector("#economy-focus-confirm-modal") as HTMLElement;
     expect(modal).toBeTruthy();
     expect(modal.textContent).toContain("Pessimistic");
-    expect(modal.textContent).toContain("1,111 owned SB");
+    expect(modal.textContent).toContain("1,053 owned SB");
+    expect(modal.textContent).toContain("2027-08-13");
     expect(modal.textContent).toContain("Clean Endogenous");
-    expect(modal.textContent).toContain("1,885 owned SB");
+    expect(modal.textContent).toContain("1,570 owned SB");
+    expect(modal.textContent).toContain("2027-05-07");
     expect(modal.textContent).toContain("168h");
 
     // Cancel closes dialog without sending any command.
     fireEvent.click(container.querySelector("#btn-economy-focus-cancel") as HTMLButtonElement);
     expect(container.querySelector("#economy-focus-confirm-modal")).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
+
+    // Clicking Rank opens dialog showing Points, SB/yr cost, and Speed-Up renewal expiry dates.
+    fireEvent.click(btnRank);
+    const rankModal = container.querySelector("#economy-focus-confirm-modal") as HTMLElement;
+    expect(rankModal).toBeTruthy();
+    expect(rankModal.textContent).toContain("21.25M pts");
+    expect(rankModal.textContent).toContain("289 owned SB");
+    expect(rankModal.textContent).toContain("-3,352 SB/yr vs Starbases");
+    expect(rankModal.textContent).toContain("-5,406 SB/yr vs Starbases");
+    expect(rankModal.textContent).toContain("2027-03-27");
+    expect(rankModal.textContent).toContain("2027-03-15");
+    fireEvent.click(container.querySelector("#btn-economy-focus-cancel") as HTMLButtonElement);
+    expect(container.querySelector("#economy-focus-confirm-modal")).toBeNull();
   });
 
   it("confirms switching to Growth by posting update_config with economy_focus='growth' only", async () => {
@@ -156,21 +174,67 @@ describe("EconomyFocusToggle in ScannerHud", () => {
     });
   });
 
-  it("shows Starbases Pessimistic and Clean Endogenous forecasts when switching back from Growth", () => {
-    const growthDash: DashboardPayload = {
+  it("confirms switching to Rank by posting update_config with economy_focus='rank' only", async () => {
+    const sentCommands: any[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+      const urlStr = String(url);
+      if (urlStr.includes("/command")) {
+        const body = init?.body ? JSON.parse(String(init.body)) : {};
+        sentCommands.push(body);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            command: "update_config",
+            config: { ...BASE_DASHBOARD.config, ...(body.config || {}) },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          ...BASE_DASHBOARD,
+          config: { ...BASE_DASHBOARD.config, economy_focus: "rank" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    const { container } = render(<Harness />);
+    fireEvent.click(container.querySelector("#btn-focus-rank") as HTMLButtonElement);
+    fireEvent.click(container.querySelector("#btn-economy-focus-confirm") as HTMLButtonElement);
+
+    await waitFor(() => {
+      expect(sentCommands.length).toBeGreaterThanOrEqual(1);
+    });
+    expect(sentCommands[0]).toEqual({
+      command: "update_config",
+      config: { economy_focus: "rank" },
+    });
+    await waitFor(() => {
+      expect(container.querySelector("#economy-focus-confirm-modal")).toBeNull();
+      expect(
+        (container.querySelector("#btn-focus-rank") as HTMLButtonElement).getAttribute("aria-pressed")
+      ).toBe("true");
+    });
+  });
+
+  it("shows Starbases Pessimistic and Clean Endogenous forecasts when switching back from Rank", () => {
+    const rankDash: DashboardPayload = {
       ...BASE_DASHBOARD,
-      config: { ...BASE_DASHBOARD.config, economy_focus: "growth" },
+      config: { ...BASE_DASHBOARD.config, economy_focus: "rank" },
     };
-    const { container } = render(<Harness dash={growthDash} />);
+    const { container } = render(<Harness dash={rankDash} />);
     expect(
-      (container.querySelector("#btn-focus-growth") as HTMLButtonElement).getAttribute("aria-pressed")
+      (container.querySelector("#btn-focus-rank") as HTMLButtonElement).getAttribute("aria-pressed")
     ).toBe("true");
     fireEvent.click(container.querySelector("#btn-focus-starbases") as HTMLButtonElement);
     const modal = container.querySelector("#economy-focus-confirm-modal") as HTMLElement;
     expect(modal).toBeTruthy();
     expect(modal.textContent).toContain("Pessimistic");
     expect(modal.textContent).toContain("660 owned SB");
+    expect(modal.textContent).toContain("2028-03-10");
     expect(modal.textContent).toContain("Clean Endogenous");
     expect(modal.textContent).toContain("1,012 owned SB");
+    expect(modal.textContent).toContain("2027-10-13");
   });
 });

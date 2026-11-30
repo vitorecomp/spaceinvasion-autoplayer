@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from fractions import Fraction
 
 from backend.core.config import StrategyConfig
+from backend.core.escape_fuel import compute_planet_escape_fuel_floor
 from backend.core.merchant_status import MERCHANT_OVER_CAP_PROBE_TAG
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.parsing.trade import (
@@ -49,16 +50,34 @@ def _unblock_single_leg(
     min_unblock_spice: Fraction,
     multi_source: bool,
     storage_cap_ratio: float,
+    forbid_pig_to_metal: bool = False,
+    prefer_non_pig_sources: bool = False,
 ) -> PlannedAction | None:
     if missing_amt <= 0:
         return None
     if multi_source:
         sources = sorted(
-            [k for k in ALL_RESOURCE_KEYS if k != to_key and spare_by_key.get(k, 0) > 0],
-            key=lambda k: (-spice_value(k, float(spare_by_key[k]), rates), TRADE_RES_KEY_TO_ID[k]),
+            [
+                k
+                for k in ALL_RESOURCE_KEYS
+                if k != to_key
+                and spare_by_key.get(k, 0) > 0
+                and not (forbid_pig_to_metal and k == "pig_iron" and to_key == "metal")
+            ],
+            key=lambda k: (
+                1 if (prefer_non_pig_sources and k == "pig_iron") else 0,
+                -spice_value(k, float(spare_by_key[k]), rates),
+                TRADE_RES_KEY_TO_ID[k],
+            ),
         )
     else:
-        sources = ["pig_iron"] if to_key != "pig_iron" and spare_by_key.get("pig_iron", 0) > 0 else []
+        sources = (
+            ["pig_iron"]
+            if to_key != "pig_iron"
+            and spare_by_key.get("pig_iron", 0) > 0
+            and not (forbid_pig_to_metal and to_key == "metal")
+            else []
+        )
 
     to_id = TRADE_RES_KEY_TO_ID[to_key]
     m_to = float(rates[to_key])
@@ -111,6 +130,8 @@ def _stage_unblock_step(
     multi_source: bool,
     storage_cap_ratio: float,
     max_step_trades: int,
+    forbid_pig_to_metal: bool = False,
+    prefer_non_pig_sources: bool = False,
 ) -> tuple[list[PlannedAction], dict[str, int], dict[str, int]] | None:
     """Stage all missing-resource legs for `act`; commit only if EVERY leg resolves within `max_step_trades`."""
     remaining_missing = {k: res_amount(act.missing, k) for k in ALL_RESOURCE_KEYS}
@@ -140,6 +161,8 @@ def _stage_unblock_step(
             min_unblock_spice=min_unblock_spice,
             multi_source=multi_source,
             storage_cap_ratio=storage_cap_ratio,
+            forbid_pig_to_metal=forbid_pig_to_metal,
+            prefer_non_pig_sources=prefer_non_pig_sources,
         )
         if trade is None:
             return None
@@ -164,6 +187,8 @@ def emit_unblock_trades(
     max_trades: int,
     unblock_min_give: int,
     storage_cap_ratio: float,
+    forbid_pig_to_metal: bool = False,
+    rank_mode: bool = False,
 ) -> list[PlannedAction]:
     """Emit P1 unblock trades only when every missing leg of the waiting step is covered in the plan."""
     actions: list[PlannedAction] = []
@@ -181,11 +206,16 @@ def emit_unblock_trades(
             continue
         p_needs = p01_needs.get(pid, {})
         is_hub = hub_pid is not None and pid == hub_pid
+        spice_floor = (
+            max(spice_reserve, compute_planet_escape_fuel_floor(state, planet, cfg, now_ts=now_ts).floor_spice)
+            if rank_mode
+            else (spice_reserve if (multi_source and is_hub) else 0)
+        )
         floors = {
             "pig_iron": 0,
             "metal": 0,
             "kryptonite": 0,
-            "spice": spice_reserve if (multi_source and is_hub) else 0,
+            "spice": spice_floor,
         }
         spare_by_key = {
             k: max(0, int(virtual_stocks[pid][k]) - max(0, int(p_needs.get(k, 0))) - floors[k])
@@ -214,6 +244,8 @@ def emit_unblock_trades(
                 multi_source=multi_source,
                 storage_cap_ratio=storage_cap_ratio,
                 max_step_trades=max_trades - len(actions),
+                forbid_pig_to_metal=forbid_pig_to_metal,
+                prefer_non_pig_sources=rank_mode,
             )
             if staged is None:
                 continue

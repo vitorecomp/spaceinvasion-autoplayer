@@ -7,7 +7,7 @@ import math
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.core.economy_focus import hub_lender_withholds_starbase_reserve
+from backend.core.economy_focus import hub_lender_withholds_starbase_reserve, is_rank_economy_focus
 from backend.core.escape_fuel import resolve_pad_fuel_floor_spice
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, is_in_flight_fleet_job
 from backend.core.page_cost import DEFAULT_PAGE_PRICE_RES, extract_page_cost_economics
@@ -355,7 +355,7 @@ def summarize_hub_lender(
             inflow_horizon, binding_n = snap.inflow_lo, snap.binding_n
             reserve_basis, reserve_mode = snap.basis, snap.reserve_mode
         else:
-            reserve_basis = "growth (lender first)"
+            reserve_basis = "rank (lender first)" if is_rank_economy_focus(cfg) else "growth (lender first)"
         lendable = compute_hub_lendable_resources(
             hub, cfg, existing_plan=actions, horizon_reserve=horizon_reserve, state=state, now_ts=now_ts
         )

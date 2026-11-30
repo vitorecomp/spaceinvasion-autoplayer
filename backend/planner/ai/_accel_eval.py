@@ -13,6 +13,7 @@ from backend.planner.ai._payback import (
     starbase_adjusted_planet_gain,
     step_passes_payback,
 )
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE, points_planet_gain
 from backend.planner.ai._sim_types import Blocker, PriorityKey, Proposal, SimulatorView, Vec4
 from backend.planner.ai._slot_sat_helpers import b10_slot_gain_vec
 from backend.planner.ai._strategy_eval import collect_enablers, offer_step, value_of
@@ -85,8 +86,12 @@ def _eval_coupled_candidate(
             cost_acc[idx] += sim.cost[s5][idx]
         next_b5_pos += 1
     raw_gain = _step_raw_gain(sim, planet, ck, lvl_s, before_t, after_t, build_delay_hours=dur_h)
-    adj_gain = (
-        starbase_adjusted_planet_gain(
+    if ck != "b10" and sim.valuation_mode == POINTS_VALUATION_MODE:
+        adj_gain = points_planet_gain(
+            sim, planet, {ck: lvl_s}, before_totals=before_t, after_totals=after_t, build_delay_hours=dur_h
+        )
+    elif ck != "b10" and sim.valuation_mode == "starbase":
+        adj_gain = starbase_adjusted_planet_gain(
             sim,
             planet,
             {ck: lvl_s},
@@ -95,9 +100,8 @@ def _eval_coupled_candidate(
             after_totals=after_t,
             pig_surplus=pig_surplus,
         )
-        if ck != "b10" and sim.valuation_mode == "starbase"
-        else raw_gain
-    )
+    else:
+        adj_gain = raw_gain
     cost_tup: Vec4 = (cost_acc[0], cost_acc[1], cost_acc[2], cost_acc[3])
     passes, _pb = step_passes_payback(sim, step, duration_hours=dur_h, cost=cost_tup, gain=adj_gain)
     added_w = _dot(sim.price_weights, adj_gain)
