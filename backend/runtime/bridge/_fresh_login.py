@@ -10,7 +10,12 @@ from typing import Protocol, TypeVar
 
 from backend.core.browser_restart import RESULT_FAILED as RESULT_FAILED
 from backend.core.model import GameState
-from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
+from backend.core.page_purpose import (
+    RANK_ACTION,
+    command_context,
+    page_purpose,
+    targeted_spacia_views_total,
+)
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome
 from backend.runtime.bridge._browser_restart_state import (
@@ -21,6 +26,7 @@ from backend.runtime.bridge._browser_restart_state import (
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
+from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._session_loss_breadcrumb import (
     build_session_loss_breadcrumb,
     consume_pending_session_loss_breadcrumb,
@@ -312,6 +318,7 @@ def fetch_sweep_step_with_guards(
     counters: _SweepCountersProto,
     *,
     pure_arrows: bool,
+    is_targeted: bool = False,
     open_client_cm: Callable[[], AbstractContextManager[_ClientT]],
     close_holder_fn: Callable[[], None] | None,
     fetch_page_fn: Callable[..., tuple[str, int, int, bool]],
@@ -327,21 +334,23 @@ def fetch_sweep_step_with_guards(
     if detect_and_recover_self_restart_locked(ctx, None, lifecycle, reason="self_restart"):
         if close_holder_fn is not None:
             close_holder_fn()
+    tsp_before = targeted_spacia_views_total()
     client_cm = open_client_cm()
     with command_context("galaxy_sweep", overwrite=False):
         try:
             with client_cm as client:
                 try:
-                    html, actual_gal, actual_sys, used_arrow = fetch_page_fn(
-                        ctx,
-                        client,
-                        step_idx=step_idx,
-                        cur_gal=cur_gal,
-                        cur_sys=cur_sys,
-                        priority=priority,
-                        pure_arrows=pure_arrows,
-                        on_intermediate=on_intermediate,
-                    )
+                    fp_kwargs: dict[str, object] = {
+                        "step_idx": step_idx,
+                        "cur_gal": cur_gal,
+                        "cur_sys": cur_sys,
+                        "priority": priority,
+                        "pure_arrows": pure_arrows,
+                        "on_intermediate": on_intermediate,
+                    }
+                    if supports_kwarg(fetch_page_fn, "is_targeted"):
+                        fp_kwargs["is_targeted"] = is_targeted
+                    html, actual_gal, actual_sys, used_arrow = fetch_page_fn(ctx, client, **fp_kwargs)
                 except SpaceInvasionAuthError:
                     note_client_url_on_auth_error(ctx, client)
                     raise
@@ -365,6 +374,9 @@ def fetch_sweep_step_with_guards(
                     on_publish_snapshot()
                 return f"Login required during sweep: {auth_exc}"
             raise
+        finally:
+            if targeted_spacia_views_total() > tsp_before and ctx.db is not None:
+                lifecycle.persist_runtime_state()
 
 
 __all__ = [

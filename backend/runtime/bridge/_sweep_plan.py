@@ -8,7 +8,7 @@ import random
 import re
 
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._helpers import safe_api_float, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import (
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
@@ -16,6 +16,7 @@ from backend.runtime.bridge._intel_sectors import (
     sweep_target_galaxies_for_ctx,
 )
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
+from backend.runtime.bridge._sweep_dry_run import build_dry_run_sweep_payload
 from backend.runtime.bridge._sweep_modes import (
     build_mode_sweep_targets_locked,
     normalize_sweep_mode,
@@ -25,6 +26,7 @@ from backend.runtime.bridge._sweep_smart import (
     plan_smart_galaxy_sweep_for_ctx,
     store_smart_sweep_summary_for_ctx,
 )
+from backend.runtime.bridge._targeted_spacia_guard import extract_targeted_spacia_sectors
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
 
@@ -52,6 +54,7 @@ class SweepBatchPlan:
     pure_arrows: bool = False
     is_chunked_cycle: bool = False
     is_manual_run: bool = False
+    targeted_spacia_sectors: frozenset[tuple[int, int]] = frozenset()
 
 
 @dataclass
@@ -247,6 +250,7 @@ def _prepare_explicit_mode_batch(
         pure_arrows=pure_arrows,
         is_chunked_cycle=bool(pages is None and eff_mode in ("home", "universe")),
         is_manual_run=bool(is_manual),
+        targeted_spacia_sectors=extract_targeted_spacia_sectors(eff_mode, targets, plan_d),
     )
 
 
@@ -344,49 +348,10 @@ def prepare_sweep_batch_locked(
     )
 
 
-def build_dry_run_sweep_payload(batch: SweepBatchPlan, dry_state: dict[str, object]) -> dict[str, object]:
-    """Build exact dry-run response dictionary for `galaxy_sweep`."""
-    if batch.sweep_targets:
-        end_gal, end_sys = batch.contiguous_tail if batch.contiguous_tail is not None else batch.sweep_targets[-1]
-    else:
-        end_gal, end_sys = batch.cur_gal, batch.cur_sys
-    planned_pages = len(batch.sweep_targets)
-    plan_map = batch.smart_plan or {}
-    payload: dict[str, object] = {
-        "ok": True,
-        "command": "galaxy_sweep",
-        "executed": False,
-        "dry_run": True,
-        "pages_planned": planned_pages,
-        "start_galaxy": batch.cur_gal,
-        "start_system": batch.cur_sys,
-        "end_galaxy": end_gal,
-        "end_system": end_sys,
-        "selection_mode": batch.selection_mode,
-        "scan_phase": batch.scan_phase,
-        "explored_systems": batch.smart_summary.get("explored_systems", 0),
-        "unscanned_systems": batch.smart_summary.get("unscanned_systems", 0),
-        "total_systems": batch.smart_summary.get("total_systems", 0),
-        "coverage_pct": batch.smart_summary.get("coverage_pct", 0.0),
-        "exploratory_count": safe_api_int(plan_map.get("exploratory_count"), 0)
-        if batch.selection_mode != "contiguous"
-        else 0,
-        "refresh_count": safe_api_int(plan_map.get("refresh_count"), 0) if batch.selection_mode != "contiguous" else 0,
-        "sample_targets": batch.smart_summary.get("sample_targets", []),
-        "planned_targets": [f"{g:02d}:{s:03d}" for g, s in batch.sweep_targets[:400]],
-        "collect_colonies": batch.collect_colonies,
-        "allocated_normal_planets": batch.allocated_normal,
-        "max_planets": batch.max_planets_cap,
-        "click_delay_seconds": batch.cfg_delay_s,
-        "click_jitter_seconds": batch.cfg_jitter_s,
-        "galaxy_sweep": dry_state,
-        "message": (
-            f"[DRY-RUN] Would sweep {planned_pages} galaxy pages "
-            f"({batch.selection_mode} {batch.scan_phase}, coverage {batch.smart_summary.get('coverage_pct', 0.0)}%) "
-            f"starting at [{batch.cur_gal:02d}:{batch.cur_sys:03d}] "
-            f"(colonies={'ON' if batch.collect_colonies else 'FULL'})."
-        ),
-    }
-    if batch.sweep_mode:
-        payload["mode"] = batch.sweep_mode
-    return sanitize_json_dict(payload)
+__all__ = [
+    "SweepBatchPlan",
+    "SweepRunCounters",
+    "build_dry_run_sweep_payload",
+    "prepare_sweep_batch_locked",
+    "resolve_initial_cursor",
+]

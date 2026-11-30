@@ -120,6 +120,53 @@ def current_page_purpose() -> str:
     return _ACTIVE.get()[1]
 
 
+class _RollingTsWindow:
+    """Thread-safe externally locked rolling wall-clock timestamp window."""
+
+    def __init__(self, window_seconds: float, *, max_items: int = 2000) -> None:
+        self._window = float(window_seconds)
+        self._max_items = int(max_items)
+        self._items: deque[float] = deque()
+
+    def clear(self) -> None:
+        self._items.clear()
+
+    def prune(self, now: float) -> None:
+        cutoff = now - self._window
+        while self._items and self._items[0] <= cutoff:
+            self._items.popleft()
+
+    def add(self, now: float) -> None:
+        self.prune(now)
+        self._items.append(now)
+        if len(self._items) > self._max_items:
+            self._items.popleft()
+
+    def count_since(self, since_ts: float, now: float) -> int:
+        lo = max(float(since_ts), now - self._window)
+        self.prune(now)
+        return sum(1 for ts in self._items if lo <= ts <= now + 1.0)
+
+    def export(self, now: float) -> list[float]:
+        self.prune(now)
+        return [round(float(ts), 3) for ts in self._items if ts <= now + 1.0]
+
+    def seed(self, timestamps: Sequence[object], now: float) -> None:
+        cutoff = now - self._window
+        loaded: list[float] = []
+        for raw in timestamps:
+            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                continue
+            val = float(raw)
+            if math.isfinite(val) and cutoff < val <= now + 5.0:
+                loaded.append(val)
+        if not loaded:
+            return
+        self.prune(now)
+        merged = sorted((*loaded, *self._items))
+        self._items = deque(merged[-self._max_items :])
+
+
 class PageLedger:
     """Pages loaded since the process started, by purpose. Safe to use from several threads."""
 
@@ -128,50 +175,56 @@ class PageLedger:
         self._pages: dict[str, int] = {}
         self._galaxy_views: int = 0
         self._galaxy_views_by_purpose: dict[str, int] = {}
-        self._spy_fleet_opens: deque[float] = deque()
-
-    def _prune_spy_opens_locked(self, now: float) -> None:
-        cutoff = now - 3600.0
-        while self._spy_fleet_opens and self._spy_fleet_opens[0] <= cutoff:
-            self._spy_fleet_opens.popleft()
+        self._spy_fleet_opens = _RollingTsWindow(3600.0)
+        self._targeted_spacia_views = _RollingTsWindow(86400.0)
+        self._targeted_spacia_views_total: int = 0
 
     def add_spy_fleet_open(self, ts: float | None = None) -> None:
         eff = float(ts) if ts is not None else time.time()
-        if not math.isfinite(eff) or eff <= 0.0:
-            return
-        with self._lock:
-            self._prune_spy_opens_locked(eff)
-            self._spy_fleet_opens.append(eff)
+        if math.isfinite(eff) and eff > 0.0:
+            with self._lock:
+                self._spy_fleet_opens.add(eff)
 
     def spy_fleet_opens_since(self, since_ts: float, *, now_ts: float | None = None) -> int:
         eff_now = float(now_ts) if now_ts is not None else time.time()
-        lo = max(float(since_ts), eff_now - 3600.0)
         with self._lock:
-            self._prune_spy_opens_locked(eff_now)
-            return sum(1 for ts in self._spy_fleet_opens if lo <= ts <= eff_now + 1.0)
+            return self._spy_fleet_opens.count_since(since_ts, eff_now)
 
     def export_spy_fleet_opens(self, *, now_ts: float | None = None) -> list[float]:
         eff_now = float(now_ts) if now_ts is not None else time.time()
         with self._lock:
-            self._prune_spy_opens_locked(eff_now)
-            return [round(float(ts), 3) for ts in self._spy_fleet_opens if ts <= eff_now + 1.0]
+            return self._spy_fleet_opens.export(eff_now)
 
     def seed_spy_fleet_opens(self, timestamps: Sequence[object], *, now_ts: float | None = None) -> None:
         eff_now = float(now_ts) if now_ts is not None else time.time()
-        cutoff = eff_now - 3600.0
-        loaded: list[float] = []
-        for raw in timestamps:
-            if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-                continue
-            val = float(raw)
-            if math.isfinite(val) and cutoff < val <= eff_now + 5.0:
-                loaded.append(val)
-        if not loaded:
-            return
         with self._lock:
-            self._prune_spy_opens_locked(eff_now)
-            merged = sorted((*loaded, *self._spy_fleet_opens))
-            self._spy_fleet_opens = deque(merged[-2000:])
+            self._spy_fleet_opens.seed(timestamps, eff_now)
+
+    def add_targeted_spacia_view(self, ts: float | None = None) -> None:
+        eff = float(ts) if ts is not None else time.time()
+        if math.isfinite(eff) and eff > 0.0:
+            with self._lock:
+                self._targeted_spacia_views.add(eff)
+                self._targeted_spacia_views_total += 1
+
+    def targeted_spacia_views_total(self) -> int:
+        with self._lock:
+            return int(self._targeted_spacia_views_total)
+
+    def targeted_spacia_views_since(self, since_ts: float, *, now_ts: float | None = None) -> int:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._lock:
+            return self._targeted_spacia_views.count_since(since_ts, eff_now)
+
+    def export_targeted_spacia_views(self, *, now_ts: float | None = None) -> list[float]:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._lock:
+            return self._targeted_spacia_views.export(eff_now)
+
+    def seed_targeted_spacia_views(self, timestamps: Sequence[object], *, now_ts: float | None = None) -> None:
+        eff_now = float(now_ts) if now_ts is not None else time.time()
+        with self._lock:
+            self._targeted_spacia_views.seed(timestamps, eff_now)
 
     def add(self, count: int, purpose: str) -> None:
         if count <= 0:
@@ -179,13 +232,18 @@ class PageLedger:
         with self._lock:
             self._pages[purpose] = self._pages.get(purpose, 0) + count
 
-    def add_galaxy_views(self, count: int = 1, purpose: str | None = None) -> None:
+    def add_galaxy_views(self, count: int = 1, purpose: str | None = None, *, ts: float | None = None) -> None:
         if count <= 0:
             return
         key = str(purpose or current_page_purpose() or UNTAGGED).strip().lower()[:_NAME_MAX] or UNTAGGED
+        eff_ts = float(ts) if ts is not None else time.time()
         with self._lock:
             self._galaxy_views += count
             self._galaxy_views_by_purpose[key] = self._galaxy_views_by_purpose.get(key, 0) + count
+            if key == "targeted_spacia" and math.isfinite(eff_ts) and eff_ts > 0.0:
+                for _ in range(int(count)):
+                    self._targeted_spacia_views.add(eff_ts)
+                    self._targeted_spacia_views_total += 1
 
     def galaxy_views_total(self) -> int:
         with self._lock:
@@ -212,6 +270,8 @@ class PageLedger:
             self._galaxy_views = 0
             self._galaxy_views_by_purpose.clear()
             self._spy_fleet_opens.clear()
+            self._targeted_spacia_views.clear()
+            self._targeted_spacia_views_total = 0
 
 
 PAGE_LEDGER = PageLedger()
@@ -245,6 +305,31 @@ def seed_spy_fleet_opens(timestamps: Sequence[object], *, now_ts: float | None =
     PAGE_LEDGER.seed_spy_fleet_opens(timestamps, now_ts=now_ts)
 
 
+def note_targeted_spacia_view(*, ts: float | None = None) -> None:
+    """Record one `internalGalaxy` page open triggered by targeted Spacia refresh."""
+    PAGE_LEDGER.add_targeted_spacia_view(ts)
+
+
+def targeted_spacia_views_since(since_ts: float, *, now_ts: float | None = None) -> int:
+    """Return recorded targeted Spacia galaxy opens in `[since_ts, now_ts]` (capped at 24h)."""
+    return PAGE_LEDGER.targeted_spacia_views_since(since_ts, now_ts=now_ts)
+
+
+def targeted_spacia_views_total() -> int:
+    """Return monotonic count of targeted Spacia views emitted in this process since startup/reset."""
+    return PAGE_LEDGER.targeted_spacia_views_total()
+
+
+def export_targeted_spacia_views(*, now_ts: float | None = None) -> list[float]:
+    """Return persisted rolling 24h timestamps of targeted Spacia galaxy opens."""
+    return PAGE_LEDGER.export_targeted_spacia_views(now_ts=now_ts)
+
+
+def seed_targeted_spacia_views(timestamps: Sequence[object], *, now_ts: float | None = None) -> None:
+    """Restore persisted rolling 24h timestamps of targeted Spacia galaxy opens across boot."""
+    PAGE_LEDGER.seed_targeted_spacia_views(timestamps, now_ts=now_ts)
+
+
 def note_galaxy_views(count: int = 1, *, kind: str | None = None) -> None:
     """Add `count` `action=internalGalaxy` hits under `kind` (defaults to current page purpose)."""
     PAGE_LEDGER.add_galaxy_views(count, purpose=kind)
@@ -272,13 +357,18 @@ __all__ = [
     "current_page_purpose",
     "current_requested_page",
     "export_spy_fleet_opens",
+    "export_targeted_spacia_views",
     "galaxy_views_snapshot",
     "note_galaxy_views",
     "note_page_views",
     "note_requested_page",
     "note_spy_fleet_open",
+    "note_targeted_spacia_view",
     "page_purpose",
     "seed_spy_fleet_opens",
+    "seed_targeted_spacia_views",
     "spy_fleet_opens_since",
+    "targeted_spacia_views_since",
+    "targeted_spacia_views_total",
     "total_galaxy_views",
 ]

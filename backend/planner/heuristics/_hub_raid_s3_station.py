@@ -21,6 +21,7 @@ from backend.core.hub_drain import (
     HUB_RAID_S3_SEED_MAX,
     HUB_RAID_S3_SEED_MAX_COLONIES,
     HUB_RAID_S3_SEED_MIN,
+    HUB_RAID_S3_STATION_TAG,
     HUB_SPARE_RAID_S3_KEEP,
 )
 from backend.core.model import (
@@ -38,6 +39,7 @@ from backend.planner._starbase_counts import select_hub_planet
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._end_date import arrives_before_end
 from backend.planner.heuristics._fleet_slot_limits import fleet_slot_limit
+from backend.planner.heuristics._hub_convoy_helpers import _collect_p1_transport_commitments, is_hub_convoy_action
 from backend.planner.heuristics._hub_lender_reserve import resolve_now_ts
 from backend.planner.heuristics._raid_cargo_helpers import _eligible_raid_target_entries
 from backend.planner.heuristics._rubble_spread import colony_actual_free_slots, colony_free_slot_hours
@@ -109,7 +111,11 @@ def _collect_raid_s3_candidates(
     for p in state.planets or ():
         if p.planet_id == hub.planet_id or p.planet_id in locked_pids:
             continue
-        if _norm_planet_type(p) in ("raid", "asteroid") or is_undersized_fresh_colony(p, state, min_fields):
+        if (
+            _norm_planet_type(p) in ("raid", "asteroid")
+            or "[rk]" in _safe_strategy_str(p.name).lower()
+            or is_undersized_fresh_colony(p, state, min_fields)
+        ):
             continue
         above, inbound = _colony_s3_above_reserve(p, resv_plan, in_flight_s3, inbound_st_s3)
         if above >= HUB_RAID_S3_SEED_MIN:
@@ -142,6 +148,53 @@ def _collect_raid_s3_candidates(
     return already_seeded, candidates
 
 
+def _hub_protected_raid_s3(
+    hub: PlanetState,
+    resv_plan: ColonyEscapeReservePlan,
+    *,
+    per_s3_cap: int,
+    p1_transports: Sequence[PlannedAction],
+    existing_plan: Sequence[PlannedAction],
+    raid_s3_by_pid: Mapping[int, int] | None,
+) -> int:
+    hub_res = max(0, hub.resources.total())
+    hub_own_escape_s3 = math.ceil(hub_res / per_s3_cap) if hub_res > 0 else 0
+    hub_staged_s3 = max(0, int(resv_plan.hub_staged_s3))
+    eff_p1 = list(p1_transports) or [
+        a for a in existing_plan if a.kind == "TRANSPORT" and a.priority == "P1" and not is_hub_convoy_action(a)
+    ]
+    p1_ships_map, _ = _collect_p1_transport_commitments(eff_p1)
+    hub_p1_transport_s3 = max(0, _safe_strategy_int(p1_ships_map.get(hub.planet_id, {}).get("s3", 0), 0))
+    hub_raid_s3 = max(0, _safe_strategy_int((raid_s3_by_pid or {}).get(hub.planet_id, 0), 0))
+    return max(HUB_SPARE_RAID_S3_KEEP, hub_own_escape_s3) + hub_staged_s3 + hub_p1_transport_s3 + hub_raid_s3
+
+
+def _compute_s3_seed_sizing(
+    raid_entries: Sequence[tuple[str, int]],
+    *,
+    per_s3_cap: int,
+) -> tuple[int, int, int]:
+    max_target_loot = max((amt for _c, amt in raid_entries), default=0)
+    desired_above = max(
+        HUB_RAID_S3_SEED_MIN,
+        min(HUB_RAID_S3_SEED_MAX, math.ceil(max(1, max_target_loot) / per_s3_cap)),
+    )
+    total_wanted_s3 = sum(min(80, math.ceil(max(1, amt) / per_s3_cap)) for _c, amt in raid_entries)
+    eff_max_colonies = (
+        HUB_RAID_S3_SEED_MAX_COLONIES
+        if len(raid_entries) <= HUB_RAID_S3_SEED_MAX_COLONIES
+        else min(8, len(raid_entries))
+    )
+    qty_cap = HUB_RAID_S3_SEED_MAX
+    if total_wanted_s3 > HUB_RAID_S3_SEED_MAX_COLONIES * HUB_RAID_S3_SEED_MAX:
+        desired_above = max(
+            desired_above,
+            min(150, math.ceil(total_wanted_s3 / max(1, min(eff_max_colonies, len(raid_entries))))),
+        )
+        qty_cap = desired_above
+    return desired_above, eff_max_colonies, qty_cap
+
+
 def plan_hub_raid_s3_stationing(
     state: GameState,
     cfg: StrategyConfig,
@@ -149,6 +202,8 @@ def plan_hub_raid_s3_stationing(
     existing_plan: Sequence[PlannedAction] = (),
     exclude_dest_pids: AbstractSet[int] = frozenset(),
     gather_pids: AbstractSet[int] = frozenset(),
+    p1_transports: Sequence[PlannedAction] = (),
+    raid_s3_by_pid: Mapping[int, int] | None = None,
     yardstick: SlotYardstickSnapshot | None = None,
     now_ts: float | None = None,
 ) -> list[PlannedAction]:
@@ -183,19 +238,21 @@ def plan_hub_raid_s3_stationing(
         return []
 
     resv_plan = compute_colony_escape_reserves(state, cfg, now_ts=ref_now)
-    hub_docked = max(0, _safe_strategy_int((hub.ships or {}).get("s3", 0), 0))
-    hub_resv = max(0, int(resv_plan.docked_reserved_by_pid.get(hub.planet_id, 0)))
-    hub_spare_avail = max(0, hub_docked - hub_resv - HUB_SPARE_RAID_S3_KEEP)
-    if hub_spare_avail < HUB_RAID_S3_SEED_MIN:
-        return []
-
     miner_spec = max(0, _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0))
     per_s3_cap = max(1, fleet_cargo_capacity({"s3": 1}, miner_spec_level=miner_spec))
-    max_target_loot = max((amt for _c, amt in raid_entries), default=0)
-    desired_above = max(
-        HUB_RAID_S3_SEED_MIN,
-        min(HUB_RAID_S3_SEED_MAX, math.ceil(max(1, max_target_loot) / per_s3_cap)),
+    hub_docked = max(0, _safe_strategy_int((hub.ships or {}).get("s3", 0), 0))
+    protected_s3 = _hub_protected_raid_s3(
+        hub,
+        resv_plan,
+        per_s3_cap=per_s3_cap,
+        p1_transports=p1_transports,
+        existing_plan=existing_plan,
+        raid_s3_by_pid=raid_s3_by_pid,
     )
+    hub_spare_avail = max(0, hub_docked - protected_s3)
+    if hub_spare_avail < HUB_RAID_S3_SEED_MIN:
+        return []
+    desired_above, eff_max_colonies, qty_cap = _compute_s3_seed_sizing(raid_entries, per_s3_cap=per_s3_cap)
     already_seeded, candidates = _collect_raid_s3_candidates(
         state,
         cfg,
@@ -209,18 +266,22 @@ def plan_hub_raid_s3_stationing(
         yardstick=yardstick,
         ref_now=ref_now,
     )
-    remaining_colonies = max(0, HUB_RAID_S3_SEED_MAX_COLONIES - already_seeded)
+    remaining_colonies = max(0, eff_max_colonies - already_seeded)
     if remaining_colonies <= 0 or not candidates:
         return []
 
     out: list[PlannedAction] = []
     rem_spare = hub_spare_avail
     for _nfsh, _nfree, _fs, dest, need_qty in candidates[: min(remaining_colonies, _MAX_DEPLOYS_PER_TICK)]:
-        qty = min(need_qty, HUB_RAID_S3_SEED_MAX, rem_spare)
+        qty = min(need_qty, qty_cap, rem_spare)
         if qty < HUB_RAID_S3_SEED_MIN:
             break
         norm_dest = normalize_coords(_safe_strategy_str(dest.coords))
-        out.append(format_station_action(state, hub, dest, norm_dest, {"s3": qty}, force_hub_surplus=True))
+        out.append(
+            format_station_action(
+                state, hub, dest, norm_dest, {"s3": qty}, force_hub_surplus=True, station_tag=HUB_RAID_S3_STATION_TAG
+            )
+        )
         rem_spare -= qty
     return out
 

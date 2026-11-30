@@ -13,17 +13,17 @@ from backend.combat.slot_yardstick import (
 )
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
-from backend.core.raid_slots import is_priority_raid_slot_action, keep_slots_for_large_raids
+from backend.core.raid_slots import is_priority_raid_slot_action
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._fleet_assembly import (
     _KEPT_RAIDS_BEYOND_CAP as _KEPT_RAIDS_BEYOND_CAP,
 )
 from backend.planner.heuristics._fleet_assembly import (
-    _assemble_fleet_output,
+    _keep_harvest_actions as _keep_harvest_actions,
 )
 from backend.planner.heuristics._fleet_assembly import (
-    _keep_harvest_actions as _keep_harvest_actions,
+    finalize_combat_plan,
 )
 from backend.planner.heuristics._fleet_context import _build_fleet_context, _FleetContext
 from backend.planner.heuristics._fleet_harvest import (
@@ -36,7 +36,6 @@ from backend.planner.heuristics._fleet_helper_builds import (
     _build_colony_ship_action,
     _build_designated_probe_action,
     _ColonizeSortKey,
-    _ColonySpySortKey,
 )
 from backend.planner.heuristics._fleet_raid_pairs import _AttackWorkPayload, plan_raid_pairs
 from backend.planner.heuristics._fleet_scan_plan import _plan_tutorial_recycle_result
@@ -49,7 +48,7 @@ from backend.planner.heuristics._fleet_slots import (
     _SlotReservations,
     _spy_demand_planet_ids,
 )
-from backend.planner.heuristics._fleet_targets import _collect_target_candidates, _SpySortKey
+from backend.planner.heuristics._fleet_targets import _collect_target_candidates
 from backend.planner.heuristics._hub_convoy import plan_hub_convoys
 from backend.planner.heuristics._types import PlannedAction
 
@@ -202,41 +201,6 @@ def _plan_convoy_tier(
     return low_dispatched
 
 
-def _finalize_combat_plan(
-    state: GameState,
-    cfg: StrategyConfig,
-    ctx: _FleetContext,
-    *,
-    colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
-    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
-    transport_actions: list[PlannedAction],
-    colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]],
-    station_actions: list[PlannedAction],
-    colony_ship_build_act: PlannedAction | None,
-    designated_probe_build_act: PlannedAction | None,
-    harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
-) -> list[PlannedAction]:
-    planned = _assemble_fleet_output(
-        state,
-        cfg,
-        ctx,
-        colony_spy_actions=colony_spy_actions,
-        spy_actions=spy_actions,
-        transport_actions=transport_actions,
-        colonize_actions=colonize_actions,
-        station_actions=station_actions,
-        colony_ship_build_act=colony_ship_build_act,
-        designated_probe_build_act=designated_probe_build_act,
-        harvest_actions=harvest_actions,
-    )
-    return keep_slots_for_large_raids(
-        planned,
-        {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
-        {p.planet_id: max(0, ctx.max_slots_for(p) - ctx.save_res_for(p)) for p in state.planets},
-        state=state,
-    )
-
-
 def _plan_pre_raid_and_transport(
     state: GameState,
     cfg: StrategyConfig,
@@ -385,7 +349,7 @@ def _plan_combat_and_raid_actions(
     )
     if (tut_rec_result := _plan_tutorial_recycle_result(cfg, ctx, recycle_actions)) is not None:
         return tut_rec_result
-    return _finalize_combat_plan(
+    return finalize_combat_plan(
         state,
         cfg,
         ctx,
@@ -397,4 +361,5 @@ def _plan_combat_and_raid_actions(
         colony_ship_build_act=_build_colony_ship_action(state, active, cfg, ctx),
         designated_probe_build_act=_build_designated_probe_action(state, cfg, ctx),
         harvest_actions=_gate_harvest_tier(ctx, slots, scored_attacks, recycle_actions, low_dispatched),
+        raid_payloads=raid_payloads,
     )

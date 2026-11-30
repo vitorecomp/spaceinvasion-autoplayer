@@ -155,7 +155,10 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2,
+  "strategic_sweep_min_spacia": 1,
+  "targeted_spacia_max_galaxy_delta": 1,
+  "targeted_spacia_sweep_max_views_per_day": 120,
+  "targeted_spacia_sweep_max_views_per_hour": 12,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
   "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
@@ -418,16 +421,6 @@
    ]
   },
   {
-   "id": "edge_act_18_act_29",
-   "label": "Supplies Transmitter for attack",
-   "primary_type": "prerequisite",
-   "source": "act_18",
-   "target": "act_29",
-   "types": [
-    "prerequisite"
-   ]
-  },
-  {
    "id": "edge_act_19_act_25",
    "label": "Colony build queue (03:120:07)",
    "primary_type": "queue_order",
@@ -505,26 +498,6 @@
    "target": "act_28",
    "types": [
     "queue_order"
-   ]
-  },
-  {
-   "id": "edge_act_27_act_29",
-   "label": "Supplies Battleship for attack",
-   "primary_type": "prerequisite",
-   "source": "act_27",
-   "target": "act_29",
-   "types": [
-    "prerequisite"
-   ]
-  },
-  {
-   "id": "edge_act_28_act_29",
-   "label": "Supplies Destroyer for attack",
-   "primary_type": "prerequisite",
-   "source": "act_28",
-   "target": "act_29",
-   "types": [
-    "prerequisite"
    ]
   }
  ],
@@ -684,7 +657,10 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2,
+  "strategic_sweep_min_spacia": 1,
+  "targeted_spacia_max_galaxy_delta": 1,
+  "targeted_spacia_sweep_max_views_per_day": 120,
+  "targeted_spacia_sweep_max_views_per_hour": 12,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
   "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
@@ -712,7 +688,7 @@
    "fields_used": 203,
    "id": "lane:planet:20001",
    "label": "Golden Prime [03:120:07]",
-   "node_count": 17,
+   "node_count": 16,
    "planet_id": 20001,
    "planet_type": "normal",
    "scope": "planet"
@@ -736,7 +712,7 @@
    "fields_used": 188,
    "id": "lane:planet:20003",
    "label": "Golden Outpost [03:121:04]",
-   "node_count": 5,
+   "node_count": 6,
    "planet_id": 20003,
    "planet_type": "normal",
    "scope": "planet"
@@ -1531,7 +1507,7 @@
     "spice": 0
    },
    "order_index": 18,
-   "out_degree": 2,
+   "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -1900,7 +1876,7 @@
     "spice": 0
    },
    "order_index": 27,
-   "out_degree": 2,
+   "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -1941,7 +1917,7 @@
     "spice": 0
    },
    "order_index": 28,
-   "out_degree": 1,
+   "out_degree": 0,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -1972,9 +1948,9 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_29",
-   "in_degree": 3,
+   "in_degree": 0,
    "kind": "ATTACK",
-   "lane_id": "lane:planet:20001",
+   "lane_id": "lane:planet:20003",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -1983,16 +1959,16 @@
    },
    "order_index": 29,
    "out_degree": 0,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
+   "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Inactive raid ~865,000 res (1h 53m RT \u00b7 460,984 res/h) (ratio 104.86170068027211x) [Hold: allow_raids=false in Config] [Fleet: 220x s4, 90x s5, 40x s6, 18x s7, 60x s1, 45x s2]",
+   "reason": "Inactive raid ~228,000 res (1h 06m RT \u00b7 206,563 res/h) (ratio 2.0783945578231293x) [Hold: allow_raids=false in Config] [Fleet: 8x s1, 6x s2]",
    "status": "blocked_gate",
    "target_id": null,
    "target_level": null,
    "target_name": "03:121:12 (DormantOne)",
-   "topological_layer": 9,
+   "topological_layer": 0,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -2212,7 +2188,6 @@
   "blocked_count": 3,
   "by_edge_type": {
    "execution_order": 2,
-   "prerequisite": 3,
    "priority_gate": 1,
    "queue_order": 20,
    "resource_feed": 5,
@@ -2228,11 +2203,11 @@
   "critical_path_eta": "77d 0h",
   "critical_path_seconds": 6656013.0,
   "lane_count": 6,
-  "max_layer": 9,
+  "max_layer": 8,
   "primary_bottleneck": "metal",
   "queued_count": 5,
   "ready_count": 19,
-  "total_edges": 35,
+  "total_edges": 32,
   "total_nodes": 35,
   "waiting_count": 8
  }

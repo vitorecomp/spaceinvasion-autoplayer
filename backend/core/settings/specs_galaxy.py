@@ -148,18 +148,74 @@ GALAXY_SPECS: tuple[SettingSpec, ...] = (
         title="Strategic Sweep Min Spacia Planets per System",
         group="galaxy",
         kind="int",
-        default=2,
+        default=1,
         min_value=1,
         max_value=16,
         step=1,
         unit="Spacia",
         control="number",
-        bounds_label="default: 2 · 1–16 Spacia",
+        bounds_label="default: 1 · 1–16 Spacia",
         summary="Minimum Spacia NPC planets in an out-of-galaxy system to qualify for Strategic Sweep.",
         mechanics_help=(
             "Minimum number of Spacia NPC planets observed in a solar system outside your "
             "Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. "
             "Accepts integers from 1 to 16."
+        ),
+    ),
+    SettingSpec(
+        key="targeted_spacia_sweep_max_views_per_hour",
+        title="Targeted Spacia Galaxy Views / Hour Cap",
+        group="galaxy",
+        kind="int",
+        default=12,
+        min_value=0,
+        max_value=120,
+        step=1,
+        unit="views/h",
+        control="number",
+        bounds_label="default: 12 · 0–120 views/h",
+        summary="Rolling 60-minute cap on targeted known-Spacia internalGalaxy views.",
+        mechanics_help=(
+            "Hard rolling 1-hour limit on targeted internalGalaxy page views against known Spacia systems "
+            "(separate from blind home sweeps; zero views in quiet hours, gate/boot probation, or with an "
+            "open hostile alert). Set to 0 to pause targeted Spacia views."
+        ),
+    ),
+    SettingSpec(
+        key="targeted_spacia_sweep_max_views_per_day",
+        title="Targeted Spacia Galaxy Views / Day Cap",
+        group="galaxy",
+        kind="int",
+        default=120,
+        min_value=0,
+        max_value=600,
+        step=10,
+        unit="views/d",
+        control="number",
+        bounds_label="default: 120 · 0–600 views/d",
+        summary="Rolling 24-hour cap on targeted known-Spacia internalGalaxy views.",
+        mechanics_help=(
+            "Hard rolling 24-hour limit on targeted internalGalaxy page views against known Spacia systems. "
+            "Set to 0 to pause targeted Spacia views."
+        ),
+    ),
+    SettingSpec(
+        key="targeted_spacia_max_galaxy_delta",
+        title="Targeted Spacia Max Neighbour Galaxy Distance",
+        group="galaxy",
+        kind="int",
+        default=1,
+        min_value=0,
+        max_value=13,
+        step=1,
+        unit="galaxies",
+        control="number",
+        bounds_label="default: 1 · 0–13 galaxies",
+        summary="Maximum |galaxy - home_galaxy| distance for out-of-home targeted Spacia sweeps.",
+        mechanics_help=(
+            "Limits out-of-home targeted known-Spacia refreshes to galaxies within this delta from Home "
+            "(1 targets G1+G3 around Home G2; 0 disables out-of-home targeted sweeps; 13 covers G1–G14). "
+            "Never emits blind non-Spacia sweeps."
         ),
     ),
     SettingSpec(

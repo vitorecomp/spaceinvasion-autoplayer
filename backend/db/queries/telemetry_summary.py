@@ -28,6 +28,7 @@ from backend.db.queries._raid_stats_calc import (
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
 from backend.db.queries._slot_saturation import query_slot_saturation_48h
 from backend.db.queries._slot_yardstick import query_slot_yardstick_history_24h
+from backend.db.queries._spacia_refill import query_spacia_refill_rph_by_coords
 from backend.db.queries._spy_hygiene import query_spy_hygiene_state
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
@@ -364,6 +365,7 @@ def query_raid_stats_detailed(
         **query_colony_escape_reserve_payloads(session, now=active_now),
         "slot_yardstick_history": query_slot_yardstick_history_24h(session, now=active_now),
         "raid_shortfalls": query_raid_shortfalls_24h(session, now=ref_ts if ref_ts > 0.0 else active_now),
+        "spacia_refill_rph_by_coords": query_spacia_refill_rph_by_coords(session, now=active_now),
         "page_cost_economics": query_page_cost_economics_7d(session, now=active_now),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),

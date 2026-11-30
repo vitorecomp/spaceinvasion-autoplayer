@@ -34,6 +34,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import _mission_scoreboard_targeted as _mst  # noqa: E402
 from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
 from scripts import mission_scoreboard_rank as _msr  # noqa: E402
@@ -422,6 +423,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
             fleet_income_per_run_h=fleet_run_h,
             total_income_per_run_h=total_run_h,
         )
+        gv = galaxy_views_for_period(galaxy_page_samples, day, gates_detected=int(_f(gt.get("detected"), 0.0)))
         day_out.append(
             {
                 "date": day.label,
@@ -441,7 +443,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "economy_focus": _mse.economy_focus_for_day(cfg_rows, ef_samples, day),
                 "rank_metrics": _msr.rank_metrics_for_day(rank_snaps, furn_samples, series, spend_actions, day),
                 "pages": pg,
-                "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
+                "galaxy_views": gv,
                 "gates": gt,
                 "slots": slots_for_day(slot_samples, day),
                 "hub_logistics": hub_logistics_for_day(transports, day),
@@ -508,6 +510,7 @@ def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
             f"{_num(ge.get('cost_per_page_total'))} res total "
             f"(at median stop: {_num(ge.get('cost_per_page_fleet_median_stop'))} fleet / "
             f"{_num(ge.get('cost_per_page_total_median_stop'))} total)",
+            _mst.format_targeted_header_line(ge, _num),
         ]
     else:
         lines.append("  gate & page economics        -")
@@ -566,14 +569,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         if bool(pg.get("has_page_ledger"))
         else f"- (pre-ledger; {int(_f(pg.get('galaxy_scan_rows'), 0.0))} galaxy scan rows)"
     )
-    gv = _json_obj(rec.get("galaxy_views"))
-    gv_by_k = _json_obj(gv.get("by_kind"))
-    gv_parts = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in gv_by_k.items()) or "-"
-    gv_line = (
-        f"{_num(gv.get('total'))} (non-sweep {_num(gv.get('non_sweep_total'))}): {gv_parts}"
-        if bool(gv.get("has_galaxy_views_ledger"))
-        else "-"
-    )
+    gv_line = _mst.format_galaxy_views_day_line(_json_obj(rec.get("galaxy_views")), _num)
     per_col_raw = bld.get("per_colony")
     col_items = per_col_raw if isinstance(per_col_raw, Sequence) and not isinstance(per_col_raw, (str, bytes)) else ()
     col_bits = [

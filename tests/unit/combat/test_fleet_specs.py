@@ -223,7 +223,11 @@ def test_combat_overview_bash_rule_and_planner_integration() -> None:
     assert not any(a.kind == "ATTACK" for a in acts_f0_3)
 
     acts_f2_3 = plan_actions(
-        _state(specs={"fleeter": 2}, raid_targets=(spacia_row,), raid_stats={"history": history_3}),
+        _state(
+            specs={"fleeter": 2},
+            raid_targets=(spacia_row,),
+            raid_stats={"history": history_3, "spacia_refill_rph_by_coords": {"02:380:05": 500_000.0}},
+        ),
         config=cfg,
         now_ts=t0,
     )

@@ -14,6 +14,7 @@ from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
 from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
+from backend.runtime.bridge._targeted_spacia_guard import evaluate_targeted_spacia_blocked_locked
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -97,6 +98,7 @@ def check_pre_step_abort_locked(
     is_manual: bool,
     eff_toggle: bool,
     sweep_mode: str,
+    is_targeted_step: bool = False,
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None,
     on_publish_snapshot: Callable[[], None] | None,
@@ -122,6 +124,10 @@ def check_pre_step_abort_locked(
     )
     if blocked_auto:
         return auto_rsn
+    if is_targeted_step and not is_manual:
+        blocked_tgt, tgt_rsn, _hold_tgt = evaluate_targeted_spacia_blocked_locked(ctx)
+        if blocked_tgt:
+            return tgt_rsn
     if ctx.bot_control.get("captcha_blocked"):
         return str(ctx.bot_control.get("captcha_message") or "CAPTCHA active")
     if ctx.bot_control.get("paused") and priority != "interactive":
@@ -129,3 +135,30 @@ def check_pre_step_abort_locked(
     if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
         return "Galaxy scans suspended via operator UI."
     return None
+
+
+def wait_sweep_pacing(
+    ctx: BridgeContext,
+    duration_s: float,
+    *,
+    enforce_scan_toggle: bool,
+    priority: str,
+) -> bool:
+    """Sleep for `duration_s` while waking immediately on stop, preemption, pause, or disable."""
+    rem = max(0.0, float(duration_s))
+    if rem <= 0.0:
+        return False
+    if (
+        ctx.sweep_stop_event.is_set()
+        or ctx.sweep_preempt_event.is_set()
+        or bool(ctx.bot_control.get("captcha_blocked"))
+        or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
+        or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
+    ):
+        return True
+    stop_ev = ctx.sweep_stop_event
+    if "wait" in vars(stop_ev):
+        return bool(stop_ev.wait(rem))
+    if ctx.sweep_wake_event.wait(rem):
+        return True
+    return bool(stop_ev.is_set())

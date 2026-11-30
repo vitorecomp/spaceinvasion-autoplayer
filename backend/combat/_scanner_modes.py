@@ -188,8 +188,11 @@ def _build_strategic_candidate(
     fallback_ts: float,
     min_spacia: int,
     eff_now: float,
+    max_galaxy_delta: int | None = None,
 ) -> dict[str, Any] | None:
     if gal == home_galaxy:
+        return None
+    if max_galaxy_delta is not None and abs(gal - home_galaxy) > max(0, coerce_int(max_galaxy_delta, 1)):
         return None
     spacia_cnt = max(
         fallback_spacia,
@@ -247,6 +250,7 @@ def _collect_eligible_strategic_candidates(
     eff_max_g: int,
     n_sys: int,
     eff_now: float,
+    max_galaxy_delta: int | None = None,
 ) -> list[dict[str, Any]]:
     eligible: list[dict[str, Any]] = []
     for raw_key in set(sectors_map.keys()) | set(rt_spacia.keys()):
@@ -268,6 +272,7 @@ def _collect_eligible_strategic_candidates(
             fallback_ts=max(rt_ts.get(skey, 0.0), sc_ts_map.get(skey, 0.0)),
             min_spacia=eff_min_spacia,
             eff_now=eff_now,
+            max_galaxy_delta=max_galaxy_delta,
         )
         if cand is not None:
             eligible.append(cand)
@@ -294,6 +299,7 @@ def select_strategic_spacia_sectors(
     budget: int = 50,
     min_interval_seconds: float = 3600.0,
     min_spacia: int = 2,
+    max_galaxy_delta: int | None = None,
     current_cursor: tuple[int, int] | None = None,
     smooth_walk: bool = True,
     max_galaxies: int = 14,
@@ -307,6 +313,7 @@ def select_strategic_spacia_sectors(
     eff_budget = max(0, min(400, coerce_int(budget, 50)))
     eff_min_spacia = max(1, min(16, coerce_int(min_spacia, 2)))
     eff_min_iv = max(0.0, safe_finite_float(min_interval_seconds, 3600.0))
+    eff_delta = None if max_galaxy_delta is None else max(0, coerce_int(max_galaxy_delta, 1))
     eff_now = safe_finite_float(now_ts, 0.0) or time.time()
 
     raw_sectors = sector_intel.get("sectors") if isinstance(sector_intel, Mapping) else None
@@ -322,6 +329,7 @@ def select_strategic_spacia_sectors(
         eff_max_g=eff_max_g,
         n_sys=n_sys,
         eff_now=eff_now,
+        max_galaxy_delta=eff_delta,
     )
     due = [it for it in eligible if float(it["age_seconds"]) >= eff_min_iv]
     picked = due[:eff_budget] if eff_budget > 0 else []
@@ -342,12 +350,14 @@ def select_strategic_spacia_sectors(
         "owner_affinity_raid_count",
         "reason",
     )
+    fallback_galaxies = [
+        g for g in range(1, eff_max_g + 1) if g != eff_home and (eff_delta is None or abs(g - eff_home) <= eff_delta)
+    ]
     return {
         "phase": "targeted_refresh",
         "scan_phase": "strategic_spacia",
         "home_galaxy": eff_home,
-        "galaxies": list(dict.fromkeys(int(it["galaxy"]) for it in selected))
-        or [g for g in range(1, eff_max_g + 1) if g != eff_home],
+        "galaxies": list(dict.fromkeys(int(it["galaxy"]) for it in selected)) or fallback_galaxies,
         "eligible_count": len(eligible),
         "due_count": len(due),
         "exploratory_count": 0,

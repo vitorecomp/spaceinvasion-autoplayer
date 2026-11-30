@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import math
 
+from backend.combat.spacia_cadence import compute_net_loot_per_tx_hour
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState
+from backend.core.raid_slots import keep_slots_for_large_raids
+from backend.planner.heuristics._common import _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext
 from backend.planner.heuristics._fleet_harvest import _HarvestSortKey
 from backend.planner.heuristics._fleet_helper_builds import _ColonizeSortKey, _ColonySpySortKey
+from backend.planner.heuristics._fleet_raid_rules import _raid_rules
+from backend.planner.heuristics._fleet_raid_scoring import _AttackWorkPayload
 from backend.planner.heuristics._fleet_scan_plan import _next_spiral_scan_action
 from backend.planner.heuristics._fleet_targets import _SpySortKey
 from backend.planner.heuristics._types import PlannedAction
@@ -64,7 +69,10 @@ def _balance_recycle_origins(
 
 
 def _keep_harvest_actions(
-    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]], harvest_cap: int
+    harvest_actions: Sequence[tuple[_HarvestSortKey, PlannedAction]],
+    harvest_cap: int,
+    *,
+    attack_net_txh: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Keep up to `harvest_cap` harvest actions balanced across origins with hulls, plus top cut raids."""
     head_items = list(harvest_actions)
@@ -88,6 +96,15 @@ def _keep_harvest_actions(
         and ("page cost" in str(act.reason or "") or "recycle median" in str(act.reason or ""))
     ]
     kept.extend(low_yield_cut[:_KEPT_LOW_YIELD_RAIDS_BEYOND_CAP])
+    if attack_net_txh:
+        atk_idxs = [i for i, act in enumerate(kept) if act.kind == "ATTACK" and act.target_name in attack_net_txh]
+        if len(atk_idxs) > 1:
+            ordered_atks = sorted(
+                (kept[i] for i in atk_idxs),
+                key=lambda act: (0 if act.executable_now else 1, -attack_net_txh[act.target_name], act.target_name),
+            )
+            for idx, act in zip(atk_idxs, ordered_atks, strict=True):
+                kept[idx] = act
     return kept
 
 
@@ -130,6 +147,7 @@ def _assemble_fleet_output(
     colony_ship_build_act: PlannedAction | None,
     designated_probe_build_act: PlannedAction | None,
     harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
+    attack_net_txh: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Assemble final ordered fleet mission actions according to tutorial, tier, and scan fallbacks."""
     if ctx.tutorial_spy_pending and spy_actions:
@@ -172,7 +190,7 @@ def _assemble_fleet_output(
         if harvest_actions:
             harvest_actions.sort(key=lambda item: item[0])
             harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
-            out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap))
+            out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap, attack_net_txh=attack_net_txh))
         if tut_boot_scan is not None:
             out_actions.append(tut_boot_scan)
         return out_actions
@@ -199,3 +217,73 @@ def _assemble_fleet_output(
     if tut_boot_scan is not None:
         out_tail.append(tut_boot_scan)
     return out_tail
+
+
+def attack_net_txh_by_target(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    payloads: Sequence[_AttackWorkPayload],
+) -> dict[str, float]:
+    """Return `{target_label: net_loot_per_tx_h}` for ordering planned ATTACK actions."""
+    if ctx.tutorial_fight_pending:
+        return {}
+    miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    rules = _raid_rules(cfg, state, ctx)
+    out: dict[str, float] = {}
+    for payload in payloads:
+        if not payload.candidates:
+            continue
+        best = max(
+            compute_net_loot_per_tx_hour(
+                c.weighted_res,
+                c.ships,
+                origin_coords=c.planet.coords,
+                target_coords=payload.norm_coords,
+                flight_s=c.flight_s,
+                researches=state.researches,
+                page_cost_res=rules.view_price_res,
+                miner_spec_level=miner_spec,
+            )
+            for c in payload.candidates
+        )
+        out[payload.target_label] = best
+    return out
+
+
+def finalize_combat_plan(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    *,
+    colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
+    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
+    transport_actions: list[PlannedAction],
+    colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]],
+    station_actions: list[PlannedAction],
+    colony_ship_build_act: PlannedAction | None,
+    designated_probe_build_act: PlannedAction | None,
+    harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
+    raid_payloads: Sequence[_AttackWorkPayload],
+) -> list[PlannedAction]:
+    """Assemble final fleet output ordered by net Tx/h and reserve slots for large raids."""
+    planned = _assemble_fleet_output(
+        state,
+        cfg,
+        ctx,
+        colony_spy_actions=colony_spy_actions,
+        spy_actions=spy_actions,
+        transport_actions=transport_actions,
+        colonize_actions=colonize_actions,
+        station_actions=station_actions,
+        colony_ship_build_act=colony_ship_build_act,
+        designated_probe_build_act=designated_probe_build_act,
+        harvest_actions=harvest_actions,
+        attack_net_txh=attack_net_txh_by_target(state, cfg, ctx, raid_payloads),
+    )
+    return keep_slots_for_large_raids(
+        planned,
+        {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
+        {p.planet_id: max(0, ctx.max_slots_for(p) - ctx.save_res_for(p)) for p in state.planets},
+        state=state,
+    )

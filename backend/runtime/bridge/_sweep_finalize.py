@@ -6,12 +6,13 @@ from collections.abc import Callable, Mapping
 import random
 import time
 
-from backend.core.model import PlannedAction, count_allocated_normal_planets
+from backend.core.model import count_allocated_normal_planets
 from backend.runtime.bridge._commander_flow import note_auto_sweep_completed_for_ctx
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._sweep_dry_run import record_sweep_action_log
 from backend.runtime.bridge._sweep_format import sweep_skip_payload
 from backend.runtime.bridge._sweep_modes import (
     apply_mode_sweep_completion_updates,
@@ -33,51 +34,7 @@ from backend.runtime.bridge._sweep_smart import (
 from backend.runtime.bridge._sweep_step import compute_next_sweep_cursor, run_sweep_pages_loop
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
-from backend.runtime.bridge.operator_alerts import notify_action_executed
 from backend.runtime.bridge.state_cache import StateCacheService
-
-
-def _record_sweep_action_log(
-    ctx: BridgeContext,
-    batch: SweepBatchPlan,
-    counters: SweepRunCounters,
-    *,
-    cur_gal: int,
-    cur_sys: int,
-    cov_txt: str,
-    msg_summary: str,
-) -> None:
-    if ctx.db is None or counters.pages_scanned <= 0:
-        return
-    ap_log = ctx.last_state.active_planet() if ctx.last_state is not None else None
-    reason_by_mode = {
-        "home": f"Current Galaxy Sweep (G{batch.cur_gal} block {counters.pages_scanned} sys, coverage {cov_txt})",
-        "strategic": f"Strategic Sector Sweep (out-of-galaxy Spacia refresh, {counters.pages_scanned} sectors)",
-        "universe": f"Full Universe Scan (serpentine arrows, {counters.universe_pages_done or counters.pages_scanned} done)",
-    }
-    reason_txt = reason_by_mode.get(
-        batch.sweep_mode,
-        f"Smart 2-phase galaxy sweep ({batch.scan_phase}, coverage {cov_txt})"
-        if batch.selection_mode == "smart"
-        else "Periodic randomized 100-page galaxy sweep",
-    )
-    ctx.db.record_action(
-        source="sweep",
-        command="galaxy_sweep",
-        action=PlannedAction(
-            priority="P2",
-            kind="SCAN_GALAXY",
-            planet_id=ap_log.planet_id if ap_log is not None else 0,
-            planet_coords=ap_log.coords if ap_log is not None else "",
-            target_name=f"Sweep {counters.pages_scanned} pages -> [{cur_gal:02d}:{cur_sys:03d}]",
-            reason=reason_txt,
-            executable_now=True,
-        ),
-        executed=True,
-        dry_run=False,
-        message=msg_summary,
-    )
-    notify_action_executed(ctx, action_kind="SCAN_GALAXY")
 
 
 def _build_sweep_state_updates(
@@ -149,6 +106,7 @@ def finalize_live_sweep(
     get_state_fn: Callable[..., dict[str, object]],
     save_state_fn: Callable[..., dict[str, object]],
     on_publish_snapshot: Callable[[], None] | None,
+    persist_runtime_fn: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Persist cursor/counters after a live galaxy sweep and build the canonical summary response."""
     cur_gal, cur_sys = compute_next_sweep_cursor(ctx, batch, counters)
@@ -176,6 +134,13 @@ def finalize_live_sweep(
             updated_sw = merge_smart_sweep_summary_for_ctx(
                 ctx, {k: v for k, v in updated_sw.items() if k not in SMART_SWEEP_STATE_KEYS}
             )
+        if persist_runtime_fn is not None and (
+            counters.pages_scanned > 0
+            or bool(batch.targeted_spacia_sectors)
+            or batch.sweep_mode == "strategic"
+            or aborted_reason
+        ):
+            persist_runtime_fn()
         ctx.invalidate_dashboard_cache()
         cov_txt = f"{updated_sw.get('coverage_pct', 0.0)}%"
         if not batch.sweep_targets and batch.sweep_mode == "strategic":
@@ -190,7 +155,7 @@ def finalize_live_sweep(
             )
         if aborted_reason:
             msg_summary += f" ({aborted_reason})"
-        _record_sweep_action_log(
+        record_sweep_action_log(
             ctx, batch, counters, cur_gal=cur_gal, cur_sys=cur_sys, cov_txt=cov_txt, msg_summary=msg_summary
         )
     if on_publish_snapshot is not None:
@@ -288,6 +253,60 @@ def _init_sweep_batch_locked(
     return batch
 
 
+def _run_live_sweep_after_batch(
+    ctx: BridgeContext,
+    state_cache: StateCacheService,
+    intel_sync: IntelSyncService,
+    lifecycle: BridgeLifecycleService,
+    batch: SweepBatchPlan,
+    *,
+    sweep_started_ts: float,
+    delay_range: tuple[float, float] | None,
+    priority: str,
+    is_manual: bool,
+    enforce_scan_toggle: bool,
+    sweep_views_fn: Callable[[], int],
+    has_p0_escape_fn: Callable[[], tuple[bool, str]],
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None,
+    get_state_fn: Callable[..., dict[str, object]],
+    save_state_fn: Callable[[Mapping[str, object], float | None], dict[str, object]],
+    on_publish_snapshot: Callable[[], None] | None,
+) -> dict[str, object]:
+    counters = SweepRunCounters(prev_browser_coords=ctx.last_galaxy_browser_coords)
+    aborted_reason = (
+        run_sweep_pages_loop(
+            ctx,
+            intel_sync,
+            lifecycle,
+            batch,
+            counters,
+            delay_range=delay_range,
+            priority=priority,
+            is_manual=is_manual,
+            enforce_scan_toggle=enforce_scan_toggle,
+            sweep_views_fn=sweep_views_fn,
+            has_p0_escape_fn=has_p0_escape_fn,
+            has_p0_p1_ready_fn=has_p0_p1_ready_fn,
+            on_publish_snapshot=on_publish_snapshot,
+            record_state_fn=state_cache.record_state,
+        )
+        if batch.sweep_targets
+        else None
+    )
+    return finalize_live_sweep(
+        ctx,
+        state_cache,
+        batch,
+        counters,
+        sweep_started_ts=sweep_started_ts,
+        aborted_reason=aborted_reason,
+        get_state_fn=get_state_fn,
+        save_state_fn=lambda upd, ts=None: save_state_fn(upd, ts),
+        on_publish_snapshot=on_publish_snapshot,
+        persist_runtime_fn=lifecycle.persist_runtime_state,
+    )
+
+
 def run_galaxy_sweep_workflow(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -351,35 +370,22 @@ def run_galaxy_sweep_workflow(
         if dry_run:
             with browser_lock_context("galaxy_sweep_state"), ctx.lock:
                 return build_dry_run_sweep_payload(batch, get_state_fn(now_ts=sweep_started_ts, include_smart=False))
-        counters = SweepRunCounters(prev_browser_coords=ctx.last_galaxy_browser_coords)
-        if batch.sweep_targets:
-            aborted_reason = run_sweep_pages_loop(
-                ctx,
-                intel_sync,
-                lifecycle,
-                batch,
-                counters,
-                delay_range=delay_range,
-                priority=priority,
-                is_manual=is_manual,
-                enforce_scan_toggle=enforce_scan_toggle,
-                sweep_views_fn=sweep_views_fn,
-                has_p0_escape_fn=has_p0_escape_fn,
-                has_p0_p1_ready_fn=has_p0_p1_ready_fn,
-                on_publish_snapshot=on_publish_snapshot,
-                record_state_fn=state_cache.record_state,
-            )
-        else:
-            aborted_reason = None
-        return finalize_live_sweep(
+        return _run_live_sweep_after_batch(
             ctx,
             state_cache,
+            intel_sync,
+            lifecycle,
             batch,
-            counters,
             sweep_started_ts=sweep_started_ts,
-            aborted_reason=aborted_reason,
+            delay_range=delay_range,
+            priority=priority,
+            is_manual=is_manual,
+            enforce_scan_toggle=enforce_scan_toggle,
+            sweep_views_fn=sweep_views_fn,
+            has_p0_escape_fn=has_p0_escape_fn,
+            has_p0_p1_ready_fn=has_p0_p1_ready_fn,
             get_state_fn=get_state_fn,
-            save_state_fn=lambda upd, ts=None: save_state_fn(upd, ts),
+            save_state_fn=save_state_fn,
             on_publish_snapshot=on_publish_snapshot,
         )
     finally:

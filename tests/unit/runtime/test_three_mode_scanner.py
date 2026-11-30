@@ -185,6 +185,7 @@ def test_bridge_three_modes_universe_resume_reset_and_strategic_queue(pg_dsn: st
             strategic_sweep_budget=10,
             strategic_sweep_min_interval_minutes=60,
             strategic_sweep_min_spacia=2,
+            targeted_spacia_max_galaxy_delta=13,
         ),
         cfg_path,
     )

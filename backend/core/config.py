@@ -214,7 +214,10 @@ class StrategyConfig:
     galaxy_block_max_age_minutes: int = 4320
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
-    strategic_sweep_min_spacia: int = 2
+    strategic_sweep_min_spacia: int = 1
+    targeted_spacia_sweep_max_views_per_hour: int = 12
+    targeted_spacia_sweep_max_views_per_day: int = 120
+    targeted_spacia_max_galaxy_delta: int = 1
     discovery_spies_per_hour: int = 10
     discovery_max_scan_age_hours: int = 24
     galaxy_sweep_interval_seconds: int = 270

@@ -730,6 +730,9 @@ export interface StrategyConfigData {
   strategic_sweep_budget?: number;
   strategic_sweep_min_interval_minutes?: number;
   strategic_sweep_min_spacia?: number;
+  targeted_spacia_sweep_max_views_per_hour?: number;
+  targeted_spacia_sweep_max_views_per_day?: number;
+  targeted_spacia_max_galaxy_delta?: number;
   discovery_spies_per_hour?: number;
   discovery_max_scan_age_hours?: number;
   galaxy_sweep_interval_seconds?: number;
@@ -3401,14 +3404,53 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "key": "strategic_sweep_min_spacia",
           "id": "cfg-strategic_sweep_min_spacia",
           "title": "Strategic Sweep Min Spacia Planets per System",
-          "boundsLabel": "default: 2 · 1–16 Spacia",
+          "boundsLabel": "default: 1 · 1–16 Spacia",
           "description": "Minimum number of Spacia NPC planets observed in a solar system outside your Homeworld galaxy for that sector to enter the Type 2 Strategic Sector Sweep pool. Accepts integers from 1 to 16.",
           "control": "number",
-          "defaultValue": 2,
+          "defaultValue": 1,
           "min": 1,
           "max": 16,
           "step": 1,
           "unit": "Spacia"
+        },
+        {
+          "key": "targeted_spacia_sweep_max_views_per_hour",
+          "id": "cfg-targeted_spacia_sweep_max_views_per_hour",
+          "title": "Targeted Spacia Galaxy Views / Hour Cap",
+          "boundsLabel": "default: 12 · 0–120 views/h",
+          "description": "Hard rolling 1-hour limit on targeted internalGalaxy page views against known Spacia systems (separate from blind home sweeps; zero views in quiet hours, gate/boot probation, or with an open hostile alert). Set to 0 to pause targeted Spacia views.",
+          "control": "number",
+          "defaultValue": 12,
+          "min": 0,
+          "max": 120,
+          "step": 1,
+          "unit": "views/h"
+        },
+        {
+          "key": "targeted_spacia_sweep_max_views_per_day",
+          "id": "cfg-targeted_spacia_sweep_max_views_per_day",
+          "title": "Targeted Spacia Galaxy Views / Day Cap",
+          "boundsLabel": "default: 120 · 0–600 views/d",
+          "description": "Hard rolling 24-hour limit on targeted internalGalaxy page views against known Spacia systems. Set to 0 to pause targeted Spacia views.",
+          "control": "number",
+          "defaultValue": 120,
+          "min": 0,
+          "max": 600,
+          "step": 10,
+          "unit": "views/d"
+        },
+        {
+          "key": "targeted_spacia_max_galaxy_delta",
+          "id": "cfg-targeted_spacia_max_galaxy_delta",
+          "title": "Targeted Spacia Max Neighbour Galaxy Distance",
+          "boundsLabel": "default: 1 · 0–13 galaxies",
+          "description": "Limits out-of-home targeted known-Spacia refreshes to galaxies within this delta from Home (1 targets G1+G3 around Home G2; 0 disables out-of-home targeted sweeps; 13 covers G1–G14). Never emits blind non-Spacia sweeps.",
+          "control": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 13,
+          "step": 1,
+          "unit": "galaxies"
         },
         {
           "key": "discovery_spies_per_hour",
@@ -4516,6 +4558,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "strategic_sweep_budget",
     "strategic_sweep_min_interval_minutes",
     "strategic_sweep_min_spacia",
+    "targeted_spacia_sweep_max_views_per_hour",
+    "targeted_spacia_sweep_max_views_per_day",
+    "targeted_spacia_max_galaxy_delta",
     "discovery_spies_per_hour",
     "discovery_max_scan_age_hours",
     "galaxy_scan_click_delay_seconds",
@@ -4690,7 +4735,10 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "home_galaxy_block_interval_minutes": 5.0,
     "strategic_sweep_budget": 50,
     "strategic_sweep_min_interval_minutes": 60,
-    "strategic_sweep_min_spacia": 2,
+    "strategic_sweep_min_spacia": 1,
+    "targeted_spacia_sweep_max_views_per_hour": 12,
+    "targeted_spacia_sweep_max_views_per_day": 120,
+    "targeted_spacia_max_galaxy_delta": 1,
     "discovery_spies_per_hour": 10,
     "discovery_max_scan_age_hours": 24,
     "galaxy_scan_click_delay_seconds": 1.5,

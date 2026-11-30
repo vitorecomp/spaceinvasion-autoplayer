@@ -9,6 +9,7 @@ import time
 from backend.combat.scanner import serpentine_coord_at, serpentine_index_of
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.model import GameState, count_allocated_normal_planets
+from backend.core.page_purpose import targeted_spacia_views_total
 from backend.parsing import extract_galaxy_system_coords, parse_galaxy_system_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._fresh_login import fetch_sweep_step_with_guards
@@ -18,10 +19,21 @@ from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
+from backend.runtime.bridge._sweep_dry_run import compute_next_sweep_cursor as compute_next_sweep_cursor
 from backend.runtime.bridge._sweep_format import compute_inter_page_wait
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
 from backend.runtime.bridge._sweep_smart import update_live_smart_summary_for_sector
-from backend.runtime.bridge._sweep_step_guards import SweepClientHolder, check_pre_step_abort_locked
+from backend.runtime.bridge._sweep_step_guards import (
+    SweepClientHolder,
+    check_pre_step_abort_locked,
+    wait_sweep_pacing,
+)
+from backend.runtime.bridge._targeted_spacia_guard import (
+    is_adjacent_home_arrow_hop,
+    is_targeted_spacia_step,
+    record_targeted_spacia_view_if_applicable,
+    sweep_step_purpose,
+)
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -39,6 +51,7 @@ def record_sweep_page_locked(
     *,
     collect_col_flag: bool,
     count_as_planned: bool,
+    skip_targeted_note: bool = False,
 ) -> None:
     """Parse and persist one scanned galaxy system page and advance sweep counters."""
     ctx.sweep_xhr_timestamps.append(time.monotonic())
@@ -49,6 +62,8 @@ def record_sweep_page_locked(
     intel_sync.persist_galaxy_slots(slots, refresh_targets=False)
     if count_as_planned:
         counters.pages_scanned += 1
+    if not skip_targeted_note:
+        record_targeted_spacia_view_if_applicable(batch.sweep_mode, batch.targeted_spacia_sectors, page_gal, page_sys)
     if batch.sweep_mode == "home" and batch.is_chunked_cycle:
         ctx.galaxy_sweep_mem["home_pages_done"] = 0 if page_sys >= 400 else max(0, int(page_sys))
         ctx.galaxy_sweep_mem["home_cursor_system"] = 1 if page_sys >= 400 else max(1, int(page_sys) + 1)
@@ -78,6 +93,7 @@ def fetch_sweep_page_with_client(
     cur_sys: int,
     priority: str,
     pure_arrows: bool = False,
+    is_targeted: bool = False,
     on_intermediate: Callable[[str, int, int], None],
 ) -> tuple[str, int, int, bool]:
     """Navigate `client` to `(cur_gal, cur_sys)` and return `(html, actual_gal, actual_sys, used_arrow)`."""
@@ -92,8 +108,11 @@ def fetch_sweep_page_with_client(
         step_kwargs: dict[str, object] = {"galaxy": cur_gal, "system": cur_sys, "pace": False, "priority": priority}
         if supports_kwarg(client.step_galaxy_system, "on_intermediate_page"):
             step_kwargs["on_intermediate_page"] = on_intermediate
-        if pure_arrows and step_idx > 0 and supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
-            step_kwargs["max_arrow_distance"] = 400
+        if supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
+            if is_targeted:
+                step_kwargs["max_arrow_distance"] = 1
+            elif pure_arrows and step_idx > 0:
+                step_kwargs["max_arrow_distance"] = 400
         html, actual_gal, actual_sys = client.step_galaxy_system(**step_kwargs)  # type: ignore[arg-type]
         try:
             nav_method = str(client.last_galaxy_nav_method or "")
@@ -106,33 +125,6 @@ def fetch_sweep_page_with_client(
     html = StateCacheService.open_galaxy(client, galaxy=cur_gal, system=cur_sys, priority=priority)
     actual_gal, actual_sys = extract_galaxy_system_coords(html, default=(cur_gal, cur_sys))
     return html, actual_gal, actual_sys, False
-
-
-def wait_sweep_pacing(
-    ctx: BridgeContext,
-    duration_s: float,
-    *,
-    enforce_scan_toggle: bool,
-    priority: str,
-) -> bool:
-    """Sleep for `duration_s` while waking immediately on stop, preemption, pause, or disable."""
-    rem = max(0.0, float(duration_s))
-    if rem <= 0.0:
-        return False
-    if (
-        ctx.sweep_stop_event.is_set()
-        or ctx.sweep_preempt_event.is_set()
-        or bool(ctx.bot_control.get("captcha_blocked"))
-        or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
-        or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
-    ):
-        return True
-    stop_ev = ctx.sweep_stop_event
-    if "wait" in vars(stop_ev):
-        return bool(stop_ev.wait(rem))
-    if ctx.sweep_wake_event.wait(rem):
-        return True
-    return bool(stop_ev.is_set())
 
 
 def wait_for_xhr_budget(
@@ -172,32 +164,60 @@ def wait_for_xhr_budget(
             break
 
 
-def compute_next_sweep_cursor(
+def _fetch_step_guarded(
     ctx: BridgeContext,
+    intel_sync: IntelSyncService,
+    lifecycle: BridgeLifecycleService,
     batch: SweepBatchPlan,
     counters: SweepRunCounters,
-) -> tuple[int, int]:
-    """Compute the persisted cursor position after a live sweep finishes or aborts."""
-    max_g = max_galaxies_for_ctx(ctx)
-    if not batch.sweep_targets:
-        return max(1, min(max_g, int(batch.cur_gal))), max(1, min(400, int(batch.cur_sys)))
-    if batch.sweep_mode == "universe" and counters.universe_next_coords is not None:
-        ug, us = counters.universe_next_coords
-        return max(1, min(max_g, int(ug))), max(1, min(400, int(us)))
-    if batch.selection_mode == "contiguous":
-        if counters.pages_scanned < len(batch.sweep_targets):
-            cur_gal, cur_sys = batch.sweep_targets[counters.pages_scanned]
-        elif batch.contiguous_tail is not None:
-            cur_gal, cur_sys = batch.contiguous_tail
-        else:
-            cur_gal, cur_sys = batch.sweep_targets[-1]
-    elif counters.pages_scanned > 0:
-        last_g, last_s = counters.prev_browser_coords or batch.sweep_targets[counters.pages_scanned - 1]
-        cur_gal = max(1, min(max_g, int(last_g)))
-        cur_sys = 1 if int(last_s) >= 400 else max(1, int(last_s) + 1)
-    else:
-        cur_gal, cur_sys = batch.sweep_targets[0]
-    return max(1, min(max_g, int(cur_gal))), max(1, min(400, int(cur_sys)))
+    *,
+    client_holder: SweepClientHolder | None,
+    step_idx: int,
+    cur_gal: int,
+    cur_sys: int,
+    priority: str,
+    is_targeted: bool,
+    collect_colonies: bool,
+    on_publish_snapshot: Callable[[], None] | None,
+) -> tuple[str, int, int, int] | str:
+    def _on_inter(inter_html: str, ig: int, isys: int) -> None:
+        record_sweep_page_locked(
+            ctx,
+            intel_sync,
+            counters,
+            batch,
+            inter_html,
+            ig,
+            isys,
+            collect_col_flag=collect_colonies,
+            count_as_planned=False,
+        )
+
+    step_pure = bool(
+        batch.pure_arrows
+        and not is_targeted
+        and is_adjacent_home_arrow_hop(batch.sweep_mode, counters.prev_browser_coords, cur_gal, cur_sys)
+    )
+    open_cm = client_holder.acquire_locked if client_holder is not None else lambda: ctx.client_factory(ctx.debug_port)
+    close_fn = client_holder.close if client_holder is not None else None
+    with bind_bridge_bounded_wait_sink(ctx, command="galaxy_sweep"), sweep_step_purpose(is_targeted):
+        return fetch_sweep_step_with_guards(
+            ctx,
+            lifecycle,
+            counters,
+            pure_arrows=step_pure,
+            is_targeted=is_targeted,
+            open_client_cm=open_cm,
+            close_holder_fn=close_fn,
+            fetch_page_fn=fetch_sweep_page_with_client,
+            observe_bounds_fn=intel_sync.observe_galaxy_universe_bounds_locked,
+            step_idx=step_idx,
+            cur_gal=cur_gal,
+            cur_sys=cur_sys,
+            priority=priority,
+            on_intermediate=_on_inter,
+            on_publish_snapshot=on_publish_snapshot,
+        )
 
 
 def execute_single_sweep_step(
@@ -221,6 +241,7 @@ def execute_single_sweep_step(
 ) -> str | None:
     """Acquire `ctx.lock`, check abort invariants, fetch one sector page, and record slots."""
     eff_toggle = (not is_manual) if enforce_scan_toggle is None else enforce_scan_toggle
+    is_targeted = is_targeted_spacia_step(batch.sweep_mode, batch.targeted_spacia_sectors, cur_gal, cur_sys)
     with browser_lock_context("galaxy_sweep"), ctx.lock:
         pre_abort = check_pre_step_abort_locked(
             ctx,
@@ -231,6 +252,7 @@ def execute_single_sweep_step(
             is_manual=is_manual,
             eff_toggle=eff_toggle,
             sweep_mode=batch.sweep_mode,
+            is_targeted_step=is_targeted,
             has_p0_escape_fn=has_p0_escape_fn,
             has_p0_p1_ready_fn=has_p0_p1_ready_fn,
             on_publish_snapshot=on_publish_snapshot,
@@ -239,41 +261,22 @@ def execute_single_sweep_step(
             return pre_abort
         ctx.raise_if_rate_limited()
         collect_colonies = bool(count_allocated_normal_planets(ctx.last_state) < effective_max_planets(ctx))
-
-        def _on_inter(inter_html: str, ig: int, isys: int) -> None:
-            record_sweep_page_locked(
-                ctx,
-                intel_sync,
-                counters,
-                batch,
-                inter_html,
-                ig,
-                isys,
-                collect_col_flag=collect_colonies,
-                count_as_planned=False,
-            )
-
-        with bind_bridge_bounded_wait_sink(ctx, command="galaxy_sweep"):
-            fetched = fetch_sweep_step_with_guards(
-                ctx,
-                lifecycle,
-                counters,
-                pure_arrows=batch.pure_arrows,
-                open_client_cm=(
-                    client_holder.acquire_locked
-                    if client_holder is not None
-                    else lambda: ctx.client_factory(ctx.debug_port)
-                ),
-                close_holder_fn=client_holder.close if client_holder is not None else None,
-                fetch_page_fn=fetch_sweep_page_with_client,
-                observe_bounds_fn=intel_sync.observe_galaxy_universe_bounds_locked,
-                step_idx=step_idx,
-                cur_gal=cur_gal,
-                cur_sys=cur_sys,
-                priority=priority,
-                on_intermediate=_on_inter,
-                on_publish_snapshot=on_publish_snapshot,
-            )
+        tsp_before = targeted_spacia_views_total()
+        fetched = _fetch_step_guarded(
+            ctx,
+            intel_sync,
+            lifecycle,
+            batch,
+            counters,
+            client_holder=client_holder,
+            step_idx=step_idx,
+            cur_gal=cur_gal,
+            cur_sys=cur_sys,
+            priority=priority,
+            is_targeted=is_targeted,
+            collect_colonies=collect_colonies,
+            on_publish_snapshot=on_publish_snapshot,
+        )
         if isinstance(fetched, str):
             return fetched
         html, actual_gal, actual_sys, eff_max_g = fetched
@@ -288,6 +291,7 @@ def execute_single_sweep_step(
             actual_sys,
             collect_col_flag=collect_colonies,
             count_as_planned=True,
+            skip_targeted_note=(targeted_spacia_views_total() > tsp_before),
         )
         if cur_gal > eff_max_g:
             return f"Observed universe maxGalaxies={eff_max_g} (target galaxy {cur_gal} out of bounds); re-anchoring sweep."
@@ -326,10 +330,16 @@ def run_sweep_pages_loop(
                 return str(ctx.sweep_preempt_reason or "Preempted by P0 emergency Escape Flight.")
             if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
                 return "Galaxy scans suspended via operator UI."
+            is_tgt_loop = is_targeted_spacia_step(batch.sweep_mode, batch.targeted_spacia_sectors, cur_gal, cur_sys)
+            loop_pure = bool(
+                batch.pure_arrows
+                and not is_tgt_loop
+                and is_adjacent_home_arrow_hop(batch.sweep_mode, counters.prev_browser_coords, cur_gal, cur_sys)
+            )
             if step_idx > 0 and has_pacing:
                 wait_jitter = compute_inter_page_wait(
                     ctx,
-                    pure_arrows=batch.pure_arrows,
+                    pure_arrows=loop_pure,
                     sweep_mode=batch.sweep_mode,
                     delay_range=delay_range,
                     lo_d=lo_d,
@@ -349,7 +359,7 @@ def run_sweep_pages_loop(
                     cur_sys=cur_sys,
                     enforce_scan_toggle=eff_toggle,
                     priority=priority,
-                    pure_arrows=batch.pure_arrows,
+                    pure_arrows=loop_pure,
                     sweep_views_fn=sweep_views_fn,
                 )
             prev_step_mono = time.monotonic()

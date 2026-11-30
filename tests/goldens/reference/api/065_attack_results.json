@@ -282,6 +282,7 @@
     "recent_classes": [],
     "recycle_median_rph_48h": null
    },
+   "spacia_refill_rph_by_coords": {},
    "spy_budget_24h": {
     "discovery_spies_1h": 1,
     "respy": 0,

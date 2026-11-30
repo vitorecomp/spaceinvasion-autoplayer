@@ -155,7 +155,10 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2,
+  "strategic_sweep_min_spacia": 1,
+  "targeted_spacia_max_galaxy_delta": 1,
+  "targeted_spacia_sweep_max_views_per_day": 120,
+  "targeted_spacia_sweep_max_views_per_hour": 12,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
   "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
@@ -204,16 +207,6 @@
    ]
   },
   {
-   "id": "edge_act_1_act_22",
-   "label": "Colony fleet dispatch order (03:120:07)",
-   "primary_type": "queue_order",
-   "source": "act_1",
-   "target": "act_22",
-   "types": [
-    "queue_order"
-   ]
-  },
-  {
    "id": "edge_act_2_act_10",
    "label": "P1 safety recovery precedes Blast furnace",
    "primary_type": "priority_gate",
@@ -232,16 +225,6 @@
    "target": "act_21",
    "types": [
     "queue_order"
-   ]
-  },
-  {
-   "id": "edge_act_2_act_22",
-   "label": "Supplies Colony ship for attack",
-   "primary_type": "prerequisite",
-   "source": "act_2",
-   "target": "act_22",
-   "types": [
-    "prerequisite"
    ]
   },
   {
@@ -489,17 +472,6 @@
    ]
   },
   {
-   "id": "edge_act_21_act_22",
-   "label": "Supplies Transmitter for attack",
-   "primary_type": "prerequisite",
-   "source": "act_21",
-   "target": "act_22",
-   "types": [
-    "prerequisite",
-    "execution_order"
-   ]
-  },
-  {
    "id": "edge_act_21_act_31",
    "label": "Weapons factory queue (03:120:07)",
    "primary_type": "queue_order",
@@ -510,21 +482,51 @@
    ]
   },
   {
-   "id": "edge_act_22_act_23",
-   "label": "Raid plunder funds Development center",
+   "id": "edge_act_22_act_24",
+   "label": "Raid plunder funds Research lab",
    "primary_type": "loot_feed",
    "source": "act_22",
-   "target": "act_23",
+   "target": "act_24",
    "types": [
     "loot_feed"
    ]
   },
   {
-   "id": "edge_act_22_act_29",
+   "id": "edge_act_22_act_25",
+   "label": "Raid plunder funds Blast furnace",
+   "primary_type": "loot_feed",
+   "source": "act_22",
+   "target": "act_25",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_22_act_26",
+   "label": "Raid plunder funds Kryptonite mine",
+   "primary_type": "loot_feed",
+   "source": "act_22",
+   "target": "act_26",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_22_act_27",
    "label": "Raid plunder funds Pig iron mine",
    "primary_type": "loot_feed",
    "source": "act_22",
-   "target": "act_29",
+   "target": "act_27",
+   "types": [
+    "loot_feed"
+   ]
+  },
+  {
+   "id": "edge_act_22_act_30",
+   "label": "Raid plunder funds Spice mine",
+   "primary_type": "loot_feed",
+   "source": "act_22",
+   "target": "act_30",
    "types": [
     "loot_feed"
    ]
@@ -766,7 +768,10 @@
   "storage_warn_ratio": 0.85,
   "strategic_sweep_budget": 50,
   "strategic_sweep_min_interval_minutes": 60,
-  "strategic_sweep_min_spacia": 2,
+  "strategic_sweep_min_spacia": 1,
+  "targeted_spacia_max_galaxy_delta": 1,
+  "targeted_spacia_sweep_max_views_per_day": 120,
+  "targeted_spacia_sweep_max_views_per_hour": 12,
   "teleporter_pair_auto": true,
   "tick_build_streak_max": 2,
   "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
@@ -794,7 +799,7 @@
    "fields_used": 203,
    "id": "lane:planet:20001",
    "label": "Golden Prime [03:120:07]",
-   "node_count": 15,
+   "node_count": 14,
    "planet_id": 20001,
    "planet_type": "normal",
    "scope": "planet"
@@ -818,7 +823,7 @@
    "fields_used": 188,
    "id": "lane:planet:20003",
    "label": "Golden Outpost [03:121:04]",
-   "node_count": 5,
+   "node_count": 6,
    "planet_id": 20003,
    "planet_type": "normal",
    "scope": "planet"
@@ -916,7 +921,7 @@
     "spice": 0
    },
    "order_index": 1,
-   "out_degree": 3,
+   "out_degree": 2,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -957,7 +962,7 @@
     "spice": 0
    },
    "order_index": 2,
-   "out_degree": 3,
+   "out_degree": 2,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -1736,7 +1741,7 @@
     "spice": 0
    },
    "order_index": 21,
-   "out_degree": 2,
+   "out_degree": 1,
    "planet_coords": "03:120:07",
    "planet_id": 20001,
    "planet_name": "Golden Prime",
@@ -1767,9 +1772,9 @@
    "executable_now": true,
    "ga_step": null,
    "id": "act_22",
-   "in_degree": 3,
+   "in_degree": 0,
    "kind": "ATTACK",
-   "lane_id": "lane:planet:20001",
+   "lane_id": "lane:planet:20003",
    "missing": {
     "kryptonite": 0,
     "metal": 0,
@@ -1777,17 +1782,17 @@
     "spice": 0
    },
    "order_index": 22,
-   "out_degree": 2,
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
-   "planet_name": "Golden Prime",
+   "out_degree": 5,
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
+   "planet_name": "Golden Outpost",
    "priority": "P2",
-   "reason": "Inactive raid ~865,000 res (1h 53m RT \u00b7 460,984 res/h) (ratio 104.86170068027211x) [Safe >=1.4x] [Fleet: 220x s4, 90x s5, 40x s6, 18x s7, 60x s1, 45x s2] [Large raid]",
+   "reason": "Inactive raid ~228,000 res (1h 06m RT \u00b7 206,563 res/h) (ratio 2.0783945578231293x) [Safe >=1.4x] [Fleet: 8x s1, 6x s2] [Large raid]",
    "status": "ready",
    "target_id": null,
    "target_level": null,
    "target_name": "03:121:12 (DormantOne)",
-   "topological_layer": 9,
+   "topological_layer": 0,
    "total_eta": "Ready",
    "total_seconds": 0.0,
    "wait_eta": "Ready",
@@ -1808,7 +1813,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_23",
-   "in_degree": 7,
+   "in_degree": 6,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20001",
    "missing": {
@@ -1828,7 +1833,7 @@
    "target_id": 7,
    "target_level": 17,
    "target_name": "Development center",
-   "topological_layer": 10,
+   "topological_layer": 8,
    "total_eta": "77.0d",
    "total_seconds": 6656013.0,
    "wait_eta": "76.1d",
@@ -1849,7 +1854,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_24",
-   "in_degree": 0,
+   "in_degree": 1,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
    "missing": {
@@ -1869,7 +1874,7 @@
    "target_id": 8,
    "target_level": 1,
    "target_name": "Research lab",
-   "topological_layer": 0,
+   "topological_layer": 1,
    "total_eta": "1m",
    "total_seconds": 10.26,
    "wait_eta": "Ready",
@@ -1890,7 +1895,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_25",
-   "in_degree": 1,
+   "in_degree": 2,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
    "missing": {
@@ -1910,7 +1915,7 @@
    "target_id": 2,
    "target_level": 17,
    "target_name": "Blast furnace",
-   "topological_layer": 1,
+   "topological_layer": 2,
    "total_eta": "17m",
    "total_seconds": 1014.62,
    "wait_eta": "Ready",
@@ -1931,7 +1936,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_26",
-   "in_degree": 1,
+   "in_degree": 2,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
    "missing": {
@@ -1951,7 +1956,7 @@
    "target_id": 3,
    "target_level": 20,
    "target_name": "Kryptonite mine",
-   "topological_layer": 2,
+   "topological_layer": 3,
    "total_eta": "1.5h",
    "total_seconds": 5266.75,
    "wait_eta": "Ready",
@@ -1972,7 +1977,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_27",
-   "in_degree": 1,
+   "in_degree": 2,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
    "missing": {
@@ -1992,7 +1997,7 @@
    "target_id": 1,
    "target_level": 23,
    "target_name": "Pig iron mine",
-   "topological_layer": 3,
+   "topological_layer": 4,
    "total_eta": "3.4h",
    "total_seconds": 12360.17,
    "wait_eta": "Ready",
@@ -2054,7 +2059,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_29",
-   "in_degree": 2,
+   "in_degree": 1,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20001",
    "missing": {
@@ -2074,7 +2079,7 @@
    "target_id": 1,
    "target_level": 27,
    "target_name": "Pig iron mine",
-   "topological_layer": 11,
+   "topological_layer": 9,
    "total_eta": "8.2h",
    "total_seconds": 29354.94,
    "wait_eta": "6.4h",
@@ -2095,7 +2100,7 @@
    "executable_now": false,
    "ga_step": null,
    "id": "act_30",
-   "in_degree": 3,
+   "in_degree": 4,
    "kind": "WAIT_RESOURCES",
    "lane_id": "lane:planet:20003",
    "missing": {
@@ -2115,7 +2120,7 @@
    "target_id": 4,
    "target_level": 22,
    "target_name": "Spice mine",
-   "topological_layer": 4,
+   "topological_layer": 5,
    "total_eta": "11.1d",
    "total_seconds": 959880.03,
    "wait_eta": "10.8d",
@@ -2253,10 +2258,9 @@
   "blocked_count": 2,
   "by_edge_type": {
    "execution_order": 4,
-   "loot_feed": 2,
-   "prerequisite": 2,
+   "loot_feed": 5,
    "priority_gate": 4,
-   "queue_order": 22,
+   "queue_order": 21,
    "resource_feed": 5,
    "storage_cap": 3,
    "throttle_control": 1
@@ -2270,7 +2274,7 @@
   "critical_path_eta": "77d 0h",
   "critical_path_seconds": 6656013.0,
   "lane_count": 6,
-  "max_layer": 11,
+  "max_layer": 10,
   "primary_bottleneck": "metal",
   "queued_count": 1,
   "ready_count": 23,

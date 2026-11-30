@@ -12,9 +12,7 @@ from backend.combat.scanner import (
     serpentine_index_of,
 )
 from backend.core.model import GameState
-from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
@@ -23,22 +21,21 @@ from backend.runtime.bridge._intel_sectors import (
     owned_sweep_galaxies_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import (
-    check_sweep_view_price_deferral,
     count_scanned_in_galaxy,
     make_coverage_plan,
     make_sample_targets,
-    sweep_debris_backlog_status_for_ctx,
 )
-from backend.runtime.bridge._sweep_guards import is_auto_sweep_gate_view_braked
 from backend.runtime.bridge._sweep_need import (
     apply_auto_home_completion_updates,
-    has_overdue_strategic_sweep_locked,
-    has_stale_home_systems_locked,
-    is_post_gate_sweep_hold_active,
     resolve_home_sweep_targets_locked,
-    resolve_strategic_sweep_budget,
 )
 from backend.runtime.bridge._sweep_smart import store_smart_sweep_summary_for_ctx
+from backend.runtime.bridge._targeted_spacia_guard import (
+    known_spacia_coords_in_galaxy,
+    resolve_strategic_query_params,
+    resolve_strategic_sweep_budget,
+    resolve_targeted_strategic_budget,
+)
 
 
 def normalize_sweep_mode(raw_mode: object) -> str | None:
@@ -77,30 +74,11 @@ def query_strategic_plan_for_ctx(
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
     home_gal = resolve_ctx_home_galaxy(ctx, state_override=state_override)
-    budget = max(
-        0,
-        min(
-            400,
-            int(budget_override) if budget_override is not None else safe_api_int(cfg.strategic_sweep_budget, 50),
-        ),
-    )
-    min_iv_min = max(
-        5,
-        min(
-            1440,
-            int(min_interval_minutes_override)
-            if min_interval_minutes_override is not None
-            else safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60),
-        ),
-    )
-    min_spacia = max(
-        1,
-        min(
-            16,
-            int(min_spacia_override)
-            if min_spacia_override is not None
-            else safe_api_int(cfg.strategic_sweep_min_spacia, 2),
-        ),
+    budget, min_iv_min, min_spacia, max_delta = resolve_strategic_query_params(
+        cfg,
+        budget_override=budget_override,
+        min_interval_minutes_override=min_interval_minutes_override,
+        min_spacia_override=min_spacia_override,
     )
     intel: Mapping[str, object] | None = sector_intel_override
     if intel is None and ctx.db is not None:
@@ -122,6 +100,7 @@ def query_strategic_plan_for_ctx(
         budget=budget,
         min_interval_seconds=float(min_iv_min) * 60.0,
         min_spacia=min_spacia,
+        max_galaxy_delta=max_delta,
         current_cursor=ctx.last_galaxy_browser_coords,
         max_galaxies=max_g,
         now_ts=now_ts,
@@ -138,6 +117,30 @@ def query_strategic_plan_for_ctx(
     plan["universe_total_systems"] = uni_tot
     plan["universe_coverage_pct"] = round(min(100.0, (uni_exp / uni_tot) * 100.0), 2)
     return dict(plan)
+
+
+def _build_strategic_mode_targets_locked(
+    ctx: BridgeContext,
+    *,
+    pages: int | None,
+    sweep_started_ts: float,
+    is_manual: bool,
+    max_g: int,
+) -> tuple[list[tuple[int, int]], str, str, bool, dict[str, object], dict[str, object]]:
+    base_budget = resolve_strategic_sweep_budget(ctx, pages=pages, is_manual=is_manual)
+    strat_budget = resolve_targeted_strategic_budget(ctx, base_budget, is_manual=is_manual, now_ts=sweep_started_ts)
+    plan_st = query_strategic_plan_for_ctx(ctx, now_ts=sweep_started_ts, budget_override=strat_budget)
+    raw_sel = plan_st.get("selected_sectors")
+    sel_seq = raw_sel if isinstance(raw_sel, Sequence) and not isinstance(raw_sel, (str, bytes)) else ()
+    targets = [
+        (safe_api_int(it.get("galaxy"), 0), safe_api_int(it.get("system"), 0))
+        for it in sel_seq
+        if isinstance(it, Mapping)
+        and 1 <= safe_api_int(it.get("galaxy"), 0) <= max_g
+        and 1 <= safe_api_int(it.get("system"), 0) <= 400
+    ]
+    summary = store_smart_sweep_summary_for_ctx(ctx, plan_st, selection_mode="strategic", now_ts=sweep_started_ts)
+    return targets, "strategic", "strategic_spacia", False, plan_st, summary
 
 
 def build_mode_sweep_targets_locked(
@@ -189,23 +192,20 @@ def build_mode_sweep_targets_locked(
             ref_cnt=home_exp,
             samples=make_sample_targets(targets, "home_galaxy", f"Homeworld galaxy G{eff_gal} need-based sweep"),
         )
+        spacia_set = known_spacia_coords_in_galaxy(ctx, eff_gal)
+        plan_d["targeted_spacia_sectors"] = [(g, s) for g, s in targets if (g, s) in spacia_set]
+        is_contiguous_home = all(
+            g1 == g2 and min(abs(s2 - s1), 400 - abs(s2 - s1)) == 1
+            for (g1, s1), (g2, s2) in zip(targets, targets[1:], strict=False)
+        )
+        pure_arrows_home = bool(targets) and is_contiguous_home and not bool(plan_d["targeted_spacia_sectors"])
         summary = store_smart_sweep_summary_for_ctx(ctx, plan_d, selection_mode="home", now_ts=sweep_started_ts)
-        return targets, "home", "home_galaxy", True, plan_d, summary
+        return targets, "home", "home_galaxy", pure_arrows_home, plan_d, summary
 
     if mode == "strategic":
-        strat_budget = resolve_strategic_sweep_budget(ctx, pages=pages, is_manual=is_manual)
-        plan_st = query_strategic_plan_for_ctx(ctx, now_ts=sweep_started_ts, budget_override=strat_budget)
-        raw_sel = plan_st.get("selected_sectors")
-        sel_seq = raw_sel if isinstance(raw_sel, Sequence) and not isinstance(raw_sel, (str, bytes)) else ()
-        targets = [
-            (safe_api_int(it.get("galaxy"), 0), safe_api_int(it.get("system"), 0))
-            for it in sel_seq
-            if isinstance(it, Mapping)
-            and 1 <= safe_api_int(it.get("galaxy"), 0) <= max_g
-            and 1 <= safe_api_int(it.get("system"), 0) <= 400
-        ]
-        summary = store_smart_sweep_summary_for_ctx(ctx, plan_st, selection_mode="strategic", now_ts=sweep_started_ts)
-        return targets, "strategic", "strategic_spacia", False, plan_st, summary
+        return _build_strategic_mode_targets_locked(
+            ctx, pages=pages, sweep_started_ts=sweep_started_ts, is_manual=is_manual, max_g=max_g
+        )
 
     saved_done = safe_api_int(sw_state.get("universe_pages_done"), 0)
     if reset_cursor or (saved_done >= uni_tot and galaxy is None and start_system is None):
@@ -333,61 +333,3 @@ def apply_mode_sweep_completion_updates(
             updates["next_universe_sweep_due_ts"] = round(
                 now_done + (max(120.0, block_iv_s) if aborted_reason else block_iv_s), 3
             )
-
-
-def pick_due_worker_sweep_mode_locked(
-    ctx: BridgeContext,
-    sw_state: Mapping[str, object],
-    *,
-    now_ts: float,
-    overdue_only: bool = False,
-) -> str | None:
-    """Return `'universe'`, `'home'`, `'strategic'`, or `None` for the background sweep worker."""
-    cfg = ctx.strategy_config
-    if bool(sw_state.get("universe_manual_active")):
-        return "universe" if now_ts >= safe_api_float(sw_state.get("next_universe_sweep_due_ts"), 0.0) else None
-    if bool(sw_state.get("home_manual_active")):
-        return "home" if now_ts >= safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0) else None
-    if not bool(cfg.allow_galaxy_scan):
-        return None
-    held, _rem = is_post_gate_sweep_hold_active(ctx, now_ts=now_ts)
-    if (
-        held
-        or is_ctx_gate_probation_active(ctx, now_ts=now_ts)
-        or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts)
-    ):
-        return None
-    braked, _views = is_auto_sweep_gate_view_braked(ctx)
-    if braked:
-        return None
-    if bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused")):
-        return None
-    vp_deferred, _vp_reason = check_sweep_view_price_deferral(ctx, now_ts=now_ts)
-    if vp_deferred:
-        return None
-
-    next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
-    if now_ts >= next_home_due and has_stale_home_systems_locked(
-        ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
-    ):
-        return "home"
-
-    block_iv_s = max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
-    last_done_ts = safe_api_float(sw_state.get("last_sweep_completed_ts"), 0.0)
-    if block_iv_s > 0.0 and last_done_ts > 0.0 and (now_ts - last_done_ts) < block_iv_s:
-        return None
-
-    budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
-    if budget <= 0:
-        return None
-    if overdue_only and not has_overdue_strategic_sweep_locked(ctx, sw_state, now_ts=now_ts):
-        return None
-    min_iv_s = max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
-    next_strat_due = safe_api_float(sw_state.get("next_strategic_sweep_due_ts"), 0.0)
-    last_strat_ts = safe_api_float(sw_state.get("last_strategic_sweep_ts"), 0.0)
-    if now_ts < next_strat_due or (last_strat_ts > 0.0 and (now_ts - last_strat_ts) < min_iv_s):
-        return None
-    plan_st = query_strategic_plan_for_ctx(ctx, now_ts=now_ts, budget_override=budget)
-    if safe_api_int(plan_st.get("due_count"), 0) > 0:
-        return "strategic"
-    return None

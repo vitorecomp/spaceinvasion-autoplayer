@@ -21,6 +21,7 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._helpers_sig import redact_action_graph_strings
 from backend.runtime.bridge._helpers_validation import validate_config_patch
+from backend.runtime.bridge._targeted_spacia_guard import galaxy_scan_config_key
 from backend.runtime.bridge.economy_focus import record_economy_focus_change
 from backend.runtime.bridge.urplasma_status import reset_urplasma_lab_share_ledger
 
@@ -61,26 +62,6 @@ class RenamePlanetParams:
     planet_id: object = None
     name: object = ""
     planet_names: object = None
-
-
-def _galaxy_scan_config_key(cfg: StrategyConfig) -> tuple[object, ...]:
-    return (
-        cfg.allow_galaxy_scan,
-        cfg.galaxy_scan_block_other_actions,
-        cfg.home_galaxy_sweeps_per_day,
-        cfg.home_galaxy_min_page_delay_seconds,
-        cfg.home_galaxy_block_size,
-        cfg.home_galaxy_block_interval_minutes,
-        cfg.strategic_sweep_budget,
-        cfg.strategic_sweep_min_interval_minutes,
-        cfg.strategic_sweep_min_spacia,
-        cfg.galaxy_sweep_pages,
-        cfg.galaxy_scan_explore_first,
-        cfg.galaxy_scan_refresh_pct,
-        cfg.galaxy_scan_all_galaxies,
-        cfg.galaxy_scan_near_weight,
-        cfg.galaxy_scan_attack_weight,
-    )
 
 
 def _merge_config_patch(prev_cfg: StrategyConfig, raw_cfg: Mapping[str, object]) -> StrategyConfig:
@@ -172,7 +153,7 @@ def _commit_config_update_locked(
         reset_urplasma_lab_share_ledger(bridge.ctx, target_share=float(new_cfg.research_urplasma_lab_share))
     record_economy_focus_change(bridge.ctx, prev_cfg, new_cfg)
     bridge.ctx.invalidate_dashboard_cache()
-    if _galaxy_scan_config_key(new_cfg) != _galaxy_scan_config_key(prev_cfg):
+    if galaxy_scan_config_key(new_cfg) != galaxy_scan_config_key(prev_cfg):
         bridge.ctx.smart_sweep_summary_ts = 0.0
         bridge.ctx.sweep_wake_event.set()
     bridge.lifecycle.persist_runtime_state()
