@@ -70,6 +70,7 @@ class GameApiClient:
         *,
         command_timeout: float | None = None,
         bot_summary: bool = False,
+        compact_state: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = _safe_api_timeout(timeout, DEFAULT_API_TIMEOUT_S)
@@ -79,6 +80,7 @@ class GameApiClient:
             else self.timeout
         )
         self.bot_summary = bool(bot_summary)
+        self.compact_state = bool(compact_state)
         self._session = requests.Session()
         self._automation_depth: int = 0
         self.last_get_state_buildings_fetched: bool | None = None
@@ -144,6 +146,8 @@ class GameApiClient:
         headers: dict[str, str] = {}
         if self.bot_summary:
             headers["X-SpaceInvasion-Summary"] = "bot"
+        if self.compact_state:
+            headers["X-SpaceInvasion-State"] = "delta"
         if self._automation_depth > 0:
             headers["X-SpaceInvasion-Automation"] = "commander"
         resp = self._session.post(

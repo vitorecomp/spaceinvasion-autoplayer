@@ -12,6 +12,7 @@ from backend.core.coercion import parse_game_int
 from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState, PlannedAction, QueueJob
+from backend.runtime.commander._batch_deduct import apply_compact_state_delta
 from backend.runtime.commander._executor_hostile import should_reserve_raid as should_reserve_raid
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
@@ -343,6 +344,9 @@ def record_executed_side_effects(
     raw_st = res_dict.get("state")
     if isinstance(raw_st, Mapping):
         return decode_matching_state(raw_st, state)
+    raw_delta = res_dict.get("state_delta")
+    if isinstance(raw_delta, Mapping):
+        return apply_compact_state_delta(state, raw_delta)
     need_refresh = can_refresh_parallel or _has_parallel_build_candidate(actions, built_planets, attempted_keys)
     return api.get_state(include_buildings=False) if need_refresh else state
 
