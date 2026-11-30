@@ -148,7 +148,7 @@ def build_health_payload_lock_free(
     """Build `/health` lock-free matching `140_get_health.json` keys without acquiring `ctx.lock`."""
     sync_gate_resuming_state(ctx)
     snap = ctx.snapshot_publisher.current()
-    busy = ctx.lock.locked()
+    busy = bool(ctx.lock.locked() or ctx.inflight_browser_waiters > 0)
     port_open = ctx.is_browser_port_open()
     rate_rem = ctx.page_limiter.rate_limit_remaining()
     bot_ctrl_snap = dict(ctx.bot_control)
@@ -282,7 +282,12 @@ def _hook_dict(hook: Callable[[], dict[str, object]] | None, fallback: Mapping[s
     return hook() if hook is not None else dict(fallback)
 
 
-def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> PreSanitizedJsonDict:
+def build_bot_control_payload_locked(
+    ctx: BridgeContext,
+    hooks: ViewHooks,
+    *,
+    latch_if_blocked: bool = False,
+) -> PreSanitizedJsonDict:
     """Build the complete `/bot_status` payload under `ctx.state_lock` (never `ctx.lock`)."""
     sync_gate_resuming_state(ctx)
     metal_prod = {
@@ -309,7 +314,7 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> Pr
                 "galaxy_sweep_in_progress": bool(ctx.sweep_in_progress),
                 "galaxy_scan_blocking": _resolve_sweep_blocking(ctx, hooks),
                 "browser_restart_in_progress": bool(ctx.browser_restart.in_progress),
-                "browser_restart": build_browser_restart_status(ctx),
+                "browser_restart": build_browser_restart_status(ctx, latch_if_blocked=latch_if_blocked),
                 "inbox_sweep": get_inbox_sweep_status(ctx),
                 "p0_escape_flight_ready": bool(p0_ready),
                 "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
@@ -343,6 +348,11 @@ def build_bot_control_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> Pr
     )
     record_bot_status_mem_build(ctx, payload)
     return payload
+
+
+def build_bot_status_poll_payload_locked(ctx: BridgeContext, hooks: ViewHooks) -> PreSanitizedJsonDict:
+    """Build cold `/bot_status` poll payload under `ctx.state_lock` with hold latching enabled."""
+    return build_bot_control_payload_locked(ctx, hooks, latch_if_blocked=True)
 
 
 def default_evaluate_ai_gate(ctx: BridgeContext, state: GameState | None, cfg: StrategyConfig) -> dict[str, object]:

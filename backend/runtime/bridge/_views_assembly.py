@@ -133,7 +133,7 @@ def _assemble_dashboard_envelope(
         "specialization": get_specialization_dashboard_status(ctx),
         "teleporter": get_teleporter_status(ctx),
         "operator_alerts": get_operator_alerts_status(ctx),
-        "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())),
+        "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked()), latch_if_blocked=False),
         "galaxy_sweep": sw_state,
         "universe_research_max": state_cache.get_universe_research_max_locked(dash_state),
         "novnc_url": ctx.novnc_url,
@@ -391,7 +391,7 @@ def build_busy_dashboard_overlay(ctx: BridgeContext, base: Mapping[str, object])
                 {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx, mem_only=True)}
             ),
             "browser_restart": sanitize_finite_json(
-                build_browser_restart_status(ctx, mem_only=True, use_cached_inputs=True)
+                build_browser_restart_status(ctx, mem_only=True, use_cached_inputs=True, latch_if_blocked=False)
             ),
             "busy": True,
         }

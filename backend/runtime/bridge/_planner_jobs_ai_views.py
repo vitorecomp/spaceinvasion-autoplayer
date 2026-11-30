@@ -27,6 +27,7 @@ from backend.runtime.bridge._planner_jobs_telemetry import (
     evaluate_ai_planner_gate,
     get_planner_jobs_snapshot,
 )
+from backend.runtime.bridge._restart_priority import raise_if_restart_priority_hold
 from backend.runtime.bridge.economy_focus import build_growth_buildout_payload
 from backend.runtime.bridge.ledgers import LedgerTelemetryService
 from backend.runtime.bridge.planet_names import PlanetNameService
@@ -379,6 +380,7 @@ def handle_ai_planner_run(
         raise ApiRequestError("'ai_planner_run' field 'auto_run_config_if_missing' must be a boolean.")
     trig = bounded_api_str(payload.get("trigger_source") or "manual", default="manual")[:64]
     if refresh_raw:
+        raise_if_restart_priority_hold(ctx, cmd_name="ai_planner_run")
         with browser_lock_context("ai_planner_run"), ctx.lock:
             if on_is_galaxy_scan_blocking is not None and on_is_galaxy_scan_blocking():
                 busy_msg = (

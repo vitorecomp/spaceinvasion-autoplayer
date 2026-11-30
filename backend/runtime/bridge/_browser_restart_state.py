@@ -66,7 +66,7 @@ def _hydrate_from_latest_event(ctx: BridgeContext) -> None:
     details = details_raw if isinstance(details_raw, Mapping) else {}
     res_s = bounded_api_str(details.get("result") or "", default="").strip()
     br.last_attempt_ts = max(br.last_attempt_ts, ev_ts)
-    br.timer_anchor_ts = ev_ts
+    br.timer_anchor_ts = max(br.timer_anchor_ts, ev_ts)
     br.last_reason = bounded_api_str(details.get("reason") or ev.get("source") or "", default="")[:64]
     if res_s:
         br.last_result = res_s[:128]
@@ -106,6 +106,10 @@ def hydrate_browser_restart_state(ctx: BridgeContext, rt: Mapping[str, object]) 
     err_s = rt.get("browser_restart_last_error")
     if isinstance(err_s, str) and err_s.strip():
         br.last_error = bounded_api_str(err_s, default="")[:256]
+    boot_s = rt.get("browser_restart_last_boot_id")
+    if isinstance(boot_s, str) and boot_s.strip():
+        br.hydrated_boot_id = bounded_api_str(boot_s, default="")[:128]
+        br.last_known_boot_id = br.last_known_boot_id or br.hydrated_boot_id
     save_w = safe_api_float(rt.get("last_standing_save_launch_ts", 0.0), 0.0)
     if save_w > 0.0:
         br.last_standing_save_launch_ts = save_w
@@ -118,6 +122,7 @@ def hydrate_browser_restart_state(ctx: BridgeContext, rt: Mapping[str, object]) 
 def serialize_browser_restart_payload(ctx: BridgeContext) -> dict[str, object]:
     """Serialize persisted browser-restart bookkeeping fields into `runtime_state`."""
     br = ctx.browser_restart
+    save_ts = br.last_standing_save_launch_ts
     return {
         "browser_restart_timer_anchor_ts": round(br.timer_anchor_ts, 3) if br.timer_anchor_ts > 0.0 else 0.0,
         "browser_restart_last_ts": round(br.last_restart_ts, 3) if br.last_restart_ts > 0.0 else 0.0,
@@ -128,9 +133,8 @@ def serialize_browser_restart_payload(ctx: BridgeContext) -> dict[str, object]:
         "browser_restart_last_elapsed_seconds": br.last_elapsed_seconds,
         "browser_restart_last_pages_loaded": max(0, int(br.last_pages_loaded)),
         "browser_restart_last_error": str(br.last_error or "")[:256],
-        "last_standing_save_launch_ts": (
-            round(br.last_standing_save_launch_ts, 3) if br.last_standing_save_launch_ts > 0.0 else 0.0
-        ),
+        "browser_restart_last_boot_id": str(br.last_known_boot_id or "")[:128],
+        "last_standing_save_launch_ts": round(save_ts, 3) if save_ts > 0.0 else 0.0,
     }
 
 

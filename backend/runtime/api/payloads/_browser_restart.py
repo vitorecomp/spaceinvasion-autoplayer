@@ -57,7 +57,10 @@ class BrowserRestartStatusData:
     all_conditions_hold: bool = field(default=False, metadata=OPT)
     manual_eligible: bool = field(default=False, metadata=OPT)
     scheduled_due: bool = field(default=False, metadata=OPT)
+    scheduled_gap_eligible: bool = field(default=False, metadata=OPT)
     scheduled_ready: bool = field(default=False, metadata=OPT)
+    priority_hold_active: bool = field(default=False, metadata=OPT)
+    priority_hold_reason: str | None = field(default=None, metadata=OPT)
     standing_save_deferring: bool = field(default=False, metadata=OPT)
     standing_save: BrowserRestartStandingSavePayload = field(
         default_factory=BrowserRestartStandingSavePayload, metadata=OPT

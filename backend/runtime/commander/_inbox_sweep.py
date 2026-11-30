@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import logging
 import time
 
@@ -13,9 +13,18 @@ from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState, PlannedAction
 from backend.core.research_queue_state import has_matured_research_queue
 from backend.core.standing_save import is_standing_save_action
-from backend.runtime.commander._browser_restart import maybe_trigger_scheduled_browser_restart
+from backend.runtime.commander._browser_restart import finalize_tick_restart_or_sleep
 from backend.runtime.commander._types import BotControlSnapshot, CommanderApiLike
 from backend.runtime.commander_client import GameApiError
+
+
+def _has_scheduled_restart_hold(snapshot: BotControlSnapshot) -> bool:
+    br = snapshot.browser_restart
+    return isinstance(br, Mapping) and (
+        bool(br.get("priority_hold_active"))
+        or bool(br.get("scheduled_gap_eligible"))
+        or bool(br.get("scheduled_ready"))
+    )
 
 
 def run_post_tick_maintenance(
@@ -27,6 +36,7 @@ def run_post_tick_maintenance(
     actual_result: Mapping[str, object] | None,
     next_action: PlannedAction | None,
     outcomes: list[dict[str, object]],
+    control_stops: Sequence[str] = (),
     sleep_s: float | None,
     eff_min_interval_s: float,
     run_loop: bool,
@@ -35,24 +45,27 @@ def run_post_tick_maintenance(
     logger: logging.Logger,
 ) -> float | None:
     """Run scheduled browser-restart and `inbox_sweep` maintenance hooks after tick actions finish."""
-    sleep_s = maybe_trigger_scheduled_browser_restart(
+    eff_sleep = finalize_tick_restart_or_sleep(
         api,
         snapshot=snapshot,
         actual_action=actual_action,
         actual_result=actual_result,
         outcomes=outcomes,
+        control_stops=control_stops,
         sleep_s=sleep_s,
         eff_min_interval_s=eff_min_interval_s,
         run_loop=run_loop,
         effective_live=effective_live,
         logger=logger,
     )
+    if control_stops or _has_scheduled_restart_hold(snapshot):
+        return eff_sleep
     return maybe_trigger_scheduled_inbox_sweep(
         api,
         snapshot=snapshot,
         state=state,
         next_action=next_action,
-        sleep_s=sleep_s,
+        sleep_s=eff_sleep,
         run_loop=run_loop,
         effective_live=effective_live,
         probation_active=probation_active,
@@ -84,6 +97,7 @@ def maybe_trigger_scheduled_inbox_sweep(
         or snapshot.captcha_blocked
         or snapshot.login_blocked
         or snapshot.browser_restart_in_progress
+        or _has_scheduled_restart_hold(snapshot)
         or snapshot.galaxy_scan_blocking
         or snapshot.p0_escape_flight_ready
     ):
