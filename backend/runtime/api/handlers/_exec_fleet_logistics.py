@@ -12,7 +12,10 @@ from backend.core.model import GameState, PlanetState, PlannedAction, Resources,
 from backend.parsing import format_station_ships_spec, parse_station_ships_spec
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
-from backend.runtime.api.handlers._exec_fleet_helpers import aborted_action_response
+from backend.runtime.api.handlers._exec_fleet_helpers import (
+    aborted_action_response,
+    apply_command_provenance,
+)
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge._helpers import parse_command_int, safe_api_int
@@ -27,6 +30,9 @@ class TransportParams:
     resources: object = None
     ships: object = None
     planet_id: object = None
+    reason: object = None
+    priority: object = None
+    manual_queue_id: object = None
     dry_run: bool = False
     refresh: bool = False
 
@@ -40,6 +46,9 @@ class StationParams:
     ships: object = None
     ships_spec: object = None
     planet_id: object = None
+    reason: object = None
+    priority: object = None
+    manual_queue_id: object = None
     dry_run: bool = False
     refresh: bool = False
 
@@ -103,42 +112,36 @@ def _parse_optional_transport_ships(raw_ships: object) -> dict[str, int]:
     return clean_ships
 
 
+def _parse_transport_resources(raw_resources: object) -> Resources:
+    if not isinstance(raw_resources, Mapping):
+        raise ApiRequestError("'transport' command requires a 'resources' object with pig_iron/metal/kryptonite/spice.")
+
+    def _res_val(key: str) -> int:
+        return (
+            parse_command_int(
+                f"resources.{key}", raw_resources.get(key, 0), min_val=0, max_val=game_data.MAX_JSON_SAFE_INT
+            )
+            or 0
+        )
+
+    cargo_res = Resources(
+        pig_iron=_res_val("pig_iron"),
+        metal=_res_val("metal"),
+        kryptonite=_res_val("kryptonite"),
+        spice=_res_val("spice"),
+    )
+    if cargo_res.is_zero():
+        raise ApiRequestError("'transport' command requires at least one positive resource amount in 'resources'.")
+    return cargo_res
+
+
 def _cmd_transport(bridge: BrowserBridgeFacade, params: TransportParams) -> dict[str, object]:
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         dest_pid = parse_command_int(
             "dest_planet_id", params.dest_planet_id, allow_none=True, min_val=1, max_val=2**63 - 1
         )
         norm_target = _parse_dest_coords("transport", params.target_coords, dest_pid)
-        if not isinstance(params.resources, Mapping):
-            raise ApiRequestError(
-                "'transport' command requires a 'resources' object with pig_iron/metal/kryptonite/spice."
-            )
-        cargo_res = Resources(
-            pig_iron=parse_command_int(
-                "resources.pig_iron",
-                params.resources.get("pig_iron", 0),
-                min_val=0,
-                max_val=game_data.MAX_JSON_SAFE_INT,
-            )
-            or 0,
-            metal=parse_command_int(
-                "resources.metal", params.resources.get("metal", 0), min_val=0, max_val=game_data.MAX_JSON_SAFE_INT
-            )
-            or 0,
-            kryptonite=parse_command_int(
-                "resources.kryptonite",
-                params.resources.get("kryptonite", 0),
-                min_val=0,
-                max_val=game_data.MAX_JSON_SAFE_INT,
-            )
-            or 0,
-            spice=parse_command_int(
-                "resources.spice", params.resources.get("spice", 0), min_val=0, max_val=game_data.MAX_JSON_SAFE_INT
-            )
-            or 0,
-        )
-        if cargo_res.is_zero():
-            raise ApiRequestError("'transport' command requires at least one positive resource amount in 'resources'.")
+        cargo_res = _parse_transport_resources(params.resources)
         pid = parse_command_int("planet_id", params.planet_id, allow_none=True, min_val=1, max_val=2**63 - 1)
         state = session.resolve_fleet_command_state(pid, is_spy=True)
         dest_planet = (
@@ -177,16 +180,22 @@ def _cmd_transport(bridge: BrowserBridgeFacade, params: TransportParams) -> dict
             if req_ships
             else "API inter-planet transport command"
         )
-        planned = PlannedAction(
-            priority="P1",
-            kind="TRANSPORT",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_id=dest_planet.planet_id,
-            target_name=dest_label,
-            cost=cargo_res,
-            reason=tr_reason,
-            executable_now=True,
+        planned = apply_command_provenance(
+            PlannedAction(
+                priority="P1",
+                kind="TRANSPORT",
+                planet_id=planet.planet_id,
+                planet_coords=planet.coords,
+                target_id=dest_planet.planet_id,
+                target_name=dest_label,
+                cost=cargo_res,
+                reason=tr_reason,
+                executable_now=True,
+            ),
+            cmd="transport",
+            reason=params.reason,
+            priority=params.priority,
+            manual_queue_id=params.manual_queue_id,
         )
         if planet.planet_id == dest_planet.planet_id:
             return aborted_action_response(
@@ -270,16 +279,22 @@ def _cmd_station(bridge: BrowserBridgeFacade, params: StationParams) -> dict[str
         dest_label = (
             f"Station -> {norm_dest}" + (f" ({dest_planet.name})" if dest_planet.name else "") + f" [{ship_spec}]"
         )
-        planned_st = PlannedAction(
-            priority="P2",
-            kind="STATION",
-            planet_id=planet.planet_id,
-            planet_coords=planet.coords,
-            target_id=dest_planet.planet_id,
-            target_level=sum(clean_ships.values()),
-            target_name=dest_label,
-            reason="API one-way fleet stationing command",
-            executable_now=True,
+        planned_st = apply_command_provenance(
+            PlannedAction(
+                priority="P2",
+                kind="STATION",
+                planet_id=planet.planet_id,
+                planet_coords=planet.coords,
+                target_id=dest_planet.planet_id,
+                target_level=sum(clean_ships.values()),
+                target_name=dest_label,
+                reason="API one-way fleet stationing command",
+                executable_now=True,
+            ),
+            cmd="station",
+            reason=params.reason,
+            priority=params.priority,
+            manual_queue_id=params.manual_queue_id,
         )
         if planet.planet_id == dest_planet.planet_id:
             return aborted_action_response(

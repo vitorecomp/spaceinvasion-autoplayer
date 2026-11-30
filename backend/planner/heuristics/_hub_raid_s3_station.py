@@ -33,6 +33,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
     is_undersized_fresh_colony,
 )
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int, _safe_strategy_str
@@ -169,6 +170,30 @@ def plan_hub_raid_s3_stationing(
     rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now)
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        return _plan_hub_raid_s3_inner(
+            state,
+            cfg,
+            ref_now=ref_now,
+            rem_end_h=rem_end_h,
+            existing_plan=existing_plan,
+            exclude_dest_pids=exclude_dest_pids,
+            gather_pids=gather_pids,
+            yardstick=yardstick,
+        )
+
+
+def _plan_hub_raid_s3_inner(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    ref_now: float,
+    rem_end_h: float | None,
+    existing_plan: Sequence[PlannedAction],
+    exclude_dest_pids: AbstractSet[int],
+    gather_pids: AbstractSet[int],
+    yardstick: SlotYardstickSnapshot | None,
+) -> list[PlannedAction]:
 
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=ref_now)
     hub_proto = select_hub_planet(state)

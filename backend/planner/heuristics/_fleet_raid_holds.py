@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -15,6 +16,7 @@ from backend.core.hub_slot_pricing import is_hub_slot_cost_held
 from backend.core.model import GameState, PlanetState, Resources
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
+from backend.planner.heuristics._fleet_open_price import resolve_attack_open_price_hold
 from backend.planner.heuristics._fleet_raid_rules import _RaidRules
 
 if TYPE_CHECKING:
@@ -42,6 +44,7 @@ class _AttackCandidate:
     weighted_res: float = 0.0
     priced_rph: float = 0.0
     hold_hub_slot_cost: tuple[float, float] | None = None
+    hold_open_price: str = ""
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,62 @@ class _AttackWorkPayload:
     tag: str
     target_label: str
     candidates: list[_AttackCandidate]
+
+
+def is_threshold_held(cand: _AttackCandidate) -> bool:
+    """Return True when `cand` is held by a cargo-floor, page-cost, recycle-floor, open-price, or Hub hold."""
+    return (
+        cand.hold_cargo_floor > 0
+        or cand.hold_page_cost > 0.0
+        or cand.hold_recycle_floor > 0.0
+        or cand.hold_hub_slot_cost is not None
+        or bool(cand.hold_open_price)
+    )
+
+
+def eval_recycle_floor_hold(
+    ctx: _FleetContext,
+    rules: _RaidRules,
+    origin: PlanetState,
+    *,
+    stage0_target: bool,
+    res_is_zero: bool,
+    rph: float,
+    ships: Mapping[str, int],
+    slots: _SlotReservations | None,
+    harvest_demand: ReadyHarvestDemand | None,
+    docked_s11: int | None,
+    raids_taken: int,
+    low_taken: int,
+) -> float:
+    """Return `recycle_floor_48h` hold threshold when a raid competes with ready harvests, else `0.0`."""
+    if (
+        stage0_target
+        or ctx.tutorial_fight_pending
+        or res_is_zero
+        or rules.recycle_floor_48h <= 0.0
+        or float(rph) >= rules.recycle_floor_48h - 1e-6
+    ):
+        return 0.0
+    if slots is not None:
+        free_s = max(0, slots.free_harvest_slots(ctx, origin) - max(0, int(raids_taken)))
+        raw_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken)
+        is_low = slots.is_low_value_for(origin, kind="ATTACK", priority="P2", rph=rph)
+    else:
+        free_s = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - max(0, int(raids_taken)))
+        raw_low = None
+        is_low = False
+    if raid_competes_with_ready_harvest(
+        harvest_demand,
+        planet_id=origin.planet_id,
+        ships=ships,
+        free_slots=free_s,
+        free_low_slots=raw_low,
+        is_low_value=is_low,
+        docked_s11=docked_s11,
+    ):
+        return rules.recycle_floor_48h
+    return 0.0
 
 
 def _low_yield_hold_candidate(
@@ -100,26 +159,20 @@ def _low_yield_hold_candidate(
         is_tutorial=False,
         fuel_cost=fuel_cost,
     )
-    rec_hold = 0.0
-    if not stage0_target and rules.recycle_floor_48h > 0.0 and float(rph) < rules.recycle_floor_48h - 1e-6:
-        if slots is not None:
-            free_s = max(0, slots.free_harvest_slots(ctx, origin) - max(0, int(raids_taken)))
-            raw_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken)
-            is_low = slots.is_low_value_for(origin, kind="ATTACK", priority="P2", rph=rph)
-        else:
-            free_s = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - max(0, int(raids_taken)))
-            raw_low = None
-            is_low = False
-        if raid_competes_with_ready_harvest(
-            harvest_demand,
-            planet_id=origin.planet_id,
-            ships=ships,
-            free_slots=free_s,
-            free_low_slots=raw_low,
-            is_low_value=is_low,
-            docked_s11=docked_s11,
-        ):
-            rec_hold = rules.recycle_floor_48h
+    rec_hold = eval_recycle_floor_hold(
+        ctx,
+        rules,
+        origin,
+        stage0_target=stage0_target,
+        res_is_zero=entry.res.is_zero(),
+        rph=rph,
+        ships=ships,
+        slots=slots,
+        harvest_demand=harvest_demand,
+        docked_s11=docked_s11,
+        raids_taken=raids_taken,
+        low_taken=low_taken,
+    )
     if page_hold <= 0.0 and rec_hold <= 0.0:
         return None
     return _AttackCandidate(
@@ -136,6 +189,47 @@ def _low_yield_hold_candidate(
         hold_recycle_floor=rec_hold,
         weighted_res=weighted_res,
         priced_rph=priced_rph,
+    )
+
+
+def _check_hub_slot_hold(
+    state: GameState,
+    ctx: _FleetContext,
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    ships: dict[str, int],
+    *,
+    slots: _SlotReservations | None,
+    hold_tut: bool,
+    total_res: int,
+    flight_s: float,
+    rph: float,
+    weighted_res: float,
+) -> _AttackCandidate | None:
+    spy_r = slots.spy_res_for(ctx, origin) if slots is not None else 0
+    free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - ctx.save_res_for(origin) - spy_r)
+    hub_held, adj_p, shadow = is_hub_slot_cost_held(
+        state,
+        origin.planet_id,
+        gross_rph=rph,
+        duration_h=flight_s / 3600.0,
+        free_usable_slots=free_u,
+        rph_floor=extract_yardstick_r_hi_floor(state, origin.planet_id),
+    )
+    if not hub_held:
+        return None
+    return _AttackCandidate(
+        origin,
+        rec,
+        total_res,
+        flight_s,
+        rph,
+        False,
+        hold_tut,
+        ships,
+        weighted_res=weighted_res,
+        priced_rph=adj_p,
+        hold_hub_slot_cost=(adj_p, shadow),
     )
 
 
@@ -209,18 +303,8 @@ def check_attack_holds(
     )
     if held is not None:
         return replace(held, priced_rph=eff_priced)
-    if not stage0_target and not ctx.tutorial_fight_pending and not entry.res.is_zero():
-        spy_r = slots.spy_res_for(ctx, origin) if slots is not None else 0
-        free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - ctx.save_res_for(origin) - spy_r)
-        hub_held, adj_p, shadow = is_hub_slot_cost_held(
-            state,
-            origin.planet_id,
-            gross_rph=rph,
-            duration_h=flight_s / 3600.0,
-            free_usable_slots=free_u,
-            rph_floor=extract_yardstick_r_hi_floor(state, origin.planet_id),
-        )
-        if hub_held:
+    if not ctx.tutorial_fight_pending and not entry.res.is_zero():
+        if hold_op := resolve_attack_open_price_hold(state, ctx, origin, rec, ships):
             return _AttackCandidate(
                 origin,
                 rec,
@@ -231,10 +315,30 @@ def check_attack_holds(
                 hold_tut,
                 ships,
                 weighted_res=weighted_res,
-                priced_rph=adj_p,
-                hold_hub_slot_cost=(adj_p, shadow),
+                priced_rph=eff_priced,
+                hold_open_price=hold_op,
             )
+    if not stage0_target and not ctx.tutorial_fight_pending and not entry.res.is_zero():
+        return _check_hub_slot_hold(
+            state,
+            ctx,
+            origin,
+            rec,
+            ships,
+            slots=slots,
+            hold_tut=hold_tut,
+            total_res=total_res,
+            flight_s=flight_s,
+            rph=rph,
+            weighted_res=weighted_res,
+        )
     return None
 
 
-__all__ = ["_AttackCandidate", "_AttackWorkPayload", "check_attack_holds"]
+__all__ = [
+    "_AttackCandidate",
+    "_AttackWorkPayload",
+    "check_attack_holds",
+    "eval_recycle_floor_hold",
+    "is_threshold_held",
+]

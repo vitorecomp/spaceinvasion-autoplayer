@@ -134,7 +134,7 @@ def resolve_hostile_locked_planet_ids(
 ) -> frozenset[int]:
     """Return planet IDs locked from non-escape fleet missions (active attacks + 5m post-impact window)."""
     eff_now = effective_now_ts(state, now_ts=now_ts)
-    hub_id = resolve_starbase_hub_planet_id(state)
+    hub_id: int | None = None
     locked: set[int] = set()
     for alert in state.fleet_alerts or ():
         if not is_hostile_attack_alert(alert):
@@ -144,6 +144,8 @@ def resolve_hostile_locked_planet_ids(
             arr > 0.0 and eff_now < (arr + HOSTILE_IMPACT_LOCK_SECONDS)
         ):
             continue
+        if hub_id is None:
+            hub_id = resolve_starbase_hub_planet_id(state)
         locked.update(int(p.planet_id) for p in resolve_alert_target_planets(state, alert, hub_planet_id=hub_id))
     rs = getattr(state, "raid_stats", None)
     raw_cd = (
