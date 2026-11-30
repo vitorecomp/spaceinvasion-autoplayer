@@ -7,9 +7,17 @@ import math
 
 DEFAULT_PROTECTION_BLOCK_SECONDS: float = 21_600.0
 CANT_BE_ATTACKED_BLOCK_SECONDS: float = 3650.0 * 86_400.0
+YELLOW_AZ_BLOCK_SECONDS: float = 72.0 * 3600.0
 DEFAULT_DISCOVERY_MAX_SCAN_AGE_HOURS: int = 24
 DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT: int = 3
 DISCOVERY_PAUSED_REFUSALS_EVENT: str = "discovery_paused_refusals"
+
+ATTACK_ZONE_SUBSTRINGS: tuple[str, ...] = (
+    "outside your attack zone",
+    "attackzone",
+    "attack zone",
+    "angriffszone",
+)
 
 CANT_BE_ATTACKED_SUBSTRINGS: tuple[str, ...] = (
     "can't be attacked",
@@ -37,6 +45,12 @@ def _safe_float(val: object, default: float = 0.0) -> float:
     return default
 
 
+def is_attack_zone_reason(reason: object) -> bool:
+    """Return True when ``reason`` indicates a target is outside the attacker's Attack Zone."""
+    low = str(reason or "").strip().lower()
+    return any(tok in low for tok in ATTACK_ZONE_SUBSTRINGS)
+
+
 def is_cant_be_attacked_reason(reason: object) -> bool:
     """Return True when `reason` is a server `"can't be attacked"` protection refusal."""
     low = str(reason or "").strip().lower()
@@ -49,9 +63,47 @@ def cant_be_attacked_block_seconds(
     reason: object,
     *,
     default_seconds: float = DEFAULT_PROTECTION_BLOCK_SECONDS,
+    is_yellow: bool = False,
 ) -> float:
-    """Return block TTL seconds: ~10y scan-gated for `"can't be attacked"`, else `default_seconds`."""
+    """Return block TTL seconds: 72h for yellow AZ rejections, ~10y for `can't be attacked`, else `default_seconds`."""
+    if is_yellow and is_attack_zone_reason(reason):
+        return YELLOW_AZ_BLOCK_SECONDS
     return CANT_BE_ATTACKED_BLOCK_SECONDS if is_cant_be_attacked_reason(reason) else float(default_seconds)
+
+
+def did_slot_change_on_scan(
+    *,
+    prev_owner: object = "",
+    prev_planet_name: object = "",
+    prev_status_color: object = "",
+    prev_is_inactive: object = False,
+    prev_is_spacia: object = False,
+    prev_points: object = None,
+    owner: object = "",
+    planet_name: object = "",
+    status_color: object = "",
+    is_inactive: object = False,
+    is_spacia: object = False,
+    points: object = None,
+) -> bool:
+    """Return True when a galaxy scan observed any identity/status/points change on a slot."""
+    p_own = str(prev_owner or "").strip().lower()
+    n_own = str(owner or "").strip().lower()
+    p_name = str(prev_planet_name or "").strip().lower()
+    n_name = str(planet_name or "").strip().lower()
+    p_col = str(prev_status_color or "").strip().lower()
+    n_col = str(status_color or "").strip().lower()
+    if (
+        p_own != n_own
+        or p_name != n_name
+        or p_col != n_col
+        or bool(prev_is_inactive) != bool(is_inactive)
+        or bool(prev_is_spacia) != bool(is_spacia)
+    ):
+        return True
+    if prev_points is not None and points is not None:
+        return int(_safe_float(prev_points, 0.0)) != int(_safe_float(points, 0.0))
+    return False
 
 
 def is_attackable_slot_status(
@@ -166,6 +218,7 @@ def evaluate_discovery_refusal_breaker(
 
 
 __all__ = [
+    "ATTACK_ZONE_SUBSTRINGS",
     "CANT_BE_ATTACKED_BLOCK_SECONDS",
     "CANT_BE_ATTACKED_SUBSTRINGS",
     "DEFAULT_DISCOVERY_MAX_SCAN_AGE_HOURS",
@@ -173,8 +226,11 @@ __all__ = [
     "DISCOVERY_CONSECUTIVE_REFUSAL_LIMIT",
     "DISCOVERY_PAUSED_REFUSALS_EVENT",
     "NON_ATTACKABLE_SLOT_COLORS",
+    "YELLOW_AZ_BLOCK_SECONDS",
     "cant_be_attacked_block_seconds",
+    "did_slot_change_on_scan",
     "evaluate_discovery_refusal_breaker",
+    "is_attack_zone_reason",
     "is_attackable_slot_status",
     "is_cant_be_attacked_reason",
     "is_discovery_scan_fresh",

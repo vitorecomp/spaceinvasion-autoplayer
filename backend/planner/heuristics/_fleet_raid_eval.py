@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from backend.combat._loot_split import compute_quarter_pass_loot
 from backend.combat.flight import estimate_resource_per_hour
+from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import _RATE_CEILING, _slow_hull_counts_to_test
 from backend.combat.simulator import CombatEstimate, RaidRecommendation
 from backend.core.catalog import cap_json_int
@@ -26,6 +27,7 @@ from backend.planner.heuristics._fleet_raid_prep import (
     _TargetFastMeta,
     _weighted_tuple,
 )
+from backend.planner.heuristics._fleet_raid_rules import _RaidRules
 from backend.planner.heuristics._fleet_raid_scoring import _AttackCandidate
 
 if TYPE_CHECKING:
@@ -300,3 +302,97 @@ def select_best_open_raid(
             cursors[origin_id] = n_items
             items.clear()
     return best_pick
+
+
+def select_stage0_s3_fleet_fast(
+    pool: _DockedPoolMeta, target: _TargetFastMeta, factor: float, tbl: _RaidShipTable
+) -> tuple[dict[str, int], float, float, int, float]:
+    """Select strictly docked `s3` hulls and combat/cargo stats for a Stage-0 target."""
+    s3_cnt = max(0, int(pool.hulls.get("s3", 0)))
+    if s3_cnt <= 0:
+        return {}, 0.0, 0.0, 0, tbl.sqrt_speed["s3"]
+    if target.loot <= 0:
+        ships: dict[str, int] = {"s3": s3_cnt}
+    else:
+        fleet, _rate, _cap, _left = _best_tier_fleet_fast(("s3",), {"s3": s3_cnt}, target, factor, tbl)
+        ships = {k: v for k, v in fleet.items() if v > 0}
+    qty = ships.get("s3", 0)
+    return ships, qty * tbl.power["s3"], qty * tbl.stealth["s3"], qty * tbl.cargo["s3"], tbl.sqrt_speed["s3"]
+
+
+def eval_recycle_floor_hold_fast(
+    ctx: _FleetContext,
+    rules: _RaidRules,
+    origin: _OriginFastMeta,
+    target: _TargetFastMeta,
+    base: _BasePairScore,
+    pool: _DockedPoolMeta,
+    *,
+    slots: _SlotReservations | None,
+    harvest_demand: ReadyHarvestDemand | None,
+    raids_taken: int,
+    low_taken: int,
+) -> float:
+    """Return `recycle_floor_48h` hold threshold when a raid competes with ready harvests, else `0.0`."""
+    if (
+        target.stage0_target
+        or ctx.tutorial_fight_pending
+        or target.res_is_zero
+        or rules.recycle_floor_48h <= 0.0
+        or float(base.rph) >= rules.recycle_floor_48h - 1e-6
+    ):
+        return 0.0
+    if slots is not None:
+        free_s = max(0, slots.free_harvest_slots(ctx, origin.planet) - max(0, int(raids_taken)))
+        raw_low = slots.free_low_slots(ctx, origin.planet, dispatched_low=low_taken)
+        is_low = slots.is_low_value_for(origin.planet, kind="ATTACK", priority="P2", rph=base.rph)
+    else:
+        free_s = max(0, origin.max_slots - origin.used_slots - max(0, int(raids_taken)))
+        raw_low = None
+        is_low = False
+    if raid_competes_with_ready_harvest(
+        harvest_demand,
+        planet_id=origin.planet_id,
+        ships=base.ships,
+        free_slots=free_s,
+        free_low_slots=raw_low,
+        is_low_value=is_low,
+        docked_s11=pool.docked_s11,
+    ):
+        return rules.recycle_floor_48h
+    return 0.0
+
+
+def build_attack_candidate_fast(
+    origin: _OriginFastMeta,
+    base: _BasePairScore,
+    *,
+    can_exec: bool = False,
+    hold_cargo_floor: int = 0,
+    hold_page_cost: float = 0.0,
+    hold_fuel_cost: float = 0.0,
+    hold_recycle_floor: float = 0.0,
+    hold_hub_slot_cost: tuple[float, float] | None = None,
+    large: bool = False,
+    undefended: bool = False,
+) -> _AttackCandidate:
+    """Build `_AttackCandidate` from a precomputed `_BasePairScore` and slot/yield hold flags."""
+    return _AttackCandidate(
+        origin.planet,
+        base.rec,
+        base.total_res,
+        base.flight_s,
+        base.rph,
+        can_exec,
+        base.hold_tut,
+        base.ships,
+        hold_cargo_floor=hold_cargo_floor,
+        hold_page_cost=hold_page_cost,
+        hold_fuel_cost=hold_fuel_cost,
+        hold_recycle_floor=hold_recycle_floor,
+        large=large,
+        undefended=undefended,
+        weighted_res=base.weighted_res,
+        priced_rph=base.eff_priced,
+        hold_hub_slot_cost=hold_hub_slot_cost,
+    )

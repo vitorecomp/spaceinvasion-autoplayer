@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from backend.core.settings.schema import SettingSpec
 from backend.core.settings.specs_convoy import CONVOY_SPECS
+from backend.core.settings.specs_inactive_raids import INACTIVE_RAID_SPECS
 from backend.core.settings.specs_runtime import RUNTIME_SPECS
 from backend.core.settings.specs_slot_yardstick import SLOT_YARDSTICK_SPECS
 from backend.core.settings.specs_standing_save import ESCAPE_FUEL_SPECS, STANDING_SAVE_SPECS
@@ -25,6 +26,7 @@ COMBAT_SPECS: tuple[SettingSpec, ...] = (
             "bounded by 1 + b10 concurrent fleet slots. Boolean toggle."
         ),
     ),
+    *INACTIVE_RAID_SPECS,
     SettingSpec(
         key="allow_transport",
         title="Autonomous Inter-Planet Resource Transport",
