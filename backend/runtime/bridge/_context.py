@@ -172,6 +172,9 @@ class BridgeContext:
         self.colony_attempt_pending_pids: set[int] = set()
         self.colony_attempt_failed_recent: dict[str, tuple[str, float]] = {}
         self.dash_cache_state_ref: GameState | None = None
+        self.dash_static_state_key: object = None
+        self.dash_static_state_val: dict[str, object] | None = None
+        self.dash_static_state_ver: str | None = None
         self.dash_static_cache_key: object = None
         self.dash_static_cache_json: str | None = None
         self.dash_plan_cache_key: object = None
@@ -348,35 +351,36 @@ class BridgeContext:
         if not self.custom_page_limiter_injected:
             configure_page_limiter_from_config(self.page_limiter, cfg)
 
-    def invalidate_dashboard_cache(self) -> None:
+    def invalidate_dashboard_cache(self, *, keep_static_state: bool = False) -> None:
         """Clear derived dashboard, plan, action-graph, and planner caches."""
         self.dash_cache_state_ref = None
-        self.dash_static_cache_key = None
-        self.dash_static_cache_json = None
-        self.dash_plan_cache_key = None
-        self.dash_plan_cache_val = None
-        self.dash_ag_cache_key = None
-        self.dash_ag_cache_json = None
-        self.co_goals_cache_key = None
-        self.co_goals_cache = None
-        self.active_ai_cache_key = None
-        self.active_ai_cache = None
-        self.dash_full_cache_key = None
-        self.dash_full_cache_json = None
+        if not keep_static_state:
+            self.dash_static_state_key = self.dash_static_state_val = self.dash_static_state_ver = None
+        self.dash_static_cache_key = self.dash_static_cache_json = None
+        self.dash_plan_cache_key = self.dash_plan_cache_val = None
+        self.dash_ag_cache_key = self.dash_ag_cache_json = None
+        self.co_goals_cache_key = self.co_goals_cache = None
+        self.active_ai_cache_key = self.active_ai_cache = None
+        self.dash_full_cache_key = self.dash_full_cache_json = None
         self.snapshot_dirty = True
         mark_snapshot_dirty_for(self)
 
-    def db_total_changes_token(self) -> tuple[int, int, int] | None:
-        """Return the database change token used to memoize read-only DB projections."""
+    def _read_db_change_token(self, *, telemetry_only: bool) -> tuple[int, int, int] | None:
         if self.db is None:
             return None
         try:
-            tok = self.db.change_token()
+            tok = self.db.telemetry_change_token() if telemetry_only else self.db.change_token()
         except BRIDGE_RUNTIME_ERRORS:
             return None
-        if isinstance(tok, tuple) and len(tok) == 3:
-            return (int(tok[0]), int(tok[1]), int(tok[2]))
-        return None
+        return (int(tok[0]), int(tok[1]), int(tok[2])) if (isinstance(tok, tuple) and len(tok) == 3) else None
+
+    def db_total_changes_token(self) -> tuple[int, int, int] | None:
+        """Return the database change token used to memoize read-only DB projections."""
+        return self._read_db_change_token(telemetry_only=False)
+
+    def db_telemetry_changes_token(self) -> tuple[int, int, int] | None:
+        """Return the telemetry DB change token (unaffected by config/meta-only writes)."""
+        return self._read_db_change_token(telemetry_only=True)
 
     def pick_executor(self, dry_run: bool) -> ActionExecutor:
         return self.dry_executor if dry_run else self.live_executor
