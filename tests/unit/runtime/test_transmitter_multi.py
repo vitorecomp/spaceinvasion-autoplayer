@@ -6,14 +6,18 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
 from unittest import mock
 
 import requests
+from selenium.common.exceptions import WebDriverException
 
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
+from backend.parsing.account_pages import parse_transmitter_page
 from backend.runtime.api.http_server import create_modular_api_server
 from backend.runtime.bridge import GameApiBridge
 
@@ -84,16 +88,36 @@ def _multi_tm_html(
 
 
 class _Btn:
-    def __init__(self, drv: _MultiDriver, btn_id: str, *, visible: bool = True) -> None:
+    def __init__(
+        self,
+        drv: _MultiDriver,
+        btn_id: str,
+        *,
+        visible: bool = True,
+        disp_exc: BaseException | None = None,
+        en_exc: BaseException | None = None,
+    ) -> None:
         self._drv = drv
         self.btn_id = btn_id
         self._visible = visible
+        self._disp_exc = disp_exc
+        self._en_exc = en_exc
 
     def is_displayed(self) -> bool:
+        if self._disp_exc is not None:
+            raise self._disp_exc
         return self._visible
+
+    def is_enabled(self) -> bool:
+        if self._en_exc is not None:
+            raise self._en_exc
+        return True
 
     def click(self) -> None:
         self._drv.on_click(self.btn_id)
+
+
+_DOM_UNSET = object()
 
 
 class _MultiDriver:
@@ -105,12 +129,23 @@ class _MultiDriver:
         after_probe_by_btn: dict[str, dict[str, object]] | None = None,
         hidden_btn_ids: set[str] | None = None,
         sid_token: str = "secret_sid_1234567890abcdef",
+        disp_exc: BaseException | None = None,
+        en_exc: BaseException | None = None,
+        dom_script_override: object = _DOM_UNSET,
+        dom_script_exc: BaseException | None = None,
+        capture_dom_guard_js: list[str] | None = None,
     ) -> None:
         self.page_source = initial_html
         self.current_url = f"https://uni.spaceinvasion/indexInternal.es?action=internalTransmitter&sid={sid_token}"
         self._after_by_btn = dict(after_by_btn or {})
         self._after_probe_by_btn = dict(after_probe_by_btn or {})
         self._hidden = set(hidden_btn_ids or ())
+        self._disp_exc = disp_exc
+        self._en_exc = en_exc
+        self._has_dom_override = dom_script_override is not _DOM_UNSET
+        self._dom_script_override = dom_script_override
+        self._dom_script_exc = dom_script_exc
+        self._capture_dom_guard_js = capture_dom_guard_js
         self.clicked_ids: list[str] = []
         self.active_btn: str | None = None
         self.nav_hrefs: list[str] = []
@@ -129,12 +164,24 @@ class _MultiDriver:
     def find_element(self, _by: object, value: str) -> _Btn:
         if value in ("tm.submit", "tm.submit.1", "tm.submit.2"):
             if f'id="{value}"' in self.page_source:
-                return _Btn(self, value, visible=value not in self._hidden)
+                return _Btn(
+                    self,
+                    value,
+                    visible=value not in self._hidden,
+                    disp_exc=self._disp_exc,
+                    en_exc=self._en_exc,
+                )
         raise LookupError(value)
 
     def execute_script(self, script: str, *_args: object) -> object:
         m_btn = re.search(r"getElementById\('(tm\.submit(?:\.[12])?)'\)", script)
         if "getElementById('tm.form')" in script and m_btn:
+            if self._capture_dom_guard_js is not None:
+                self._capture_dom_guard_js.append(script)
+            if self._dom_script_exc is not None:
+                raise self._dom_script_exc
+            if self._has_dom_override:
+                return self._dom_script_override
             btn_id = m_btn.group(1)
             if f'id="{btn_id}"' not in self.page_source:
                 return {"ok": False, "reason": f"missing_form_or_btn:{btn_id}"}
@@ -663,6 +710,213 @@ class TestTransmitterMulti(unittest.TestCase):
                 self.assertNotIn("play_count", tx[0])
             finally:
                 bridge.close()
+
+    def test_fail_closed_on_selenium_visibility_and_dom_guard_errors(self) -> None:
+        now_ts = datetime(2026, 11, 29, 13, 0, 0, tzinfo=timezone.utc).timestamp()
+        html = _multi_tm_html(charges=12, mult=3)
+        cases: list[tuple[str, dict[str, object], int]] = [
+            ("is_displayed_exc", {"disp_exc": WebDriverException("stale")}, 5),
+            ("is_enabled_exc", {"en_exc": WebDriverException("stale")}, 5),
+            ("dom_script_exc_x5", {"dom_script_exc": WebDriverException("eval err")}, 5),
+            ("dom_script_none_x5", {"dom_script_override": None}, 5),
+            ("dom_script_true_x5", {"dom_script_override": True}, 5),
+            ("dom_script_bad_ok_x5", {"dom_script_override": {"ok": "yes"}}, 5),
+            ("dom_script_exc_x1", {"dom_script_exc": WebDriverException("eval err")}, 1),
+            ("dom_script_none_x1", {"dom_script_override": None}, 1),
+            ("dom_script_bad_ok_x1", {"dom_script_override": {"ok": "yes"}}, 1),
+        ]
+        for label, drv_kw, play_cnt in cases:
+            with (
+                self.subTest(case=label),
+                tempfile.TemporaryDirectory() as td,
+                mock.patch("time.time", return_value=now_ts),
+            ):
+                driver = _MultiDriver(initial_html=html, **drv_kw)  # type: ignore[arg-type]
+                client = _MultiClient(driver, timestamp=now_ts)
+                bridge = _open_bridge(Path(td), client)
+                try:
+                    res = bridge.handle_command(
+                        {"command": "activate_transmitter", "play_count": play_cnt, "dry_run": False}
+                    )
+                    self.assertFalse(res["executed"], f"{label}: {res}")
+                    self.assertEqual(driver.clicked_ids, [], label)
+                    if play_cnt in (5, 10):
+                        self.assertFalse(res["guard_verdict"]["allowed"], label)
+                finally:
+                    bridge.close()
+
+    def test_dom_guard_js_requires_idt_src_k_frei_free_spins_and_free_label(self) -> None:
+        node_bin = shutil.which("node")
+        if node_bin is None:
+            self.skipTest("node binary not available")
+        now_ts = datetime(2026, 11, 29, 13, 0, 0, tzinfo=timezone.utc).timestamp()
+        captured_x5: list[str] = []
+        captured_x10: list[str] = []
+        for play_cnt, bucket in ((5, captured_x5), (10, captured_x10)):
+            with tempfile.TemporaryDirectory() as td, mock.patch("time.time", return_value=now_ts):
+                driver = _MultiDriver(initial_html=_multi_tm_html(charges=12, mult=3), capture_dom_guard_js=bucket)
+                client = _MultiClient(driver, timestamp=now_ts)
+                bridge = _open_bridge(Path(td), client)
+                try:
+                    bridge.handle_command({"command": "activate_transmitter", "play_count": play_cnt, "dry_run": True})
+                finally:
+                    bridge.close()
+        self.assertTrue(captured_x5 and captured_x10)
+        js_x5, js_x10 = captured_x5[0], captured_x10[0]
+
+        harness = """
+        const fs = require('fs');
+        const cfg = JSON.parse(fs.readFileSync(0, 'utf8'));
+        const mkBtn = (id, text, par) => ({
+          id,
+          innerText: text,
+          textContent: text,
+          disabled: false,
+          style: {display: '', visibility: ''},
+          parentElement: par,
+          getAttribute: () => null,
+          querySelector: () => cfg.hasUp ? {} : null,
+        });
+        const formPar = {
+          tagName: 'FORM',
+          innerText: 'charges: 12 Urplasma 0',
+          textContent: 'charges: 12 Urplasma 0',
+          querySelectorAll: (sel) => (sel === 'button' ? [btn] : (sel === 'a' ? [{}] : [])),
+          querySelector: () => null,
+        };
+        const btn = mkBtn(cfg.btnId, cfg.btnText, cfg.parentKind === 'form' ? formPar : null);
+        const srcEl = cfg.idtSrc === null ? null : {value: String(cfg.idtSrc)};
+        const kFreiEl = cfg.kFrei === null ? null : {innerText: 'charges: ' + cfg.kFrei};
+        global.window = {
+          _freeSpins: cfg.freeSpins,
+          getComputedStyle: () => ({display: 'inline-block', visibility: 'visible'}),
+        };
+        global.document = {
+          getElementById: (id) => {
+            if (id === 'tm.form') {
+              return {
+                querySelector: (sel) => sel.indexOf('idtSrc') !== -1 ? srcEl : null,
+              };
+            }
+            if (id === cfg.btnId) return btn;
+            return null;
+          },
+          querySelector: (sel) => sel.indexOf('k-frei') !== -1 ? kFreiEl : null,
+        };
+        const fn = new Function(cfg.script);
+        process.stdout.write(JSON.stringify(fn()));
+        """
+        dom_cases = [
+            (
+                "missing_idtSrc",
+                js_x5,
+                {"btnId": "tm.submit.1", "btnText": "FREE x5", "idtSrc": None, "kFrei": 12, "freeSpins": 12},
+                False,
+            ),
+            (
+                "wrong_idtSrc",
+                js_x5,
+                {"btnId": "tm.submit.1", "btnText": "FREE x5", "idtSrc": 2, "kFrei": 12, "freeSpins": 12},
+                False,
+            ),
+            (
+                "k_frei_low_even_when_js_high",
+                js_x5,
+                {"btnId": "tm.submit.1", "btnText": "FREE x5", "idtSrc": 1, "kFrei": 3, "freeSpins": 12},
+                False,
+            ),
+            (
+                "js_free_spins_low_even_when_k_frei_high",
+                js_x5,
+                {"btnId": "tm.submit.1", "btnText": "FREE x5", "idtSrc": 1, "kFrei": 12, "freeSpins": 3},
+                False,
+            ),
+            (
+                "missing_free_label_bare_x5",
+                js_x5,
+                {"btnId": "tm.submit.1", "btnText": "x5", "idtSrc": 1, "kFrei": 12, "freeSpins": 12},
+                False,
+            ),
+            (
+                "free_x10_plus_price_digits",
+                js_x10,
+                {"btnId": "tm.submit.2", "btnText": "FREE x10 + 50", "idtSrc": 1, "kFrei": 12, "freeSpins": 12},
+                False,
+            ),
+            (
+                "valid_form_parent_x10",
+                js_x10,
+                {
+                    "btnId": "tm.submit.2",
+                    "btnText": "FREE x10",
+                    "idtSrc": 1,
+                    "kFrei": 12,
+                    "freeSpins": 12,
+                    "parentKind": "form",
+                },
+                True,
+            ),
+        ]
+        for label, script, dom_cfg, exp_ok in dom_cases:
+            with self.subTest(case=label):
+                payload = json.dumps({"script": script, "hasUp": False, **dom_cfg})
+                proc = subprocess.run(
+                    [node_bin, "-e", harness],
+                    input=payload,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                out = json.loads(proc.stdout)
+                self.assertEqual(out.get("ok"), exp_ok, f"{label}: {out}")
+
+    def test_html_parser_requires_free_label_and_rejects_extra_digits_on_free_button(self) -> None:
+        now_ts = datetime(2026, 11, 29, 13, 0, 0, tzinfo=timezone.utc).timestamp()
+        bare_x10 = _multi_tm_html(charges=12, mult=3).replace(
+            '<button type="button" id="tm.submit.2"><span class="buy__label">FREE</span><span>x10</span></button>',
+            '<button type="button" id="tm.submit.2"><span>x10</span></button>',
+        )
+        digit_x10 = _multi_tm_html(charges=12, mult=3).replace(
+            '<button type="button" id="tm.submit.2"><span class="buy__label">FREE</span><span>x10</span></button>',
+            '<button type="button" id="tm.submit.2"><span class="buy__label">FREE</span><span>x10 + 50</span></button>',
+        )
+        gratis_x5 = _multi_tm_html(charges=12, mult=3).replace(
+            '<span class="buy__label">FREE</span><span>x5</span>',
+            '<span class="buy__label">GRATIS</span><span>x5</span>',
+        )
+        single_free_plus_50 = _multi_tm_html(charges=12, mult=3).replace(
+            '<button type="button" id="tm.submit"><span class="buy__label">FREE</span><span class="buy__inner"> activate immediately </span></button>',
+            '<button type="button" id="tm.submit"><span class="buy__label">FREE</span><span>+ 50</span></button>',
+        )
+        parsed_single = parse_transmitter_page(single_free_plus_50)
+        self.assertTrue(parsed_single["has_urplasma_cost"])
+        self.assertFalse(parsed_single["can_activate_free"])
+
+        for label, html, play_cnt, is_dry, exp_ok in (
+            ("bare_x10_no_free_label", bare_x10, 10, True, False),
+            ("free_x10_plus_50", digit_x10, 10, True, False),
+            ("single_free_plus_50", single_free_plus_50, 1, False, False),
+            ("gratis_x5_allowed", gratis_x5, 5, True, True),
+        ):
+            with (
+                self.subTest(case=label),
+                tempfile.TemporaryDirectory() as td,
+                mock.patch("time.time", return_value=now_ts),
+            ):
+                driver = _MultiDriver(initial_html=html)
+                client = _MultiClient(driver, timestamp=now_ts)
+                bridge = _open_bridge(Path(td), client)
+                try:
+                    res = bridge.handle_command(
+                        {"command": "activate_transmitter", "play_count": play_cnt, "dry_run": is_dry}
+                    )
+                    self.assertEqual(res["validated"], exp_ok, f"{label}: {res}")
+                    self.assertFalse(res["executed"], label)
+                    self.assertEqual(driver.clicked_ids, [], label)
+                    if play_cnt in (5, 10):
+                        self.assertEqual(res["guard_verdict"]["allowed"], exp_ok, label)
+                finally:
+                    bridge.close()
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ TM_BUTTON_ID_BY_PLAY_COUNT: dict[int, str] = {
 }
 
 _FREE_LABEL_RE = re.compile(r"\b(?:free|gratis|kostenlos|frei)\b", re.IGNORECASE)
+_MULTI_TIER_TOKEN_RE = re.compile(r"\b(?:x\s*(?:5|10)|(?:5|10)\s*x)\b", re.IGNORECASE | re.ASCII)
 _PRICE_TEXT_RE = re.compile(
     r"(?:\b(?:activate\s+for|aktivieren\s+f[uü]r)\b|\b\d+\s*(?:up|urplasma)\b|\burplasma\b)",
     re.IGNORECASE,
@@ -32,7 +33,8 @@ def _has_urplasma_marker_in_tag(tag: Tag) -> bool:
     txt = tag_text(tag)
     if _PRICE_TEXT_RE.search(txt):
         return True
-    if _BARE_DIGIT_RE.search(txt) and not _FREE_LABEL_RE.search(txt):
+    stripped = _MULTI_TIER_TOKEN_RE.sub(" ", txt)
+    if _BARE_DIGIT_RE.search(stripped):
         return True
     return False
 
@@ -47,6 +49,7 @@ def inspect_transmitter_button_controls(html: object, *, play_count: int = 1) ->
         "button_present": False,
         "button_visible_html": False,
         "button_disabled": False,
+        "button_has_free_label": False,
         "button_text": "",
         "button_has_urplasma": False,
         "adjacent_has_urplasma": False,
@@ -66,6 +69,7 @@ def inspect_transmitter_button_controls(html: object, *, play_count: int = 1) ->
     disabled = btn.has_attr("disabled") or attr_str(btn, "aria-disabled").strip().lower() == "true"
     out["button_disabled"] = bool(disabled)
     out["button_visible_html"] = bool(not disabled and not _HIDDEN_STYLE_RE.search(style))
+    out["button_has_free_label"] = bool(_FREE_LABEL_RE.search(btn_txt))
     out["button_text"] = btn_txt
     out["button_has_urplasma"] = _has_urplasma_marker_in_tag(btn)
     parent = btn.parent
@@ -73,11 +77,15 @@ def inspect_transmitter_button_controls(html: object, *, play_count: int = 1) ->
         p_style = attr_str(parent, "style")
         if _HIDDEN_STYLE_RE.search(p_style):
             out["button_visible_html"] = False
-        if len(parent.find_all("button")) <= 1:
+        if len(parent.find_all("button")) <= 1 and not parent.find_all("a"):
             out["adjacent_has_urplasma"] = _has_urplasma_marker_in_tag(parent)
             out["adjacent_text"] = tag_text(parent)
         else:
-            adj_tags = [t for t in (btn.previous_sibling, btn.next_sibling) if isinstance(t, Tag)]
+            adj_tags = [
+                t
+                for t in (btn.previous_sibling, btn.next_sibling)
+                if isinstance(t, Tag) and t.name not in ("a", "button")
+            ]
             out["adjacent_has_urplasma"] = any(_has_urplasma_marker_in_tag(t) for t in adj_tags)
             out["adjacent_text"] = " ".join(tag_text(t) for t in adj_tags).strip()
     return out
