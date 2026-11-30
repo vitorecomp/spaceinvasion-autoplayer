@@ -10,14 +10,15 @@ import pytest
 
 from backend.core.browser_restart import (
     EVENT_SESSION_RELOGIN,
+    RESULT_FAILED,
     evaluate_browser_restart_readiness,
 )
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
 from backend.core.page_purpose import note_page_views
 from backend.runtime.bridge import GameApiBridge
-from backend.session.auth import SpaceInvasionAuthError
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, TwoFactorRequiredError
 from backend.session.browser import BrowserLoginResult
-from backend.session.limiter import PageViewLimiter
+from backend.session.limiter import PageViewLimiter, RateLimitError
 
 
 def _sample_state(*, now_ts: float) -> GameState:
@@ -74,6 +75,8 @@ def _install_relogin_harness(
         "in_game": True,
         "login_calls": 0,
         "already_flags": list(reused_flags or [False, True, False]),
+        "login_exc": None,
+        "login_exc_pages": 1,
     }
 
     class _FakeClient:
@@ -107,6 +110,12 @@ def _install_relogin_harness(
     def _fake_login_with_browser(**_kw: object) -> BrowserLoginResult:
         idx = int(live["login_calls"])
         live["login_calls"] = idx + 1
+        exc_obj = live.get("login_exc")
+        if isinstance(exc_obj, BaseException):
+            exc_pages = int(live.get("login_exc_pages", 0) or 0)
+            if exc_pages > 0:
+                note_page_views(exc_pages)
+            raise exc_obj
         flags = live["already_flags"]
         reused = bool(flags[min(idx, len(flags) - 1)]) if isinstance(flags, list) and flags else False
         note_page_views(2 if not reused else 1)
@@ -177,6 +186,12 @@ def test_session_relogin_preserves_restart_timers_and_notifies_from_3rd_in_12h(
         live["in_game"] = False
         r1 = bridge.handle_command({"command": "ensure_session"})
         assert r1["ok"] is True
+        ev1 = bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_RELOGIN,), limit=20)[-1]
+        assert ev1["details"]["form_submitted"] is True
+        assert ev1["details"]["portal_session_reused"] is False
+        assert ev1["details"]["login_method"] == "form_submitted"
+        assert ev1["details"]["pages_loaded"] >= 1
+        assert ev1["details"]["pages_loaded"] == 2
         assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
         assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor_ts
         assert bridge.get_bot_control()["browser_restart"]["next_restart_ts"] == saved_next_ts
@@ -355,3 +370,137 @@ def test_session_age_measured_and_exposed_without_altering_restart_schedule(
         assert dry["next_restart_ts"] == pytest.approx(base_anchor + 14_400.0, abs=1.0)
     finally:
         bridge.close()
+
+
+def test_ensure_session_failure_records_failed_relogin_with_pages_and_startup_publishes_snapshot(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, live = _install_relogin_harness(tmp_path, monkeypatch, pg_dsn=pg_dsn, boot_id="boot-stable-fail")
+    try:
+        saved_anchor = bridge.ctx.browser_restart.timer_anchor_ts
+        saved_restart_ts = bridge.ctx.browser_restart.last_restart_ts
+
+        # Calling ensure_session when already in game performs no login and writes no relogin event.
+        live["in_game"] = True
+        assert bridge.handle_command({"command": "ensure_session"})["ok"] is True
+        assert bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_RELOGIN,), limit=20) == []
+
+        # 2FA failure during ensure_session records failed session_relogin with real page count and preserves timers.
+        live["in_game"] = False
+        live["login_exc"] = TwoFactorRequiredError("Account requires a 2FA code.")
+        live["login_exc_pages"] = 2
+        with pytest.raises(TwoFactorRequiredError):
+            bridge.handle_command({"command": "ensure_session"})
+        ev_2fa = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_RELOGIN,))
+        assert ev_2fa is not None
+        assert ev_2fa["source"] == "session_loss"
+        assert ev_2fa["details"]["fresh_login"] is True
+        assert ev_2fa["details"]["boot_id_unchanged"] is True
+        assert ev_2fa["details"]["result"] == RESULT_FAILED
+        assert ev_2fa["details"]["pages_loaded"] == 2
+        assert "2fa" in str(ev_2fa["details"]["error"]).lower()
+        assert bridge.ctx.bot_control.get("paused") is True
+        assert bridge.ctx.bot_control.get("login_blocked") is True
+        assert bridge.ctx.browser_restart.last_restart_ts == saved_restart_ts
+        assert bridge.ctx.browser_restart.timer_anchor_ts == saved_anchor
+
+        # Resume -> anti-bot failure during ensure_session also records failed session_relogin cleanly.
+        bridge.handle_command({"command": "bot_control", "paused": False})
+        live["login_exc"] = AntiBotChallengeError("Turnstile challenge detected.")
+        live["login_exc_pages"] = 1
+        with pytest.raises(AntiBotChallengeError):
+            bridge.handle_command({"command": "ensure_session"})
+        evs_fail = bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_RELOGIN,), limit=20)
+        assert len(evs_fail) == 2
+        assert evs_fail[-1]["details"]["result"] == RESULT_FAILED
+        assert evs_fail[-1]["details"]["pages_loaded"] == 1
+        assert bridge.ctx.bot_control.get("captcha_blocked") is True
+
+        # Resume -> rate-limit cooldown raises cleanly without emitting an extra failed relogin event.
+        bridge.handle_command({"command": "bot_control", "paused": False})
+        live["login_exc"] = RateLimitError("Rate limit active", retry_after=15.0)
+        with pytest.raises(RateLimitError):
+            bridge.handle_command({"command": "ensure_session"})
+        assert len(bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_RELOGIN,), limit=20)) == 2
+    finally:
+        bridge.close()
+
+    # Startup fresh login publishes initial snapshot immediately so `/dashboard` does not show null until 1st tick.
+    import bin.game_api as game_api_cli
+    from backend.runtime.bridge._helpers import ensure_debug_browser_ready
+
+    sessions_dir2 = tmp_path / "sessions_startup"
+    sessions_dir2.mkdir(parents=True, exist_ok=True)
+    env_file2 = _write_env_file(tmp_path / ".env_startup")
+    captured_dash: list[dict[str, object]] = []
+
+    class _FakeServer:
+        def serve_forever(self) -> None:
+            return None
+
+        def server_close(self) -> None:
+            return None
+
+    class _FakeStartupClient:
+        def __enter__(self) -> _FakeStartupClient:
+            return self
+
+        def __exit__(self, *_a: object) -> bool:
+            return False
+
+        def ensure_in_game(self, priority: str = "normal") -> None:
+            raise SpaceInvasionAuthError("startup needs login")
+
+    def _fake_startup_login(**_kw: object) -> BrowserLoginResult:
+        return BrowserLoginResult(
+            account_name="default",
+            email="tester@example.com",
+            final_url="https://uni31.spaceinvasion.bitmeup.com/indexGame.es?sid=testsess",
+            page_title="SpaceInvasion",
+            profile_dir=tmp_path / "profile_startup",
+            cookie_path=sessions_dir2 / "default.json",
+            cookie_names=("si_sess",),
+            already_logged_in=False,
+            entered_universe="31",
+            debug_address="127.0.0.1:9222",
+        )
+
+    def _fake_prepare(args: object) -> tuple[bool, None]:
+        _ = args
+        ensure_debug_browser_ready(debug_port=9222, env_file=env_file2, account="default", sessions_dir=sessions_dir2)
+        return True, None
+
+    def _fake_create_server(bridge_obj: GameApiBridge, **_kw: object) -> _FakeServer:
+        captured_dash.append(bridge_obj.views.dashboard(refresh=False))
+        return _FakeServer()
+
+    monkeypatch.setenv("SPACEINVASION_SESSIONS_DIR", str(sessions_dir2))
+    monkeypatch.setattr("backend.runtime.bridge._helpers.is_debug_port_open", lambda *_a, **_kw: True)
+    monkeypatch.setattr("backend.runtime.bridge._helpers.GameBrowserClient.attach", lambda **_kw: _FakeStartupClient())
+    monkeypatch.setattr("backend.runtime.bridge._helpers.login_with_browser", _fake_startup_login)
+    monkeypatch.setattr(game_api_cli, "_prepare_browser_or_defer", _fake_prepare)
+    monkeypatch.setattr(game_api_cli, "create_api_server", _fake_create_server)
+
+    rc = game_api_cli.main(
+        [
+            "--env-file",
+            str(env_file2),
+            "--db-backend",
+            "postgres",
+            "--db-url",
+            pg_dsn,
+            "--account",
+            "default",
+            "--log-dir",
+            str(tmp_path / "logs_startup"),
+        ]
+    )
+    assert rc == 0
+    assert len(captured_dash) == 1
+    boot_br = captured_dash[0]["browser_restart"]
+    assert isinstance(boot_br, dict)
+    assert isinstance(boot_br["last_login_ts"], float)
+    assert boot_br["last_login_ts"] > 0.0
+    assert isinstance(boot_br["session_age_seconds"], float)
