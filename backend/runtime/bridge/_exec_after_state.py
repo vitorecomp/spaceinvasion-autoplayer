@@ -278,9 +278,8 @@ def refresh_after_state_and_plan(
         res.action.kind in _NO_REREAD_KINDS
         or (cmd_paused and not isinstance(res_updated, GameState) and res.action.kind != "SPY")
     ):
-        next_st = res_updated if (is_p0_escape_action(res.action) and isinstance(res_updated, GameState)) else state
         after_state = state_cache.record_state(
-            next_st,
+            state,
             fetched_buildings=ctx.last_buildings_fetched,
             fetched_home=False,
             observed_active_planet=False,

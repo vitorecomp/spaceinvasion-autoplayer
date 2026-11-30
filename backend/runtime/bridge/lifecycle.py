@@ -169,9 +169,11 @@ class BridgeLifecycleService:
         ):
             return
         now_wall, now_mono = time.time(), time.monotonic()
-        if self._prune_ledgers_fn is not None:
-            self._prune_ledgers_fn(now_wall)
-        db.save_runtime_state(build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono), ts=now_wall)
+        with ctx.state_lock:
+            if self._prune_ledgers_fn is not None:
+                self._prune_ledgers_fn(now_wall)
+            payload = build_runtime_state_payload(ctx, now_wall=now_wall, now_mono=now_mono)
+        db.save_runtime_state(payload, ts=now_wall)
 
     def record_antibot_pause(self, exc: BaseException) -> None:
         """Auto-pause automation on CAPTCHA/anti-bot detection and raise a persistent UI alert."""

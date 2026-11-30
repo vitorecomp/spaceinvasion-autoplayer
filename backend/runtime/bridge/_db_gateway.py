@@ -69,6 +69,7 @@ class RuntimeDatabaseGateway(
         self._change_lock = threading.Lock()
         self._change_counter = 0
         self._last_slot_history_sig: tuple[float, tuple[str, ...]] | None = None
+        self._last_recorded_exec_action_id = 0
         if run_startup_maintenance:
             run_gateway_startup_maintenance(self._store)
 

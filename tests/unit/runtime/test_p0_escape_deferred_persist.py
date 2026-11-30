@@ -109,8 +109,33 @@ def test_p0_deferred_persist_sync_events_in_lock_out_of_lock_and_flush_barrier()
             persist_gate.wait(timeout=5.0)
             return orig_snap(*args, **kwargs)  # type: ignore[arg-type]
 
+        def _other_thread_can_acquire_state_lock() -> bool:
+            acquired_res = [False]
+
+            def _probe() -> None:
+                got = ctx.state_lock.acquire(blocking=False)
+                if got:
+                    ctx.state_lock.release()
+                acquired_res[0] = got
+
+            probe_t = threading.Thread(target=_probe, daemon=True)
+            probe_t.start()
+            probe_t.join(timeout=2.0)
+            return acquired_res[0]
+
+        prune_orig = h.bridge.lifecycle._prune_ledgers_fn
+        prune_state_lock_busy: list[bool] = []
+
+        def _wrap_prune(now_wall: float) -> None:
+            prune_state_lock_busy.append(not _other_thread_can_acquire_state_lock())
+            if prune_orig is not None:
+                prune_orig(now_wall)
+
+        h.bridge.lifecycle._prune_ledgers_fn = _wrap_prune  # type: ignore[method-assign]
+
         def _wrap_save_rt(*args: object, **kwargs: object) -> object:
             lock_states.append(("save_runtime_state", ctx.lock.locked(), threading.current_thread().name))
+            lock_states.append(("save_runtime_state_state_lock", not _other_thread_can_acquire_state_lock(), "probe"))
             return orig_save_rt(*args, **kwargs)  # type: ignore[arg-type]
 
         db.record_action = _wrap_action  # type: ignore[method-assign]
@@ -157,6 +182,9 @@ def test_p0_deferred_persist_sync_events_in_lock_out_of_lock_and_flush_barrier()
         read_end_idx = next(i for i, (k, _, _) in enumerate(lock_states) if k == "next_reader_end")
         assert lock_states[snap_idx][1] is False, f"lock_states={lock_states}"
         assert lock_states[save_idx][1] is False, f"lock_states={lock_states}"
+        assert prune_state_lock_busy and all(prune_state_lock_busy)
+        state_lock_idx = next(i for i, (k, _, _) in enumerate(lock_states) if k == "save_runtime_state_state_lock")
+        assert lock_states[state_lock_idx][1] is False, "state_lock must be released before save_runtime_state DB I/O"
         assert snap_idx < read_end_idx and save_idx < read_end_idx
 
 
@@ -234,3 +262,176 @@ def test_p0_post_crash_recovery_before_deferred_flush_rebuilds_cleanly() -> None
             assert {k: v for k, v in fresh_p101["ships"].items() if v > 0} == {"s9": 40}
         finally:
             bridge2.close()
+
+
+def test_p0_post_crash_recovery_uses_list_ledger_without_message_ships() -> None:
+    """When action_history.message lacks ship counts, cold boot reads exact ships from list `escape_recall_ledger`."""
+    clock = FakeClock(initial=datetime(2026, 11, 26, 16, 0, 0, tzinfo=timezone.utc).timestamp())
+    srv = _build_hostile_server(
+        clock,
+        hub_ships={"s1": 15, "s4": 3, "s9": 40},
+        colony_ships={"s1": 20},
+        hostile_target=("02:380:12", "StarHub"),
+    )
+    cfg = StrategyConfig(allow_fleetsave=True, allow_multi_planet=True, planner_mode="priority")
+    with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+        assert h.bridge is not None and h.bridge.ctx.db is not None
+        h.api.get_state(include_buildings=True)
+        orig_record_action = h.bridge.ctx.db.record_action
+
+        def _record_action_without_ships(*args: object, **kwargs: object) -> object:
+            cleaned_kw = dict(kwargs)
+            cleaned_kw["message"] = "Launched P0 escape flight cleanly"
+            return orig_record_action(*args, **cleaned_kw)  # type: ignore[arg-type]
+
+        def _crash_on_deferred(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("Simulated crash before snapshot commit")
+
+        h.bridge.ctx.db.record_action = _record_action_without_ships  # type: ignore[method-assign]
+        h.bridge.ctx.db.record_state_snapshot = _crash_on_deferred  # type: ignore[method-assign]
+        h.bridge.ctx.db.save_runtime_state = _crash_on_deferred  # type: ignore[method-assign]
+
+        clock.advance(5.0)
+        res = h.api.send_command(
+            {
+                "command": "escape_flight",
+                "planet_id": 101,
+                "target_coords": "02:379:06",
+                "speed_pct": 100,
+                "reason": "Hostile attack inbound (urgent escape)",
+            }
+        )
+        assert res["executed"] is True
+        threading.Event().wait(0.08)
+        ledger = h.bridge.ctx.db.load_meta_json("escape_recall_ledger")
+        assert isinstance(ledger, dict) and isinstance(ledger.get("entries"), list) and len(ledger["entries"]) >= 1
+
+        assert h.http_server is not None
+        h.http_server.shutdown()
+        h.http_server.server_close()
+        h.http_server = None
+        h.bridge.ctx.db_closed = True
+        h.bridge.ctx.db.close()
+        h.bridge = None
+
+        bridge2 = GameApiBridge(
+            debug_port=0,
+            env_file=h.env_file,  # type: ignore[arg-type]
+            account="e2e_test",
+            config_path=h.config_path,
+            log_dir=h.log_dir,
+            db_path=h.db_path,
+            client_factory=h._make_client,
+            ensure_session_fn=h._ensure_session,
+        )
+        try:
+            assert bridge2.ctx.last_state is not None
+            rebuilt_p = next(p for p in bridge2.ctx.last_state.planets if p.planet_id == 101)
+            assert rebuilt_p.ships == {"s9": 40}
+            assert bridge2.ctx.last_snapshot_at < 0.0
+        finally:
+            bridge2.close()
+
+
+def test_p0_no_double_deduction_after_snapshot_commit_and_clean_restart() -> None:
+    """Escapes already persisted in `latest_game_state` never deduct twice across snapshot-crash or clean reboot."""
+    clock = FakeClock(initial=datetime(2026, 11, 26, 16, 0, 0, tzinfo=timezone.utc).timestamp())
+    srv = _build_hostile_server(
+        clock,
+        hub_ships={"s16": 50, "s9": 40},
+        colony_ships={"s1": 20},
+        hostile_target=("02:380:12", "StarHub"),
+    )
+    cfg = StrategyConfig(allow_fleetsave=True, allow_multi_planet=True, planner_mode="priority")
+    with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
+        assert h.bridge is not None and h.bridge.ctx.db is not None
+        h.api.get_state(include_buildings=True)
+        orig_record_action = h.bridge.ctx.db.record_action
+        snap_committed = threading.Event()
+
+        def _action_after_state_ts(*args: object, **kwargs: object) -> object:
+            # Force action_history.ts slightly ahead of updated_state.timestamp (and round(snap_wall, 3))
+            clock.advance(0.02)
+            cleaned_kw = dict(kwargs)
+            cleaned_kw["ts"] = clock.time()
+            return orig_record_action(*args, **cleaned_kw)  # type: ignore[arg-type]
+
+        orig_snap = h.bridge.ctx.db.record_state_snapshot
+
+        def _snap_then_crash_before_rt(*args: object, **kwargs: object) -> object:
+            res_s = orig_snap(*args, **kwargs)  # type: ignore[arg-type]
+            snap_committed.set()
+            return res_s
+
+        def _crash_on_runtime_state(*_args: object, **_kwargs: object) -> object:
+            raise RuntimeError("Simulated crash between record_state_snapshot and save_runtime_state")
+
+        h.bridge.ctx.db.record_action = _action_after_state_ts  # type: ignore[method-assign]
+        h.bridge.ctx.db.record_state_snapshot = _snap_then_crash_before_rt  # type: ignore[method-assign]
+        h.bridge.ctx.db.save_runtime_state = _crash_on_runtime_state  # type: ignore[method-assign]
+
+        clock.advance(5.0)
+        res = h.api.send_command(
+            {
+                "command": "escape_flight",
+                "planet_id": 101,
+                "target_coords": "02:379:06",
+                "speed_pct": 100,
+                "reason": "Hostile attack inbound (urgent escape)",
+            }
+        )
+        assert res["executed"] is True
+        assert snap_committed.wait(timeout=3.0)
+        threading.Event().wait(0.08)
+
+        persisted_after_snap = h.bridge.ctx.db.load_latest_game_state()
+        assert persisted_after_snap is not None
+        expected_p101_ships = dict(next(p for p in persisted_after_snap.planets if p.planet_id == 101).ships)
+        launched_s16 = sum(int(f["ships"].get("s16", 0)) for f in srv.launched_fleets)
+        assert launched_s16 > 0
+        assert expected_p101_ships.get("s16", 0) == 50 - launched_s16
+
+        assert h.http_server is not None
+        h.http_server.shutdown()
+        h.http_server.server_close()
+        h.http_server = None
+        h.bridge.ctx.db_closed = True
+        h.bridge.ctx.db.close()
+        h.bridge = None
+
+        # Part A: Reboot after crash between record_state_snapshot and save_runtime_state -> 0 double deduction.
+        bridge2 = GameApiBridge(
+            debug_port=0,
+            env_file=h.env_file,  # type: ignore[arg-type]
+            account="e2e_test",
+            config_path=h.config_path,
+            log_dir=h.log_dir,
+            db_path=h.db_path,
+            client_factory=h._make_client,
+            ensure_session_fn=h._ensure_session,
+        )
+        try:
+            assert bridge2.ctx.last_state is not None
+            hyd_p101 = next(p for p in bridge2.ctx.last_state.planets if p.planet_id == 101)
+            assert dict(hyd_p101.ships) == expected_p101_ships
+            # Part B: Clean save + shutdown -> subsequent clean reboot ALSO keeps exact remaining ships.
+            bridge2.lifecycle.persist_runtime_state()
+        finally:
+            bridge2.close()
+
+        bridge3 = GameApiBridge(
+            debug_port=0,
+            env_file=h.env_file,  # type: ignore[arg-type]
+            account="e2e_test",
+            config_path=h.config_path,
+            log_dir=h.log_dir,
+            db_path=h.db_path,
+            client_factory=h._make_client,
+            ensure_session_fn=h._ensure_session,
+        )
+        try:
+            assert bridge3.ctx.last_state is not None
+            clean_p101 = next(p for p in bridge3.ctx.last_state.planets if p.planet_id == 101)
+            assert dict(clean_p101.ships) == expected_p101_ships
+        finally:
+            bridge3.close()

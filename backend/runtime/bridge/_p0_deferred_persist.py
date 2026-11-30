@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 import contextlib
 from dataclasses import replace
 import re
@@ -109,19 +109,33 @@ def _deduct_escape_ships_from_state(
     return state, False
 
 
-def _find_ledger_ships(ledger_raw: object, *, pid: int | None, coords: str, min_ts: float) -> dict[str, int]:
+def _find_ledger_ships(
+    ledger_raw: object,
+    *,
+    pid: int | None,
+    coords: str,
+    min_ts: float,
+    row_ts: float | None = None,
+) -> dict[str, int]:
     if not isinstance(ledger_raw, Mapping):
         return {}
     entries = ledger_raw.get("entries")
-    if not isinstance(entries, Mapping):
+    if isinstance(entries, Mapping):
+        iter_entries = list(entries.values())
+    elif isinstance(entries, Sequence) and not isinstance(entries, (str, bytes, bytearray)):
+        iter_entries = list(entries)
+    else:
         return {}
     norm_c = normalize_coords(coords)
-    for ent in entries.values():
+    best_ships: dict[str, int] = {}
+    best_score: float | None = None
+    for ent in iter_entries:
         if not isinstance(ent, Mapping):
             continue
         ent_pid = coerce_int(ent.get("planet_id"), 0)
         ent_c = normalize_coords(str(ent.get("origin_coords") or ""))
-        if coerce_finite_float(ent.get("launched_ts"), 0.0) < min_ts:
+        launched_ts = coerce_finite_float(ent.get("launched_ts"), 0.0)
+        if launched_ts < min_ts:
             continue
         if (pid and ent_pid == pid) or (norm_c and ent_c == norm_c):
             raw_ships = ent.get("ships")
@@ -132,8 +146,11 @@ def _find_ledger_ships(ledger_raw: object, *, pid: int | None, coords: str, min_
                     if coerce_int(v, 0) > 0
                 }
                 if parsed:
-                    return parsed
-    return {}
+                    score = abs(launched_ts - row_ts) if row_ts is not None else -launched_ts
+                    if best_score is None or score < best_score:
+                        best_score = score
+                        best_ships = parsed
+    return best_ships
 
 
 def reconcile_post_crash_escape_actions(
@@ -149,7 +166,14 @@ def reconcile_post_crash_escape_actions(
     gs_ts = coerce_finite_float(persisted_gs.timestamp, 0.0) if persisted_gs is not None else 0.0
     eff_snap_ts = max(snap_wall, gs_ts)
     try:
-        esc_rows = db.get_executed_escape_actions(since_ts=max(0.0, eff_snap_ts - 5.0), limit=5)
+        hwm_raw: object = db.load_meta_json("escape_snapshot_hwm")
+    except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
+        hwm_raw = None
+    hwm_action_id = coerce_int(hwm_raw.get("action_id"), 0) if isinstance(hwm_raw, Mapping) else 0
+    hwm_ts = coerce_finite_float(hwm_raw.get("ts"), 0.0) if isinstance(hwm_raw, Mapping) else 0.0
+    query_since = max(0.0, min(eff_snap_ts, hwm_ts) - 5.0) if hwm_ts > 0.0 else max(0.0, eff_snap_ts - 5.0)
+    try:
+        esc_rows = db.get_executed_escape_actions(since_ts=query_since, limit=5)
     except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
         return persisted_gs, False
     if not esc_rows:
@@ -161,16 +185,29 @@ def reconcile_post_crash_escape_actions(
     except (AttributeError,) + BRIDGE_RUNTIME_ERRORS:
         ledger_raw = None
     for row in reversed(esc_rows):
+        row_id = coerce_int(row.get("id"), 0)
         row_ts = coerce_finite_float(row.get("ts"), 0.0)
-        if row_ts < eff_snap_ts - 0.001:
-            continue
-        if row_ts > eff_snap_ts + 0.001:
+        if hwm_action_id > 0 and row_id > 0:
+            if row_id <= hwm_action_id:
+                continue
             needs_invalidate = True
+        else:
+            if row_ts < eff_snap_ts - 0.001:
+                continue
+            if row_ts > eff_snap_ts + 0.001:
+                needs_invalidate = True
         if reconciled_state is not None:
             raw_pid = row.get("planet_id")
             pid = coerce_int(raw_pid, 0) or None
             coords = str(row.get("planet_coords") or "")
-            ships_sent = _find_ledger_ships(ledger_raw, pid=pid, coords=coords, min_ts=eff_snap_ts - 5.0)
+            min_ts = (min(eff_snap_ts, row_ts) - 5.0) if row_ts > 0.0 else (eff_snap_ts - 5.0)
+            ships_sent = _find_ledger_ships(
+                ledger_raw,
+                pid=pid,
+                coords=coords,
+                min_ts=min_ts,
+                row_ts=row_ts if row_ts > 0.0 else None,
+            )
             if not ships_sent:
                 ships_sent = _parse_escape_action_ships(row)
             if ships_sent:
