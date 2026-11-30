@@ -967,6 +967,7 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
         try:
             commands_seen: list[str] = []
             plan_ages_seen: list[object] = []
+            spy_ages_seen: list[object] = []
             bot_ctrl_calls_during_tick = 0
 
             class _RealBridgeSpyProxy:
@@ -1008,6 +1009,9 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
                             ]
                         )
                         return {**real_plan, "effective_planner_mode": "ai_planner", "actions": rem}
+                    if cmd == "spy":
+                        # Two real spies of 140s each cross the 150s spy-watch threshold without updating home obs.
+                        clock.advance(140.0)
                     res = real_cli.send_command(payload)
                     if cmd == "spy":
                         assert res["executed"] is True
@@ -1015,8 +1019,7 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
                         assert "notifications" not in res
                         assert "seconds_since_last_valid_home_observation" in res
                         assert res["enemy_spy_watch_active"] is True
-                        # Two real spies of 140s each cross the 150s spy-watch threshold without updating home obs.
-                        clock.advance(140.0)
+                        spy_ages_seen.append(res["seconds_since_last_valid_home_observation"])
                     return res
 
                 def close(self) -> None:
@@ -1040,7 +1043,8 @@ def test_real_bridge_spy_does_not_refresh_home_obs_so_commander_fires_home_check
             assert bot_ctrl_calls_during_tick >= 1
             assert commands_seen.count("spy") == 3
             assert commands_seen.count("home_check") == 1
-            assert any(isinstance(a, (int, float)) and float(a) >= 275.0 for a in plan_ages_seen)
+            assert commands_seen[:4] == ["plan", "spy", "spy", "home_check"]
+            assert any(isinstance(a, (int, float)) and float(a) >= 275.0 for a in spy_ages_seen)
             home_views = [v for v in srv.page_view_log[views_before:] if v["action"] == "internalHome"]
             assert len(home_views) == 1
             bc_after = real_cli.get_bot_control()

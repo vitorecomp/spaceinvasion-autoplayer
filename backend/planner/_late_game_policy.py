@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping, MutableMapping
 
+from backend.core.account_end import normalize_account_end_utc
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.economy_focus import (
+    effective_payback_window_days,
+    resolve_economy_focus,
+    resolve_growth_payback_days,
+)
 
 LATE_GAME_DEFAULT_PB_DAYS: float = 14.0
 LATE_GAME_DEFAULT_PB_HOURS: float = LATE_GAME_DEFAULT_PB_DAYS * 24.0
@@ -140,6 +146,41 @@ def skip_priority_need_for_wait(
     return skipped_long_wait and not kept_short_wait
 
 
+def normalize_ai_focus_and_horizon(
+    merged: MutableMapping[str, object],
+    raw_map: Mapping[str, object],
+    *,
+    starbase_config: object | None,
+    explicit_weeks: bool,
+    explicit_discount: bool,
+    default_payback_days: float = 14.0,
+) -> None:
+    """Resolve `economy_focus`, effective payback window, end-date, and late-game horizon defaults in place."""
+    ef_src: object = (
+        merged if "economy_focus" in raw_map else (starbase_config if starbase_config is not None else merged)
+    )
+    merged["economy_focus"] = resolve_economy_focus(ef_src)
+    merged["economy_focus_growth_payback_days"] = resolve_growth_payback_days(
+        merged if "economy_focus_growth_payback_days" in raw_map else ef_src
+    )
+    merged["payback_window_days"] = (
+        min(365.0, max(0.0, coerce_finite_float(merged.get("payback_window_days"), default_payback_days)))
+        if "payback_window_days" in raw_map
+        else effective_payback_window_days(merged, default=default_payback_days)
+    )
+    merged["account_end_utc"] = normalize_account_end_utc(merged.get("account_end_utc", ""), strict=False)
+    eff_weeks, eff_disc = resolve_late_game_horizon_defaults(
+        coerce_finite_float(merged["payback_window_days"], default_payback_days),
+        valuation_mode=str(merged["planner_valuation"]),
+        has_end_date=bool(merged["account_end_utc"]),
+        current_weeks=coerce_int(merged["reward_weeks"], 26),
+        current_discount=coerce_finite_float(merged["weekly_discount"], 0.90),
+        explicit_weeks=explicit_weeks,
+        explicit_discount=explicit_discount,
+    )
+    merged["reward_weeks"], merged["weekly_discount"] = eff_weeks, eff_disc
+
+
 __all__ = [
     "LATE_GAME_BASE_REWARD_WEEKS",
     "LATE_GAME_BASE_WEEKLY_DISCOUNT",
@@ -157,6 +198,7 @@ __all__ = [
     "colony_reserve_max_wait_seconds",
     "is_late_game_horizon_hours",
     "is_late_game_payback_window",
+    "normalize_ai_focus_and_horizon",
     "resolve_late_game_horizon_defaults",
     "skip_priority_need_for_wait",
     "sync_late_game_horizon_into_params",

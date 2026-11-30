@@ -326,18 +326,18 @@ def _load_telemetry_streams(
     list[float],
     list[tuple[float, dict[str, tuple[object, object]]]],
 ]:
+    from scripts._scoreboard_battle_fallback import resolve_scoreboard_battles
+
     bat_rows = conn.execute(
-        "SELECT ts, coalesce(outcome, ''), pig_iron, metal, kryptonite, spice FROM battle_reports "
-        "WHERE ts >= %s AND ts < %s ORDER BY ts, id",
+        "SELECT ts, coalesce(outcome, ''), pig_iron, metal, kryptonite, spice, "
+        "0, coalesce(rounds, 0), coalesce(target_coords, ''), coalesce(loot_spice_eq, 0.0) "
+        "FROM battle_reports WHERE ts >= %s AND ts < %s ORDER BY ts, id",
         (prev_since, until),
     ).fetchall()
+    resolved_rows, _missing = resolve_scoreboard_battles(conn, bat_rows)
     battles = [
-        _BattleRec(
-            _f(r[0], 0.0),
-            str(r[1] or "").lower(),
-            {"pig_iron": _f(r[2], 0.0), "metal": _f(r[3], 0.0), "kryptonite": _f(r[4], 0.0), "spice": _f(r[5], 0.0)},
-        )
-        for r in bat_rows
+        _BattleRec(r[0], r[1].lower(), {"pig_iron": r[2], "metal": r[3], "kryptonite": r[4], "spice": r[5]})
+        for r in resolved_rows
     ]
     ev_rows = conn.execute(
         "SELECT ts, kind, details_json::text FROM runtime_events "

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 import time
 
 from backend.core.catalog.solar_power import SolarConfigLike, resolve_solar_params
@@ -10,6 +11,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState
 from backend.planner import ai as ai_mod
 from backend.planner import config_optimizer as co_mod
+from backend.planner.ai._payback import extract_prev_starbase_prices
 from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
@@ -20,6 +22,7 @@ from backend.runtime.bridge._planner_jobs_persist import (
     persist_ai_planner_result,
     persist_config_optimizer_result,
 )
+from backend.runtime.bridge._planner_jobs_state import get_active_ai_planner
 from backend.runtime.bridge._planner_proc import run_ai_in_subprocess
 
 
@@ -50,6 +53,7 @@ def build_bootstrap_co_params(
     co_params: dict[str, object] = dict(co_mod.DEFAULT_CONFIG_OPTIMIZER_PARAMS)
     co_params["max_planets"] = effective_max_planets(ctx, cfg=cfg)
     sync_solar_params(co_params, cfg)
+    co_params["ai_slot_saturation_enabled"] = bool(cfg.ai_slot_saturation_enabled)
     co_params["pad_generic_colonies"] = bool(base_params.get("pad_generic_colonies", False))
     co_params["reserved_floors_by_planet"] = reserved_floors
     co_params["planet_names"] = dict(custom_names)
@@ -76,13 +80,23 @@ def bootstrap_config_optimizer_for_ai(
     co_params = build_bootstrap_co_params(
         ctx, reserved_floors=reserved_floors, custom_names=custom_names, cfg=cfg, base_params=base_params
     )
+    co_state = display_state
+    co_rs = dict(co_state.raid_stats) if isinstance(co_state.raid_stats, Mapping) else {}
+    if "config_payback" not in co_rs:
+        co_rs["config_payback"] = {
+            "planner_valuation": str(cfg.planner_valuation),
+            "payback_window_days": float(cfg.payback_window_days),
+            "colony_escape_reserved_slots": int(cfg.colony_escape_reserved_slots),
+            "prev_starbase_prices": extract_prev_starbase_prices(get_active_ai_planner(ctx)),
+        }
+        co_state = replace(co_state, raid_stats=co_rs)
     t_co = time.monotonic()
     if progress_cb is not None:
         co_res = co_mod.run_config_optimizer(
-            display_state, universe_research_max=uni_max, params=co_params, progress_cb=progress_cb
+            co_state, universe_research_max=uni_max, params=co_params, progress_cb=progress_cb
         )
     else:
-        co_res = co_mod.run_config_optimizer(display_state, universe_research_max=uni_max, params=co_params)
+        co_res = co_mod.run_config_optimizer(co_state, universe_research_max=uni_max, params=co_params)
     co_elapsed = round((time.monotonic() - t_co) * 1000.0, 2)
     run_id = persist_co_fn(
         ctx,

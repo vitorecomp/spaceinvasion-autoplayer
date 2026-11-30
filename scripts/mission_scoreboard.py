@@ -34,7 +34,9 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
+import scripts._mission_scoreboard_lock_hold as _lh_mod  # noqa: E402
 from scripts._mission_scoreboard_metrics import (  # noqa: E402
     CHURN_RETURN_WINDOW_SECONDS,
     BattleRow,
@@ -67,6 +69,7 @@ from scripts._mission_scoreboard_metrics import (  # noqa: E402
     starbases_for_day,
 )
 from scripts._plan_outcomes_metrics import RESOURCES, PageSample, Period, SeriesRow  # noqa: E402
+from scripts._scoreboard_battle_fallback import resolve_scoreboard_battles  # noqa: E402
 
 LOG = logging.getLogger("mission_scoreboard")
 EXIT_OK, EXIT_ERROR, EXIT_USAGE = 0, 1, 2
@@ -86,17 +89,7 @@ _f = _msf.safe_float
 _num = _msf.fmt_num
 
 
-def _json_obj(value: object) -> dict[str, object]:
-    if isinstance(value, Mapping):
-        return {str(k): v for k, v in value.items()}
-    if isinstance(value, str) and value.strip():
-        try:
-            parsed = json.loads(value)
-        except ValueError:
-            return {}
-        if isinstance(parsed, Mapping):
-            return {str(k): v for k, v in parsed.items()}
-    return {}
+_json_obj = _lh_mod.json_obj
 
 
 def _json_list(value: object) -> list[object]:
@@ -153,8 +146,9 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
         ),
         "battles": (
             "SELECT ts, coalesce(outcome, '') AS outcome, pig_iron, metal, kryptonite, spice, "
-            "coalesce(attacker_lost_spice, 0) AS attacker_lost_spice "
-            "FROM battle_reports WHERE ts >= %s AND ts < %s ORDER BY ts, id",
+            "coalesce(attacker_lost_spice, 0) AS attacker_lost_spice, coalesce(rounds, 0) AS rounds, "
+            "coalesce(target_coords, '') AS target_coords, coalesce(loot_spice_eq, 0.0) AS loot_spice_eq, "
+            "coalesce(raw_text, '') AS raw_text FROM battle_reports WHERE ts >= %s AND ts < %s ORDER BY ts, id",
             exact,
         ),
         "actions": (
@@ -213,6 +207,8 @@ def read_scoreboard_rows(conn: _ConnLike, lo: float, hi: float) -> dict[str, lis
             "SELECT id, ts, config_json::text FROM config_history WHERE ts < %s ORDER BY id",
             until_only,
         ),
+        "lock_hold_stats": ("SELECT value FROM meta WHERE key = %s", ("lock_hold_stats",)),
+        "economy_focus_samples": _mse.sample_query(span),
     }
     return {name: conn.execute(sql, params).fetchall() for name, (sql, params) in queries.items()}
 
@@ -389,18 +385,13 @@ def _extract_galaxy_page_samples(empire_rows: Sequence[tuple[object, ...]]) -> l
 
 
 def _unpack_battles_series_loot(
+    conn: _ConnLike,
     raw: Mapping[str, Sequence[tuple[object, ...]]],
-) -> tuple[list[SeriesRow], list[LootBucketRow], list[BattleRow]]:
-    series: list[SeriesRow] = [
-        (_f(r[0], 0.0), int(_f(r[1], 0.0)), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0))
-        for r in raw["series"]
-    ]
-    loot: list[LootBucketRow] = [(_f(r[0], 0.0), _f(r[1], 0.0), _f(r[2], 0.0)) for r in raw["loot"]]
-    battles: list[BattleRow] = [
-        (_f(r[0], 0.0), str(r[1] or ""), _f(r[2], 0.0), _f(r[3], 0.0), _f(r[4], 0.0), _f(r[5], 0.0), _f(r[6], 0.0))
-        for r in raw["battles"]
-    ]
-    return series, loot, battles
+) -> tuple[list[SeriesRow], list[LootBucketRow], list[BattleRow], list[tuple[float, float]]]:
+    series = [(_f(r[0]), int(_f(r[1])), _f(r[2]), _f(r[3]), _f(r[4]), _f(r[5])) for r in raw["series"]]
+    loot_map = {float(int(_f(r[0]))): (_f(r[1]), _f(r[2])) for r in raw["loot"]}
+    battles, missing_detail = resolve_scoreboard_battles(conn, raw["battles"], loot_map)
+    return series, [(hb, vals[0], vals[1]) for hb, vals in sorted(loot_map.items())], battles, missing_detail
 
 
 def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -> dict[str, object]:
@@ -412,7 +403,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     sb_info = game_data.SHIPS.get(game_data.SHIP_SLUG_BY_KEY.get(f"s{_STARBASE_SHIP_ID}", ""), {})
     sb_cost = _json_float_map(sb_info.get("cost"))
 
-    series, loot, battles = _unpack_battles_series_loot(raw)
+    series, loot, battles, missing_detail = _unpack_battles_series_loot(conn, raw)
     sb_orders, attack_ts, all_action_ts, non_sweep_action_ts, raid_waits, transports = _unpack_actions(raw["actions"])
     bindings, page_samples, sb_samples, slot_samples, colonies = _unpack_samples(
         raw["empire_samples"], raw["colony_samples"], raw["snapshot_starbases"], sb_cost
@@ -423,10 +414,14 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
     intervals = pair_gate_intervals(gate_events, until=until)
     gscan_ts = [_f(r[0], 0.0) for r in raw["galaxy_scans"]]
     furn_samples, b2_actions = _msf.unpack_furnace_samples_and_actions(raw["empire_samples"], raw["actions"])
+    ef_samples = _mse.unpack_economy_focus_samples(raw.get("economy_focus_samples", ()))
     cfg_rows: list[ConfigHistoryRow] = [
         (int(_f(r[0], 0.0)), _f(r[1], 0.0), _json_obj(r[2])) for r in raw["config_history"]
     ]
     manual_changes, hydrations = extract_manual_config_changes(cfg_rows)
+    lh_by_day, lh_summary = _lh_mod.build_lock_hold_scoreboard_fields(
+        raw.get("lock_hold_stats", ()), [d.label for d in days]
+    )
 
     win_inc = running_income_stats(series, loot, Period("income_window", min(lo, hi - 86_400.0), hi))
     day_out: list[dict[str, object]] = []
@@ -461,9 +456,10 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                     "total": inc["total_per_running_hour"],
                 },
                 "starbases": starbases_for_day(sb_orders, sb_samples, day),
-                "raids": raids_for_day(attack_ts, battles, day),
+                "raids": raids_for_day(attack_ts, battles, day, missing_detail_events=missing_detail),
                 "builders": builder_waits_for_day(colonies, bindings, day),
                 "furnace": _msf.furnace_duty_for_day(furn_samples, b2_actions, day),
+                "economy_focus": _mse.economy_focus_for_day(cfg_rows, ef_samples, day),
                 "pages": pg,
                 "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
                 "gates": gt,
@@ -478,6 +474,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                     running_hours=inc["running_hours"],
                 ),
                 "manual_settings": manual_settings_for_day(manual_changes, day),
+                "lock_hold_stats": lh_by_day.get(day.label, {}),
             }
         )
 
@@ -489,6 +486,7 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
         ),
         "manual_settings_streak": manual_settings_streak(manual_changes, until=until),
         "schema_hydrations": hydrations,
+        "lock_hold_stats": lh_summary,
         "days": day_out,
     }
 
@@ -543,6 +541,20 @@ def _top_missing_key(col: Mapping[str, object]) -> str:
         return max(w_map.items(), key=lambda kv: (kv[1], kv[0]))[0]
     s_map = _json_float_map(col.get("shortfall_by_resource"))
     return max(s_map.items(), key=lambda kv: (kv[1], kv[0]))[0] if s_map else "-"
+
+
+def _format_raids_line(raids: Mapping[str, object]) -> str:
+    miss_cnt = int(_f(raids.get("detail_missing_count"), 0.0))
+    miss_tail = (
+        f"; detail missing: {miss_cnt} reports, about {_num(raids.get('detail_missing_raw'), scale=1e6, digits=2, suffix='M')}"
+        if miss_cnt > 0
+        else ""
+    )
+    return (
+        f"  raids & loot                 {_num(raids.get('loot_total'), scale=1e6, digits=2, suffix='M')} loot "
+        f"({_num(raids.get('loot_per_win'))}/win); won {int(_f(raids.get('battles_won'), 0.0))}, "
+        f"lost {int(_f(raids.get('battles_lost'), 0.0))}; {int(_f(raids.get('attacks_launched'), 0.0))} attacks launched{miss_tail}"
+    )
 
 
 def _format_day(rec: Mapping[str, object]) -> list[str]:
@@ -606,15 +618,14 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"  starbases                    ordered {int(_f(sb.get('ordered'), 0.0))}, "
         f"finished {int(_f(sb.get('finished'), 0.0))}, owned {owned} ({sb_tail}); "
         f"idle funded {_num(sb.get('idle_funded_hours'), digits=2)} h",
-        f"  raids & loot                 {_num(raids.get('loot_total'), scale=1e6, digits=2, suffix='M')} loot "
-        f"({_num(raids.get('loot_per_win'))}/win); won {int(_f(raids.get('battles_won'), 0.0))}, "
-        f"lost {int(_f(raids.get('battles_lost'), 0.0))}; {int(_f(raids.get('attacks_launched'), 0.0))} attacks launched",
+        _format_raids_line(raids),
         f"  builder waits                {_num(bld.get('wait_share'), scale=0.01, digits=1, suffix='%')} waiting "
         f"(+{_num(bld.get('inbound_wait_share'), scale=0.01, digits=1, suffix='%')} inbound), "
         f"worst {bld.get('worst_colony') or '-'} {_num(bld.get('max_colony_wait_share'), scale=0.01, digits=1, suffix='%')} "
         f"({int(_f(bld.get('colonies_over_10pct'), 0.0))} colonies >=10%); missing {_shares(bld.get('shortfall_by_resource'))}",
         f"    top waiting colonies       {', '.join(col_bits) or 'none'}",
         _msf.format_furnace_duty_line(_json_obj(rec.get("furnace"))),
+        _mse.format_economy_focus_day_line(_json_obj(rec.get("economy_focus"))),
         f"  pages by purpose             {pg_line}",
         f"  galaxy hits by kind          {gv_line}",
         f"  gates & hours stopped        {int(_f(gt.get('detected'), 0.0))} detected, "
@@ -641,6 +652,7 @@ def _format_day(rec: Mapping[str, object]) -> list[str]:
         f"(n={int(_f(cf.get('raid_wait_samples'), 0.0))}); "
         f"sweep-deferred {int(_f(cf.get('sweep_deferred_ticks'), 0.0))}",
         f"  settings changed by hand     {int(_f(ms.get('count'), 0.0))} ({key_txt})",
+        _lh_mod.format_lock_hold_day_line(_json_obj(rec.get("lock_hold_stats"))),
         "",
     ]
 
@@ -653,7 +665,7 @@ def format_scoreboard(scoreboard: Mapping[str, object]) -> str:
         for rec in raw_days:
             if isinstance(rec, Mapping):
                 lines.extend(_format_day(rec))
-    return "\n".join(lines)
+    return _lh_mod.format_scoreboard_with_lock_hold(lines, scoreboard)
 
 
 def build_parser() -> argparse.ArgumentParser:

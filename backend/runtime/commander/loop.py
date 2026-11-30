@@ -120,9 +120,10 @@ def parse_commander_options(argv: Sequence[str] | None = None) -> CommanderOptio
 
 
 def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
-    if rt_state.fast_recovery_after_timeout or (snapshot.resuming_from_gate and rt_state.last_full_buildings_at > 0.0):
+    if rt_state.fast_recovery_after_timeout or snapshot.stale_resume_observe_only:
         return False
-    return rt_state.last_full_buildings_at <= 0.0 or (now_mono - rt_state.last_full_buildings_at) >= 600.0
+    fresh_b = rt_state.last_full_buildings_at > 0.0 and (now_mono - rt_state.last_full_buildings_at) < 600.0
+    return not fresh_b and not (snapshot.resuming_from_gate and fresh_b)
 
 
 def _execute_and_summarize_tick(
@@ -165,7 +166,9 @@ def _execute_and_summarize_tick(
         merchant_status=snapshot.merchant_status,
         space_pass_status=snapshot.space_pass_status,
         specialization_status=snapshot.specialization_status,
-        skip_economy_sync=fast_recovery,
+        skip_economy_sync=fast_recovery or snapshot.stale_resume_observe_only,
+        stale_resume_observe_only=snapshot.stale_resume_observe_only,
+        stale_resume_awaiting_fresh_plan=snapshot.stale_resume_awaiting_fresh_plan,
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
         seconds_since_last_valid_home_observation=snapshot.seconds_since_last_valid_home_observation,
         home_observation_known=snapshot.home_observation_known,
@@ -183,7 +186,7 @@ def _execute_and_summarize_tick(
         api_boot_ts=eff_boot_ts,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
-        rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn()
+        rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn(), api=api
     )
     sleep_s = summarize_and_log_tick(
         tick=rt_state.tick,
@@ -330,6 +333,7 @@ def run_commander_loop(
             timeout=120.0,
             command_timeout=opts.command_timeout,
             bot_summary=True,
+            compact_state=True,
         )
     )
     run_loop = opts.loop and not opts.once
@@ -388,11 +392,7 @@ def run_commander_main(
         resolved_entry = (entrypoint or Path(__file__)).resolve()
         resolved_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
         raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
-        return int(
-            _reloader.watch_and_run(
-                label="CMD",
-                cmd=_reloader.current_python_cmd(resolved_entry, raw_argv),
-                watch_paths=discover_commander_watch_paths(resolved_root, resolved_entry),
-            )
-        )
+        cmd = _reloader.current_python_cmd(resolved_entry, raw_argv)
+        watches = discover_commander_watch_paths(resolved_root, resolved_entry)
+        return int(_reloader.watch_and_run(label="CMD", cmd=cmd, watch_paths=watches))
     return run_commander_loop(opts, api=api, config_loader=config_loader)

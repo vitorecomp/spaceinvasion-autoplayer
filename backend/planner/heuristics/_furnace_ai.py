@@ -10,6 +10,7 @@ import math
 from backend.core import catalog
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
+from backend.planner._boost_prep_plan import plan_boost_prep_furnace_lock_for_planet
 from backend.planner._starbase_prices import PriceVec4
 from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._furnace_ai_adaptive import (
@@ -19,6 +20,7 @@ from backend.planner.heuristics._furnace_ai_adaptive import (
 )
 from backend.planner.heuristics._furnace_jit_value import JitValueContext, annotate_held_save_step
 from backend.planner.heuristics._furnace_starbase_pig import finalize_ai_furnace_decision
+from backend.planner.heuristics._furnace_starvation import extract_externally_funded_pig_pids
 from backend.planner.heuristics._furnace_surplus import _sum_action_cost
 from backend.planner.heuristics._types import BLAST_FURNACE, METAL_OVERFLOW_RESUME_PCT, PlannedAction
 
@@ -226,11 +228,8 @@ def _plan_single_colony_ai_throttle(
     cur_b2_pct = max(0, min(100, _safe_strategy_int(rates.get("resource2", 100), 100)))
     e_prod = _safe_strategy_int(getattr(planet.energy, "produced", 0), 0)
     e_used = _safe_strategy_int(getattr(planet.energy, "used", 0), 0)
-    res_pig = _safe_strategy_int(getattr(planet.resources, "pig_iron", 0), 0)
-    res_met = _safe_strategy_int(getattr(planet.resources, "metal", 0), 0)
-    sto_pig = _safe_strategy_int(getattr(planet.storage, "pig_iron", 0), 0)
-    sto_met = _safe_strategy_int(getattr(planet.storage, "metal", 0), 0)
-
+    res_pig, res_met = _safe_strategy_int(planet.resources.pig_iron, 0), _safe_strategy_int(planet.resources.metal, 0)
+    sto_pig, sto_met = _safe_strategy_int(planet.storage.pig_iron, 0), _safe_strategy_int(planet.storage.metal, 0)
     metal_is_full = sto_met > 0 and res_met >= sto_met
     metal_full_with_pig_space = metal_is_full and (sto_pig <= 0 or res_pig < sto_pig)
     metal_has_resume_space = sto_met <= 0 or res_met * 100 < sto_met * METAL_OVERFLOW_RESUME_PCT
@@ -323,6 +322,7 @@ def _run_ai_colony_throttles(
     starbase_pig_weight: float = 0.0,
     value_weights: PriceVec4 = (0.0, 1.0, 1.0, 0.2),
     toggles_24h_map: Mapping[int, int] | None = None,
+    fleet_actions: Sequence[PlannedAction] = (),
 ) -> list[PlannedAction]:
     adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
     speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
@@ -337,7 +337,10 @@ def _run_ai_colony_throttles(
         (waiting_ai[0] if waiting_ai else None) if use_empire_pool else None,
     )
     held_save_sink: dict[int, tuple[PlannedAction | None, str]] = {}
-    jit_ctx = JitValueContext(value_weights, ai_plan_result, False, pig_unprofitable, held_save_sink)
+    funded = extract_externally_funded_pig_pids(state, fleet_actions, inbound_cargo_by_planet)
+    jit_ctx = JitValueContext(
+        value_weights, ai_plan_result, False, pig_unprofitable, held_save_sink, funded, ref_now, events_map
+    )
     adaptive_ctx = (
         _build_adaptive_empire_context(
             state,
@@ -360,11 +363,13 @@ def _run_ai_colony_throttles(
         if adaptive
         else None
     )
-    out = [
-        act
-        for planet in target_planets
-        if (
-            act := _plan_single_colony_ai_throttle(
+    out: list[PlannedAction] = []
+    for planet in target_planets:
+        locked, lock_act = plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
+        act = (
+            lock_act
+            if locked
+            else _plan_single_colony_ai_throttle(
                 planet,
                 speedup=speedup,
                 ref_now=ref_now,
@@ -382,8 +387,8 @@ def _run_ai_colony_throttles(
                 toggles_24h_map=toggles_24h_map,
             )
         )
-        is not None
-    ]
+        if act is not None:
+            out.append(act)
     for held_step, held_reason in held_save_sink.values():
         annotate_held_save_step(ai_actions, held_step, held_reason)
     return out

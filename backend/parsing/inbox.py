@@ -21,6 +21,7 @@ from backend.parsing._inbox_classify import (
     detect_inbox_flags,
     extract_message_folder_links,
     is_non_recycle_fleet_notice_text,
+    should_expand_read_row,
 )
 from backend.parsing._inbox_reports import (
     extract_resource_quad,
@@ -220,6 +221,12 @@ def _classify_and_parse_inbox_block(
     )
     if category in ("fleet_return", "fleet_transport"):
         body_complete = True
+    elif (
+        not body_complete
+        and category not in ("battle_report", "recycle_report", "colonize_report", "spy_report")
+        and not should_expand_read_row(text, f_low)
+    ):
+        body_complete = True
 
     clean_text = redact_text(inner_body if inner_body else text)[:8000]
     clean_html = redact_text(block_html)[:16000]
@@ -306,8 +313,21 @@ def parse_inbox_messages_html(
     return tuple(messages)
 
 
+def inbox_message_requires_detail(msg: InboxMessage, *, folder_type: str = "") -> bool:
+    """Return True when a parsed inbox row must hold ingestion/deletion until detail arrives."""
+    if msg.category == "battle_report":
+        return True
+    if msg.category in ("recycle_report", "colonize_report"):
+        eff_folder = (folder_type or msg.folder_type or "").strip().lower()
+        row_text = f"{msg.subject} {msg.body_text}".strip()
+        return should_expand_read_row(row_text, eff_folder)
+    return False
+
+
 __all__ = [
     "extract_message_folder_links",
+    "inbox_message_requires_detail",
     "is_non_recycle_fleet_notice_text",
     "parse_inbox_messages_html",
+    "should_expand_read_row",
 ]

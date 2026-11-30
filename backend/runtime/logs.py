@@ -248,8 +248,8 @@ def append_api_log(
     cmd_label = safe_summary_text(record.get("command"), "")
     raw_actual = record.get("actual_action")
     actual_str = (
-        format_action_summary(raw_actual if isinstance(raw_actual, Mapping) else None)
-        if raw_actual
+        format_action_summary(raw_actual)
+        if isinstance(raw_actual, Mapping) and raw_actual
         else (cmd_label or redacted_path)
     )
     raw_next = record.get("next_action")

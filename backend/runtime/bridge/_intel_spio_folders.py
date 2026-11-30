@@ -100,7 +100,12 @@ def sync_discovered_secondary_folders(
     any_del = False
     last_post = ""
     opened_extra = 0
-    for ftype, ucnt in folder_links:
+    sec_order = {"battle": 0, "spio": 1, "fleet": 2}
+    ordered_links = sorted(
+        enumerate(folder_links),
+        key=lambda item: (sec_order.get(normalize_message_folder(item[1][0]), 3), item[0]),
+    )
+    for _idx, (ftype, ucnt) in ordered_links:
         if (
             opened_extra >= 3
             or fs.ctx.rate_limit_remaining() > 0.0

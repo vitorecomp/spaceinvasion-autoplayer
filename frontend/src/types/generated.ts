@@ -680,6 +680,7 @@ export interface StrategyConfigData {
   allow_transport?: boolean;
   allow_transmitter?: boolean;
   transmitter_hold_deadline_utc?: string;
+  boost_day_start_utc?: string;
   allow_free_building_upgrades?: boolean;
   allow_synth_nodes?: boolean;
   space_pass_status_enabled?: boolean;
@@ -749,6 +750,9 @@ export interface StrategyConfigData {
   ga_generations?: number;
   ga_mutation_rate?: number;
   account_end_utc?: string;
+  economy_focus?: string;
+  economy_focus_growth_payback_days?: number;
+  economy_focus_loan_starvation_hours?: number;
   starbase_program_enabled?: boolean;
   starbase_min_weapons_factory_level?: number;
   starbase_first_squadron?: number;
@@ -837,6 +841,26 @@ export interface PlannerJobsStatusPayload {
   [key: string]: any;
 }
 
+export interface ConfigOptimizerB10GoalDetail {
+  wanted_level?: number;
+  target_level?: number;
+  floor_level?: number;
+  held_below_wanted?: boolean;
+  hold_reason?: string;
+  sat_share?: number;
+  sat_samples?: number;
+  samples?: number;
+  min_samples?: number;
+  usable_slots?: number;
+  mean_flights?: number;
+  peak_flights?: number;
+  window_hours?: number;
+  payback_days?: number | null;
+  payback_passes?: boolean | null;
+  payback_window_days?: number | null;
+  [key: string]: any;
+}
+
 export interface ConfigOptimizerPlanetRecord {
   slot?: number;
   slot_index?: number;
@@ -862,6 +886,7 @@ export interface ConfigOptimizerPlanetRecord {
   production?: Record<string, any>;
   warehouses?: Array<Record<string, any>> | Record<string, any>;
   buildings?: Array<Record<string, any>> | Record<string, any>;
+  b10_goal_detail?: ConfigOptimizerB10GoalDetail | null;
   [key: string]: any;
 }
 
@@ -1115,6 +1140,36 @@ export interface AiPlannerStepsPage {
   page_size?: number;
 }
 
+export interface AiPlannerGrowthBuildoutPlanet {
+  planet_id: number;
+  coords: string;
+  name: string;
+  plan_steps_done: number;
+  plan_steps_total: number;
+  has_optimizer_goals: boolean;
+  optimizer_goals_reached: boolean;
+  optimizer_buildings_reached: number;
+  optimizer_buildings_total: number;
+  optimizer_levels_remaining: number;
+}
+
+export interface AiPlannerGrowthBuildout {
+  economy_focus: string;
+  plan_economy_focus: string;
+  plan_matches_focus: boolean;
+  growth_steps_done: number;
+  growth_steps_total: number;
+  growth_steps_remaining: number;
+  growth_progress_pct: number;
+  buildout_complete: boolean;
+  plan_steps_completed: number;
+  plan_steps_total: number;
+  optimizer_goals_reached_count: number;
+  optimizer_goals_total_planets: number;
+  co_run_id?: number | null;
+  planets?: AiPlannerGrowthBuildoutPlanet[];
+}
+
 export interface AiPlannerGetPayload {
   ok?: boolean;
   has_plan?: boolean;
@@ -1128,6 +1183,7 @@ export interface AiPlannerGetPayload {
   transport_matrix?: Record<string, any> | null;
   transport_demand?: Record<string, any> | null;
   adaptive_status?: AiPlannerAdaptiveStatus | null;
+  growth_buildout?: AiPlannerGrowthBuildout | null;
   search?: Record<string, any> | null;
   graph?: Record<string, any> | null;
   steps_page?: AiPlannerStepsPage;
@@ -3032,6 +3088,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": "2026-12-06T22:59Z"
         },
         {
+          "key": "boost_day_start_utc",
+          "id": "cfg-boost_day_start_utc",
+          "title": "Boost Day Start (UTC)",
+          "boundsLabel": "default: empty (disabled) · ISO UTC",
+          "description": "ISO-8601 UTC timestamp (empty disables scheduled prep) for a planned x5 24-hour multi-production activation. At T-48h..T-24h surfaces a read-only readiness forecast; at T-24h..T-4h queues dynamic 1.5x one-day-ROI warehouses completing before T (Prep-A or Prep-B from stacking-check verdict; suppressed on Outcome 2); at T-30m..T+24h locks Blast furnaces at 100% (released early after T+1h if post-T+15m economy reads confirm no active timer) and posts one bell-only T-30m readiness notice. Auto-expires at T+24h and never activates any Bonus Inventory item.",
+          "control": "text",
+          "defaultValue": ""
+        },
+        {
           "key": "allow_free_building_upgrades",
           "id": "cfg-allow_free_building_upgrades",
           "title": "Free Building Upgrades (+3% Output)",
@@ -4216,6 +4281,51 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "d"
         },
         {
+          "key": "economy_focus",
+          "id": "cfg-economy_focus",
+          "title": "Economy Focus (Starbases vs Growth)",
+          "boundsLabel": "default: starbases · starbases / growth",
+          "description": "Selects the empire's resource priority without mutating your saved payback_window_days or starbase_sink_enabled settings. 'starbases' (default) preserves today's Starbase-first Hub sink and payback_window_days identically. 'growth' derives the effective AI-Planner payback window from economy_focus_growth_payback_days (default 30d), lets Hub lender fund colony growth steps before P2 Starbase sink orders, spends hourly Hub leftovers on Imperial starbases, and activates a single FIFO-1 Hub sink reserve when a funded colony step stays Hub-loan-short past economy_focus_loan_starvation_hours (default 168h). Blast furnace duty rules are unaffected.",
+          "control": "select",
+          "defaultValue": "starbases",
+          "options": [
+            {
+              "value": "starbases",
+              "label": "Starbases (payback_window_days, sink first)"
+            },
+            {
+              "value": "growth",
+              "label": "Growth (30d payback, lender first, leftovers -> Starbases)"
+            }
+          ]
+        },
+        {
+          "key": "economy_focus_growth_payback_days",
+          "id": "cfg-economy_focus_growth_payback_days",
+          "title": "Growth Focus Payback Window (days)",
+          "boundsLabel": "default: 30.0 · 0–365 d",
+          "description": "Effective economy payback window in days derived by the AI-Planner and late-game transport policy whenever economy_focus is set to 'growth'. Leaving payback_window_days untouched ensures switching back to 'starbases' restores your exact Starbases-mode payback window immediately.",
+          "control": "number",
+          "defaultValue": 30.0,
+          "min": 0.0,
+          "max": 365.0,
+          "step": 1.0,
+          "unit": "d"
+        },
+        {
+          "key": "economy_focus_loan_starvation_hours",
+          "id": "cfg-economy_focus_loan_starvation_hours",
+          "title": "Growth Focus Colony Loan Starvation Bound (h)",
+          "boundsLabel": "default: 168.0 · 0–720 h (0 = off)",
+          "description": "In economy_focus='growth', Hub lender funds colony steps before P2 Starbase sink orders and the sink converts hourly leftovers into Starbases without a continuous 12h colony reserve. If a funded colony step (builder ready, local Pig ready, Hub loan M/K/S short) remains unserved for at least this many hours (default 168h / 7d), the Hub reserves the shortfall for that single oldest starved step (FIFO-1) ahead of Starbase sink orders and releases the reserve the moment the loan is dispatched. Set to 0 to disable the starvation reserve.",
+          "control": "number",
+          "defaultValue": 168.0,
+          "min": 0.0,
+          "max": 720.0,
+          "step": 6.0,
+          "unit": "h"
+        },
+        {
           "key": "browser_restart_interval_hours",
           "id": "cfg-browser_restart_interval_hours",
           "title": "Scheduled Browser Restart Interval (h)",
@@ -4342,6 +4452,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_shipyard",
     "allow_transmitter",
     "transmitter_hold_deadline_utc",
+    "boost_day_start_utc",
     "allow_free_building_upgrades",
     "allow_synth_nodes",
     "shipyard_targets",
@@ -4451,6 +4562,9 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_mutation_rate",
     "planner_valuation",
     "payback_window_days",
+    "economy_focus",
+    "economy_focus_growth_payback_days",
+    "economy_focus_loan_starvation_hours",
     "browser_restart_interval_hours",
     "browser_fresh_login_on_restart",
     "browser_restart_in_quiet_hours",
@@ -4583,11 +4697,14 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "ga_generations": 12,
     "ga_mutation_rate": 0.25,
     "payback_window_days": 14.0,
+    "economy_focus_growth_payback_days": 30.0,
+    "economy_focus_loan_starvation_hours": 168.0,
     "browser_restart_interval_hours": 8,
     "transport_dispatch_delay_minutes": 30.0
   },
   "text_defaults": {
     "transmitter_hold_deadline_utc": "2026-12-06T22:59Z",
+    "boost_day_start_utc": "",
     "operator_quiet_hours_utc": "",
     "account_end_utc": ""
   }

@@ -83,6 +83,30 @@ class PlannerJobsStatusPayload:
 
 
 @dataclass(frozen=True)
+class ConfigOptimizerB10GoalDetail:
+    """Fleet base (``b10``) slot-saturation & payback decision summary on one planet."""
+
+    _ts_open_record: ClassVar[bool] = True
+
+    wanted_level: int = field(default=0, metadata=OPT)
+    target_level: int = field(default=0, metadata=OPT)
+    floor_level: int = field(default=0, metadata=OPT)
+    held_below_wanted: bool = field(default=False, metadata=OPT)
+    hold_reason: str = field(default="", metadata=OPT)
+    sat_share: float = field(default=0.0, metadata=OPT)
+    sat_samples: int = field(default=0, metadata=OPT)
+    samples: int = field(default=0, metadata=OPT)
+    min_samples: int = field(default=60, metadata=OPT)
+    usable_slots: int = field(default=0, metadata=OPT)
+    mean_flights: float = field(default=0.0, metadata=OPT)
+    peak_flights: int = field(default=0, metadata=OPT)
+    window_hours: float = field(default=48.0, metadata=OPT)
+    payback_days: float | None = field(default=None, metadata=OPT)
+    payback_passes: bool | None = field(default=None, metadata=OPT)
+    payback_window_days: float | None = field(default=None, metadata=OPT)
+
+
+@dataclass(frozen=True)
 class ConfigOptimizerPlanetRecord:
     """Per-planet steady-state optimization record in Config Optimizer."""
 
@@ -112,6 +136,7 @@ class ConfigOptimizerPlanetRecord:
     production: JsonDict = field(default_factory=dict, metadata=OPT)
     warehouses: list[JsonDict] | JsonDict = field(default_factory=dict, metadata=OPT)
     buildings: list[JsonDict] | JsonDict = field(default_factory=dict, metadata=OPT)
+    b10_goal_detail: ConfigOptimizerB10GoalDetail | None = field(default=None, metadata=OPT)
 
 
 @dataclass(frozen=True)

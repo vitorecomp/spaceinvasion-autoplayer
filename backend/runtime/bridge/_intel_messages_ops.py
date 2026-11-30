@@ -149,9 +149,10 @@ def expand_messages_html(
     eff_deadline = deadline_mono
     eff_clock = clock_fn
     if budget is not None:
-        if budget.time_expired() or budget.remaining_expands <= 0:
+        avail_budget = budget.remaining_expands_for(folder_type)
+        if budget.time_expired() or avail_budget <= 0:
             return html
-        eff_max = min(eff_max, budget.remaining_expands)
+        eff_max = avail_budget if normalize_message_folder(folder_type) == "battle" else min(eff_max, avail_budget)
         if eff_deadline is None:
             eff_deadline = budget.deadline_mono
         if eff_clock is None:
@@ -178,7 +179,7 @@ def expand_messages_html(
                 if isinstance(client, _HasExpandFetchCount)
                 else (1 if isinstance(expanded, str) and expanded.strip() else 0)
             )
-            budget.remaining_expands = max(0, budget.remaining_expands - used)
+            budget.consume_expands_for(folder_type, used)
         if isinstance(expanded, str) and expanded.strip():
             return expanded
     except (RateLimitError, AntiBotChallengeError):

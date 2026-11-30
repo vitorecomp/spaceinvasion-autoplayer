@@ -9,7 +9,12 @@ from backend.core.config import StrategyConfig, normalize_planner_mode
 from backend.core.model import PlannedAction
 from backend.core.redaction import redact_sensitive
 from backend.runtime.commander._executor_batch import BatchResult, execute_tick_batch
-from backend.runtime.commander._executor_hostile import ApiHomeObservationState, seed_home_obs
+from backend.runtime.commander._executor_hostile import (
+    ApiHomeObservationState,
+    home_observation_cooldown_seconds,
+    is_mid_batch_home_check_due,
+    seed_home_obs,
+)
 from backend.runtime.commander._executor_plan import (
     ActionDedupKey,
     TickPlanContext,
@@ -17,6 +22,7 @@ from backend.runtime.commander._executor_plan import (
     pick_next_ready_action,
     sync_active_planet_economy,
 )
+from backend.runtime.commander._executor_wait import run_home_check_refresh
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import enter_automation_scope, safe_cmd_str
 from backend.runtime.commander.summary import (
@@ -82,6 +88,7 @@ def _run_wait_and_batch_stage(
             attempted_keys_ref=plan_ctx.attempted_keys,
             home_obs=home_obs,
             on_control_stop=note_stop,
+            allow_pre_first_action_home_check=bool(plan_ctx.stale_resume_observe_only or plan_ctx.home_obs_stale),
         )
         if not local_stops
         else (state, actions, None, None, [], False)
@@ -99,6 +106,45 @@ def _run_wait_and_batch_stage(
         paused_stop=bool(local_stops),
     )
     return state, actual_action, actual_result, next_action, outcomes
+
+
+def _fetch_and_sync_tick_state(
+    api: CommanderApiLike,
+    home_obs: ApiHomeObservationState,
+    *,
+    live: bool,
+    include_buildings: bool,
+    cfg: StrategyConfig,
+    economy_sync_timestamps: Mapping[int, float] | None,
+    skip_economy_sync: bool,
+    stale_resume_observe_only: bool,
+) -> tuple[GameStateCmdLike, bool]:
+    fetched_state = api.get_state(include_buildings=include_buildings)
+    try:
+        obs_known = api.last_get_state_home_obs_known  # type: ignore[attr-defined]
+    except AttributeError:
+        obs_known = None
+    if obs_known is True:
+        try:
+            raw_obs_age = api.last_get_state_home_obs_age  # type: ignore[attr-defined]
+        except AttributeError:
+            raw_obs_age = None
+        home_obs.known = True
+        home_obs.age_s = raw_obs_age if isinstance(raw_obs_age, (int, float)) else None
+    if live and is_mid_batch_home_check_due(fetched_state, home_obs):
+        fetched_state = run_home_check_refresh(api, fetched_state, home_obs)
+    home_cd = home_observation_cooldown_seconds(fetched_state, enemy_spy_watch_active=home_obs.enemy_spy_watch_active)
+    home_obs_stale = bool(home_obs.known and (home_obs.age_s is None or home_obs.age_s >= home_cd))
+    state: GameStateCmdLike = sync_active_planet_economy(
+        api,
+        fetched_state,
+        live=live,
+        include_buildings=include_buildings,
+        cfg=cfg,
+        economy_sync_timestamps=economy_sync_timestamps,
+        skip_sync=bool(skip_economy_sync or stale_resume_observe_only),
+    )
+    return state, home_obs_stale
 
 
 def run_commander_tick(
@@ -121,6 +167,8 @@ def run_commander_tick(
     space_pass_status: Mapping[str, object] | None = None,
     specialization_status: Mapping[str, object] | None = None,
     skip_economy_sync: bool = False,
+    stale_resume_observe_only: bool = False,
+    stale_resume_awaiting_fresh_plan: bool = False,
     enemy_spy_watch_active: bool = False,
     seconds_since_last_valid_home_observation: float | None = None,
     home_observation_known: bool = False,
@@ -136,14 +184,15 @@ def run_commander_tick(
     local_stops, note_stop = make_stop_tracker(on_control_stop)
     active_fsc: dict[int, float] = dict(fleet_slot_cooldowns) if fleet_slot_cooldowns else {}
     with enter_automation_scope(api):
-        state: GameStateCmdLike = sync_active_planet_economy(
+        state, home_obs_stale = _fetch_and_sync_tick_state(
             api,
-            api.get_state(include_buildings=include_buildings),
+            home_obs,
             live=live,
             include_buildings=include_buildings,
             cfg=cfg,
             economy_sync_timestamps=economy_sync_timestamps,
-            skip_sync=skip_economy_sync,
+            skip_economy_sync=skip_economy_sync,
+            stale_resume_observe_only=stale_resume_observe_only,
         )
         plan_ctx = _TickPlanContext(
             api,
@@ -162,6 +211,9 @@ def run_commander_tick(
             on_plan_response=home_obs.update_from_response,
             last_gate_cleared_ts=last_gate_cleared_ts,
             api_boot_ts=api_boot_ts,
+            stale_resume_observe_only=stale_resume_observe_only,
+            stale_resume_awaiting_fresh_plan=stale_resume_awaiting_fresh_plan,
+            home_obs_stale=home_obs_stale,
         )
         return _run_wait_and_batch_stage(
             api,

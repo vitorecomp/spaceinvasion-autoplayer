@@ -349,17 +349,28 @@ export const ConfigOptimizerPlanetsPanel: React.FC<ConfigOptimizerPlanetsPanelPr
                           const b = row.builtLevels[bk] ?? 0;
                           const t = row.targetLevels[bk] ?? b;
                           const delta = t - b;
+                          const b10Hold =
+                            bk === "b10" &&
+                            row.b10GoalDetail?.held_below_wanted &&
+                            row.b10GoalDetail.hold_reason
+                              ? ` — ${String(row.b10GoalDetail.hold_reason)}`
+                              : "";
                           return (
                             <span
                               key={bk}
                               className={`ag-mini-chip tabular${delta > 0 ? " is-upgrade" : delta < 0 ? " is-demolish" : ""}`}
-                              title={`${BUILDING_NAMES[bk] || bk}: built L${b}, target L${t}${delta < 0 ? " (demolished only when colony runs out of fields)" : ""}`}
+                              title={`${BUILDING_NAMES[bk] || bk}: built L${b}, target L${t}${delta < 0 ? " (demolished only when colony runs out of fields)" : ""}${b10Hold}`}
                             >
                               {`${BUILDING_SHORT_NAMES[bk] || bk} ${b}→${t}`}
                             </span>
                           );
                         })}
                       </div>
+                      {row.b10GoalDetail?.held_below_wanted && row.b10GoalDetail.hold_reason ? (
+                        <div className="action-sub tabular" data-co-b10-hold={String(row.planetId)}>
+                          {`Fleet base: ${row.b10GoalDetail.hold_reason}`}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="tabular">{row.warehouseDriver}</td>
                     <td className="col-right tabular">{row.lastLevelTimeText}</td>
@@ -524,6 +535,11 @@ export const ConfigOptimizerPlanetsPanel: React.FC<ConfigOptimizerPlanetsPanelPr
                 ) : null}
                 {bd.reserved > 0 ? (
                   <span className="ag-co-bld-res">{`Floor ≥ ${bd.reserved}`}</span>
+                ) : null}
+                {bd.holdReason ? (
+                  <span className="ag-co-bld-res" title={bd.holdReason}>
+                    {bd.holdReason}
+                  </span>
                 ) : null}
               </div>
             ))}

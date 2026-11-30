@@ -286,6 +286,21 @@ class BridgeCommandFacade(_CommandFacadeIntelMixin):
     ) -> dict[str, object]:
         return self._jobs.evaluate_ai_planner_gate_locked(state, cfg=cfg)
 
+    def start_ai_planner_job(
+        self,
+        *,
+        params: Mapping[str, object] | None = None,
+        sync: bool = False,
+        refresh: bool = False,
+        trigger_source: str = "manual",
+    ) -> dict[str, object]:
+        return self._jobs.start_ai_planner_job(
+            params=params,
+            sync=sync,
+            refresh=refresh,
+            trigger_source=trigger_source,
+        )
+
     def get_planner_state_locked(self) -> GameState | None:
         return self._jobs.get_planner_state_locked()
 
