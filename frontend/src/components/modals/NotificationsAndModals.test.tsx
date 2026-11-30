@@ -5,6 +5,7 @@ import { AppHeader } from "../../components/layout/AppHeader";
 import { ConsoleProvider, useConsoleActions } from "../../store";
 import { HelpAlertModal } from "./HelpAlertModal";
 import { NotificationCenterModal } from "./NotificationCenterModal";
+import type { NotificationItem } from "../../types/generated";
 import {
   createBaseDashboard,
   installMockFetch,
@@ -628,6 +629,257 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
     await waitFor(() => {
       expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
       expect((container.querySelector("#captcha-gate-banner") as HTMLElement).hidden).toBe(true);
+    });
+  });
+
+  it("hides dismissed rows from Bell & Active tab, supports Dismiss Read / note ack, and shows resolution in History tab", async () => {
+    const nowTs = Math.floor(Date.now() / 1000);
+    const activeUnread: NotificationItem = {
+      id: 201,
+      code: "NTF-0201",
+      severity: "warning",
+      category: "action_aborted",
+      action_kind: "BUILD",
+      planet_coords: "01:100:05",
+      title: "BUILD aborted: Metal mine",
+      message: "Queue busy during dispatch.",
+      status: "unread",
+      occurrence_count: 1,
+      updated_ts: nowTs - 30,
+      details: {},
+    };
+    const activeRead: NotificationItem = {
+      id: 202,
+      code: "NTF-0202",
+      severity: "info",
+      category: "info",
+      planet_coords: "01:100:05",
+      title: "Colony scan queued",
+      message: "Queued probe flight.",
+      status: "read",
+      occurrence_count: 1,
+      updated_ts: nowTs - 120,
+      details: {},
+    };
+    const dismissedHistoryItem: NotificationItem = {
+      id: 203,
+      code: "NTF-0203",
+      severity: "error",
+      category: "captcha_gate",
+      title: "Captcha gate triggered",
+      message: "Paused awaiting operator solve.",
+      status: "dismissed",
+      occurrence_count: 1,
+      updated_ts: nowTs - 300,
+      acknowledged_ts: nowTs - 60,
+      details: {
+        resolution: {
+          who: "bot:gate_resume",
+          why: "Gate cleared and bot resumed",
+          when: nowTs - 60,
+        },
+      },
+    };
+
+    // Intentionally include a dismissed row inside /dashboard notifications.items
+    // to assert the frontend Bell & Active filter still drop dismissed rows.
+    let activeItems: NotificationItem[] = [activeUnread, activeRead, dismissedHistoryItem];
+    let historyItems: NotificationItem[] = [dismissedHistoryItem];
+
+    const { postedCommands } = installMockFetch({
+      getDashboard: () =>
+        createBaseDashboard({
+          notifications: {
+            unread_count: activeItems.filter((item) => item.status === "unread").length,
+            items: activeItems,
+          },
+        }),
+      onCommand: (body) => {
+        if (body.command === "notifications_list") {
+          const st = String(body.status || "active");
+          if (st === "dismissed" || st === "history") {
+            return {
+              ok: true,
+              status: "dismissed",
+              unread_count: activeItems.filter((item) => item.status === "unread").length,
+              active_count: activeItems.filter((item) => item.status !== "dismissed").length,
+              items: historyItems,
+            };
+          }
+          return {
+            ok: true,
+            status: st,
+            unread_count: activeItems.filter((item) => item.status === "unread").length,
+            active_count: activeItems.filter((item) => item.status !== "dismissed").length,
+            items: activeItems.filter((item) => item.status !== "dismissed"),
+          };
+        }
+        if (body.command === "notifications_ack_all") {
+          const scope = String(body.scope || "unread");
+          const nextStatus = String(body.status || "read");
+          const moved: NotificationItem[] = [];
+          const remaining: NotificationItem[] = [];
+          for (const item of activeItems) {
+            const matches =
+              scope === "all" ||
+              (scope === "read" && item.status === "read") ||
+              (scope === "unread" && item.status === "unread");
+            if (matches && nextStatus === "dismissed") {
+              moved.push({
+                ...item,
+                status: "dismissed",
+                details: {
+                  resolution: {
+                    who: String(body.who || "operator:ui"),
+                    why: String(body.note || "Dismissed by operator"),
+                    when: nowTs,
+                  },
+                },
+              });
+            } else {
+              remaining.push(item);
+            }
+          }
+          activeItems = remaining;
+          historyItems = [...moved, ...historyItems];
+          return {
+            ok: true,
+            notifications: {
+              unread_count: activeItems.filter((item) => item.status === "unread").length,
+              active_count: activeItems.filter((item) => item.status !== "dismissed").length,
+              items: activeItems.filter((item) => item.status !== "dismissed"),
+            },
+          };
+        }
+        if (body.command === "notification_ack") {
+          const targetId = Number(body.notification_id ?? body.id);
+          const nextStatus = String(body.status || "read");
+          const target = activeItems.find((item) => item.id === targetId);
+          if (target && nextStatus === "dismissed") {
+            activeItems = activeItems.filter((item) => item.id !== targetId);
+            historyItems = [
+              {
+                ...target,
+                status: "dismissed",
+                details: {
+                  resolution: {
+                    who: String(body.who || "operator:ui"),
+                    why: String(body.note || "Dismissed by operator"),
+                    when: nowTs,
+                  },
+                },
+              },
+              ...historyItems,
+            ];
+          }
+          return {
+            ok: true,
+            notifications: {
+              unread_count: activeItems.filter((item) => item.status === "unread").length,
+              active_count: activeItems.filter((item) => item.status !== "dismissed").length,
+              items: activeItems.filter((item) => item.status !== "dismissed"),
+            },
+          };
+        }
+        return { ok: true };
+      },
+    });
+
+    const { container } = render(
+      <ConsoleProvider>
+        <AppHeader />
+        <HelpAlertModal />
+        <NotificationCenterModal />
+      </ConsoleProvider>
+    );
+
+    // Bell reflects only active unread warning (ignores dismissed error NTF-0203)
+    await waitFor(() => {
+      const bell = container.querySelector("#btn-notifications") as HTMLButtonElement;
+      const badge = container.querySelector("#notif-unread-badge") as HTMLElement;
+      expect(badge.hidden).toBe(false);
+      expect(badge.textContent).toBe("1");
+      expect(bell.classList.contains("sev-warning")).toBe(true);
+      expect(bell.classList.contains("sev-error")).toBe(false);
+    });
+
+    // Open Notification Center -> Active tab lists NTF-0201 & NTF-0202, not NTF-0203
+    fireEvent.click(container.querySelector("#btn-notifications")!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-notification-id="201"]')).not.toBeNull();
+      expect(container.querySelector('[data-notification-id="202"]')).not.toBeNull();
+      expect(container.querySelector('[data-notification-id="203"]')).toBeNull();
+    });
+
+    // Clicking History tab queries notifications_list{status:"dismissed"} and displays details.resolution
+    fireEvent.click(container.querySelector('[data-notif-filter="dismissed"]')!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) => c.command === "notifications_list" && c.status === "dismissed"
+        )
+      ).toBe(true);
+      const histRow = container.querySelector('[data-notification-id="203"]') as HTMLElement;
+      expect(histRow).not.toBeNull();
+      const resEl = histRow.querySelector('[data-notif-resolution="true"]') as HTMLElement;
+      expect(resEl).not.toBeNull();
+      expect(resEl.textContent).toContain("bot:gate_resume");
+      expect(resEl.textContent).toContain("Gate cleared and bot resumed");
+      // Bell unread count remains intact while browsing History
+      expect((container.querySelector("#notif-unread-badge") as HTMLElement).textContent).toBe("1");
+    });
+
+    // Switch back to Active -> Dismiss Read sends notifications_ack_all{status:"dismissed", scope:"read"}
+    fireEvent.click(container.querySelector('[data-notif-filter="active"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('[data-notification-id="202"]')).not.toBeNull();
+    });
+
+    fireEvent.click(container.querySelector("#btn-notif-dismiss-read")!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) =>
+            c.command === "notifications_ack_all" &&
+            c.status === "dismissed" &&
+            c.scope === "read"
+        )
+      ).toBe(true);
+      expect(container.querySelector('[data-notification-id="202"]')).toBeNull();
+      expect(container.querySelector('[data-notification-id="201"]')).not.toBeNull();
+    });
+
+    // Add Note + Dismiss sends notification_ack{id:201, status:"dismissed", note:"Built manually"}
+    fireEvent.click(container.querySelector('[data-notif-note-toggle="201"]')!);
+    const noteInput = container.querySelector('[data-notif-note-input="201"]') as HTMLInputElement;
+    fireEvent.change(noteInput, { target: { value: "Built manually" } });
+    const row201 = container.querySelector('[data-notification-id="201"]') as HTMLElement;
+    const dismissBtn = Array.from(row201.querySelectorAll("button")).find(
+      (btn) => btn.textContent?.trim() === "Dismiss"
+    ) as HTMLButtonElement;
+    fireEvent.click(dismissBtn);
+
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) =>
+            c.command === "notification_ack" &&
+            c.notification_id === 201 &&
+            c.status === "dismissed" &&
+            c.note === "Built manually"
+        )
+      ).toBe(true);
+      expect(container.querySelector('[data-notification-id="201"]')).toBeNull();
+    });
+
+    // Switching back to History shows both auto-closed and manually noted dismissed items
+    fireEvent.click(container.querySelector('[data-notif-filter="dismissed"]')!);
+    await waitFor(() => {
+      const row201Hist = container.querySelector('[data-notification-id="201"]') as HTMLElement;
+      expect(row201Hist).not.toBeNull();
+      expect(row201Hist.querySelector('[data-notif-resolution="true"]')?.textContent).toContain(
+        "Built manually"
+      );
     });
   });
 });

@@ -143,6 +143,8 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
         if not is_server_rate_limit_html(html) and "bitmeup-login" not in low_h and "sip-tab-universe" not in low_h:
             db_info = parse_daily_login_bonus(html)
             bridge.note_daily_login_bonus_seen_locked(present=bool(db_info.get("present", False)), daily_info=db_info)
+            if db_info.get("present"):
+                bridge.refresh_bot_control_status_snapshot()
             return parse_home_metadata(html)[0]
         return None
     if action == "internalFleet" and ctx.last_state is not None:
@@ -190,6 +192,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
                 source=f"nav:{action}",
             )
             ctx.invalidate_dashboard_cache()
+    bot_status_dirty = False
     if html and action == "internalSynth":
         synth_st = parse_synth_page(html)
         if synth_st is not None:
@@ -202,6 +205,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
                 deleted=synth_st.points.deleted,
             )
             ctx.invalidate_dashboard_cache()
+            bot_status_dirty = True
     obs_nav_pid = _detect_nav_observed_planet(bridge, action, html)
     handled_econ = False
     if action == "internalEconomy":
@@ -212,6 +216,7 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
         if upgrades is not None:
             bridge.record_building_upgrades_observed_locked(upgrades)
             ctx.invalidate_dashboard_cache()
+            bot_status_dirty = True
         rates = parse_economy_rates(html)
         if rates and ctx.last_state is not None:
             valid_pid = (
@@ -249,6 +254,8 @@ def _process_navigate_side_effects(bridge: BrowserBridgeFacade, action: str, htm
         and any(p.planet_id == obs_nav_pid for p in ctx.last_state.planets)
     ):
         bridge.state_cache.sync_observed_active_planet_state(ctx.last_state, obs_pid=obs_nav_pid, obs_confirmed=True)
+    if bot_status_dirty:
+        bridge.refresh_bot_control_status_snapshot()
 
 
 def _process_navigate_galaxy(
@@ -283,6 +290,7 @@ def _process_navigate_galaxy(
     saved_slots = bridge.persist_galaxy_slots(slots)
     if ctx.last_state is not None:
         bridge.state_cache.refresh_cached_economy(ctx.last_state)
+    bridge.refresh_bot_control_status_snapshot()
     return actual_gal, actual_sys, saved_slots
 
 

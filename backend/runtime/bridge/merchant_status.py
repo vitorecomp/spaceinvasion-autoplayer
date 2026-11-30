@@ -82,6 +82,11 @@ def get_merchant_public_status(ctx: BridgeContext, *, now_ts: float | None = Non
     return merchant_status_public_view(get_merchant_status(ctx, now_ts=eff_now), now_ts=eff_now)
 
 
+def has_merchant_mem_status(ctx: BridgeContext) -> bool:
+    """Return True when `ctx` has an in-memory Merchant status cache entry."""
+    return ctx in _MERCHANT_STATUS_BY_CTX
+
+
 def get_merchant_mem_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
     """Return lock-free in-memory `merchant_status` for busy `/bot_status` fallback."""
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
@@ -323,14 +328,7 @@ def record_merchant_trade_outcome(
         ctx, updated, now_ts=eff_now, assistant_pack_claim_ts=claim_ts, assistant_pack_duration_seconds=claim_dur
     )
     if not res.executed:
-        notify_merchant_trade_failure(
-            ctx,
-            res,
-            from_id=from_id,
-            to_id=to_id,
-            amount=amount,
-            error=err_msg,
-        )
+        notify_merchant_trade_failure(ctx, res, from_id=from_id, to_id=to_id, amount=amount, error=err_msg)
     return saved
 
 
@@ -387,6 +385,7 @@ __all__ = [
     "get_merchant_mem_status",
     "get_merchant_public_status",
     "get_merchant_status",
+    "has_merchant_mem_status",
     "is_merchant_post_end_open_failure",
     "recheck_merchant_after_space_pass_read",
     "record_merchant_activation",

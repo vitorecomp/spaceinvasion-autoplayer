@@ -1,14 +1,16 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
 import {
+  filterNotificationsForCenter,
   needsOperatorAction,
   normalizeNotifSeverityTier,
   sortNotificationsForCenter,
   useConsoleActions,
   useDashboard,
   useNotifCenterOpen,
+  useNotifHistoryItems,
   useNotifications,
   useUiPrefs,
 } from "../../store";
@@ -31,9 +33,20 @@ function formatNotifAge(tsVal: unknown): string {
   return `${Math.floor(sec / 86400)}d ago`;
 }
 
+function formatUtcTimestamp(tsVal: unknown): string {
+  const ts = safeFiniteNumber(tsVal, 0) ?? 0;
+  if (ts <= 0) return "";
+  try {
+    return `${new Date(ts * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  } catch {
+    return "";
+  }
+}
+
 export const NotificationCenterModal: React.FC = () => {
   const dashboard = useDashboard();
   const notifications = useNotifications();
+  const historyItems = useNotifHistoryItems();
   const notifCenterOpen = useNotifCenterOpen();
   const uiPrefs = useUiPrefs();
   const {
@@ -43,13 +56,18 @@ export const NotificationCenterModal: React.FC = () => {
     apiCommand,
     showFeedback,
   } = useConsoleActions();
+  const [noteOpenById, setNoteOpenById] = useState<Record<number, boolean>>({});
+  const [noteDraftById, setNoteDraftById] = useState<Record<number, string>>({});
 
   const items = Array.isArray(notifications.items) ? notifications.items : [];
-  const sortedItems = sortNotificationsForCenter(items);
-  const curFilter = uiPrefs.notifFilter || "active";
+  const rawFilter = uiPrefs.notifFilter;
+  const curFilter: "active" | "unread" | "dismissed" =
+    rawFilter === "unread" || rawFilter === "dismissed" ? rawFilter : "active";
+  const visibleItems = filterNotificationsForCenter(items, historyItems, curFilter);
+  const sortedItems = sortNotificationsForCenter(visibleItems);
   const latestGate = normalizeGateEntry(dashboard?.latest_gate);
 
-  const onFilterClick = (f: "active" | "unread" | "all") => {
+  const onFilterClick = (f: "active" | "unread" | "dismissed") => {
     setUiPref("notifFilter", f);
     refreshNotificationCenter(f);
   };
@@ -63,9 +81,28 @@ export const NotificationCenterModal: React.FC = () => {
     }
   };
 
-  const onAckOne = async (nid: number, status: "read" | "dismissed") => {
+  const onDismissRead = async () => {
     try {
-      await apiCommand({ command: "notification_ack", notification_id: nid, status });
+      await apiCommand({ command: "notifications_ack_all", status: "dismissed", scope: "read" });
+      await refreshNotificationCenter();
+    } catch (err: any) {
+      showFeedback(`Failed dismissing read notifications: ${err.message}`, feedbackKindForError(err));
+    }
+  };
+
+  const onAckOne = async (nid: number, status: "read" | "dismissed", noteText?: string) => {
+    try {
+      const trimmedNote = typeof noteText === "string" ? noteText.trim() : "";
+      await apiCommand({
+        command: "notification_ack",
+        notification_id: nid,
+        status,
+        ...(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      if (trimmedNote) {
+        setNoteDraftById((prev) => ({ ...prev, [nid]: "" }));
+        setNoteOpenById((prev) => ({ ...prev, [nid]: false }));
+      }
       await refreshNotificationCenter();
     } catch (err: any) {
       showFeedback(`Failed updating notification: ${err.message}`, feedbackKindForError(err));
@@ -102,7 +139,7 @@ export const NotificationCenterModal: React.FC = () => {
               [
                 ["active", "Active"],
                 ["unread", "Unread"],
-                ["all", "All History"],
+                ["dismissed", "History"],
               ] as const
             ).map(([key, label]) => (
               <button
@@ -116,14 +153,26 @@ export const NotificationCenterModal: React.FC = () => {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            id="btn-notif-mark-all"
-            onClick={onMarkAllRead}
-          >
-            Mark All Read
-          </button>
+          <div className="inline-actions" style={{ gap: "8px" }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              id="btn-notif-dismiss-read"
+              disabled={curFilter === "dismissed"}
+              onClick={onDismissRead}
+            >
+              Dismiss Read
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              id="btn-notif-mark-all"
+              disabled={curFilter === "dismissed"}
+              onClick={onMarkAllRead}
+            >
+              Mark All Read
+            </button>
+          </div>
         </div>
         <div className="notif-center-body" id="notif-center-list">
           {latestGate ? (
@@ -173,7 +222,9 @@ export const NotificationCenterModal: React.FC = () => {
             <p className="muted">
               {curFilter === "unread"
                 ? "No unread notifications."
-                : "No notifications recorded in SQLite yet."}
+                : curFilter === "dismissed"
+                  ? "No dismissed notifications in history."
+                  : "No active notifications."}
             </p>
           ) : (
             sortedItems.map((n) => {
@@ -187,6 +238,23 @@ export const NotificationCenterModal: React.FC = () => {
               if (cnt > 1) mParts.push(`x${cnt}`);
               mParts.push(String(n.status || "unread").toUpperCase());
               mParts.push(formatNotifAge(n.updated_ts));
+
+              const rawRes =
+                n?.details &&
+                typeof n.details === "object" &&
+                n.details.resolution &&
+                typeof n.details.resolution === "object"
+                  ? (n.details.resolution as Record<string, any>)
+                  : null;
+              const resWhen = rawRes
+                ? safeFiniteNumber(rawRes.when, null)
+                : safeFiniteNumber(n.acknowledged_ts, null);
+              const resWho = rawRes && rawRes.who ? String(rawRes.who) : "";
+              const resWhy = rawRes && rawRes.why ? String(rawRes.why) : "";
+              const resUtc = formatUtcTimestamp(resWhen);
+              const showResolution = Boolean(rawRes || (n.status === "dismissed" && resWhen));
+              const noteOpen = Boolean(noteOpenById[n.id]);
+              const noteDraft = noteDraftById[n.id] || "";
 
               return (
                 <div
@@ -223,6 +291,40 @@ export const NotificationCenterModal: React.FC = () => {
                   {n.help_prompt ? (
                     <p className="notif-item-help">{String(n.help_prompt)}</p>
                   ) : null}
+                  {showResolution ? (
+                    <div className="notif-item-resolution" data-notif-resolution="true">
+                      <span className="notif-res-meta tabular" title={resUtc || undefined}>
+                        {resWho ? `RESOLVED · ${resWho}` : "DISMISSED"}
+                        {resWhen ? ` · ${formatNotifAge(resWhen)}${resUtc ? ` (${resUtc})` : ""}` : ""}
+                      </span>
+                      {resWhy ? <span className="notif-res-why">{resWhy}</span> : null}
+                    </div>
+                  ) : null}
+                  {noteOpen && n.status !== "dismissed" ? (
+                    <div className="notif-inline-note">
+                      <input
+                        type="text"
+                        className="notif-note-input"
+                        data-notif-note-input={n.id}
+                        value={noteDraft}
+                        maxLength={500}
+                        placeholder="Resolution note (what was done)..."
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setNoteDraftById((prev) => ({ ...prev, [n.id]: val }));
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        data-notif-save-note={n.id}
+                        disabled={!noteDraft.trim()}
+                        onClick={() => onAckOne(n.id, "read", noteDraft)}
+                      >
+                        Save Note
+                      </button>
+                    </div>
+                  ) : null}
                   <div className="notif-item-actions">
                     <button
                       type="button"
@@ -234,11 +336,23 @@ export const NotificationCenterModal: React.FC = () => {
                     >
                       Copy ID ({notifCode})
                     </button>
+                    {n.status !== "dismissed" ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        data-notif-note-toggle={n.id}
+                        onClick={() => {
+                          setNoteOpenById((prev) => ({ ...prev, [n.id]: !prev[n.id] }));
+                        }}
+                      >
+                        {noteOpen ? "Hide Note" : "Add Note"}
+                      </button>
+                    ) : null}
                     {n.status === "unread" ? (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onAckOne(n.id, "read")}
+                        onClick={() => onAckOne(n.id, "read", noteDraft)}
                       >
                         Mark Read
                       </button>
@@ -247,7 +361,7 @@ export const NotificationCenterModal: React.FC = () => {
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"
-                        onClick={() => onAckOne(n.id, "dismissed")}
+                        onClick={() => onAckOne(n.id, "dismissed", noteDraft)}
                       >
                         Dismiss
                       </button>

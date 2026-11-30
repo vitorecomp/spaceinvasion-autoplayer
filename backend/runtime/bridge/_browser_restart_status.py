@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+import threading
 import time
+from weakref import WeakKeyDictionary
 
 from backend.core.browser_restart import evaluate_browser_restart_readiness
+from backend.core.config import StrategyConfig
 from backend.core.gate_probation import DEFAULT_BOOT_PROBATION_MINUTES, compute_gate_probation_status
 from backend.core.model import GameState, PlannedAction
 from backend.core.page_purpose import PAGE_LEDGER
@@ -40,7 +44,38 @@ def blockers_summary(status: Mapping[str, object]) -> str:
     return "; ".join(str(b) for b in raw if b)
 
 
-def _collect_restart_relevant_actions(ctx: BridgeContext, state: GameState | None, *, now_ts: float) -> list[object]:
+@dataclass
+class _BrowserRestartInputCache:
+    """Published status-only inputs (NEVER read by restart execution decisions)."""
+
+    pending_manual_queue_count: int = 0
+    standing_key: tuple[object, ...] | None = None
+    standing_actions: tuple[PlannedAction, ...] = ()
+
+
+_BR_CACHE_LOCK = threading.Lock()
+_BR_INPUT_CACHE: WeakKeyDictionary[BridgeContext, _BrowserRestartInputCache] = WeakKeyDictionary()
+
+
+_STANDING_CACHE_BUCKET_SECONDS: float = 30.0
+
+
+def _standing_cache_key(state: GameState | None, cfg: StrategyConfig, *, now_ts: float) -> tuple[object, ...]:
+    return (
+        id(state),
+        float(state.timestamp) if state is not None else 0.0,
+        cfg,
+        int(now_ts // _STANDING_CACHE_BUCKET_SECONDS),
+    )
+
+
+def _collect_restart_relevant_actions(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    now_ts: float,
+    use_cached_inputs: bool = False,
+) -> list[object]:
     actions: list[object] = []
     cached = ctx.dash_plan_cache_val
     if cached is not None and isinstance(cached[0], list):
@@ -50,7 +85,35 @@ def _collect_restart_relevant_actions(ctx: BridgeContext, state: GameState | Non
             ):
                 actions.append(act)
     if state is not None:
-        standing = plan_standing_starbase_save_actions(state, ctx.strategy_config, now_ts=now_ts)
+        s_key = _standing_cache_key(state, ctx.strategy_config, now_ts=now_ts)
+        standing: Sequence[PlannedAction]
+        if use_cached_inputs:
+            with _BR_CACHE_LOCK:
+                entry = _BR_INPUT_CACHE.get(ctx)
+                hit = entry is not None and entry.standing_key == s_key
+                cached_standing = entry.standing_actions if entry is not None else ()
+            if hit:
+                standing = cached_standing
+            elif not ctx.lock.locked():
+                standing = tuple(plan_standing_starbase_save_actions(state, ctx.strategy_config, now_ts=now_ts))
+                with _BR_CACHE_LOCK:
+                    cur = _BR_INPUT_CACHE.get(ctx)
+                    if cur is None:
+                        cur = _BrowserRestartInputCache()
+                        _BR_INPUT_CACHE[ctx] = cur
+                    cur.standing_key = s_key
+                    cur.standing_actions = standing
+            else:
+                standing = cached_standing
+        else:
+            standing = tuple(plan_standing_starbase_save_actions(state, ctx.strategy_config, now_ts=now_ts))
+            with _BR_CACHE_LOCK:
+                cur = _BR_INPUT_CACHE.get(ctx)
+                if cur is None:
+                    cur = _BrowserRestartInputCache()
+                    _BR_INPUT_CACHE[ctx] = cur
+                cur.standing_key = s_key
+                cur.standing_actions = standing
         seen_pids = {
             (act.kind, act.planet_id)
             for act in actions
@@ -126,6 +189,7 @@ def build_browser_restart_status(
     reason: str = "scheduled",
     ignore_boot_cooldown: bool = False,
     mem_only: bool = False,
+    use_cached_inputs: bool = False,
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Build lock-free status, 4 condition booleans, standing-save window, and timestamps."""
@@ -135,11 +199,23 @@ def build_browser_restart_status(
     cfg = ctx.strategy_config
     state = ctx.last_state
 
-    pending_mq = _count_executable_or_running_manual_queue(ctx, state, mem_only=mem_only)
+    if use_cached_inputs:
+        with _BR_CACHE_LOCK:
+            cached_entry = _BR_INPUT_CACHE.get(ctx)
+            pending_mq = cached_entry.pending_manual_queue_count if cached_entry is not None else 0
+    else:
+        pending_mq = _count_executable_or_running_manual_queue(ctx, state, mem_only=mem_only)
+        if not mem_only:
+            with _BR_CACHE_LOCK:
+                cur_entry = _BR_INPUT_CACHE.get(ctx)
+                if cur_entry is None:
+                    cur_entry = _BrowserRestartInputCache()
+                    _BR_INPUT_CACHE[ctx] = cur_entry
+                cur_entry.pending_manual_queue_count = pending_mq
     merch = get_merchant_mem_status(ctx, now_ts=now) if mem_only else get_merchant_status(ctx, now_ts=now)
     direct_lock_other = 1 if (ctx.lock.locked() and ctx.inflight_browser_waiters == 0 and not br.in_progress) else 0
     other_waiters = max(0, int(ctx.inflight_browser_waiters)) + direct_lock_other
-    relevant_actions = _collect_restart_relevant_actions(ctx, state, now_ts=now)
+    relevant_actions = _collect_restart_relevant_actions(ctx, state, now_ts=now, use_cached_inputs=use_cached_inputs)
     cleared_ts = get_last_gate_cleared_ts(ctx) if mem_only else resolve_ctx_last_gate_cleared_ts(ctx)
     api_boot_ts = get_api_boot_ts(ctx)
     prob = compute_gate_probation_status(

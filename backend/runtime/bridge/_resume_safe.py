@@ -205,6 +205,7 @@ def _resolve_stale_ai_plan_status(
     cfg: StrategyConfig | None = None,
     gate: Mapping[str, object] | None = None,
     now_ts: float | None = None,
+    mem_only: bool = False,
 ) -> tuple[bool, int, float]:
     eff_cfg = cfg or ctx.strategy_config
     if normalize_planner_mode(eff_cfg.planner_mode) != "ai_planner":
@@ -212,10 +213,9 @@ def _resolve_stale_ai_plan_status(
     if isinstance(gate, Mapping):
         if gate.get("effective_planner_mode") != "ai_planner":
             return False, 0, 0.0
-        raw_rec = gate.get("active_rec")
-        raw_res = gate.get("active_result")
+        raw_rec, raw_res = gate.get("active_rec"), gate.get("active_result")
     else:
-        raw_rec = get_active_ai_planner(ctx)
+        raw_rec = ctx.active_ai_cache if mem_only else get_active_ai_planner(ctx)
         raw_res = raw_rec.get("result") if isinstance(raw_rec, Mapping) else None
     active_rec = raw_rec if isinstance(raw_rec, Mapping) else None
     active_res = raw_res if isinstance(raw_res, Mapping) else None
@@ -258,20 +258,23 @@ def is_awaiting_fresh_post_resume_ai_plan(
     cfg: StrategyConfig | None = None,
     gate: Mapping[str, object] | None = None,
     now_ts: float | None = None,
+    mem_only: bool = False,
 ) -> bool:
     """Return True while a stale-resume AI replan is still pending/not yet replaced by a fresh run."""
     eff_cfg = cfg or ctx.strategy_config
     if normalize_planner_mode(eff_cfg.planner_mode) != "ai_planner":
         return False
     eff_now = _resolve_resume_now_wall(ctx, ctx.last_state, now_ts)
-    is_old, cur_run_id, cur_ts = _resolve_stale_ai_plan_status(ctx, cfg=eff_cfg, gate=gate, now_ts=eff_now)
     rt = _rs_rt(ctx)
     with _RS_LOCK:
-        pending = bool(rt.replan_required)
-        prev_rid = int(rt.replan_prev_run_id)
-        prev_ts = float(rt.replan_prev_ts)
+        pending, prev_rid, prev_ts = bool(rt.replan_required), int(rt.replan_prev_run_id), float(rt.replan_prev_ts)
         job_id = str(rt.replan_job_id or "")
         stale_window = bool(rt.observe_only_pending or rt.stale_resume_until_ts > eff_now)
+    if not pending and not stale_window:
+        return False
+    is_old, cur_run_id, cur_ts = _resolve_stale_ai_plan_status(
+        ctx, cfg=eff_cfg, gate=gate, now_ts=eff_now, mem_only=mem_only
+    )
     if pending:
         with ctx.planner_jobs_lock:
             job_running = bool(
@@ -348,18 +351,14 @@ def apply_ctx_stale_resume_filter(
     """Filter actions for Tick 1 observe-only or while awaiting a fresh post-resume AI plan."""
     observe_only = is_stale_resume_observe_only(ctx)
     awaiting_plan = is_awaiting_fresh_post_resume_ai_plan(ctx, cfg=cfg, gate=gate, now_ts=now_ts)
-    return filter_actions_for_stale_resume(
-        actions,
-        observe_only=observe_only,
-        awaiting_fresh_plan=awaiting_plan,
-    )
+    return filter_actions_for_stale_resume(actions, observe_only=observe_only, awaiting_fresh_plan=awaiting_plan)
 
 
-def build_bot_control_resume_safe_fields(ctx: BridgeContext) -> dict[str, object]:
+def build_bot_control_resume_safe_fields(ctx: BridgeContext, *, mem_only: bool = False) -> dict[str, object]:
     """Return `/bot_status` telemetry flags for Tick 1 observe-only, fresh plan wait, and 10m page ramp."""
     return {
         "stale_resume_observe_only": is_stale_resume_observe_only(ctx),
-        "stale_resume_awaiting_fresh_plan": is_awaiting_fresh_post_resume_ai_plan(ctx),
+        "stale_resume_awaiting_fresh_plan": is_awaiting_fresh_post_resume_ai_plan(ctx, mem_only=mem_only),
         "resume_ramp_active": ctx.page_limiter.resume_ramp_remaining() > 0.0,
     }
 

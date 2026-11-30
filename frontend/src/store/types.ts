@@ -46,7 +46,7 @@ export interface UiPrefs {
   shipLogFilter: string;
   recTab: "harvests" | "debris" | "emails";
   emailCatFilter: string;
-  notifFilter: "active" | "unread" | "all";
+  notifFilter: "active" | "unread" | "dismissed";
   sidebarOpen: boolean;
   [key: string]: any;
 }
@@ -114,6 +114,7 @@ export interface ConsoleRuntimeState {
   configHydrationTick: number;
   agHydrationTick: number;
   notifCenterOpen: boolean;
+  notifHistoryItems: Record<string, any>[] | null;
   activeHelpNotif: Record<string, any> | null;
   resumingGateModalNotif: Record<string, any> | null;
   resumingGateKind: "captcha" | "login" | null;
@@ -256,7 +257,7 @@ export interface ConsoleActions {
   openNotificationCenter: () => Promise<void>;
   closeNotificationCenter: () => void;
   refreshNotificationCenter: (filterOverride?: string) => Promise<void>;
-  ackActiveHelpPopup: (targetStatus: "read" | "dismissed") => Promise<void>;
+  ackActiveHelpPopup: (targetStatus: "read" | "dismissed", note?: string) => Promise<void>;
   closeHelpPopupOnly: () => void;
   resumeFromGate: (opts?: {
     isCaptchaGate?: boolean;

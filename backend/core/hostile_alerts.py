@@ -310,6 +310,8 @@ def plan_ready_escape_targets(
     first_seen_map: Mapping[str, float] | None = None,
 ) -> tuple[list[tuple[PlanetState, FleetAlert, bool]], bool]:
     """Return ordered `(planet, primary_alert, launch_now)` targets and whether any attack alert exists."""
+    if not state.fleet_alerts:
+        return [], False
     seen_map = first_seen_map if first_seen_map is not None else extract_watch_first_seen_map(state)
     hub_id = resolve_starbase_hub_planet_id(state)
     by_pid: dict[int, tuple[PlanetState, FleetAlert, bool]] = {}

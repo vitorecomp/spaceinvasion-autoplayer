@@ -286,8 +286,9 @@ def record_starbase_escape_abort_notification(
     tname_s = bounded_api_str(action.target_name or kind_s, default=kind_s)
     bucket = _classify_escape_refusal_bucket(f"{msg_s.lower()} {val_err.lower()}", details)
     loc_key = normalize_coords(pcoords_s) or str(int(action.planet_id))
-    dkey = f"starbase_escape_refused:{loc_key}:{bucket}"
-    mode_lbl = "standing save" if is_standing_save_reason(action.reason) else "escape flight"
+    is_standing = bool(is_standing_save_reason(action.reason))
+    dkey = f"starbase_escape_refused:{loc_key}:{bucket}{':standing' if is_standing else ''}"
+    mode_lbl = "standing save" if is_standing else "escape flight"
     title = f"Starbase {mode_lbl} refused at [{pcoords_s or '?'}] ({s16_cnt}x s16)"
     help_prompt = (
         f"{msg_s or val_err} {s16_cnt}x Imperial starbase (s16) remained docked and exposed at "
@@ -300,6 +301,8 @@ def record_starbase_escape_abort_notification(
         "validation_error": val_err or None,
         "s16_docked": s16_cnt,
         "bucket": bucket,
+        "planet_id": safe_api_int(action.planet_id, 0),
+        "standing_save": is_standing,
     }
     sf_raw = details.get("fuel_shortfall") if isinstance(details, Mapping) else None
     if isinstance(sf_raw, Mapping):

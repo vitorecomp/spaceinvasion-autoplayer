@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
+from backend.core.catalog.json_sanitize import PreSanitizedJsonDict
 from backend.core.model import GameState, PlannedAction
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
-from backend.runtime.bridge._helpers import sanitize_finite_json
+from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
 from backend.runtime.bridge._snapshot_rebuilder import (
@@ -27,13 +28,16 @@ from backend.runtime.bridge._views_assembly import (
 from backend.runtime.bridge._views_fetch import fetch_live_dashboard_snapshot_locked, read_connection_meta
 from backend.runtime.bridge._views_health import (
     ViewHooks,
-    build_bot_control_busy_fallback,
     build_bot_control_payload_locked,
     build_health_payload_lock_free,
     probe_health_with_client_locked,
 )
+from backend.runtime.bridge._views_status_fast import (
+    current_bot_status_seq,
+    note_bot_status_published,
+    serve_bot_status_fast,
+)
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
-from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.snapshot import (
     PublishedBridgeSnapshot,
@@ -177,8 +181,6 @@ class DashboardViewService:
                 port_open, in_game, current_url = (
                     refresh_live if refresh_live is not None else self._read_connection_meta()
                 )
-                health_dict = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
-                bot_ctrl_dict = build_bot_control_payload_locked(ctx, self._hooks)
 
             dash_dict: Mapping[str, object] = (
                 dashboard_payload
@@ -195,6 +197,10 @@ class DashboardViewService:
                     current_url=current_url,
                 )
             )
+            with timed_lock(ctx.state_lock, name="state_lock", caller="publish_snapshot.bot_status"):
+                health_dict = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
+                bot_ctrl_dict = build_bot_control_payload_locked(ctx, self._hooks)
+                bot_seq = current_bot_status_seq(ctx)
             raw_state = dash_dict.get("state")
             sections, prod_rows, loot_rows = extract_snapshot_sections(dash_dict)
             snap = ctx.snapshot_publisher.publish(
@@ -206,7 +212,9 @@ class DashboardViewService:
                 loot_recycle_hourly=loot_rows,
                 full_payload=dash_dict,
                 pre_warm_http=get_http_meta_hint(ctx),
+                bot_control_seq=bot_seq,
             )
+            note_bot_status_published(ctx, snap.effective_bot_control_published_at)
             ctx.snapshot_dirty = not finish_snapshot_publish(
                 ctx, target_seq=target_seq, record_cooldown=record_cooldown
             )
@@ -218,17 +226,28 @@ class DashboardViewService:
         if ctx.snapshot_publisher.current() is None:
             return self.publish_snapshot(record_cooldown=False)
         with timed_lock(ctx.state_lock, name="state_lock", caller="publish_bot_control_snapshot"):
-            bot_ctrl_summary = sanitize_finite_json(
-                {**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)}
+            bot_ctrl_summary = PreSanitizedJsonDict(
+                sanitize_json_dict({**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx, mem_only=True)})
             )
             bot_status = build_bot_control_payload_locked(ctx, self._hooks)
+            bot_seq = current_bot_status_seq(ctx)
             health_status = build_health_payload_lock_free(ctx, include_busy_if_locked=False)
-        return ctx.snapshot_publisher.publish_sections(
+        snap = ctx.snapshot_publisher.publish_sections(
             {"bot_control": bot_status},
             health_status=health_status,
             full_overrides={"bot_control": bot_ctrl_summary},
             pre_warm_http=get_http_meta_hint(ctx),
+            bot_control_seq=bot_seq,
         )
+        note_bot_status_published(ctx, snap.effective_bot_control_published_at)
+        return snap
+
+    def refresh_bot_control_status_snapshot(self) -> PublishedBridgeSnapshot | None:
+        """Refresh in-memory `/bot_status` cache after live mutations without replacing dashboard snapshot."""
+        ctx = self._ctx
+        with timed_lock(ctx.state_lock, name="state_lock", caller="refresh_bot_control_status_snapshot"):
+            build_bot_control_payload_locked(ctx, self._hooks)
+        return ctx.snapshot_publisher.current()
 
     def publish_section_snapshot(self, updates: Mapping[str, object]) -> PublishedBridgeSnapshot:
         """Fast-publish named snapshot sections without rebuilding planner state."""
@@ -256,17 +275,11 @@ class DashboardViewService:
         return payload
 
     def get_bot_control(self) -> dict[str, object]:
-        """Serve `/bot_status` lock-free when browser or state lock is busy, and under `ctx.state_lock` when idle."""
-        ctx = self._ctx
-        evaluate_operator_alerts(ctx)
-        if ctx.lock.locked() or ctx.browser_restart.in_progress:
-            return build_bot_control_busy_fallback(ctx)
-        if not ctx.state_lock.acquire(blocking=False):
-            return build_bot_control_busy_fallback(ctx)
-        try:
-            return build_bot_control_payload_locked(ctx, self._hooks)
-        finally:
-            ctx.state_lock.release()
+        """Serve `/bot_status` lock-free from published snapshot + live in-memory overlay (0 DB reads)."""
+        return serve_bot_status_fast(
+            self._ctx,
+            lambda: build_bot_control_payload_locked(self._ctx, self._hooks),
+        )
 
     def _fetch_live_dashboard_snapshot_locked(self) -> tuple[bool, bool, object, bool]:
         return fetch_live_dashboard_snapshot_locked(

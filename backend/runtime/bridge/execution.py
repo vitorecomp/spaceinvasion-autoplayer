@@ -20,6 +20,7 @@ from backend.runtime.bridge._exec_postprocess import (
     apply_live_economy_and_galaxy_effects,
     apply_raid_transport_ship_colony_effects,
     apply_transmitter_and_throttle_effects,
+    reconcile_post_action_notifications,
     record_action_and_manual_queue,
 )
 from backend.runtime.bridge._exec_preflight import (
@@ -88,37 +89,30 @@ class ActionExecutionService:
         on_apply_fleet_slot_cooldowns: Callable[..., list[PlannedAction]] | None = None,
         on_record_manual_queue_completion: Callable[..., None] | None = None,
         on_publish_snapshot: Callable[[], None] | None = None,
+        on_refresh_bot_status: Callable[[], None] | None = None,
         on_attach_raid_stats: Callable[[GameState], GameState] | None = None,
     ) -> None:
         """Bind explicit collaborator callbacks for planning, serialization, ledgers, and snapshots."""
-        if on_plan_with_context is not None:
-            self._hooks.on_plan_with_context = on_plan_with_context
-        if on_serialize_action is not None:
-            self._hooks.on_serialize_action = on_serialize_action
-        if on_note_transmitter_activation is not None:
-            self._hooks.on_note_transmitter_activation = on_note_transmitter_activation
-        if on_record_building_upgrades_observed is not None:
-            self._hooks.on_record_building_upgrades_observed = on_record_building_upgrades_observed
-        if on_record_building_upgrade_attempt is not None:
-            self._hooks.on_record_building_upgrade_attempt = on_record_building_upgrade_attempt
-        if on_record_synth_state is not None:
-            self._hooks.on_record_synth_state = on_record_synth_state
-        if on_record_transport_dispatch is not None:
-            self._hooks.on_record_transport_dispatch = on_record_transport_dispatch
-        if on_record_infra_transport_spend is not None:
-            self._hooks.on_record_infra_transport_spend = on_record_infra_transport_spend
-        if on_record_spare_ship_spend is not None:
-            self._hooks.on_record_spare_ship_spend = on_record_spare_ship_spend
-        if on_record_observed_fleet_slots is not None:
-            self._hooks.on_record_observed_fleet_slots = on_record_observed_fleet_slots
-        if on_apply_fleet_slot_cooldowns is not None:
-            self._hooks.on_apply_fleet_slot_cooldowns = on_apply_fleet_slot_cooldowns
-        if on_record_manual_queue_completion is not None:
-            self._hooks.on_record_manual_queue_completion = on_record_manual_queue_completion
-        if on_publish_snapshot is not None:
-            self._hooks.on_publish_snapshot = on_publish_snapshot
-        if on_attach_raid_stats is not None:
-            self._hooks.on_attach_raid_stats = on_attach_raid_stats
+        h = self._hooks
+        h.on_plan_with_context = on_plan_with_context or h.on_plan_with_context
+        h.on_serialize_action = on_serialize_action or h.on_serialize_action
+        h.on_note_transmitter_activation = on_note_transmitter_activation or h.on_note_transmitter_activation
+        h.on_record_building_upgrades_observed = (
+            on_record_building_upgrades_observed or h.on_record_building_upgrades_observed
+        )
+        h.on_record_building_upgrade_attempt = (
+            on_record_building_upgrade_attempt or h.on_record_building_upgrade_attempt
+        )
+        h.on_record_synth_state = on_record_synth_state or h.on_record_synth_state
+        h.on_record_transport_dispatch = on_record_transport_dispatch or h.on_record_transport_dispatch
+        h.on_record_infra_transport_spend = on_record_infra_transport_spend or h.on_record_infra_transport_spend
+        h.on_record_spare_ship_spend = on_record_spare_ship_spend or h.on_record_spare_ship_spend
+        h.on_record_observed_fleet_slots = on_record_observed_fleet_slots or h.on_record_observed_fleet_slots
+        h.on_apply_fleet_slot_cooldowns = on_apply_fleet_slot_cooldowns or h.on_apply_fleet_slot_cooldowns
+        h.on_record_manual_queue_completion = on_record_manual_queue_completion or h.on_record_manual_queue_completion
+        h.on_publish_snapshot = on_publish_snapshot or h.on_publish_snapshot
+        h.on_refresh_bot_status = on_refresh_bot_status or h.on_refresh_bot_status
+        h.on_attach_raid_stats = on_attach_raid_stats or h.on_attach_raid_stats
 
     def _serialize_action(self, action: PlannedAction, state: GameState | None = None) -> dict[str, object]:
         if self._hooks.on_serialize_action is not None:
@@ -228,10 +222,7 @@ class ActionExecutionService:
         record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
         fleet_telemetry = (
             build_fleet_launch_telemetry(
-                ctx,
-                state,
-                res,
-                slot_limits={p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets},
+                ctx, state, res, slot_limits={p.planet_id: max_fleet_slots_for_planet(ctx, p) for p in state.planets}
             )
             if (res.executed and not dry_run)
             else None
@@ -255,13 +246,12 @@ class ActionExecutionService:
             extra_details=fleet_telemetry,
         )
         if not dry_run:
-            persist_fleet_meta = (
-                res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None
-            ) or (not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until)
-            if res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind):
+            slot_obs = res.observed_fleet_slots_available is not None or res.observed_fleet_slots_filled is not None
+            slot_cd = not res.executed and int(res.action.planet_id or 0) in ctx.fleet_slot_cooldown_until
+            ledger_hit = bool(res.executed and note_executed_action_for_gate_ledger(ctx, res.action.kind))
+            if ledger_hit:
                 ctx.invalidate_dashboard_cache()
-                persist_fleet_meta = True
-            if persist_fleet_meta:
+            if slot_obs or slot_cd or ledger_hit:
                 self._lifecycle.persist_runtime_state()
         if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
@@ -314,8 +304,7 @@ class ActionExecutionService:
     ) -> dict[str, object]:
         ctx = self._ctx
         self._assert_universe_allowed(state)
-        planned_list = attach_action_etas(state, [action])
-        planned: PlannedAction = planned_list[0] if planned_list else action
+        planned: PlannedAction = (attach_action_etas(state, [action]) or [action])[0]
 
         with p0_limiter_exempt_scope(str(planned.priority or "").strip().upper() == "P0"):
             if not dry_run and planned.executable_now:
@@ -326,18 +315,17 @@ class ActionExecutionService:
             exec_state = state
             if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
                 exec_state = self._hooks.on_attach_raid_stats(state)
-            closed_merchant_res: ExecutionResult | None = None
+            res: ExecutionResult | None = None
             if planned.kind == "MERCHANT_TRADE":
                 ms_now = get_merchant_status(ctx)
                 exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
                 if is_merchant_window_closed(ms_now, now_ts=time.time()):
-                    closed_merchant_res = build_merchant_window_closed_result(planned, dry_run=dry_run)
+                    res = build_merchant_window_closed_result(planned, dry_run=dry_run)
             elif planned.kind == "ACTIVATE_TRANSMITTER":
                 exec_state = attach_transmitter_execution_state(ctx, exec_state)
 
             executor = ctx.pick_executor(dry_run)
             eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
-            res: ExecutionResult | None = closed_merchant_res
             if res is None:
                 try:
                     if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
@@ -383,8 +371,11 @@ class ActionExecutionService:
                 return_home=return_home,
             )
         self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
+        reconcile_post_action_notifications(self._lifecycle, cmd, res, after_state, dry_run=dry_run, source=source)
         mark_snapshot_dirty_for(ctx)
         ctx.snapshot_dirty = True
+        if (not dry_run or res.action.kind == "ALIEN_PROBE") and self._hooks.on_refresh_bot_status is not None:
+            self._hooks.on_refresh_bot_status()
         with timed_cmd_phase("in_handler_serialize_s"):
             return build_execution_summary(
                 ctx,
