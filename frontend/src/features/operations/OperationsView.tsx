@@ -10,6 +10,7 @@ import { useActivePage,
 } from "../../store";
 import { useTableSort } from "../../hooks/useTableSort";
 import type { PlannedActionData } from "../../types/api";
+import { finiteNum } from "../../utils/formatters";
 import { ManualQueueComposer } from "./ManualQueueComposer";
 import {
   PLAN_ACTION_SORT_COLUMNS,
@@ -318,6 +319,12 @@ export const OperationsView: React.FC = () => {
                   const st = planetCounts.get(p.planet_id) || { total: 0, ready: 0 };
                   const isConstructing = constructingPlanetIds.has(Number(p.planet_id));
                   const planetLabel = p.name || "Colony";
+                  const fUsed = finiteNum(p.fields_used, null);
+                  const fMax = finiteNum(p.fields_max, null);
+                  const fieldsLabel =
+                    fUsed !== null || fMax !== null
+                      ? `${fUsed === null ? "—" : Math.trunc(fUsed)}/${fMax === null ? "—" : Math.trunc(fMax)}`
+                      : null;
                   return (
                     <button
                       key={pidKey}
@@ -325,10 +332,15 @@ export const OperationsView: React.FC = () => {
                       className={`chip-btn planet-scope-chip tabular${opsPlanetScope === pidKey ? " active" : ""}${isConstructing ? " is-constructing" : ""}`}
                       data-ops-planet={pidKey}
                       data-constructing={isConstructing ? "true" : "false"}
-                      title={`${planetLabel} [${p.coords}] — ${isConstructing ? "Building in progress" : "Builder idle"} · ${st.ready} ready / ${st.total} queued`}
+                      title={`${planetLabel} [${p.coords}]${fieldsLabel ? ` (${fieldsLabel} fields)` : ""} — ${isConstructing ? "Building in progress" : "Builder idle"} · ${st.ready} ready / ${st.total} queued`}
                       onClick={() => setUiPref("opsPlanetScope", pidKey)}
                     >
-                      <span className="planet-chip-top">{p.coords || planetLabel}</span>
+                      <span className="planet-chip-top">
+                        <span>{p.coords || planetLabel}</span>
+                        {fieldsLabel ? (
+                          <span className="planet-chip-fields">{fieldsLabel}</span>
+                        ) : null}
+                      </span>
                       <span className="planet-chip-sub">
                         {isConstructing
                           ? `${planetLabel} · Building`
