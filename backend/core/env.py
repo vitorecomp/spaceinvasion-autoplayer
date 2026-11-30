@@ -34,6 +34,16 @@ def pop_env(name: str, default: str = "") -> str:
     return _process_environ().pop(name, default)
 
 
+def set_env(name: str, value: str) -> None:
+    """Write an environment variable through the centralized process-env boundary."""
+    _process_environ()[name] = value
+
+
+def setdefault_env(name: str, value: str) -> str:
+    """Set an environment variable if unset through the centralized process-env boundary."""
+    return _process_environ().setdefault(name, value)
+
+
 def _build_webhook_scrub_tokens(raw_hook: str) -> tuple[str, ...]:
     candidates: list[str] = [raw_hook]
     try:

@@ -9,9 +9,44 @@ import numpy as np
 from backend.planner.config_optimizer._solar_co import solar_seed_rows
 from backend.planner.config_optimizer.constants import FloatArray, IntArray
 from backend.planner.config_optimizer.model import EmpireProductionModel
+from backend.planner.parallel import open_planner_pool, resolve_planner_workers
 
 ScoreFn = Callable[[FloatArray], FloatArray]
 ProgressCallback = Callable[[str, float], None]
+
+_CO_CAT_MODEL: EmpireProductionModel | None = None
+_CO_CAT_MOVES: IntArray | None = None
+
+
+def _init_co_catalogue_worker(model: EmpireProductionModel, moves: IntArray) -> None:
+    global _CO_CAT_MODEL, _CO_CAT_MOVES
+    _CO_CAT_MODEL = model
+    _CO_CAT_MOVES = moves
+
+
+def _eval_co_planet_phase1(args: tuple[int, int]) -> tuple[int, IntArray, FloatArray, FloatArray]:
+    if _CO_CAT_MODEL is None or _CO_CAT_MOVES is None:
+        raise RuntimeError("Config Optimizer catalogue worker was not initialized.")
+    planet, grid_size = args
+    grid, limits = coarse_designs(_CO_CAT_MODEL, planet, grid_size)
+    peaks = resource_peaks(_CO_CAT_MODEL, planet, grid, limits, _CO_CAT_MOVES)
+    return planet, grid, limits, peaks
+
+
+def _eval_co_planet_phase2(args: tuple[int, IntArray, FloatArray, int, float]) -> tuple[int, IntArray]:
+    if _CO_CAT_MODEL is None or _CO_CAT_MOVES is None:
+        raise RuntimeError("Config Optimizer catalogue worker was not initialized.")
+    planet, grid, limits, priority_steps, shipyard_ceiling = args
+    cat = planet_design_catalogue(
+        _CO_CAT_MODEL,
+        planet,
+        grid,
+        limits,
+        _CO_CAT_MOVES,
+        priority_steps=priority_steps,
+        shipyard_ceiling=shipyard_ceiling,
+    )
+    return planet, cat
 
 
 def balanced_score(limits: FloatArray, sharpness: float = 8.0) -> FloatArray:
@@ -224,16 +259,40 @@ def build_design_catalogues(
     step_sizes: tuple[int, ...],
     progress_cb: ProgressCallback | None = None,
     progress_range: tuple[float, float] = (0.1, 0.5),
+    max_workers: int | None = None,
 ) -> list[IntArray]:
-    """Build one design catalogue per planet, deduplicating identical twin planets."""
+    """Build one design catalogue per planet, deduplicating identical twin planets (bit-exact across worker counts)."""
     moves = planet_moves(len(model.optimized_keys), step_sizes)
     unique_planets = [planet for planet, twin in enumerate(model.twin_planets) if twin == planet]
+    p0, p1 = progress_range
+    total_unique = max(1, len(unique_planets))
+    workers = resolve_planner_workers(max_workers)
+    use_parallel = workers > 1 and len(unique_planets) >= 2 and (max_workers is not None or grid_size >= 256)
+
+    if use_parallel:
+        eff_workers = min(workers, len(unique_planets))
+        with open_planner_pool(eff_workers, initializer=_init_co_catalogue_worker, initargs=(model, moves)) as pool:
+            if pool is not None:
+                grids: dict[int, tuple[IntArray, FloatArray]] = {}
+                peaks: dict[int, FloatArray] = {}
+                for planet, grid, limits, pk in pool.map(
+                    _eval_co_planet_phase1, [(p, grid_size) for p in unique_planets]
+                ):
+                    grids[planet] = (grid, limits)
+                    peaks[planet] = pk
+                shipyard_ceiling = float(np.sum([peaks[twin] for twin in model.twin_planets], axis=0).min())
+                catalogues: dict[int, IntArray] = {}
+                p2_tasks = [(p, grids[p][0], grids[p][1], priority_steps, shipyard_ceiling) for p in unique_planets]
+                for idx, (planet, cat) in enumerate(pool.imap(_eval_co_planet_phase2, p2_tasks)):
+                    catalogues[planet] = cat
+                    if progress_cb is not None:
+                        progress_cb("building_catalogues", p0 + (p1 - p0) * (idx + 1) / total_unique)
+                return [catalogues[twin] for twin in model.twin_planets]
+
     grids = {planet: coarse_designs(model, planet, grid_size) for planet in unique_planets}
     peaks = {planet: resource_peaks(model, planet, *grid, moves) for planet, grid in grids.items()}
     shipyard_ceiling = float(np.sum([peaks[twin] for twin in model.twin_planets], axis=0).min())
-    catalogues: dict[int, IntArray] = {}
-    p0, p1 = progress_range
-    total_unique = max(1, len(unique_planets))
+    catalogues = {}
     for idx, planet in enumerate(unique_planets):
         catalogues[planet] = planet_design_catalogue(
             model,
