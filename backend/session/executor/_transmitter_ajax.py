@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import contextlib
-import math
 import time
 
+from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._protocols import BrowserClientLike
 from backend.session.executor._types import safe_str
@@ -143,15 +143,13 @@ def wait_for_tm_ajax_or_reload(
         except SELENIUM_NAV_ERRORS:
             return "", True, ""
 
-    eff_timeout = max(0.5, float(timeout_s))
-    deadline = eff_monotonic() + eff_timeout
     step = max(0.02, float(poll_s))
-    # Cap iterations independently of monotonic() so a stalled/frozen clock never holds the lock forever.
-    max_iters = math.ceil(eff_timeout / step) + 5
-    for _ in range(max_iters):
+
+    def _step() -> tuple[bool, tuple[str, bool, str] | None]:
+        assert callable(poll_method)
         landed = poll_method(client, "F_Hauptframe", "internalTransmitter", nav_token=nav_token)
         if isinstance(landed, str) and landed:
-            return landed, False, ""
+            return True, (landed, False, "")
         if before_probe is not None and (probe := read_tm_ajax_probe(client)) is not None:
             progressed, settled = has_tm_ajax_progressed(before_probe, probe)
             if progressed:
@@ -163,11 +161,23 @@ def wait_for_tm_ajax_or_reload(
                     if nxt is not None:
                         probe = nxt
                         _, settled = has_tm_ajax_progressed(before_probe, probe)
-                return _read_in_place_html(client), False, _extract_probe_win_hint(before_probe, probe)
-        rem = deadline - eff_monotonic()
-        if rem <= 0.0:
-            return "", True, ""
-        eff_sleep(min(step, rem))
+                return True, (_read_in_place_html(client), False, _extract_probe_win_hint(before_probe, probe))
+        return False, None
+
+    res, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=timeout_s,
+        poll_s=poll_s,
+        min_timeout_s=0.5,
+        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
+        min_poll_s=0.02,
+        wait_label="transmitter.ajax_confirm",
+        clock_fn=eff_monotonic,
+        sleep_fn=eff_sleep,
+        emit_timeout_event=True,
+    )
+    if not timed_out and res is not None:
+        return res
     return "", True, ""
 
 

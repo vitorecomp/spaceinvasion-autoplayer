@@ -17,6 +17,7 @@ from selenium.common.exceptions import (
 from selenium.webdriver.common.by import By
 
 from backend.core import catalog
+from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int, safe_key
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import normalize_planet_type
@@ -168,18 +169,29 @@ def _wait_for_delete_confirm_button(
 ) -> WebElementLike | None:
     retried_js_trigger = False
     start_wait = ctx.clock()
-    deadline = start_wait + 2.5
-    while ctx.clock() < deadline:
+
+    def _step() -> tuple[bool, WebElementLike | None]:
+        nonlocal retried_js_trigger
         btns = client.driver.find_elements(By.CSS_SELECTOR, '#delete-confirm [onclick*="executeDeletePlanet"]')
         vis_btns = [b for b in btns if _el_is_displayed(b)]
         if vis_btns:
-            return vis_btns[0]
+            return True, vis_btns[0]
         if not retried_js_trigger and (ctx.clock() - start_wait) >= 0.45:
             retried_js_trigger = True
             with contextlib.suppress(*SELENIUM_NAV_ERRORS):
                 client.driver.execute_script("arguments[0].click();", del_trigger)
-        ctx.sleeper(0.05)
-    return None
+        return False, None
+
+    btn, timed_out = run_bounded_poll(
+        _step,
+        timeout_s=2.5,
+        poll_s=0.05,
+        wait_label="colony.delete_confirm",
+        clock_fn=ctx.clock,
+        sleep_fn=ctx.sleeper,
+        emit_timeout_event=True,
+    )
+    return btn if not timed_out else None
 
 
 def _verify_delete_modal_target(client: BrowserClientLike, planet_id: int, coords_s: str) -> str | None:

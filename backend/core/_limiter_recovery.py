@@ -8,7 +8,13 @@ import threading
 import time
 from typing import Protocol
 
-from backend.core._limiter_coercion import _safe_bounded_float, decode_seeded_hour_buckets
+from backend.core._limiter_coercion import RateLimitError, _safe_bounded_float, decode_seeded_hour_buckets
+from backend.core._limiter_persist import compute_acquire_wait_seconds
+from backend.core.bounded_poll import (
+    RECOVERY_HARD_MAX_WAIT_SECONDS,
+    RECOVERY_MAX_WAIT_ITERS,
+    emit_bounded_wait_timeout,
+)
 
 
 class _RecoveryLimiterHost(Protocol):
@@ -21,23 +27,31 @@ class _RecoveryLimiterHost(Protocol):
     _throttle_recovery_generation: int
     _hour_views: deque[tuple[float, int]]
     _hour_views_total: int
+    _views: deque[float]
+    _cautious_overhead: int
+    _cautious_until: float
+    window_seconds: float
+    _last_view_at: float | None
 
     def _prune_locked(self, now: float) -> None: ...
+    def _effective_cap(self, priority: str, *, now: float | None = None) -> int: ...
+    def _compute_target_gap(self, delay_range: tuple[float, float] | None, *, cautious: bool = False) -> float: ...
 
 
-def wait_deadline(wait_timeout: float | None) -> float | None:
-    """Compute bounded monotonic deadline for throttle recovery waits."""
-    if wait_timeout is None:
-        return None
-    return time.monotonic() + _safe_bounded_float(wait_timeout, 15.0, min_val=0.0, max_val=300.0)
+def wait_deadline(wait_timeout: float | None) -> float:
+    """Compute bounded monotonic deadline for throttle recovery waits (max 60s)."""
+    eff = RECOVERY_HARD_MAX_WAIT_SECONDS if wait_timeout is None else wait_timeout
+    return time.monotonic() + _safe_bounded_float(eff, 15.0, min_val=0.0, max_val=RECOVERY_HARD_MAX_WAIT_SECONDS)
 
 
-def cond_wait_until(cond: threading.Condition, deadline: float | None) -> bool:
-    """Wait on `cond` until `deadline` (or indefinitely when `deadline is None`)."""
+def cond_wait_until(
+    cond: threading.Condition, deadline: float | None, *, clock_fn: Callable[[], float] | None = None
+) -> bool:
+    """Wait on `cond` until real-monotonic `deadline` (clamped)."""
+    now_fn = time.monotonic if clock_fn is None else clock_fn
     if deadline is None:
-        cond.wait()
-        return True
-    rem = deadline - time.monotonic()
+        deadline = now_fn() + RECOVERY_HARD_MAX_WAIT_SECONDS
+    rem = deadline - float(now_fn())
     if rem <= 0.0:
         return False
     cond.wait(timeout=rem)
@@ -65,26 +79,32 @@ def seed_limiter_hour_buckets(
 
 def wait_limiter_recovery_in_flight(limiter: _RecoveryLimiterHost, *, wait_timeout: float | None = 15.0) -> str:
     """Wait until an active throttle-recovery probe completes or enters cooldown."""
+    wall_start = time.monotonic()
     deadline = wait_deadline(wait_timeout)
     with limiter._recovery_cond:
         if not limiter._throttle_recovery_in_flight:
             return "idle"
         start_gen = limiter._throttle_recovery_generation
-        while limiter._throttle_recovery_in_flight and limiter._throttle_recovery_generation == start_gen:
+        for _ in range(RECOVERY_MAX_WAIT_ITERS):
+            if not (limiter._throttle_recovery_in_flight and limiter._throttle_recovery_generation == start_gen):
+                return "cooldown" if limiter._rate_limit_until > limiter._clock() else "waited"
             if limiter._rate_limit_until > limiter._clock():
                 return "cooldown"
             if not cond_wait_until(limiter._recovery_cond, deadline):
+                emit_bounded_wait_timeout("limiter.wait_recovery", time.monotonic() - wall_start, reason="deadline")
                 return "timeout"
-        return "cooldown" if limiter._rate_limit_until > limiter._clock() else "waited"
+        emit_bounded_wait_timeout("limiter.wait_recovery", time.monotonic() - wall_start, reason="max_iters")
+        return "timeout"
 
 
 def begin_limiter_recovery_or_wait(
     limiter: _RecoveryLimiterHost, *, wait_timeout: float | None = 15.0
 ) -> tuple[str, int]:
     """Elect one leader to run throttle recovery or wait for the active leader."""
+    wall_start = time.monotonic()
     deadline = wait_deadline(wait_timeout)
     with limiter._recovery_cond:
-        while True:
+        for _ in range(RECOVERY_MAX_WAIT_ITERS):
             if limiter._rate_limit_until > limiter._clock():
                 return ("cooldown", limiter._throttle_recovery_generation)
             if limiter._throttle_recovery_pending and not limiter._throttle_recovery_in_flight:
@@ -95,10 +115,15 @@ def begin_limiter_recovery_or_wait(
                 return ("none", limiter._throttle_recovery_generation)
             start_gen = limiter._throttle_recovery_generation
             if not cond_wait_until(limiter._recovery_cond, deadline):
+                emit_bounded_wait_timeout(
+                    "limiter.begin_or_wait_recovery", time.monotonic() - wall_start, reason="deadline"
+                )
                 return ("timeout", start_gen)
             if not limiter._throttle_recovery_in_flight or limiter._throttle_recovery_generation != start_gen:
                 state = "cooldown" if limiter._rate_limit_until > limiter._clock() else "waited"
                 return (state, limiter._throttle_recovery_generation)
+        emit_bounded_wait_timeout("limiter.begin_or_wait_recovery", time.monotonic() - wall_start, reason="max_iters")
+        return ("timeout", limiter._throttle_recovery_generation)
 
 
 def finish_limiter_recovery(
@@ -118,8 +143,39 @@ def finish_limiter_recovery(
         limiter._recovery_cond.notify_all()
 
 
+def compute_limiter_acquire_step(
+    limiter: _RecoveryLimiterHost,
+    cost: int,
+    priority: str,
+    delay_range: tuple[float, float] | None,
+    now: float,
+) -> tuple[int, float]:
+    """Check cooldown and compute `(eff_cap, wait_seconds)` for one `acquire()` attempt."""
+    if (cd := max(0.0, limiter._rate_limit_until - now)) > 0.0:
+        msg = f"SpaceInvasion rate-limit cooldown active ({cd:.1f}s remaining; retry after {cd:.1f}s)."
+        err = RateLimitError(msg, retry_after=cd, server_throttle=True)
+        err.recorded_limiter_id = id(limiter)
+        raise err
+    in_cautious = limiter._cautious_overhead > 0 and now < limiter._cautious_until
+    eff_cap = limiter._effective_cap(priority, now=now)
+    wait_s = compute_acquire_wait_seconds(
+        limiter._views,
+        count=cost,
+        eff_cap=eff_cap,
+        cautious_overhead=limiter._cautious_overhead,
+        cautious_until=limiter._cautious_until,
+        in_cautious=in_cautious,
+        window_seconds=limiter.window_seconds,
+        target_gap=limiter._compute_target_gap(delay_range, cautious=in_cautious),
+        last_view_at=limiter._last_view_at,
+        now=now,
+    )
+    return eff_cap, wait_s
+
+
 __all__ = [
     "begin_limiter_recovery_or_wait",
+    "compute_limiter_acquire_step",
     "finish_limiter_recovery",
     "seed_limiter_hour_buckets",
     "wait_limiter_recovery_in_flight",
