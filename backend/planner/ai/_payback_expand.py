@@ -16,6 +16,12 @@ from backend.planner.ai._payback import (
     PAYBACK_MAX_EXTRA_BLDG_LEVELS,
     PAYBACK_MAX_EXTRA_RES_LEVELS,
 )
+from backend.planner.ai._payback_reachability import (
+    cap_expanded_buildings_to_warehouses,
+    cap_research_targets_to_pay_warehouses,
+    compute_hub_long_plan_wh_floors,
+    finalize_planet_warehouses_and_caps,
+)
 from backend.planner.ai._sim_types import int_mapping
 from backend.planner.config_optimizer import RESOURCE_KEYS, TECH_GRAPH, WAREHOUSE_KEYS, full_cost, warehouse_level_for
 
@@ -31,38 +37,21 @@ def _research_reqs_met(rkey: str, target_r: Mapping[str, int], lab_targets: Mapp
     return True
 
 
-def _expand_planet_candidates(
+def _collect_mine_and_research_wh_needs(
     idx: int,
-    p: dict[str, object],
+    tgt: dict[str, int],
     *,
-    pay_idx: int,
+    is_pay_planet: bool,
     res_base: Mapping[str, int],
-    research_now: Mapping[str, int],
     research_target: Mapping[str, int],
+    lvls: Mapping[str, int],
+    orig_tgt: Mapping[str, int],
+    demo_floors: Mapping[str, int],
     in_prog_b_max: Mapping[tuple[int, str], int],
     max_extra_bldg: int,
-    expand_accelerators: bool = False,
-) -> None:
-    lvls = int_mapping(p.get("levels"))
-    orig_tgt = int_mapping(p.get("target_levels"))
-    demo_floors = int_mapping(p.get("demolish_floors"))
-    p["co_target_levels"] = dict(orig_tgt)
-    tgt = dict(orig_tgt)
-    non_econ_res = sum(
-        max(0, v - max(lvls.get(k, 0), in_prog_b_max.get((idx, k), 0)))
-        for k, v in orig_tgt.items()
-        if k not in PAYBACK_EXPAND_BLDG_KEYS
-    )
-    inprog_keys = {bk for p_i, bk in in_prog_b_max if p_i == idx}
-    inprog_extra = sum(max(0, in_prog_b_max.get((idx, k), 0) - lvls.get(k, 0)) for k in set(lvls) | inprog_keys)
-    free_fields = coerce_int(p.get("fields_max"), 0) - sum(lvls.values()) - inprog_extra - non_econ_res
-    has_free_field = free_fields > 0
-    if not has_free_field and not p.get("is_placeholder", False):
-        p["target_levels"] = tgt
-        return
-
+) -> list[int]:
     max_wh_needed = [warehouse_level_for(0.0)] * 4
-    if idx == pay_idx:
+    if is_pay_planet:
         for rk in ("r1", "r2"):
             raw_r_lvls = game_data.RESEARCH_BY_ID.get(rk, {}).get("levels")
             r_lvls = raw_r_lvls if isinstance(raw_r_lvls, Mapping) else {}
@@ -71,7 +60,6 @@ def _expand_planet_candidates(
                 c = full_cost(r_info.get("cost") if isinstance(r_info, Mapping) else None)
                 for pos, rkey in enumerate(RESOURCE_KEYS):
                     max_wh_needed[pos] = max(max_wh_needed[pos], warehouse_level_for(float(c[rkey])))
-
     for bk in PAYBACK_EXPAND_MINE_ENERGY_KEYS:
         if bk in demo_floors or (bk in orig_tgt and orig_tgt[bk] < lvls.get(bk, 0)):
             continue
@@ -92,6 +80,75 @@ def _expand_planet_candidates(
                 max_wh_needed[pos] = max(max_wh_needed[pos], warehouse_level_for(float(c[rkey])))
         if expanded_lvl > cur_base:
             tgt[bk] = expanded_lvl
+    return max_wh_needed
+
+
+def _expand_planet_candidates(
+    idx: int,
+    p: dict[str, object],
+    *,
+    pay_idx: int,
+    res_base: Mapping[str, int],
+    research_now: Mapping[str, int],
+    research_target: Mapping[str, int],
+    orig_research_target: Mapping[str, int],
+    in_prog_b_max: Mapping[tuple[int, str], int],
+    in_prog_r_max: Mapping[str, int],
+    max_extra_bldg: int,
+    expand_accelerators: bool = False,
+) -> None:
+    lvls = int_mapping(p.get("levels"))
+    orig_tgt = int_mapping(p.get("target_levels"))
+    demo_floors = int_mapping(p.get("demolish_floors"))
+    p["co_target_levels"] = dict(orig_tgt)
+    tgt = dict(orig_tgt)
+    non_econ_res = sum(
+        max(0, v - max(lvls.get(k, 0), in_prog_b_max.get((idx, k), 0)))
+        for k, v in orig_tgt.items()
+        if k not in PAYBACK_EXPAND_BLDG_KEYS
+    )
+    inprog_keys = {bk for p_i, bk in in_prog_b_max if p_i == idx}
+    inprog_extra = sum(max(0, in_prog_b_max.get((idx, k), 0) - lvls.get(k, 0)) for k in set(lvls) | inprog_keys)
+    free_fields = coerce_int(p.get("fields_max"), 0) - sum(lvls.values()) - inprog_extra - non_econ_res
+    is_placeholder = bool(p.get("is_placeholder", False))
+    hub_wh_floors = compute_hub_long_plan_wh_floors(
+        p,
+        idx,
+        is_pay_planet=(idx == pay_idx),
+        research_now=research_now,
+        orig_research_target=orig_research_target,
+        in_prog_b_max=in_prog_b_max,
+        in_prog_r_max=in_prog_r_max,
+        non_econ_keys=PAYBACK_EXPAND_BLDG_KEYS,
+    )
+    if hub_wh_floors:
+        p["reserved_warehouse_floors"] = dict(hub_wh_floors)
+    has_free_field = free_fields > 0
+    if not has_free_field and not is_placeholder:
+        cap_expanded_buildings_to_warehouses(
+            tgt,
+            lvls=lvls,
+            orig_tgt=orig_tgt,
+            demo_floors=demo_floors,
+            in_prog_b_max=in_prog_b_max,
+            idx=idx,
+            keys=(*PAYBACK_EXPAND_MINE_ENERGY_KEYS, "b17"),
+        )
+        p["target_levels"] = tgt
+        return
+
+    max_wh_needed = _collect_mine_and_research_wh_needs(
+        idx,
+        tgt,
+        is_pay_planet=(idx == pay_idx),
+        res_base=res_base,
+        research_target=research_target,
+        lvls=lvls,
+        orig_tgt=orig_tgt,
+        demo_floors=demo_floors,
+        in_prog_b_max=in_prog_b_max,
+        max_extra_bldg=max_extra_bldg,
+    )
 
     if expand_accelerators:
         expand_b17_candidate(
@@ -109,84 +166,21 @@ def _expand_planet_candidates(
             max_extra_bldg=max_extra_bldg,
         )
 
-    for pos, whk in enumerate(WAREHOUSE_KEYS):
-        if whk in demo_floors or (whk in orig_tgt and orig_tgt[whk] < lvls.get(whk, 0)):
-            continue
-        cur_wh = max(lvls.get(whk, 0), in_prog_b_max.get((idx, whk), 0), orig_tgt.get(whk, 0))
-        cap_wh = min(cur_wh + max_extra_bldg, max_wh_needed[pos])
-        if cap_wh > cur_wh:
-            tgt[whk] = cap_wh
-    _balance_warehouse_self_costs(
+    finalize_planet_warehouses_and_caps(
+        idx,
         tgt,
         lvls=lvls,
         orig_tgt=orig_tgt,
         demo_floors=demo_floors,
         in_prog_b_max=in_prog_b_max,
-        idx=idx,
+        free_fields=free_fields,
+        max_wh_needed=max_wh_needed,
         max_extra_bldg=max_extra_bldg,
+        hub_wh_floors=hub_wh_floors,
+        is_placeholder=is_placeholder,
+        building_keys=(*PAYBACK_EXPAND_MINE_ENERGY_KEYS, "b17"),
     )
     p["target_levels"] = tgt
-
-
-def _balance_warehouse_self_costs(
-    tgt: dict[str, int],
-    *,
-    lvls: Mapping[str, int],
-    orig_tgt: Mapping[str, int],
-    demo_floors: Mapping[str, int],
-    in_prog_b_max: Mapping[tuple[int, str], int],
-    idx: int,
-    max_extra_bldg: int,
-) -> None:
-    """Ensure expanded warehouses (`b11..b14`) also cover one another's upgrade costs without exceeding caps."""
-    base_wh = [max(lvls.get(k, 0), in_prog_b_max.get((idx, k), 0), orig_tgt.get(k, 0)) for k in WAREHOUSE_KEYS]
-    editable = [not (k in demo_floors or (k in orig_tgt and orig_tgt[k] < lvls.get(k, 0))) for k in WAREHOUSE_KEYS]
-    cap_wh = [base_wh[p] + max_extra_bldg if editable[p] else base_wh[p] for p in range(4)]
-    wh_lvl = [max(base_wh[p], tgt.get(WAREHOUSE_KEYS[p], 0)) for p in range(4)]
-    for _ in range(8):
-        changed = False
-        for pos, whk in enumerate(WAREHOUSE_KEYS):
-            if not editable[pos]:
-                continue
-            bid = int(whk[1:])
-            feasible = base_wh[pos]
-            for lvl in range(base_wh[pos] + 1, min(cap_wh[pos], wh_lvl[pos]) + 1):
-                c = full_cost(game_data.building_cost(bid, lvl))
-                reqs = [warehouse_level_for(float(c[rkey])) for rkey in RESOURCE_KEYS]
-                if any(reqs[q] > cap_wh[q] for q in range(4)):
-                    break
-                feasible = lvl
-                for q in range(4):
-                    if reqs[q] > wh_lvl[q]:
-                        wh_lvl[q] = reqs[q]
-                        changed = True
-            if feasible != wh_lvl[pos]:
-                wh_lvl[pos] = feasible
-                changed = True
-        if not changed:
-            break
-    for pos, whk in enumerate(WAREHOUSE_KEYS):
-        if editable[pos] and wh_lvl[pos] > base_wh[pos]:
-            tgt[whk] = wh_lvl[pos]
-    for bk in PAYBACK_EXPAND_MINE_ENERGY_KEYS:
-        if bk in demo_floors or (bk in orig_tgt and orig_tgt[bk] < lvls.get(bk, 0)):
-            continue
-        b_base = max(lvls.get(bk, 0), in_prog_b_max.get((idx, bk), 0), orig_tgt.get(bk, 0))
-        b_tgt = tgt.get(bk, b_base)
-        bid = int(bk[1:])
-        best = b_base
-        for lvl in range(b_base + 1, b_tgt + 1):
-            c = full_cost(game_data.building_cost(bid, lvl))
-            if any(warehouse_level_for(float(c[rkey])) > wh_lvl[pos] for pos, rkey in enumerate(RESOURCE_KEYS)):
-                break
-            best = lvl
-        if best != b_tgt:
-            if best > orig_tgt.get(bk, 0):
-                tgt[bk] = best
-            elif bk in orig_tgt:
-                tgt[bk] = orig_tgt[bk]
-            else:
-                tgt.pop(bk, None)
 
 
 def expand_payback_candidates(
@@ -219,10 +213,19 @@ def expand_payback_candidates(
             res_base=res_base,
             research_now=research_now,
             research_target=research_target,
+            orig_research_target=orig_research_target,
             in_prog_b_max=in_prog_b_max,
+            in_prog_r_max=in_prog_r_max,
             max_extra_bldg=max_extra_bldg,
             expand_accelerators=expand_accelerators,
         )
+    cap_research_targets_to_pay_warehouses(
+        problem_planets,
+        pay_idx=pay_idx,
+        research_now=research_now,
+        research_target=research_target,
+        in_prog_r_max=in_prog_r_max,
+    )
     return orig_research_target
 
 

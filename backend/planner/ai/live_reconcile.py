@@ -215,7 +215,7 @@ def _finalize_reconciled_actions(
                 actions.append(bal_act)
     if sb_active:
         actions = merge_starbase_program_actions(
-            state, config, actions, planned_research_rows=planned_research_rows, now_ts=now_ts
+            state, config, actions, planned_research_rows=planned_research_rows, now_ts=now_ts, plan_result=plan_result
         )
     actions = merge_storage_truth_actions(
         cast(LegacyGameState, state),

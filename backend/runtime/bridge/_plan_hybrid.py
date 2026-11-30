@@ -100,7 +100,9 @@ def plan_hybrid_ai_actions(
         record_conflicts=record_conflicts,
         on_upsert_field_conflict=on_upsert_field_conflict,
     )
-    reserved_cost, prio_needs = extract_ai_resource_targets(ai_actions)
+    reserved_cost, prio_needs = extract_ai_resource_targets(
+        ai_actions, state=enriched_state, plan_result=active_plan_result, now_ts=now_wall
+    )
     reserved_cost, merged_priority_needs = collect_early_transport_needs(
         ctx, enriched_state, active_plan_result, ai_actions, cfg, reserved_cost, prio_needs
     )

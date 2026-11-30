@@ -21,6 +21,7 @@ from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources, normalize_planet_type
 from backend.planner import ai as ai_mod
+from backend.planner._jit_reserve import compute_jit_action_reserve, resolve_early_need_jit_reserve
 from backend.planner.heuristics import (
     AI_ALIEN_FLEET_TAG,
     AI_INFRA_CARGO_TAG,
@@ -62,24 +63,24 @@ def _scaled_action_cost(act: PlannedAction) -> Resources:
 
 def extract_ai_resource_targets(
     ai_actions: Sequence[PlannedAction],
+    *,
+    state: GameState | None = None,
+    plan_result: Mapping[str, object] | None = None,
+    now_ts: float | None = None,
 ) -> tuple[Resources, dict[int, Resources]]:
     """Derive `(reserved_cost, priority_resource_need_by_planet)` from live AI-Planner steps."""
     reserved = Resources()
-    first_waiting = next(
-        (
-            a
-            for a in ai_actions
-            if _is_target_resource_action(a) and not a.executable_now and not _scaled_action_cost(a).is_zero()
-        ),
-        None,
-    )
-    if first_waiting is None:
-        first_waiting = next(
-            (a for a in ai_actions if _is_target_resource_action(a) and not _scaled_action_cost(a).is_zero()),
-            None,
-        )
+    waiting = [a for a in ai_actions if _is_target_resource_action(a) and not _scaled_action_cost(a).is_zero()]
+    first_waiting = next((a for a in waiting if not a.executable_now), waiting[0] if waiting else None)
     if first_waiting is not None:
-        reserved = _scaled_action_cost(first_waiting)
+        scaled = _scaled_action_cost(first_waiting)
+        reserved = (
+            scaled
+            if first_waiting.kind == "BUILD_SHIP" or first_waiting.executable_now
+            else compute_jit_action_reserve(
+                first_waiting, cost=scaled, state=state, plan_result=plan_result, now_ts=now_ts
+            )
+        )
 
     needs_by_pid: dict[int, list[int]] = {}
     for act in ai_actions:
@@ -170,12 +171,7 @@ def collect_early_transport_needs(
             early_needs_map.values(),
             key=lambda item: safe_api_float(item.get("need_by_sec"), 0.0),
         )
-        reserved_cost = Resources(
-            pig_iron=max(0, safe_api_int(first_early.get("pig_iron"), 0)),
-            metal=max(0, safe_api_int(first_early.get("metal"), 0)),
-            kryptonite=max(0, safe_api_int(first_early.get("kryptonite"), 0)),
-            spice=max(0, safe_api_int(first_early.get("spice"), 0)),
-        )
+        reserved_cost = resolve_early_need_jit_reserve(first_early, state=enriched_state)
     return reserved_cost, merged_needs
 
 
