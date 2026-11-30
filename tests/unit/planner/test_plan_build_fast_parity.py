@@ -29,6 +29,7 @@ from backend.combat.harvest_floor import (
     summarize_recycle_rejections,
 )
 from backend.combat.raid_fleet import capped_target_cargo_floor
+from backend.combat.scanner import resolve_home_galaxy
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.target_discovery import min_flight_times_seconds
 from backend.core.catalog import (
@@ -79,6 +80,8 @@ from backend.planner.heuristics import (
 from backend.planner.heuristics._fleet_raid_scoring import score_raid_pair
 
 fleet_harvest_mod = importlib.import_module("backend.planner.heuristics._fleet_harvest")
+fleet_harvest_stage0_mod = importlib.import_module("backend.planner.heuristics._fleet_harvest_stage0")
+fleet_mission_tiers_mod = importlib.import_module("backend.planner.heuristics._fleet_mission_tiers")
 
 BASE_EPOCH: float = 1_796_000_000.0
 
@@ -90,9 +93,13 @@ class _OracleRaidRules:
     safety_margin: float
     capped_floor: int
     page_cost_threshold: float = 0.0
+    page_cost_enabled: bool = True
+    page_price_res: float = 0.0
     recycle_floor_48h: float = 0.0
     view_price_res: int = 3_500
     resource_weights: Mapping[str, float] | None = None
+    home_galaxy: int = 1
+    inactive_raid_stage: str = "off"
 
 
 @dataclass(frozen=True)
@@ -194,16 +201,20 @@ def _oracle_raid_rules(
             hulls[key] += max(0, coerce_int(in_flight.get(key, 0), 0))
     cargo_room = fleet_cargo_capacity({k: c for k, c in hulls.items() if c > 0})
     margin = coerce_finite_float(getattr(cfg, "combat_safety_margin", 1.4), 1.4)
-    _, _, _, pc_thresh = extract_attack_page_cost_params(state, cfg)
+    pc_on, pc_price, _, pc_thresh = extract_attack_page_cost_params(state, cfg)
     return _OracleRaidRules(
         min_loot=max(0.0, coerce_finite_float(getattr(cfg, "raid_min_loot_spice_eq", 1500.0), 1500.0)),
         min_rph=max(0.0, coerce_finite_float(getattr(cfg, "attack_min_res_per_hour", 0.0), 0.0)),
         safety_margin=margin if margin > 0.0 else 1.4,
         capped_floor=capped_target_cargo_floor(cargo_room),
         page_cost_threshold=pc_thresh,
+        page_cost_enabled=bool(pc_on),
+        page_price_res=float(pc_price),
         recycle_floor_48h=extract_recycle_median_rph_48h(state),
         view_price_res=enforcement_view_price_res(state, cfg=cfg, now_ts=float(ctx.ref_now))[0],  # type: ignore[attr-defined]
         resource_weights=resource_weights,
+        home_galaxy=resolve_home_galaxy(state),
+        inactive_raid_stage=str(getattr(cfg, "inactive_raid_stage", "off") or "off").strip().lower(),
     )
 
 
@@ -216,16 +227,29 @@ def _oracle_plan_raid_pairs(
     slots: object | None = None,
     resource_weights: Mapping[str, float] | None = None,
     harvest_demand: ReadyHarvestDemand | None = None,
+    extra_used_slots: Mapping[int, int] | None = None,
+    extra_low_taken: Mapping[int, int] | None = None,
+    docked_s3_used_by_pid: Mapping[int, int] | None = None,
 ) -> list[_OracleAttackWorkPayload]:
     """Exact pre-optimization reference `plan_raid_pairs` calling uncached `score_raid_pair`."""
+    if not attack_entries:
+        return []
     has_fleet = bool(ctx.pools.has_attack_fleet)  # type: ignore[attr-defined]
     origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]  # type: ignore[attr-defined]
     planet_of = {planet.planet_id: planet for planet, _ships in origins}
     docked = {planet.planet_id: dict(ships) for planet, ships in origins}
+    if docked_s3_used_by_pid:
+        for pid, used_s3 in docked_s3_used_by_pid.items():
+            if pid in docked and used_s3 > 0:
+                left_s3 = max(0, docked[pid].get("s3", 0) - int(used_s3))
+                if left_s3 > 0:
+                    docked[pid]["s3"] = left_s3
+                else:
+                    docked[pid].pop("s3", None)
     entry_of = {entry.norm_coords: entry for entry in attack_entries}  # type: ignore[attr-defined]
     rules = _oracle_raid_rules(cfg, state, ctx, resource_weights=resource_weights)
-    raids_taken: dict[int, int] = {}
-    low_taken: dict[int, int] = {}
+    raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
+    low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, object]:
         scored: dict[str, object] = {}
@@ -600,6 +624,7 @@ def _make_random_state_and_cfg(
     cfg = StrategyConfig(
         planner_mode="priority",
         allow_raids=rng.random() < 0.85,
+        inactive_raid_stage=("stage0" if trial % 4 == 0 else "off"),
         allow_galaxy_scan=rng.random() < 0.6,
         allow_multi_planet=True,
         allow_transport=rng.random() < 0.5,
@@ -632,7 +657,8 @@ def test_200_randomized_states_exact_plan_parity(monkeypatch: pytest.MonkeyPatch
             state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH, resource_weights=weights
         )
         with monkeypatch.context() as mp:
-            mp.setattr(fleet_missions, "plan_raid_pairs", _oracle_plan_raid_pairs)
+            mp.setattr(fleet_mission_tiers_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
+            mp.setattr(fleet_harvest_stage0_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
             mp.setattr(fleet_harvest_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
             got_ref = plan_fleet_and_attack_actions(
                 state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH, resource_weights=weights
@@ -643,7 +669,8 @@ def test_200_randomized_states_exact_plan_parity(monkeypatch: pytest.MonkeyPatch
         if trial % 5 == 0:
             pa_new = plan_actions(state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH, resource_weights=weights)
             with monkeypatch.context() as mp:
-                mp.setattr(fleet_missions, "plan_raid_pairs", _oracle_plan_raid_pairs)
+                mp.setattr(fleet_mission_tiers_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
+                mp.setattr(fleet_harvest_stage0_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
                 mp.setattr(fleet_harvest_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
                 pa_ref = plan_actions(
                     state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH, resource_weights=weights
@@ -902,7 +929,8 @@ def test_stealth_cleared_turrets_min_rph_bound_parity(monkeypatch: pytest.Monkey
         )
         got_new = plan_fleet_and_attack_actions(state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH)
         with monkeypatch.context() as mp:
-            mp.setattr(fleet_missions, "plan_raid_pairs", _oracle_plan_raid_pairs)
+            mp.setattr(fleet_mission_tiers_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
+            mp.setattr(fleet_harvest_stage0_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
             mp.setattr(fleet_harvest_mod, "plan_raid_pairs", _oracle_plan_raid_pairs)
             got_ref = plan_fleet_and_attack_actions(state, config=cfg, scanned_systems={}, now_ts=BASE_EPOCH)
         assert got_new == got_ref, f"stealth-turret case={idx} drifted from oracle"

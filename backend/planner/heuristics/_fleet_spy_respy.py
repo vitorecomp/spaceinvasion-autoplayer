@@ -14,7 +14,7 @@ from backend.combat.flight import (
 from backend.combat.fuel import estimate_escape_fuel_spice
 from backend.combat.harvest_floor import ReadyHarvestDemand, raid_competes_with_ready_harvest
 from backend.combat.raid_fleet import select_raid_fleet, too_small_for_capped_target
-from backend.combat.raid_risk import raid_risk_reason
+from backend.combat.raid_risk import SPY_HIDDEN_COOLDOWN_SECONDS
 from backend.combat.simulator import CombatReport, score_raid_target
 from backend.core.config import StrategyConfig
 from backend.core.model import Resources
@@ -25,8 +25,12 @@ from backend.core.spy_hygiene import (
     extract_recent_spy_launch_map,
     soft_spy_budget_24h,
 )
-from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
+from backend.planner.heuristics._fleet_raid_rules import (
+    is_stage0_enabled,
+    is_stage0_yellow_target,
+)
 from backend.planner.heuristics._types import PlannedAction
 
 if TYPE_CHECKING:
@@ -54,6 +58,39 @@ class _SpyContextMeta:
     origin_pids_by_coords: Mapping[str, int] | None = None
     slots: _SlotReservations | None = None
     harvest_demand: ReadyHarvestDemand | None = None
+    page_cost_enabled: bool = True
+    page_price_res: float = 0.0
+    home_galaxy: int = 1
+
+
+def _respy_competes_with_harvest(
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+    orig_coords: str,
+    ships: Mapping[str, int],
+    rph: float,
+) -> bool:
+    orig_pid = (meta.origin_pids_by_coords or {}).get(orig_coords)
+    if orig_pid is None:
+        return False
+    orig_planet = ctx.planet_by_id.get(orig_pid)
+    if orig_planet is not None and meta.slots is not None:
+        free_s = meta.slots.free_harvest_slots(ctx, orig_planet)
+        free_low = meta.slots.free_low_slots(ctx, orig_planet)
+        is_low = meta.slots.is_low_value_for(orig_planet, kind="ATTACK", priority="P2", rph=rph)
+    elif orig_planet is not None:
+        free_s = max(0, ctx.max_slots_for(orig_planet) - ctx.used_slots_for(orig_planet))
+        free_low, is_low = None, False
+    else:
+        free_s, free_low, is_low = 0, None, False
+    return raid_competes_with_ready_harvest(
+        meta.harvest_demand,
+        planet_id=orig_pid,
+        ships=ships,
+        free_slots=free_s,
+        free_low_slots=free_low,
+        is_low_value=is_low,
+    )
 
 
 def _best_respy_rph_for_report(
@@ -64,18 +101,31 @@ def _best_respy_rph_for_report(
     meta: _SpyContextMeta,
 ) -> float | None:
     norm_coords, is_spacia, status_color = slot.coords, slot.is_spacia, slot.status_color
+    stage0_enabled = is_stage0_enabled(cfg) and not ctx.tutorial_fight_pending
+    stage0_yellow = is_stage0_yellow_target(
+        is_spacia=is_spacia,
+        status_color=status_color,
+        coords=norm_coords,
+        cfg=cfg,
+        home_galaxy=meta.home_galaxy,
+        tutorial_fight_pending=ctx.tutorial_fight_pending,
+    )
+    if stage0_enabled and not is_spacia and status_color == "yellow":
+        if not stage0_yellow or report.fleet or report.defense:
+            return None
     allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
     capped = is_spacia or (status_color != "yellow")
     best_rph: float | None = None
     for orig_coords, avail_ships in meta.attack_origins:
+        cand_pool = {"s3": max(0, _safe_strategy_int(avail_ships.get("s3", 0), 0))} if stage0_yellow else avail_ships
         ships = select_raid_fleet(
-            avail_ships,
+            cand_pool,
             report,
             orig_coords,
             norm_coords,
             researches=ctx.state.researches,
             plunder_percent=meta.plunder_pct,
-            allow_starbases=allow_sb,
+            allow_starbases=False if stage0_yellow else allow_sb,
         )
         if not ships:
             continue
@@ -112,10 +162,15 @@ def _best_respy_rph_for_report(
         fuel_spice = estimate_escape_fuel_spice(
             ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
         )
+        eff_threshold = (
+            meta.page_cost_threshold
+            if meta.page_cost_threshold > 0.0
+            else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
+        )
         if (
             should_hold_attack_candidate(
                 expected_loot=total_res,
-                page_threshold=meta.page_cost_threshold,
+                page_threshold=eff_threshold,
                 view_price_res=meta.view_price_res,
                 is_spacia=is_spacia,
                 status_color=status_color,
@@ -128,30 +183,13 @@ def _best_respy_rph_for_report(
         rph = estimate_resource_per_hour(total_res, rt_s)
         if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
             continue
-        if meta.recycle_floor_48h > 0.0 and rph < meta.recycle_floor_48h - 1e-6:
-            orig_pid = (meta.origin_pids_by_coords or {}).get(orig_coords)
-            orig_planet = ctx.planet_by_id.get(orig_pid) if orig_pid is not None else None
-            if orig_planet is not None and meta.slots is not None:
-                free_s = meta.slots.free_harvest_slots(ctx, orig_planet)
-                free_low = meta.slots.free_low_slots(ctx, orig_planet)
-                is_low = meta.slots.is_low_value_for(orig_planet, kind="ATTACK", priority="P2", rph=rph)
-            elif orig_planet is not None:
-                free_s = max(0, ctx.max_slots_for(orig_planet) - ctx.used_slots_for(orig_planet))
-                free_low = None
-                is_low = False
-            else:
-                free_s = 0
-                free_low = None
-                is_low = False
-            if orig_pid is not None and raid_competes_with_ready_harvest(
-                meta.harvest_demand,
-                planet_id=orig_pid,
-                ships=ships,
-                free_slots=free_s,
-                free_low_slots=free_low,
-                is_low_value=is_low,
-            ):
-                continue
+        if (
+            not stage0_yellow
+            and meta.recycle_floor_48h > 0.0
+            and rph < meta.recycle_floor_48h - 1e-6
+            and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
+        ):
+            continue
         best_rph = rph if best_rph is None else max(best_rph, rph)
     return best_rph
 
@@ -173,19 +211,21 @@ def _should_respy_stale_target(
         return None
     if res.is_zero() and not spied_res.is_zero():
         return None
-    if raw.get("ships") is False or raw.get("report_ships") is False or bool(raw.get("probe_shot_down", False)):
-        if not clean_fleet and not clean_defense:
+    if is_stage0_enabled(cfg) and not slot.is_spacia and slot.status_color == "yellow":
+        t_gal, _, _ = _parse_gal_sys_pos(slot.coords)
+        if t_gal != meta.home_galaxy:
             return None
-    if raid_risk_reason(
-        last_battle_lost=bool(raw.get("last_battle_lost", False)),
-        last_battle_ts=_safe_strategy_float(raw.get("last_battle_ts"), 0.0),
-        last_battle_date=_safe_strategy_str(raw.get("last_battle_date")),
-        last_battle_met_defence=bool(raw.get("last_battle_met_defence", False)),
-        defence_hidden=raw.get("ships") is False or raw.get("report_ships") is False,
-        last_spy_ts=spied_ts,
-        shows_defence=bool(clean_fleet or clean_defense),
-    ):
-        return None
+        if clean_fleet or clean_defense:
+            return None
+    defence_hidden = (
+        bool(raw.get("defence_hidden", False))
+        or raw.get("ships") is False
+        or raw.get("report_ships") is False
+        or bool(raw.get("probe_shot_down", False))
+    )
+    if defence_hidden and not clean_fleet and not clean_defense:
+        if spied_ts <= 0.0 or (ctx.ref_now - spied_ts) < SPY_HIDDEN_COOLDOWN_SECONDS:
+            return None
     report = CombatReport(
         target_coords=slot.coords,
         owner=slot.owner,

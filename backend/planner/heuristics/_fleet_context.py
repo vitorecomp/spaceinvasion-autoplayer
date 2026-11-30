@@ -53,6 +53,8 @@ class _AttackEntry:
     tag: str
     target_label: str
     res: Resources
+    defence_hidden: bool = False
+    has_known_mines: bool = False
 
 
 @dataclass

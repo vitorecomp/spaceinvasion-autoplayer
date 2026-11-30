@@ -132,6 +132,7 @@ class StrategyConfig:
     allow_fleetsave: bool = False
     allow_galaxy_scan: bool = False
     allow_raids: bool = False
+    inactive_raid_stage: str = "off"
     allow_pvp_in_az: bool = False
     allow_colonize: bool = False
     allow_transport: bool = False
@@ -215,6 +216,8 @@ class StrategyConfig:
     strategic_sweep_budget: int = 50
     strategic_sweep_min_interval_minutes: int = 60
     strategic_sweep_min_spacia: int = 2
+    inactive_refresh_daily_page_cap: int = 42
+    inactive_refresh_interval_hours: int = 12
     discovery_spies_per_hour: int = 10
     discovery_max_scan_age_hours: int = 24
     galaxy_sweep_interval_seconds: int = 270

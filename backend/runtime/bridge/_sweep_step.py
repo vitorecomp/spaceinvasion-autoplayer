@@ -47,6 +47,7 @@ def record_sweep_page_locked(
     slots = parse_galaxy_system_html(page_html, galaxy=page_gal, system=page_sys)
     intel_sync.persist_galaxy_scan(page_gal, page_sys, slots)
     intel_sync.persist_galaxy_slots(slots, refresh_targets=False)
+    counters.total_pages_loaded += 1
     if count_as_planned:
         counters.pages_scanned += 1
     if batch.sweep_mode == "home" and batch.is_chunked_cycle:
@@ -79,6 +80,7 @@ def fetch_sweep_page_with_client(
     priority: str,
     pure_arrows: bool = False,
     on_intermediate: Callable[[str, int, int], None],
+    max_arrow_distance: int | None = None,
 ) -> tuple[str, int, int, bool]:
     """Navigate `client` to `(cur_gal, cur_sys)` and return `(html, actual_gal, actual_sys, used_arrow)`."""
     if step_idx == 0:
@@ -92,7 +94,9 @@ def fetch_sweep_page_with_client(
         step_kwargs: dict[str, object] = {"galaxy": cur_gal, "system": cur_sys, "pace": False, "priority": priority}
         if supports_kwarg(client.step_galaxy_system, "on_intermediate_page"):
             step_kwargs["on_intermediate_page"] = on_intermediate
-        if pure_arrows and step_idx > 0 and supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
+        if max_arrow_distance is not None and supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
+            step_kwargs["max_arrow_distance"] = max(1, int(max_arrow_distance))
+        elif pure_arrows and step_idx > 0 and supports_kwarg(client.step_galaxy_system, "max_arrow_distance"):
             step_kwargs["max_arrow_distance"] = 400
         html, actual_gal, actual_sys = client.step_galaxy_system(**step_kwargs)  # type: ignore[arg-type]
         try:
@@ -237,8 +241,14 @@ def execute_single_sweep_step(
         )
         if pre_abort is not None:
             return pre_abort
+        if batch.max_total_pages is not None and counters.total_pages_loaded >= batch.max_total_pages:
+            return f"Stage-0 inactive refresh reached daily page cap ({batch.max_total_pages}p)."
         ctx.raise_if_rate_limited()
         collect_colonies = bool(count_allocated_normal_planets(ctx.last_state) < effective_max_planets(ctx))
+        arrow_cap: int | None = None
+        if batch.max_total_pages is not None:
+            rem_pages = max(1, batch.max_total_pages - counters.total_pages_loaded)
+            arrow_cap = rem_pages if batch.pure_arrows else min(ARROW_NAV_MAX_DISTANCE, rem_pages)
 
         def _on_inter(inter_html: str, ig: int, isys: int) -> None:
             record_sweep_page_locked(
@@ -273,6 +283,7 @@ def execute_single_sweep_step(
                 priority=priority,
                 on_intermediate=_on_inter,
                 on_publish_snapshot=on_publish_snapshot,
+                max_arrow_distance=arrow_cap,
             )
         if isinstance(fetched, str):
             return fetched
@@ -320,6 +331,8 @@ def run_sweep_pages_loop(
     holder = SweepClientHolder(ctx)
     try:
         for step_idx, (cur_gal, cur_sys) in enumerate(batch.sweep_targets):
+            if batch.max_total_pages is not None and counters.total_pages_loaded >= batch.max_total_pages:
+                return f"Stage-0 inactive refresh reached daily page cap ({batch.max_total_pages}p)."
             if ctx.sweep_stop_event.is_set():
                 return "Sweep stopped on shutdown."
             if ctx.sweep_preempt_event.is_set():

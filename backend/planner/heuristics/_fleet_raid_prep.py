@@ -34,7 +34,7 @@ from backend.core.hub_slot_pricing import (
 from backend.core.model import GameState, PlanetState, Resources, has_in_flight_fleet_from_planet
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS, raid_hulls_docked
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
-from backend.planner.heuristics._fleet_raid_rules import _RaidRules
+from backend.planner.heuristics._fleet_raid_rules import _RaidRules, is_stage0_enabled, is_stage0_entry
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
@@ -204,6 +204,7 @@ class _TargetFastMeta:
     target_owner: str
     res_is_zero: bool
     undefended_base: bool
+    stage0_target: bool = False
 
 
 def build_eligible_targets(
@@ -215,9 +216,19 @@ def build_eligible_targets(
 ) -> dict[str, _TargetFastMeta]:
     """Precompute origin-independent target metadata and drop ineligible/bashed/below-min-loot targets."""
     out: dict[str, _TargetFastMeta] = {}
+    stage0_on = is_stage0_enabled(cfg)
     for entry in attack_entries:
         slot = entry.slot
         report = entry.report
+        stage0_target = is_stage0_entry(
+            entry,
+            cfg,
+            home_galaxy=rules.home_galaxy,
+            tutorial_fight_pending=ctx.tutorial_fight_pending,
+        )
+        if stage0_on and not ctx.tutorial_fight_pending and not slot.is_spacia and slot.status_color == "yellow":
+            if not stage0_target or entry.defence_hidden or report.fleet or report.defense:
+                continue
         is_inactive = slot.status_color == "yellow"
         is_spacia = bool(slot.is_spacia or report.is_spacia)
         if not (is_inactive or is_spacia):
@@ -257,6 +268,7 @@ def build_eligible_targets(
             target_owner=slot.owner or report.owner,
             res_is_zero=res_zero,
             undefended_base=bool(not report.fleet and not report.defense),
+            stage0_target=stage0_target,
         )
     return out
 
@@ -349,3 +361,23 @@ def priced_slot_rph_fast(gross_rph: float, duration_h: float, h_ref: float | Non
     if h_ref is None or not math.isfinite(duration_h) or duration_h <= h_ref:
         return gross_rph
     return gross_rph / max(1.0, 1.0 + _HUB_LOCK_FACTOR * ((duration_h - h_ref) / h_ref))
+
+
+def build_docked_origin_pools(
+    ctx: _FleetContext,
+    has_fleet: bool,
+    docked_s3_used_by_pid: Mapping[int, int] | None,
+) -> tuple[dict[int, PlanetState], dict[int, dict[str, int]]]:
+    """Build `(planet_of, docked)` origin maps subtracting Stage-0 reserved `s3` hulls."""
+    origins = ctx.pools.attack_planets if has_fleet else [(ctx.pools.origin, {"s1": 1})]
+    planet_of = {planet.planet_id: planet for planet, _ships in origins}
+    docked = {planet.planet_id: dict(ships) for planet, ships in origins}
+    if docked_s3_used_by_pid:
+        for pid, used_s3 in docked_s3_used_by_pid.items():
+            if pid in docked and used_s3 > 0:
+                left_s3 = max(0, docked[pid].get("s3", 0) - int(used_s3))
+                if left_s3 > 0:
+                    docked[pid]["s3"] = left_s3
+                else:
+                    docked[pid].pop("s3", None)
+    return planet_of, docked

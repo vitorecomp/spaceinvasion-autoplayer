@@ -20,6 +20,18 @@ from backend.session.executor import ExecutionResult
 _COORDS_3_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 
 
+def _is_yellow_inactive_row(row: Mapping[str, object], text_lower: str) -> bool:
+    is_spacia = bool(row.get("is_spacia")) or "spacia" in text_lower
+    if is_spacia:
+        return False
+    return bool(
+        row.get("is_inactive")
+        or game_data.safe_key(row.get("status_color") or "").lower() == "yellow"
+        or "inactive" in text_lower
+        or "yellow" in text_lower
+    )
+
+
 def sync_target_block_and_debris(
     ctx: BridgeContext,
     state_cache: StateCacheService,
@@ -37,7 +49,10 @@ def sync_target_block_and_debris(
         )
         if cd_s > 0.0:
             if not res.target_is_bash_block:
-                cd_s = max(cd_s, cant_be_attacked_block_seconds(b_reason, default_seconds=cd_s))
+                t_row = lookup_attack_target_row(ctx, f_coords)
+                reason_txt = f"{tname_f} {game_data.safe_key(res.action.reason)}".lower()
+                is_yellow = _is_yellow_inactive_row(t_row, reason_txt)
+                cd_s = max(cd_s, cant_be_attacked_block_seconds(b_reason, default_seconds=cd_s, is_yellow=is_yellow))
             now_wall = time.time()
             until_ts = round(now_wall + cd_s, 3)
             ctx.target_blocks[f_coords] = (until_ts, b_reason)
@@ -83,12 +98,7 @@ def record_executed_attack_raid(
     reason_l = f"{tname_s} {reason_s}".lower()
     row: Mapping[str, object] = lookup_attack_target_row(ctx, t_coords)
     is_spacia = bool(row.get("is_spacia")) or "spacia" in reason_l
-    is_inactive = bool(
-        row.get("is_inactive")
-        or game_data.safe_key(row.get("status_color") or "").lower() == "yellow"
-        or "inactive" in reason_l
-        or "yellow" in reason_l
-    )
+    is_inactive = _is_yellow_inactive_row(row, reason_l)
     orig_atk = normalize_coords(str(res.action.planet_coords or ""))
     if not orig_atk:
         orig_p = next((p for p in state.planets if p.planet_id == res.action.planet_id), None)

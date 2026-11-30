@@ -346,9 +346,13 @@ def test_e2e_10_mixed_actions_batch_zero_mid_batch_plans_pages_and_state_parity(
 
             # Warm-state reuse (`start_fp == 0` across 20s steps under 120s TTL) & action page counts.
             for cmd_name, pg_cnt, non_fp, start_fp in pages_per_action:
-                if cmd_name in ("station", "attack", "transport"):
+                if cmd_name in ("station", "transport"):
                     assert start_fp == 0, (cmd_name, pg_cnt, non_fp, start_fp)
                     assert non_fp <= 3 and pg_cnt <= 4, (cmd_name, pg_cnt, non_fp, start_fp)
+                elif cmd_name == "attack":
+                    # Automated non-Spacia attacks confirm the live galaxy slot via `open_galaxy` (+ planet switch).
+                    assert start_fp == 0, (cmd_name, pg_cnt, non_fp, start_fp)
+                    assert non_fp <= 5 and pg_cnt <= 6, (cmd_name, pg_cnt, non_fp, start_fp)
                 elif cmd_name == "throttle_building":
                     assert start_fp == 0, (cmd_name, pg_cnt, non_fp, start_fp)
                     assert non_fp <= 3 and pg_cnt <= 4, (cmd_name, pg_cnt, non_fp, start_fp)

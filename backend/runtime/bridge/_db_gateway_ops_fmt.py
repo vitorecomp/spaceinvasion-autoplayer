@@ -10,6 +10,7 @@ from backend.db.dto import (
     FieldConflictPromptRecord,
     ManualQueueRecord,
 )
+from backend.db.queries import ColonyAttemptsSummary
 from backend.db.repos import normalize_floors
 from backend.runtime.bridge._db_gateway_common import _loads_dict
 
@@ -97,10 +98,42 @@ def _conflict_to_dict(rec: FieldConflictPromptRecord) -> dict[str, object]:
     }
 
 
+def _colony_attempts_summary_to_dict(s: ColonyAttemptsSummary) -> dict[str, object]:
+    return {
+        "total_events": cap_json_int(s.total_events),
+        "unique_coords_tried": cap_json_int(s.unique_coords_tried),
+        "dispatched_count": cap_json_int(s.dispatched_count),
+        "deleted_undersized_count": cap_json_int(s.deleted_undersized_count),
+        "kept_count": cap_json_int(s.kept_count),
+        "failed_count": cap_json_int(s.failed_count),
+        "by_coords": {
+            nc: {
+                "coords": it.coords,
+                "attempts_count": cap_json_int(it.attempts_count),
+                "events_count": cap_json_int(it.events_count),
+                "dispatched_count": cap_json_int(it.dispatched_count),
+                "deleted_count": cap_json_int(it.deleted_count),
+                "kept_count": cap_json_int(it.kept_count),
+                "failed_count": cap_json_int(it.failed_count),
+                "last_event_type": it.last_event_type,
+                "last_fields_rolled": cap_json_int(it.last_fields_rolled)
+                if it.last_fields_rolled is not None
+                else None,
+                "last_temperature": cap_json_int(it.last_temperature) if it.last_temperature is not None else None,
+                "last_origin_coords": it.last_origin_coords,
+                "last_status_message": it.last_status_message,
+                "last_ts": it.last_ts,
+            }
+            for nc, it in s.by_coords.items()
+        },
+    }
+
+
 __all__ = [
     "_active_co_to_dict",
     "_ai_run_to_dict",
     "_cfg_run_to_dict",
+    "_colony_attempts_summary_to_dict",
     "_conflict_to_dict",
     "_queue_item_to_dict",
 ]

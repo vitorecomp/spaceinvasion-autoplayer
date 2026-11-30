@@ -168,14 +168,14 @@ def _assign_attack_item(
             c.planet.planet_id,
         ),
     )
-    ap = best_ac.planet
-    rec = best_ac.rec
+    ap, rec = best_ac.planet, best_ac.rec
     if best_ac.can_exec:
         _consume_soft_harvest_slot(
             ctx, slots, soft_free_slots, soft_low_slots, ap, kind="ATTACK", rph=best_ac.rph, is_priority=best_ac.large
         )
-    hold_for_escape_tutorial = bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
-    gate_suffix = build_attack_gate_note(cfg, ctx, best_ac, hold_for_escape_tutorial)
+    gate_suffix = build_attack_gate_note(
+        cfg, ctx, best_ac, bool(ctx.tutorial_escape_pending and not ctx.tutorial_fight_pending)
+    )
     return build_harvest_attack_entry(
         planet=ap,
         target_label=payload.target_label,
@@ -363,8 +363,15 @@ def _plan_unified_harvest(
             if action_entry is not None:
                 recycle_actions.append(action_entry)
             if followup_rph is not None:
-                f_item = _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris)
-                heapq.heappush(heap, (-followup_rph, "RECYCLE", next_seq, f_item))
+                heapq.heappush(
+                    heap,
+                    (
+                        -followup_rph,
+                        "RECYCLE",
+                        next_seq,
+                        _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris),
+                    ),
+                )
                 next_seq += 1
         elif item.attack is not None:
             scored_attacks.append(_assign_attack_item(cfg, ctx, slots, soft_free_slots, soft_low_slots, item.attack))
