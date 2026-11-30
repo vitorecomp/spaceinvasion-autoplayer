@@ -87,7 +87,7 @@ class _StateGatewayMixin(_GatewayCore):
         latest_meta.pop("raid_targets", None)
 
         with self._store.repositories() as repos:
-            repos.snapshots.record_rank_snapshot(
+            rk_res = repos.snapshots.record_rank_snapshot(
                 RankSnapshotInput(
                     universe_id=int(state.universe_id),
                     nickname=str(state.nickname),
@@ -101,7 +101,7 @@ class _StateGatewayMixin(_GatewayCore):
                 ),
                 min_interval_seconds=rank_min_interval_seconds,
             )
-            repos.snapshots.record_planet_snapshots(
+            ps_count = repos.snapshots.record_planet_snapshots(
                 planet_inputs,
                 researches={str(k): int(v) for k, v in state.researches.items()},
                 universe_id=int(state.universe_id),
@@ -109,19 +109,23 @@ class _StateGatewayMixin(_GatewayCore):
                 ts=now_ts,
             )
             sync_snapshot_tutorial_progress(repos.telemetry, state.tutorial, now_ts)
-            if own_coords:
-                repos.intel.mark_own_planets(own_coords)
+            own_set = frozenset(own_coords)
+            own_changed = self._last_own_planet_coords is None or own_set != self._last_own_planet_coords
+            marked_own = repos.intel.mark_own_planets(own_coords) if own_coords else 0
             touched = repos.snapshots.sync_empire_planets_hot(
                 planet_inputs, universe_id=int(state.universe_id), ts=now_ts
             )
-            if own_coords:
+            if own_coords and (own_changed or touched or marked_own > 0):
                 refresh_colony_candidates_hot(repos.session, own_coords, ts=now_ts)
             if touched:
                 refresh_galaxy_sectors_hot(repos.session, touched, ts=now_ts)
             attach_escape_snapshot_hwm(repos.telemetry, latest_meta, self._last_recorded_exec_action_id, now_ts)
             repos.settings.upsert_meta_json("latest_game_state", latest_meta, ts=now_ts)
-
-        self._bump_change()
+            did_tel = bool(rk_res is not None or ps_count > 0 or touched or own_changed or marked_own > 0)
+            did_raid = bool(own_changed or touched or marked_own > 0)
+            self._record_tx_own_xids(repos)
+        self._last_own_planet_coords = own_set
+        self._bump_change(telemetry=did_tel, raid_targets=did_raid)
         return self.get_rank_samples()
 
     def record_full_state_snapshot(
@@ -166,7 +170,8 @@ class _StateGatewayMixin(_GatewayCore):
                 row_id=row_id,
                 min_interval_seconds=min_interval_seconds,
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=False, raid_targets=False)
         return row_id
 
     @staticmethod
@@ -242,7 +247,8 @@ class _StateGatewayMixin(_GatewayCore):
         clean = {game_data.safe_key(k): _safe_int(v, 0) for k, v in rates.items()}
         with self._read_repositories() as repos:
             repos.telemetry.upsert_economy_rates(planet_id, coords, clean, ts=ts)
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
 
     def get_all_economy_rates(self) -> dict[int, dict[str, int]]:
         """Return `{planet_id: {building_key: pct}}` across all cached planets."""
@@ -280,8 +286,10 @@ class _StateGatewayMixin(_GatewayCore):
                 active_builders=active_builders,
                 ts=ts,
             )
+            if inserted:
+                self._record_tx_own_xids(repos)
         if inserted:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
         out = hourly_production_to_dict(rec)
         out.pop("id", None)
         out["inserted"] = inserted

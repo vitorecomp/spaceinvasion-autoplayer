@@ -21,6 +21,7 @@ from backend.core.planet_limit import (
     count_normal_planets_owned,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._db_token_scope import load_meta_json_cached
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 
 _LOGGER = logging.getLogger(__name__)
@@ -70,7 +71,7 @@ def _load_raw_refusal_state(ctx: BridgeContext) -> dict[str, object]:
     raw: object = ctx.colony_refusal_state
     if ctx.db is not None:
         try:
-            loaded = ctx.db.load_meta_json(_META_COLONY_REFUSALS)
+            loaded = load_meta_json_cached(ctx, _META_COLONY_REFUSALS)
             if isinstance(loaded, Mapping) and loaded:
                 raw = loaded
         except BRIDGE_RUNTIME_ERRORS:
