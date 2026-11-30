@@ -34,11 +34,7 @@ from backend.session.client._protocols import (
     client_sleep,
     safe_positive_timeout,
 )
-from backend.session.client._reader_enrich import (
-    enrich_economy,
-    enrich_snapshot_panels,
-    extract_selected_planet_id,
-)
+from backend.session.client._reader_enrich import enrich_economy, enrich_snapshot_panels, extract_selected_planet_id
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
@@ -140,28 +136,31 @@ class StateSnapshotReader:
     def read_planets_overview_impl(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
         """Read `#json-container` from `F_planets`, optionally reloading the iframe first."""
         note_requested_page("F_planets")
-        json_text, missing_html = "", ""
-        missing_exc: NoSuchElementException | None = None
-        frame_src = ""
-        wrong_frame_page = False
 
-        with self._state.driver_lock:
-            self._state.driver.switch_to.default_content()
-            planets_frame = self._state.driver.find_element(By.ID, "F_planets")
-            try:
-                frame_src = str(planets_frame.get_attribute("src") or "")
-            except SELENIUM_NAV_ERRORS:
-                frame_src = ""
-            self._state.driver.switch_to.frame(planets_frame)
-            inner_href = str(self._state.driver.execute_script("return location.href;") or "")
-            wrong_frame_page = (
-                bool(frame_src)
-                and "internalplanetsoverview" not in inner_href.lower()
-                and "internalplanetsoverview" in frame_src.lower()
+        def _read_frame_once() -> tuple[str, NoSuchElementException | None, str, str, bool, bool]:
+            with self._state.driver_lock:
+                self._state.driver.switch_to.default_content()
+                planets_frame = self._state.driver.find_element(By.ID, "F_planets")
+                try:
+                    fsrc = str(planets_frame.get_attribute("src") or "")
+                except SELENIUM_NAV_ERRORS:
+                    fsrc = ""
+                self._state.driver.switch_to.frame(planets_frame)
+                inner_href = str(self._state.driver.execute_script("return location.href;") or "")
+                wrong = (
+                    bool(fsrc)
+                    and "internalplanetsoverview" not in inner_href.lower()
+                    and "internalplanetsoverview" in fsrc.lower()
+                )
+                reload_req = bool(refresh or wrong)
+                jtxt, m_exc, m_html = ("", None, "") if reload_req else self._read_json_container_locked()
+                return jtxt, m_exc, m_html, fsrc, wrong, reload_req
+
+        json_text, missing_exc, missing_html, frame_src, wrong_frame_page, need_reload = (
+            self._guards.run_with_cached_shell_frame_recovery(
+                "F_planets", _read_frame_once, refresh_planets_fn=self.read_planets_overview
             )
-            need_reload = bool(refresh or wrong_frame_page)
-            if not need_reload:
-                json_text, missing_exc, missing_html = self._read_json_container_locked()
+        )
 
         if need_reload:
             self._reload_planets_frame(frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority)

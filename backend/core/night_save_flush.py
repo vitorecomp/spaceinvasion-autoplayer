@@ -154,6 +154,7 @@ def reconcile_tick_night_flush_holds(
     home_observation_stale: bool = False,
     wait_rounds_by_pid: dict[int, int] | None = None,
     attempted_keys: Collection[tuple[object, ...]] | None = None,
+    attempted_pids: Collection[int] | None = None,
     advance_wait_round: bool = True,
 ) -> list[PlannedAction]:
     """Reconcile standing-save flush holds after Commander tick probation filtering."""
@@ -173,11 +174,10 @@ def reconcile_tick_night_flush_holds(
             api_boot_ts=boot_ts,
             boot_probation_minutes=DEFAULT_BOOT_PROBATION_MINUTES,
         )
-    attempted_pids = {
-        coerce_int(k[0], 0)
-        for k in (attempted_keys or ())
-        if len(k) >= 3 and str(k[1]) == "BUILD_SHIP" and coerce_int(k[2], 0) == 16 and coerce_int(k[0], 0) > 0
-    }
+    eff_attempted_pids = {int(pid) for pid in (attempted_pids or ()) if int(pid) > 0}
+    for k in attempted_keys or ():
+        if len(k) >= 3 and str(k[0]) == "BUILD_SHIP" and coerce_int(k[2], 0) == 16 and (pid := coerce_int(k[1], 0)) > 0:
+            eff_attempted_pids.add(pid)
     return reconcile_night_standing_save_flush_holds(
         state,
         prob_actions,
@@ -188,7 +188,7 @@ def reconcile_tick_night_flush_holds(
         home_observation_stale=home_observation_stale,
         probation_status=prob_status,
         wait_rounds_by_pid=wait_rounds_by_pid,
-        attempted_pids=attempted_pids,
+        attempted_pids=eff_attempted_pids,
         advance_wait_round=advance_wait_round,
     )
 

@@ -19,6 +19,7 @@ from backend.core.model import (
     is_in_flight_fleet_job,
 )
 from backend.core.standing_save import is_standing_save_action
+from backend.core.standing_save_priority import apply_fleet_slot_or_priority_resort
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._helpers import safe_api_int
@@ -40,12 +41,13 @@ def _is_p0_emergency_escape(act: PlannedAction) -> bool:
 
 
 def _sort_actions_by_priority(actions: list[PlannedAction], *, state: GameState | None = None) -> None:
-    actions.sort(
+    apply_fleet_slot_or_priority_resort(
+        actions,
         key=lambda act: (
             _PRIO_RANK.get(act.priority, 9),
             -1 if act.kind == "ALERT_HOSTILE" else (0 if act.executable_now else 1),
             fleet_subrank(act, state=state),
-        )
+        ),
     )
 
 

@@ -29,11 +29,16 @@ from backend.session._browser_driver import (
     _resolve_cdp_host,
     _stop_service_process,
     _terminate_or_kill_process,
+    build_chrome_service_managed,
     close_or_detach_driver,
     configure_driver_timeouts,
     finite_bounded_timeout,
+    is_attached_driver_alive,
+    is_fatal_driver_error,
+    reap_tracked_driver_procs,
     safe_browser_err,
     start_and_configure_driver,
+    tracked_driver_proc_count,
     webdriver,
 )
 from backend.session._browser_portal import (
@@ -120,7 +125,7 @@ def _build_chrome_service() -> Any:
     if ChromeService is None:
         return None
     dbin = shutil.which("chromedriver")
-    return ChromeService(executable_path=dbin) if dbin else ChromeService()
+    return build_chrome_service_managed(dbin, service_cls=ChromeService)
 
 
 def is_debug_port_open(port: int, host: str = DEFAULT_DEBUG_HOST, timeout: float = 0.8) -> bool:
@@ -205,13 +210,9 @@ def attach_chrome_driver(port: int = DEFAULT_DEBUG_PORT, timeout: float = 25.0, 
     resolved_host = _resolve_cdp_host(host, DEFAULT_DEBUG_HOST)
     options = ChromeOptions()
     options.debugger_address = f"{resolved_host}:{port}"
-    return start_and_configure_driver(
-        webdriver.Chrome,
-        options,
-        _build_chrome_service(),
-        timeout,
-        f"Failed to attach Selenium to Chrome at {host}:{port}",
-    )
+    svc = _build_chrome_service()
+    msg = f"Failed to attach Selenium to Chrome at {host}:{port}"
+    return start_and_configure_driver(webdriver.Chrome, options, svc, timeout, msg)
 
 
 def create_chrome_driver(config: BrowserConfig) -> Any:
@@ -224,11 +225,7 @@ def create_chrome_driver(config: BrowserConfig) -> Any:
     for arg in _chrome_common_args(config):
         options.add_argument(arg)
     return start_and_configure_driver(
-        webdriver.Chrome,
-        options,
-        _build_chrome_service(),
-        config.timeout,
-        "Failed to start Chrome via Selenium",
+        webdriver.Chrome, options, _build_chrome_service(), config.timeout, "Failed to start Chrome via Selenium"
     )
 
 
@@ -261,25 +258,23 @@ def sync_browser_cookies(
     """Persist Selenium browser cookies into `.sessions/<account>.json` (`0o600`)."""
     with build_http_session() as sess:
         for c in driver.get_cookies():
-            kw = {
-                "domain": c.get("domain") or "",
-                "path": c.get("path") or "/",
-                "secure": bool(c.get("secure", False)),
-                "expires": c.get("expiry"),
-            }
-            sess.cookies.set(c["name"], c["value"], **kw)
+            sess.cookies.set(
+                c["name"],
+                c["value"],
+                domain=c.get("domain") or "",
+                path=c.get("path") or "/",
+                secure=bool(c.get("secure", False)),
+                expires=c.get("expiry"),
+            )
         cookie_path = session_dir / f"{creds.account_name}.json"
-        save_session_cookies(
-            sess,
-            cookie_path,
-            metadata={
-                "account": creds.account_name,
-                "email": creds.email,
-                "last_url": last_url,
-                "locale": creds.locale,
-                "source": "selenium",
-            },
-        )
+        meta = {
+            "account": creds.account_name,
+            "email": creds.email,
+            "last_url": last_url,
+            "locale": creds.locale,
+            "source": "selenium",
+        }
+        save_session_cookies(sess, cookie_path, metadata=meta)
         return cookie_path, tuple(sorted({c.name for c in sess.cookies}))
 
 
@@ -377,18 +372,23 @@ __all__ = [
     "_wait_for_login_outcome",
     "_wait_for_universe_entry",
     "attach_chrome_driver",
+    "build_chrome_service_managed",
     "close_or_detach_driver",
     "configure_driver_timeouts",
     "create_chrome_driver",
     "find_and_switch_game_tab",
     "find_chrome_binary",
     "finite_bounded_timeout",
+    "is_attached_driver_alive",
     "is_debug_port_open",
+    "is_fatal_driver_error",
     "is_in_game_tab",
     "launch_chrome_with_debug_port",
     "login_with_browser",
     "open_browser_session",
+    "reap_tracked_driver_procs",
     "safe_browser_err",
     "sync_browser_cookies",
+    "tracked_driver_proc_count",
     "webdriver",
 ]

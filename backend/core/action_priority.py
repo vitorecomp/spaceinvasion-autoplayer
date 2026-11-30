@@ -282,12 +282,12 @@ def ai_tick_rank_key(
     if is_own_planet_high_value_recycle(act, state=state, rph_floor=eff_floor):
         return (1, is_manual, 3, -extract_attack_rph(act), 0)
     if tier == 1:
-        if is_blast_furnace_on_throttle(act):
-            return (1, 0, -2, 0.0, 0)
         if kind == "ESCAPE_FLIGHT":
-            return (1, 0, -1, 0.0, 0)
+            return (1, 0, -2, 0.0, 0)
         if kind == "RECALL_FLEET":
-            return (1, 0, -1, 0.0, 1)
+            return (1, 0, -2, 0.0, 1)
+        if is_blast_furnace_on_throttle(act):
+            return (1, 0, -1, 0.0, 0)
         if kind == "THROTTLE_BUILDING" and is_emergency_throttle_reason(act.reason):
             return (1, 0, 0, 0.0, 0)
         if kind == "ABANDON_COLONY":
