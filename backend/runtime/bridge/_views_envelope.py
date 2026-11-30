@@ -69,7 +69,9 @@ def refresh_cached_dashboard_envelope(
         build_dashboard_embedded_health(ctx, port_open=port_open, in_game=in_game, current_url=ctx.last_url)
     )
     out["bot_control"] = sanitize_finite_json({**dict(ctx.bot_control), **build_bot_control_probation_fields(ctx)})
-    out["browser_restart"] = sanitize_finite_json(build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked())))
+    out["browser_restart"] = sanitize_finite_json(
+        build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked()), latch_if_blocked=False)
+    )
     if isinstance((raw_prod := out.get("current_hourly_production")), Mapping):
         now_ts = time.time()
         prod = dict(raw_prod)

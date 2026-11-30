@@ -19,6 +19,7 @@ from backend.core.quiet_hours import (
     parse_quiet_window_minutes,
     seconds_until_quiet_window_ends,
 )
+from backend.core.restart_priority import is_scheduled_gap_eligible, normalize_restart_eval_mode
 from backend.core.standing_save import is_standing_save_action
 
 BROWSER_RESTART_DEFAULT_INTERVAL_HOURS: int = 8
@@ -62,6 +63,9 @@ class BrowserRestartRuntimeState:
     last_known_boot_id: str = ""
     failed_fresh_login_boot_id: str = ""
     last_login_ts: float = 0.0
+    priority_hold_active: bool = False
+    priority_hold_since_ts: float = 0.0
+    priority_hold_cooldown_until_ts: float = 0.0
 
 
 def sanitize_account_filename(account: object) -> str:
@@ -281,6 +285,21 @@ def _has_open_hostile_alert_or_p0(
     return open_hostile, p0_due, detail
 
 
+def _append_scheduled_mode_blockers(blockers: list[str], *, sched: Mapping[str, object], now_ts: float) -> None:
+    if bool(sched.get("paused")):
+        blockers.append("automation paused")
+    eff_h = coerce_int(sched.get("eff_interval_h"), 0)
+    if eff_h <= 0:
+        blockers.append("scheduled browser restart disabled (interval_hours=0)")
+    elif not bool(sched.get("scheduled_due")):
+        eff_due = sched.get("effective_due_ts")
+        rem_due = int(math.ceil(max(0.0, float(eff_due) - now_ts))) if isinstance(eff_due, (int, float)) else None
+        if rem_due is not None and rem_due > 0:
+            blockers.append(f"scheduled restart not due yet (next in {rem_due}s)")
+        else:
+            blockers.append("scheduled restart not due yet")
+
+
 def _collect_restart_blockers(
     *,
     now_ts: float,
@@ -289,8 +308,12 @@ def _collect_restart_blockers(
     boot_probation_remaining_seconds: float = 0.0,
     conds: Mapping[str, object],
     sched: Mapping[str, object],
+    eval_mode: str = "status",
+    ignore_boot_cooldown: bool = False,
 ) -> list[str]:
     save_win: Mapping[str, object] = conds["save_win"]  # type: ignore[assignment]
+    is_manual = eval_mode == "manual"
+    bypass_boot = is_manual and ignore_boot_cooldown
     blockers: list[str] = []
     if bool(conds["in_progress"]):
         blockers.append("browser restart already in progress")
@@ -306,7 +329,7 @@ def _collect_restart_blockers(
             blockers.append(f"post-check gate probation active ({rem_s}s remaining)")
         else:
             blockers.append("post-check gate probation active")
-    if boot_probation_active:
+    if boot_probation_active and not is_manual:
         if boot_probation_remaining_seconds > 0.0:
             rem_s = int(math.ceil(boot_probation_remaining_seconds))
             blockers.append(f"boot probation active ({rem_s}s remaining)")
@@ -329,24 +352,63 @@ def _collect_restart_blockers(
     if mq_cnt > 0:
         blockers.append(f"manual queue has {mq_cnt} executable/running item(s)")
     boot_rem = coerce_finite_float(sched["boot_rem"], 0.0)
-    if boot_rem > 0.0:
+    if boot_rem > 0.0 and not bypass_boot:
         blockers.append(f"API boot cooldown ({int(math.ceil(boot_rem))}s remaining)")
     attempt_rem = coerce_finite_float(sched["attempt_rem"], 0.0)
     if attempt_rem > 0.0:
         blockers.append(f"previous restart cooldown ({int(math.ceil(attempt_rem))}s remaining)")
-    if bool(sched["standing_save_deferring"]):
+    if not is_manual and bool(sched["standing_save_deferring"]):
         raw_dl = sched["save_deadline_ts"]
         save_dl = float(raw_dl) if isinstance(raw_dl, (int, float)) else now_ts
         rem_wait = int(math.ceil(max(0.0, save_dl - now_ts)))
         blockers.append(f"waiting for standing starbase save launch (fallback in {rem_wait}s)")
-    if bool(sched["quiet_blocked_now"]):
+    if not is_manual and bool(sched["quiet_blocked_now"]):
         raw_q_until = sched["quiet_blocked_until_ts"]
         if isinstance(raw_q_until, (int, float)):
             until_utc = datetime.fromtimestamp(float(raw_q_until), tz=timezone.utc).strftime("%H:%M UTC")
             blockers.append(f"inside operator quiet hours UTC (deferred until {until_utc})")
         else:
             blockers.append("inside operator quiet hours UTC")
+    if eval_mode == "scheduled":
+        _append_scheduled_mode_blockers(blockers, sched=sched, now_ts=now_ts)
     return blockers
+
+
+def _apply_quiet_blocked_override(
+    *,
+    quiet_hours_utc: str,
+    restart_in_quiet_hours: bool,
+    effective_due_ts: float | None,
+    quiet_shifted: bool,
+    quiet_note: str,
+    now_ts: float,
+) -> tuple[bool, float | None, float | None, bool, str]:
+    quiet_blocked_now = bool((not restart_in_quiet_hours) and is_quiet_hours_utc(quiet_hours_utc, now_ts=now_ts))
+    quiet_blocked_until_ts: float | None = None
+    if quiet_blocked_now and (rem_q := seconds_until_quiet_window_ends(quiet_hours_utc, now_ts=now_ts)) is not None:
+        quiet_blocked_until_ts = now_ts + rem_q
+        if effective_due_ts is not None and effective_due_ts < quiet_blocked_until_ts:
+            effective_due_ts = quiet_blocked_until_ts
+            quiet_shifted = True
+            until_utc = datetime.fromtimestamp(quiet_blocked_until_ts, tz=timezone.utc).strftime("%H:%M UTC")
+            quiet_note = f"deferred until {until_utc} (after quiet hours)"
+    return quiet_blocked_now, quiet_blocked_until_ts, effective_due_ts, quiet_shifted, quiet_note
+
+
+def _is_standing_save_deferring(
+    *,
+    scheduled_due: bool,
+    save_win: Mapping[str, object],
+    save_deadline_ts: float | None,
+    now_ts: float,
+) -> bool:
+    return bool(
+        scheduled_due
+        and bool(save_win["active"])
+        and not bool(save_win["in_post_launch_window"])
+        and save_deadline_ts is not None
+        and now_ts < save_deadline_ts
+    )
 
 
 def _evaluate_schedule_fields(
@@ -388,28 +450,40 @@ def _evaluate_schedule_fields(
             restart_in_quiet_hours=restart_in_quiet_hours,
         )
     scheduled_due = bool(eff_interval_h > 0 and effective_due_ts is not None and now_ts >= effective_due_ts)
-    quiet_blocked_now = bool((not restart_in_quiet_hours) and is_quiet_hours_utc(quiet_hours_utc, now_ts=now_ts))
-    quiet_blocked_until_ts: float | None = None
-    if quiet_blocked_now:
-        rem_q = seconds_until_quiet_window_ends(quiet_hours_utc, now_ts=now_ts)
-        if rem_q is not None:
-            quiet_blocked_until_ts = now_ts + rem_q
-            if effective_due_ts is not None and effective_due_ts < quiet_blocked_until_ts:
-                effective_due_ts = quiet_blocked_until_ts
-                quiet_shifted = True
-                until_utc = datetime.fromtimestamp(quiet_blocked_until_ts, tz=timezone.utc).strftime("%H:%M UTC")
-                quiet_note = f"deferred until {until_utc} (after quiet hours)"
+    quiet_blocked_now, quiet_blocked_until_ts, effective_due_ts, quiet_shifted, quiet_note = (
+        _apply_quiet_blocked_override(
+            quiet_hours_utc=quiet_hours_utc,
+            restart_in_quiet_hours=restart_in_quiet_hours,
+            effective_due_ts=effective_due_ts,
+            quiet_shifted=quiet_shifted,
+            quiet_note=quiet_note,
+            now_ts=now_ts,
+        )
+    )
     save_deadline_ts = (
         round(effective_due_ts + BROWSER_RESTART_SAVE_MAX_WAIT_SECONDS, 3) if effective_due_ts is not None else None
     )
-    standing_save_deferring = bool(
-        scheduled_due
-        and bool(save_win["active"])
-        and not bool(save_win["in_post_launch_window"])
-        and save_deadline_ts is not None
-        and now_ts < save_deadline_ts
+    standing_save_deferring = _is_standing_save_deferring(
+        scheduled_due=scheduled_due, save_win=save_win, save_deadline_ts=save_deadline_ts, now_ts=now_ts
+    )
+    scheduled_gap_eligible = is_scheduled_gap_eligible(
+        scheduled_due=scheduled_due,
+        paused=paused,
+        captcha_blocked=bool(conds["captcha_blocked"]),
+        login_blocked=bool(conds["login_blocked"]),
+        universe_mismatch_blocked=bool(conds["universe_mismatch_blocked"]),
+        gate_probation_active=bool(conds["gate_probation_active"]),
+        boot_probation_active=boot_probation_active,
+        c2_combat_clear=bool(conds["c2_combat_clear"]),
+        c4_cooldown_clear=c4_cooldown_clear,
+        merchant_final=bool(conds["merchant_final"]),
+        mq_cnt=coerce_int(conds["mq_cnt"], 0),
+        standing_save_deferring=standing_save_deferring,
+        quiet_blocked_now=quiet_blocked_now,
     )
     return {
+        "paused": paused,
+        "eff_interval_h": eff_interval_h,
         "boot_rem": boot_rem,
         "attempt_rem": attempt_rem,
         "c4_cooldown_clear": c4_cooldown_clear,
@@ -424,6 +498,7 @@ def _evaluate_schedule_fields(
         "scheduled_due": scheduled_due,
         "save_deadline_ts": save_deadline_ts,
         "standing_save_deferring": standing_save_deferring,
+        "scheduled_gap_eligible": scheduled_gap_eligible,
         "scheduled_ready": bool(
             scheduled_due
             and all_conds
@@ -451,6 +526,8 @@ def _assemble_readiness_dict(
     boot_probation_remaining_seconds: float,
     conds: Mapping[str, object],
     sched: Mapping[str, object],
+    eval_mode: str = "status",
+    ignore_boot_cooldown: bool = False,
 ) -> dict[str, object]:
     nom_ts = sched["nominal_due_ts"]
     eff_due = sched["effective_due_ts"]
@@ -463,6 +540,8 @@ def _assemble_readiness_dict(
         boot_probation_remaining_seconds=boot_probation_remaining_seconds,
         conds=conds,
         sched=sched,
+        eval_mode=eval_mode,
+        ignore_boot_cooldown=ignore_boot_cooldown,
     )
     return {
         "enabled": eff_interval_h > 0,
@@ -481,7 +560,10 @@ def _assemble_readiness_dict(
         "all_conditions_hold": bool(sched["all_conditions"]),
         "manual_eligible": bool(sched["manual_eligible"]),
         "scheduled_due": bool(sched["scheduled_due"]),
+        "scheduled_gap_eligible": bool(sched["scheduled_gap_eligible"]),
         "scheduled_ready": bool(sched["scheduled_ready"]),
+        "priority_hold_active": False,
+        "priority_hold_reason": None,
         "standing_save_deferring": bool(sched["standing_save_deferring"]),
         "standing_save": conds["save_win"],
         "standing_save_deadline_ts": save_dl,
@@ -598,6 +680,8 @@ def evaluate_browser_restart_readiness(
     restart_in_quiet_hours: bool = True,
     fresh_login_on_restart: bool = False,
     last_login_ts: float = 0.0,
+    reason: str = "",
+    for_command: bool = False,
 ) -> dict[str, object]:
     """Evaluate the 4 mandatory safety conditions plus probation, quiet-hours, and standing-save rules."""
     _ = last_result
@@ -653,6 +737,8 @@ def evaluate_browser_restart_readiness(
         boot_probation_remaining_seconds=boot_probation_remaining_seconds,
         conds=conds,
         sched=sched,
+        eval_mode=normalize_restart_eval_mode(reason, for_command=for_command),
+        ignore_boot_cooldown=ignore_boot_cooldown,
     )
 
 

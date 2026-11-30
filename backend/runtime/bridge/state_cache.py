@@ -26,6 +26,7 @@ from backend.runtime.bridge._lock_timing import (
     timed_state_phase,
 )
 from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager, flush_p0_deferred_persist
+from backend.runtime.bridge._restart_priority import raise_if_get_state_uncached_hold, raise_if_restart_priority_hold
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
 from backend.runtime.bridge._state_fast_cache import build_fast_serialized_state, get_state_lock_scopes
@@ -305,29 +306,24 @@ class StateCacheService:
         """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
         ctx = self._ctx
         flush_p0_deferred_persist(ctx)
+        raise_if_get_state_uncached_hold(
+            ctx, include_buildings, self._on_is_galaxy_scan_blocking, self.is_home_fresh, resolve_get_state_cache_hit
+        )
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
         try:
             with get_state_lock_scopes(ctx), browser_lock_context("get_state"), ctx.tracked_browser_lock:
                 raise_if_automation_blocked(ctx)
                 if ctx.bot_control.get("login_blocked"):
-                    raise SpaceInvasionAuthError(
-                        str(
-                            ctx.bot_control.get("login_message")
-                            or "Log in / join universe in the browser, then Resume."
-                        )
-                    )
+                    msg = ctx.bot_control.get("login_message") or "Log in / join universe in the browser, then Resume."
+                    raise SpaceInvasionAuthError(str(msg))
                 ctx.raise_if_rate_limited()
                 if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
                     if ctx.last_state is not None:
                         return self._serialize_enriched_state(
                             self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
                         )
-                    busy_msg = (
-                        self._on_galaxy_scan_busy_msg()
-                        if self._on_galaxy_scan_busy_msg is not None
-                        else "Galaxy scan in progress."
-                    )
-                    raise GalaxyScanInProgressError(busy_msg)
+                    msg_fn = self._on_galaxy_scan_busy_msg
+                    raise GalaxyScanInProgressError(msg_fn() if msg_fn is not None else "Galaxy scan in progress.")
                 if ctx.last_state is None:
                     ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
                 now = time.monotonic()
@@ -336,6 +332,7 @@ class StateCacheService:
                 )
                 if can_hit and ctx.last_state is not None:
                     return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
+                raise_if_restart_priority_hold(ctx, cmd_name="get_state", latch_if_blocked=False)
                 eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = resolve_state_read_plan(
                     ctx, include_buildings=include_buildings, now=now
                 )

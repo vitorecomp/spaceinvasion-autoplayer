@@ -19,7 +19,11 @@ from backend.runtime.bridge._browser_restart_state import (
 from backend.runtime.bridge._browser_restart_status import (
     blockers_summary,
     build_browser_restart_status,
+    build_busy_restart_blocked_response,
     ledger_restart_pages,
+)
+from backend.runtime.bridge._browser_restart_status import (
+    build_restart_blocked_response as _blocked_response,
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._driver_pool import invalidate_bridge_client
@@ -33,6 +37,7 @@ from backend.runtime.bridge._helpers import (
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._planet_switch_hold import reset_planet_switch_hold_baseline
+from backend.runtime.bridge._restart_hold import clear_restart_priority_hold
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
@@ -222,25 +227,10 @@ def _run_and_release_locked(
         with ctx.state_lock:
             ctx.browser_restart.in_progress = False
             ctx.bot_control.pop("browser_restart_in_progress", None)
+        clear_restart_priority_hold(ctx, reset_cooldown=True)
         ctx.lock.release()
         if publish_fn is not None:
             publish_fn()
-
-
-def _blocked_response(status: Mapping[str, object], *, dry_run: bool, message: str) -> dict[str, object]:
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "restart_browser",
-            "dry_run": dry_run,
-            "executed": False,
-            "started": False,
-            "eligible": bool(status.get("manual_eligible")) if dry_run else False,
-            "message": message,
-            "browser_restart": dict(status),
-            **dict(status),
-        }
-    )
 
 
 def _claim_restart_lock_and_start(
@@ -257,29 +247,35 @@ def _claim_restart_lock_and_start(
     monotonic_fn: Callable[[], float],
     version_fn: Callable[[int, str], dict[str, str] | None] | None,
     publish_fn: Callable[[], object] | None,
+    in_progress_publish_fn: Callable[[], object] | None,
     now_ts: float | None,
 ) -> dict[str, object]:
     with browser_lock_context("browser_restart"):
         acquired = ctx.lock.acquire(blocking=False)
     if not acquired:
-        snap_st = build_browser_restart_status(
-            ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, mem_only=True, now_ts=now_ts
+        return build_busy_restart_blocked_response(
+            ctx,
+            reason=norm_reason,
+            ignore_boot_cooldown=ignore_boot_cooldown,
+            now_ts=now_ts,
+            message="Browser restart blocked: browser lock is busy.",
         )
-        return _blocked_response(snap_st, dry_run=False, message="Browser restart blocked: browser lock is busy.")
 
     with ctx.state_lock:
         if ctx.browser_restart.in_progress or ctx.inflight_browser_waiters > 0 or bool(ctx.sweep_in_progress):
             ctx.lock.release()
-            snap_st = build_browser_restart_status(
-                ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, mem_only=True, now_ts=now_ts
-            )
-            return _blocked_response(
-                snap_st, dry_run=False, message="Browser restart blocked: concurrent browser work appeared."
+            return build_busy_restart_blocked_response(
+                ctx,
+                reason=norm_reason,
+                ignore_boot_cooldown=ignore_boot_cooldown,
+                now_ts=now_ts,
+                message="Browser restart blocked: concurrent browser work appeared.",
             )
         ctx.browser_restart.in_progress = True
         ctx.bot_control["browser_restart_in_progress"] = True
-    if publish_fn is not None:
-        publish_fn()
+    clear_restart_priority_hold(ctx, reset_cooldown=True)
+    if (eff_pub := in_progress_publish_fn or publish_fn) is not None:
+        eff_pub()
 
     kwargs_run: dict[str, object] = {
         "reason": norm_reason,
@@ -346,30 +342,30 @@ def execute_browser_restart(
     monotonic_fn: Callable[[], float] = time.monotonic,
     version_fn: Callable[[int, str], dict[str, str] | None] | None = None,
     publish_fn: Callable[[], object] | None = None,
+    in_progress_publish_fn: Callable[[], object] | None = None,
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Evaluate restart readiness or execute a safe CDP browser container restart under `ctx.lock`."""
     norm_reason = bounded_api_str(reason or "manual", default="manual").strip().lower()[:64] or "manual"
     status = build_browser_restart_status(
-        ctx,
-        reason=norm_reason,
-        ignore_boot_cooldown=ignore_boot_cooldown,
-        now_ts=now_ts,
+        ctx, reason=norm_reason, ignore_boot_cooldown=ignore_boot_cooldown, now_ts=now_ts, for_command=True
     )
     blockers_txt = blockers_summary(status)
+    eligible_key = "scheduled_ready" if norm_reason == "scheduled" else "manual_eligible"
+    can_start = bool(status.get(eligible_key))
     if dry_run:
         msg = (
             "Dry-run: all restart conditions hold."
-            if status.get("manual_eligible")
-            else f"Dry-run blocked: {blockers_txt}"
+            if can_start
+            else f"Dry-run blocked: {blockers_txt or 'restart preconditions not met'}"
         )
-        return _blocked_response(status, dry_run=True, message=msg)
+        return _blocked_response(status, dry_run=True, eligible=can_start, message=msg)
 
-    can_start = bool(status.get("scheduled_ready" if norm_reason == "scheduled" else "manual_eligible"))
     if not can_start:
         return _blocked_response(
             status,
             dry_run=False,
+            eligible=False,
             message=f"Browser restart blocked: {blockers_txt or 'restart preconditions not met'}",
         )
 
@@ -386,6 +382,7 @@ def execute_browser_restart(
         monotonic_fn=monotonic_fn,
         version_fn=version_fn,
         publish_fn=publish_fn,
+        in_progress_publish_fn=in_progress_publish_fn,
         now_ts=now_ts,
     )
 
