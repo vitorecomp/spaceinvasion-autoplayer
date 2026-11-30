@@ -8,10 +8,12 @@ import time
 from backend.core.inbox_sweep import (
     INBOX_SWEEP_ACTION_FOLDERS,
     INBOX_SWEEP_ALL_FOLDERS,
+    INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS,
     INBOX_SWEEP_PAGE_PURPOSE,
     INBOX_SWEEP_SLICE_MAX_PAGES,
     INBOX_SWEEP_TARGET_PAGE_SIZE,
     InboxSweepRunState,
+    advance_past_known_empty_folders,
     has_hit_daily_sweep_cap,
     is_scheduled_inbox_sweep_due,
     start_fresh_run,
@@ -35,11 +37,11 @@ from backend.runtime.bridge._inbox_sweep_guards import (
 from backend.runtime.bridge._inbox_sweep_ops import (
     advance_folder_cursor,
     build_sweep_defer_payload,
+    delete_current_page_from_open_dom,
     get_inbox_sweep_status,
     load_inbox_sweep_state,
     open_folder_page,
     page_known_complete_ids,
-    recheck_and_delete_page,
     run_dry_sweep,
     save_inbox_sweep_state,
     stored_uids_for_page,
@@ -47,7 +49,11 @@ from backend.runtime.bridge._inbox_sweep_ops import (
 )
 from backend.runtime.bridge._intel_messages import ingest_page_messages_for_ctx, own_planet_coords_for_ctx
 from backend.runtime.bridge._intel_messages_ops import _HasExpandFetchCount
-from backend.runtime.bridge._intel_messages_window import sync_session_main_window_handle
+from backend.runtime.bridge._intel_messages_window import (
+    get_recent_inbox_folder_totals,
+    record_inbox_folder_totals_from_html,
+    sync_session_main_window_handle,
+)
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._message_budget import MessageSyncBudget, create_interactive_message_sync_budget
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -83,7 +89,7 @@ def _sweep_one_folder_page(
     resized_folders: set[str],
     on_transport_delivery_fn: Callable[[InboxMessage], None] | None,
     should_yield_fn: Callable[[], bool] | None = None,
-) -> tuple[bool, int]:
+) -> tuple[bool, bool, int]:
     req_ps = INBOX_SWEEP_TARGET_PAGE_SIZE if (run_state.current_start == 0 and folder not in resized_folders) else None
     html, open_cnt = open_folder_page(
         client, folder, start=run_state.current_start, priority=priority, page_size=req_ps
@@ -91,6 +97,7 @@ def _sweep_one_folder_page(
     resized_folders.add(folder)
     pages_used = open_cnt
     pager = parse_inbox_pager_info(html, folder_type=folder, default_start=run_state.current_start)
+    record_inbox_folder_totals_from_html(ctx, html)
     update_folder_totals_from_html(run_state, html, pager, folder)
     if folder not in run_state.folders_touched:
         run_state.folders_touched.append(folder)
@@ -99,7 +106,7 @@ def _sweep_one_folder_page(
     if not msgs and (pager.total_count == 0 or (run_state.current_start == 0 and pager.next_start is None)):
         run_state.folder_index += 1
         run_state.current_start = 0
-        return True, pages_used
+        return True, False, pages_used
 
     def _bell_hook(rows: Sequence[InboxMessage]) -> None:
         emit_personal_inbox_notifications(ctx, folder, rows)
@@ -128,36 +135,32 @@ def _sweep_one_folder_page(
     eff_post_html = post_ingest_html or html
     if not allow_del:
         if _has_unexpanded_pending_rows(ctx, folder, eff_post_html, own_coords=own_coords):
-            return False, pages_used
+            return False, False, pages_used
         advance_folder_cursor(
-            run_state,
-            deleted_now=0,
-            post_html=eff_post_html,
-            pager=pager,
-            folder=folder,
-            own_coords=own_coords,
+            run_state, deleted_now=0, post_html=eff_post_html, pager=pager, folder=folder, own_coords=own_coords
         )
-        return True, pages_used
+        return True, True, pages_used
 
     if (
         slice_budget.time_expired()
         or ctx.rate_limit_remaining() > 0.0
         or (should_yield_fn is not None and should_yield_fn())
     ):
-        return False, pages_used
+        return False, False, pages_used
 
-    progressed, re_cnt = recheck_and_delete_page(
+    progressed = delete_current_page_from_open_dom(
         ctx,
         client,
         run_state,
         folder=folder,
+        open_html=eff_post_html,
         own_coords=own_coords,
         priority=priority,
         slice_budget=slice_budget,
         pager=pager,
         should_yield_fn=should_yield_fn,
     )
-    return progressed, pages_used + re_cnt
+    return progressed, progressed, pages_used
 
 
 def _run_sweep_loop(
@@ -183,16 +186,31 @@ def _run_sweep_loop(
         ctx, state, scheduled=scheduled, dry_run=False, wall_fn=wall_fn, mono_fn=mono_fn
     )
 
+    eff_st = state if state is not None else ctx.last_state
+    unread_map = eff_st.unread_messages if eff_st is not None else None
+
     while run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
+        advance_past_known_empty_folders(
+            run_state, unread_messages=unread_map, cached_folder_totals=get_recent_inbox_folder_totals(ctx)
+        )
+        if run_state.folder_index >= len(INBOX_SWEEP_ALL_FOLDERS):
+            break
         if cap_hit := has_hit_daily_sweep_cap(run_state):
             return cap_hit
-        if slice_budget.time_expired() or slice_pages >= INBOX_SWEEP_SLICE_MAX_PAGES:
+        if (
+            slice_budget.time_expired()
+            or (
+                slice_budget.deadline_mono is not None
+                and (float(slice_budget.deadline_mono) - float(mono_fn())) < INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS
+            )
+            or slice_pages >= INBOX_SWEEP_SLICE_MAX_PAGES
+        ):
             return "slice_budget"
         if (mid_reason := mid_check()) is not None:
             return mid_reason
         folder = INBOX_SWEEP_ALL_FOLDERS[run_state.folder_index]
         views_before = ctx.page_limiter.total_views()
-        progressed, used = _sweep_one_folder_page(
+        progressed, completed_page, used = _sweep_one_folder_page(
             ctx,
             state_cache,
             client,
@@ -208,11 +226,18 @@ def _run_sweep_loop(
         eff_used = max(used, max(0, ctx.page_limiter.total_views() - views_before))
         run_state.pages += eff_used
         slice_pages += eff_used
+        advance_past_known_empty_folders(
+            run_state, unread_messages=unread_map, cached_folder_totals=get_recent_inbox_folder_totals(ctx)
+        )
         run_state.last_slice_ts = float(wall_fn())
         save_inbox_sweep_state(ctx, run_state, ts=run_state.last_slice_ts)
         if not progressed:
             if (mid_reason := mid_check()) is not None:
                 return mid_reason
+            return "slice_budget"
+        if cap_hit := has_hit_daily_sweep_cap(run_state):
+            return cap_hit
+        if completed_page and run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
             return "slice_budget"
     return "completed"
 
@@ -257,22 +282,12 @@ def _execute_live_sweep_slice(
                 mono_fn=mono_fn,
                 wall_fn=wall_fn,
             )
-    except AntiBotChallengeError as exc:
+    except (AntiBotChallengeError, RateLimitError, SpaceInvasionAuthError) as exc:
+        reason = "antibot_challenge" if isinstance(exc, AntiBotChallengeError) else type(exc).__name__
         handle_sweep_failure(
             ctx,
             run_state,
-            reason="antibot_challenge",
-            exc=exc,
-            elapsed_s=float(mono_fn()) - slice_start_mono,
-            wall_ts=float(wall_fn()),
-            emit_bell=False,
-        )
-        raise
-    except (RateLimitError, SpaceInvasionAuthError) as exc:
-        handle_sweep_failure(
-            ctx,
-            run_state,
-            reason=type(exc).__name__,
+            reason=reason,
             exc=exc,
             elapsed_s=float(mono_fn()) - slice_start_mono,
             wall_ts=float(wall_fn()),
@@ -328,11 +343,10 @@ def run_inbox_sweep_slice(
         return build_sweep_defer_payload(ctx, state, dry_run=dry_run, reason=guard_reason, now_ts=eff_now)
 
     if dry_run:
-        _, dry_slice_limit_s = resolve_slice_budget_for_ctx(ctx, state, now_ts=eff_now)
-        dry_mid_check = make_sweep_mid_check_fn(
+        _, dry_limit = resolve_slice_budget_for_ctx(ctx, state, now_ts=eff_now)
+        dry_mid = make_sweep_mid_check_fn(
             ctx, state, scheduled=scheduled, dry_run=True, wall_fn=wall_fn, mono_fn=mono_fn
         )
-
         with (
             command_context(INBOX_SWEEP_PAGE_PURPOSE, overwrite=True),
             bind_bridge_bounded_wait_sink(ctx, command="inbox_sweep"),
@@ -344,8 +358,8 @@ def run_inbox_sweep_slice(
                 own_coords=own_coords,
                 priority=priority,
                 mono_fn=mono_fn,
-                slice_max_seconds=dry_slice_limit_s,
-                mid_check_fn=dry_mid_check,
+                slice_max_seconds=dry_limit,
+                mid_check_fn=dry_mid,
             )
 
     today_utc, _ = utc_day_and_hour(eff_now)

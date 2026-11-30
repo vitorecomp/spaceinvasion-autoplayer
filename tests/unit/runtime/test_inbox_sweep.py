@@ -481,13 +481,6 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
             folder = msg_type or "inbox"
             off = int(start or 0)
             open_log.append((folder, off))
-            # Simulate a brand-new fleet_return `6999` arriving right when re-reading `fleet` before delete!
-            if folder == "fleet" and off == 0 and not injected_late_fleet[0] and open_log.count(("fleet", 0)) == 2:
-                injected_late_fleet[0] = True
-                p_rows["fleet"].insert(
-                    0,
-                    {"sid": "6999", "subject": "#Hub [02:380:12] fleet return", "body": "Fresh late arrival"},
-                )
             rows = p_rows.get(folder, [])
             slc = rows[off : off + page_size[0]]
             return _render_folder_html(
@@ -498,6 +491,27 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
                 page_size=page_size[0],
                 total_in_folder=len(rows),
             )
+
+        def read_page_frames(self, *, frame: str = "F_Hauptframe", include_html: bool = True) -> object:
+            folder, off = open_log[-1]
+            # Simulate a brand-new fleet_return `6999` appearing in the open live DOM before delete!
+            if folder == "fleet" and off == 0 and not injected_late_fleet[0]:
+                injected_late_fleet[0] = True
+                p_rows["fleet"].insert(
+                    0,
+                    {"sid": "6999", "subject": "#Hub [02:380:12] fleet return", "body": "Fresh late arrival"},
+                )
+            rows = p_rows.get(folder, [])
+            slc = rows[off : off + page_size[0]]
+            html_now = _render_folder_html(
+                folder=folder,
+                rows=slc,
+                counts=self._counts(),
+                start=off,
+                page_size=page_size[0],
+                total_in_folder=len(rows),
+            )
+            return type("_FrameSnap", (), {"selected_html": html_now, "frame": frame, "include_html": include_html})()
 
         def expand_collapsed_messages_on_page(self, *, folder_type: str = "", **_kw: object) -> str | None:
             rows = p_rows.get(folder_type, [])
@@ -544,6 +558,7 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
             )
 
     cli = _MultiPageSweepClient()
+    cli.driver = object()  # type: ignore[assignment]
     bridge = _make_bridge(tmp_path, cli)
     try:
         mono = [100.0]
@@ -555,7 +570,7 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
             wall_clock_fn=lambda: _BASE_TS,
         )
         assert res["ok"] is True
-        for step in range(4):
+        for step in range(8):
             if res["completed"]:
                 break
             res = bridge.intel_sync.inbox_sweep_locked(
@@ -567,7 +582,7 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
             )
         assert res["completed"] is True
         assert res["left"] == 0
-        # Late unseen arrival `6999` on re-read prevented Select-All on that first fleet delete!
+        # Live DOM check spotted late unseen `6999` and prevented Select-All on that first fleet delete!
         assert any((ids == ["6001"] or "6999" not in ids) and all_p is False for ids, all_p in delete_log)
         # Subsequent fleet page passes emptied ALL 4 fleet messages (`6001, 6002, 6003, 6999`) + `battle` (`5001`)!
         assert p_rows["fleet"] == []
@@ -580,8 +595,10 @@ def test_inbox_sweep_multi_page_rereads_before_delete_and_confirms_absence(tmp_p
         battle_db = bridge.ctx.db.get_game_messages(folder_type="battle", limit=50)
         assert [str(r["server_msg_id"]) for r in battle_db] == ["5001"]
         assert int(battle_db[0]["deleted_in_game"]) == 1
-        # At least 2 opens on `fleet` at start=0 happened before the first delete (read + re-read)
-        assert open_log.count(("fleet", 0)) >= 2
+        # Zero redundant re-reads (`spio` had 1 initial check before header cached, plus 1 open per deleted page)!
+        assert len(delete_log) == 4
+        assert open_log.count(("battle", 0)) == 1
+        assert len(open_log) == 1 + len(delete_log)
     finally:
         bridge.close()
 
@@ -670,7 +687,13 @@ def test_inbox_sweep_personal_alliance_admin_notifications_and_delete_flag(tmp_p
     cli = _PersonalClient()
     bridge = _make_bridge(tmp_path, cli, inbox_sweep_delete_personal=False)
     try:
-        res1 = bridge.intel_sync.inbox_sweep_locked(cli, _sample_state(), dry_run=False, wall_clock_fn=lambda: _BASE_TS)  # type: ignore[arg-type]
+        res1: dict[str, object] = {"completed": False}
+        for step in range(5):
+            res1 = bridge.intel_sync.inbox_sweep_locked(
+                cli, _sample_state(), dry_run=False, wall_clock_fn=lambda s=step: _BASE_TS + s * 5.0
+            )  # type: ignore[arg-type]
+            if res1["completed"]:
+                break
         assert res1["completed"] is True
         assert delete_folders == []  # Default False: normal/alliance/admin kept in game!
         assert len(p_rows["normal"]) == 1 and len(p_rows["alliance"]) == 1 and len(p_rows["admin"]) == 1
@@ -688,14 +711,23 @@ def test_inbox_sweep_personal_alliance_admin_notifications_and_delete_flag(tmp_p
         assert len(str((by_folder["admin"].get("details") or {}).get("body_preview") or "")) == 300
 
         # Re-running does NOT emit duplicate bell notifications!
-        bridge.intel_sync.inbox_sweep_locked(cli, _sample_state(), dry_run=False, wall_clock_fn=lambda: _BASE_TS + 60.0)  # type: ignore[arg-type]
+        for step in range(5):
+            r_dup = bridge.intel_sync.inbox_sweep_locked(
+                cli, _sample_state(), dry_run=False, wall_clock_fn=lambda s=step: _BASE_TS + 60.0 + s * 5.0
+            )  # type: ignore[arg-type]
+            if r_dup["completed"]:
+                break
         assert len(bridge.ctx.db.get_notifications(categories=["inbox_message"], limit=20)) == 3
 
         # With inbox_sweep_delete_personal=True, they are deleted after storage & confirmation!
         bridge.ctx.strategy_config = StrategyConfig(inbox_sweep_delete_personal=True)
-        res2 = bridge.intel_sync.inbox_sweep_locked(
-            cli, _sample_state(), dry_run=False, wall_clock_fn=lambda: _BASE_TS + 120.0
-        )  # type: ignore[arg-type]
+        res2: dict[str, object] = {"completed": False}
+        for step in range(5):
+            res2 = bridge.intel_sync.inbox_sweep_locked(
+                cli, _sample_state(), dry_run=False, wall_clock_fn=lambda s=step: _BASE_TS + 120.0 + s * 5.0
+            )  # type: ignore[arg-type]
+            if res2["completed"]:
+                break
         assert res2["completed"] is True
         assert set(delete_folders) == {"normal", "alliance", "admin"}
         assert p_rows["normal"] == [] and p_rows["alliance"] == [] and p_rows["admin"] == []
@@ -1026,7 +1058,7 @@ def test_commander_runs_scheduled_inbox_sweep_only_when_priority_clear(tmp_path:
         logger=log,
     )
     assert sent == [{"command": "inbox_sweep", "dry_run": False}]
-    assert res_go == 15.0
+    assert res_go == 45.0
 
 
 def test_inbox_sweep_defaults_commander_schedule_hydration_and_safety_guards(tmp_path: Path) -> None:
@@ -1274,7 +1306,7 @@ def test_inbox_sweep_holds_page_on_click_cap_and_unexpanded_personal_rows(tmp_pa
             folder = msg_type or "inbox"
             rows = battle_left if folder == "battle" else []
             counts = {
-                f: (len(rows), len(rows)) if f == "battle" else (0, 0)
+                f: (len(battle_left), len(battle_left)) if f == "battle" else (0, 0)
                 for f in ("spio", "battle", "fleet", "normal", "alliance", "admin")
             }
             return _render_folder_html(folder=folder, rows=rows, counts=counts)
@@ -1328,11 +1360,11 @@ def test_inbox_sweep_under_never_ending_watch_freshness_budget_and_alert_yield(t
     )
     from backend.runtime.commander import BotControlSnapshot, run_post_tick_maintenance
 
-    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=False, obs_age_seconds=None) == 18.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=False, obs_age_seconds=None) == 45.0
     assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=None) == 0.0
-    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=10.0) == 15.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=10.0) == 40.0
     assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=40.0) == 10.0
-    assert INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS == 15.0
+    assert INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS == 40.0
 
     clock = {"mono": 500.0, "wall": _BASE_TS}
     watch_state = lambda: _sample_state(ts=clock["wall"])  # noqa: E731
@@ -1592,3 +1624,918 @@ def test_inbox_sweep_under_never_ending_watch_freshness_budget_and_alert_yield(t
         assert len(events) == 1
     finally:
         br.close()
+
+
+def test_inbox_sweep_pace_budgets_min_remaining_skip_zero_folders_and_fresh_day(tmp_path: Path) -> None:
+    """Verify #1862 budgets (`45s` / watch `<=40s` from `<20s`), `<24s` floor, 0-count skip, `start_fresh_run`, and `unread > 0` override."""
+    from backend.core.inbox_sweep import (
+        INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS,
+        INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS,
+        resolve_inbox_sweep_slice_budget_seconds,
+    )
+
+    assert INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS == 24.0
+    assert INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS == 20.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=False, obs_age_seconds=None) == 45.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=0.0) == 40.0
+    assert resolve_inbox_sweep_slice_budget_seconds(watch_active=True, obs_age_seconds=19.0) == 31.0
+
+    clock = {"mono": 100.0, "wall": _BASE_TS}
+    opens: list[str] = []
+    p_rows: dict[str, list[dict[str, object]]] = {
+        "spio": [],
+        "battle": [
+            {
+                "sid": "201",
+                "subject": "Combat [02:380:09]",
+                "body": "Attacker Lost: 0 Looted Pig iron 5.000 Metal 4.000",
+                "needs_read": False,
+            },
+            {
+                "sid": "202",
+                "subject": "Combat [02:380:09]",
+                "body": "Attacker Lost: 0 Looted Pig iron 5.000 Metal 4.000",
+                "needs_read": False,
+            },
+        ],
+        "fleet": [{"sid": "301", "subject": "#Hub [02:380:12] fleet return", "body": "Ok", "needs_read": False}],
+        "normal": [],
+        "alliance": [],
+        "admin": [],
+    }
+
+    class _PaceCli:
+        driver = object()
+        last_expand_fetch_count = 0
+        last_delete_single_clicks = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+        last_message_ui_warnings: tuple[str, ...] = ()
+
+        def ensure_in_game(self, **_kw: object) -> None:
+            return None
+
+        def open_messages(self, msg_type: str = "", **_kw: object) -> str:
+            folder = msg_type or "inbox"
+            opens.append(folder)
+            clock["mono"] += 12.0
+            clock["wall"] += 12.0
+            counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+            return _render_folder_html(
+                folder=folder,
+                rows=list(p_rows[folder][:1]),
+                counts=counts,
+                start=0,
+                page_size=1,
+                total_in_folder=len(p_rows[folder]),
+            )
+
+        def read_page_frames(self, **_kw: object) -> object:
+            folder = opens[-1]
+            counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+            html = _render_folder_html(
+                folder=folder,
+                rows=list(p_rows[folder][:1]),
+                counts=counts,
+                start=0,
+                page_size=1,
+                total_in_folder=len(p_rows[folder]),
+            )
+            return type("_Snap", (), {"selected_html": html})()
+
+        def delete_messages_on_current_page(
+            self,
+            server_msg_ids: Sequence[str] = (),
+            *,
+            all_on_page_persisted: bool = False,
+            **_kw: object,
+        ) -> tuple[bool, str]:
+            folder = opens[-1]
+            clock["mono"] += 12.0
+            clock["wall"] += 12.0
+            cur_ids = {str(r["sid"]) for r in p_rows[folder][:1]}
+            chosen = cur_ids if all_on_page_persisted else (cur_ids & set(server_msg_ids))
+            p_rows[folder] = [r for r in p_rows[folder] if str(r["sid"]) not in chosen]
+            counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+            return True, _render_folder_html(
+                folder=folder,
+                rows=list(p_rows[folder][:1]),
+                counts=counts,
+                start=0,
+                page_size=1,
+                total_in_folder=len(p_rows[folder]),
+            )
+
+    cli = _PaceCli()
+    br = _make_bridge(tmp_path, cli)
+    try:
+        # 1) Under watch (`obs_age = 15s` -> `35s` budget): opening uncached empty `spio` takes 12s -> 23s < 24s left -> stops BEFORE `battle`!
+        spy_alert = FleetAlert(
+            mission="SPY",
+            summary="Spy",
+            target_coords="02:380:12",
+            remaining_seconds=120,
+            arrival_ts=clock["wall"] + 120.0,
+            hostile=False,
+        )
+        br.state_cache.record_state(_sample_state(ts=clock["wall"], fleet_alerts=(spy_alert,)), fetched_home=True)
+        br.ctx.last_home_check_ts = clock["wall"] - 15.0
+        s_guard = br.intel_sync.inbox_sweep_locked(
+            cli,
+            _sample_state(ts=clock["wall"]),
+            dry_run=False,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert s_guard["resumable"] is True
+        assert opens == ["spio"]
+        assert (clock["wall"] - float(br.ctx.last_home_check_ts or 0.0)) < 50.0
+
+        # 2) `obs_age = 20.0s` defers immediately (`watch_home_stale`) with zero page loads
+        opens.clear()
+        br.ctx.last_home_check_ts = clock["wall"] - 20.0
+        s_stale = br.intel_sync.inbox_sweep_locked(
+            cli,
+            _sample_state(ts=clock["wall"]),
+            dry_run=False,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert s_stale["deferred"] is True and s_stale["reason"] == "watch_home_stale"
+        assert opens == []
+
+        # 3) Fresh `obs_age = 0.0s` skips cached `spio=0`, runs 1 `battle` page (no re-read), stops after 1 page!
+        br.ctx.last_home_check_ts = clock["wall"]
+        s_one = br.intel_sync.inbox_sweep_locked(
+            cli,
+            _sample_state(ts=clock["wall"]),
+            dry_run=False,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: clock["wall"],  # type: ignore[arg-type]
+        )
+        assert s_one["resumable"] is True and s_one["deleted"] == 1
+        assert opens == ["battle"]
+
+        # 4) Next day `start_fresh_run` clears `folder_totals={}`, and `unread_messages > 0` overrides even a recent 0 cache!
+        p_rows["spio"] = [{"sid": "199", "subject": "Spy [02:380:04]", "body": "Metal: 5000", "needs_read": False}]
+        opens.clear()
+        day2_wall = clock["wall"] + 86_400.0
+        br.ctx.last_home_check_ts = day2_wall
+        s_day2 = br.intel_sync.inbox_sweep_locked(
+            cli,
+            _sample_state(ts=day2_wall, unread={"spio": 1}),
+            dry_run=False,
+            clock_fn=lambda: clock["mono"],
+            wall_clock_fn=lambda: day2_wall,  # type: ignore[arg-type]
+        )
+        assert opens == ["spio"] and s_day2["deleted"] == 1
+    finally:
+        br.close()
+
+
+def test_inbox_sweep_commander_priority_cadence_and_wave_throughput_metrics(tmp_path: Path) -> None:
+    """Test #1862 priority order, `<=1 slice / 3 ticks`, `>=1 slice / 3m`, `home_check` refresh, 10-page cap time & pages/hr."""
+    import logging
+
+    from backend.core.model import PlannedAction
+    from backend.runtime.commander import CommanderOptions, run_commander_loop
+
+    def _p2_transport(pid: int = 101) -> PlannedAction:
+        return PlannedAction(
+            kind="BUILD",
+            priority="P2",
+            planet_id=pid,
+            planet_coords="02:380:12",
+            target_id=8,
+            target_name="Metal mine",
+            target_level=6,
+            reason="Upgrade Metal mine",
+            executable_now=True,
+        )
+
+    def _p1_build() -> PlannedAction:
+        return PlannedAction(
+            kind="BUILD",
+            priority="P1",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=8,
+            target_name="Metal mine",
+            reason="Critical P1 build",
+            executable_now=True,
+        )
+
+    def _standing_save() -> PlannedAction:
+        return PlannedAction(
+            kind="ESCAPE_FLIGHT",
+            priority="P1",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=102,
+            target_name="[02:380:13]",
+            reason="Standing save launch",
+            executable_now=True,
+        )
+
+    def _p0_escape() -> PlannedAction:
+        return PlannedAction(
+            kind="ESCAPE_FLIGHT",
+            priority="P0",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=102,
+            target_name="[02:380:13]",
+            reason="Hostile escape",
+            executable_now=True,
+        )
+
+    def _due_research() -> PlannedAction:
+        return PlannedAction(
+            kind="RESEARCH",
+            priority="P2",
+            planet_id=101,
+            planet_coords="02:380:12",
+            target_id=3,
+            target_name="Energy tech",
+            reason="Due research",
+            executable_now=True,
+        )
+
+    # Part A: Verify Commander batch ordering (`home_check` -> `inbox_sweep` -> P2; behind alert/P0/save/research/P1; <=1/3 ticks)
+    with patch("time.monotonic", return_value=1000.0):
+        # 1) Ahead of P2 with stale watch obs (25s >= 20s): refreshes home_check -> runs inbox_sweep -> runs P2
+        cmds_order: list[str] = []
+
+        class _OrderApi:
+            def __init__(
+                self,
+                planned: list[PlannedAction],
+                *,
+                st: GameState,
+                obs_age: float = 25.0,
+                hostile_alert_active: bool = False,
+            ) -> None:
+                self._planned = planned
+                self._st = st
+                self._obs_age = obs_age
+                self._alert = hostile_alert_active
+
+            def health(self) -> dict[str, object]:
+                return {"ok": True}
+
+            def get_bot_control(self) -> dict[str, object]:
+                return {
+                    "enemy_spy_watch_active": True,
+                    "home_observation_known": True,
+                    "seconds_since_last_valid_home_observation": self._obs_age,
+                    "hostile_alert_active": self._alert,
+                    "inbox_sweep": {"enabled": True, "due": True},
+                }
+
+            def get_state(self, *, include_buildings: bool = True) -> GameState:
+                return self._st
+
+            def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+                cmd = str(payload.get("command") or "")
+                cmds_order.append(cmd)
+                if cmd == "plan":
+                    from dataclasses import asdict as _asdict
+
+                    return {
+                        "ok": True,
+                        "effective_planner_mode": "ai_planner",
+                        "state": self._st,
+                        "actions": [_asdict(a) for a in self._planned],
+                        "enemy_spy_watch_active": True,
+                        "seconds_since_last_valid_home_observation": self._obs_age,
+                    }
+                if cmd == "home_check":
+                    self._obs_age = 0.0
+                    return {
+                        "ok": True,
+                        "seconds_since_last_valid_home_observation": 0.0,
+                        "enemy_spy_watch_active": True,
+                    }
+                if cmd == "inbox_sweep":
+                    return {"ok": True, "resumable": True, "completed": False, "deferred": False}
+                return {"ok": True, "executed": True, "message": f"{cmd} ok"}
+
+            def close(self) -> None:
+                return None
+
+        # Multi-tick cadence test through public `run_commander_loop`: Tick 1 sweeps (`home_check` -> `inbox_sweep` -> `transport`),
+        # Ticks 2 & 3 skip sweep (`<= 1 / 3 ticks`), Tick 4 sweeps again!
+        sim_a = [1000.0]
+
+        class _CadenceApi(_OrderApi):
+            def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+                if str(payload.get("command") or "") == "inbox_sweep":
+                    self._obs_age = 25.0
+                return super().send_command(payload)
+
+        opts_4 = CommanderOptions(
+            api_url="http://127.0.0.1:8787",
+            live=True,
+            once=False,
+            loop=True,
+            interval=30.0,
+            max_ticks=4,
+            max_actions=1,
+            log_dir=None,
+        )
+        run_commander_loop(
+            opts_4,
+            api=_CadenceApi([_p2_transport()], st=_sample_state(), obs_age=25.0),
+            config_loader=lambda _p: StrategyConfig(planner_mode="ai_planner"),
+            logger=logging.getLogger("test.inbox_sweep.cadence"),
+            jitter_fn=lambda a, _b: a,
+            sleep_fn=lambda s: sim_a.__setitem__(0, sim_a[0] + float(s)),
+            monotonic_fn=lambda: sim_a[0],
+        )
+        # Expect: Tick 1 (plan, home_check, inbox_sweep, build, plan), Ticks 2 & 3 (plan, build, plan), Tick 4 (plan, home_check, inbox_sweep, build, plan)
+        assert cmds_order == [
+            "plan",
+            "home_check",
+            "inbox_sweep",
+            "build",
+            "plan",
+            "plan",
+            "build",
+            "plan",
+            "plan",
+            "build",
+            "plan",
+            "plan",
+            "home_check",
+            "inbox_sweep",
+            "build",
+            "plan",
+        ]
+
+        # 3) Behind open alert, P0, escape, standing save, due research, and P1!
+        opts_1 = CommanderOptions(
+            api_url="http://127.0.0.1:8787",
+            live=True,
+            once=False,
+            loop=True,
+            interval=30.0,
+            max_ticks=1,
+            max_actions=1,
+            log_dir=None,
+        )
+        for label, st_case, planned_case, alert_flag in (
+            ("open_alert", _sample_state(), [_p2_transport()], True),
+            ("p0_escape", _sample_state(), [_p0_escape(), _p2_transport()], False),
+            ("standing_save", _sample_state(), [_standing_save()], False),
+            ("due_research", _sample_state(), [_due_research()], False),
+            ("p1_work", _sample_state(), [_p1_build()], False),
+        ):
+            cmds_order.clear()
+            run_commander_loop(
+                opts_1,
+                api=_OrderApi(planned_case, st=st_case, obs_age=0.0, hostile_alert_active=alert_flag),
+                config_loader=lambda _p: StrategyConfig(planner_mode="ai_planner"),
+                logger=logging.getLogger("test.inbox_sweep.prio"),
+                jitter_fn=lambda a, _b: a,
+                sleep_fn=lambda _s: None,
+                monotonic_fn=lambda: 1160.0,
+            )
+            assert "inbox_sweep" not in cmds_order, f"inbox_sweep ran ahead of {label}: {cmds_order}"
+
+    # Part B: Full Commander loop simulation with `12s/page + 12s/delete` under permanent SPY watch + hourly 12m wave block
+    def _run_wave_sim(
+        *, total_pages: int, rows_per_page: int, stop_on_complete: bool, max_sim_s: float
+    ) -> dict[str, float]:
+        sim = {"mono": 1000.0, "wall": _BASE_TS + 60.0}  # Start right after :00 hourly wave so 48m clear first
+        p_rows: dict[str, list[dict[str, object]]] = {
+            "spio": [],
+            "battle": [
+                {
+                    "sid": str(10_000 + i),
+                    "subject": "Combat [02:380:09]",
+                    "body": "Attacker Lost: 0 Looted Pig iron 5.000 Metal 4.000",
+                    "needs_read": False,
+                }
+                for i in range(total_pages * rows_per_page)
+            ],
+            "fleet": [],
+            "normal": [],
+            "alliance": [],
+            "admin": [],
+        }
+        slice_starts: list[float] = []
+        slice_ticks: list[int] = []
+        tick_counter = [0]
+
+        class _SimClient:
+            driver = object()
+            last_expand_fetch_count = 0
+            last_delete_single_clicks = 0
+            last_deleted_server_msg_ids: tuple[str, ...] = ()
+            last_message_ui_warnings: tuple[str, ...] = ()
+
+            def ensure_in_game(self, **_kw: object) -> None:
+                return None
+
+            def open_messages(self, msg_type: str = "", **_kw: object) -> str:
+                folder = msg_type or "inbox"
+                sim["mono"] += 12.0
+                sim["wall"] += 12.0
+                self._cur = folder
+                counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+                return _render_folder_html(
+                    folder=folder,
+                    rows=list(p_rows[folder][:rows_per_page]),
+                    counts=counts,
+                    start=0,
+                    page_size=rows_per_page,
+                    total_in_folder=len(p_rows[folder]),
+                )
+
+            def read_page_frames(self, **_kw: object) -> object:
+                counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+                html = _render_folder_html(
+                    folder=self._cur,
+                    rows=list(p_rows[self._cur][:rows_per_page]),
+                    counts=counts,
+                    start=0,
+                    page_size=rows_per_page,
+                    total_in_folder=len(p_rows[self._cur]),
+                )
+                return type("_Snap", (), {"selected_html": html})()
+
+            def delete_messages_on_current_page(
+                self,
+                server_msg_ids: Sequence[str] = (),
+                *,
+                all_on_page_persisted: bool = False,
+                **_kw: object,
+            ) -> tuple[bool, str]:
+                sim["mono"] += 12.0
+                sim["wall"] += 12.0
+                cur_ids = {str(r["sid"]) for r in p_rows[self._cur][:rows_per_page]}
+                sids = cur_ids if all_on_page_persisted else (cur_ids & set(server_msg_ids))
+                p_rows[self._cur] = [r for r in p_rows[self._cur] if str(r["sid"]) not in sids]
+                counts = {k: (len(v), len(v)) for k, v in p_rows.items()}
+                return True, _render_folder_html(
+                    folder=self._cur,
+                    rows=list(p_rows[self._cur][:rows_per_page]),
+                    counts=counts,
+                    start=0,
+                    page_size=rows_per_page,
+                    total_in_folder=len(p_rows[self._cur]),
+                )
+
+        cli = _SimClient()
+        sim_dir = tmp_path / f"sim_{total_pages}_{rows_per_page}"
+        br = _make_bridge(sim_dir, cli)
+        try:
+            assert br.ctx.db is not None
+            br.ctx.db.save_meta_json(
+                RECENT_HOSTILE_ALERT_EVENTS_META_KEY,
+                [{"arrival_ts": _BASE_TS - 3600.0}, {"arrival_ts": _BASE_TS}],
+            )
+
+            def _watch_state() -> GameState:
+                return _sample_state(
+                    ts=sim["wall"],
+                    fleet_alerts=(
+                        FleetAlert(
+                            mission="SPY",
+                            summary="Enemy spy",
+                            target_coords="02:380:12",
+                            remaining_seconds=120,
+                            arrival_ts=sim["wall"] + 120.0,
+                            hostile=False,
+                        ),
+                    ),
+                )
+
+            br.state_cache.record_state(_watch_state(), fetched_home=True)
+            br.ctx.last_home_check_ts = sim["wall"]
+            cfg_sim = StrategyConfig(
+                planner_mode="ai_planner",
+                max_planets=2,
+                allow_research=False,
+                allow_shipyard=False,
+                inbox_sweep_hour_utc=15,
+            )
+
+            class _BridgeLoopApi:
+                def health(self) -> dict[str, object]:
+                    return {"ok": True}
+
+                def get_bot_control(self) -> dict[str, object]:
+                    tick_counter[0] += 1
+                    due_flag = not stop_done[0]
+                    if sim["wall"] - start_ts >= max_sim_s:
+                        raise KeyboardInterrupt
+                    return {
+                        "enemy_spy_watch_active": True,
+                        "home_observation_known": True,
+                        "seconds_since_last_valid_home_observation": max(
+                            0.0, sim["wall"] - float(br.ctx.last_home_check_ts or 0.0)
+                        ),
+                        "inbox_sweep": {"enabled": True, "due": due_flag},
+                    }
+
+                def get_state(self, *, include_buildings: bool = True) -> GameState:
+                    return _watch_state()
+
+                def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+                    cmd = str(payload.get("command") or "")
+                    obs_age = max(0.0, sim["wall"] - float(br.ctx.last_home_check_ts or 0.0))
+                    if cmd == "plan":
+                        from dataclasses import asdict as _asdict
+
+                        return {
+                            "ok": True,
+                            "effective_planner_mode": "ai_planner",
+                            "state": _watch_state(),
+                            "actions": [_asdict(_p2_transport())],
+                            "enemy_spy_watch_active": True,
+                            "seconds_since_last_valid_home_observation": obs_age,
+                        }
+                    if cmd == "home_check":
+                        br.state_cache.record_state(_watch_state(), fetched_home=True)
+                        br.ctx.last_home_check_ts = sim["wall"]
+                        return {
+                            "ok": True,
+                            "seconds_since_last_valid_home_observation": 0.0,
+                            "enemy_spy_watch_active": True,
+                        }
+                    if cmd == "inbox_sweep":
+                        t0_slice = sim["wall"]
+                        # Keep cached state current on bridge too
+                        br.state_cache.record_state(_watch_state(), fetched_home=False)
+                        resp = br.intel_sync.inbox_sweep_locked(
+                            cli,
+                            _watch_state(),
+                            dry_run=False,
+                            clock_fn=lambda: sim["mono"],
+                            wall_clock_fn=lambda: sim["wall"],  # type: ignore[arg-type]
+                        )
+                        if not resp.get("deferred"):
+                            slice_starts.append(t0_slice)
+                            slice_ticks.append(tick_counter[0])
+                            assert (sim["wall"] - float(br.ctx.last_home_check_ts or 0.0)) < 50.0
+                            if stop_on_complete and (
+                                resp.get("completed") or str(resp.get("reason") or "").startswith("run_max_")
+                            ):
+                                stop_done[0] = True
+                                end_ts[0] = sim["wall"]
+                        return resp
+                    return {"ok": True, "executed": True, "message": "transport ok"}
+
+                def close(self) -> None:
+                    return None
+
+            stop_done = [False]
+            start_ts = sim["wall"]
+            end_ts = [start_ts]
+
+            def _sleep(sec: float) -> None:
+                if stop_on_complete and stop_done[0]:
+                    raise KeyboardInterrupt
+                sim["mono"] += float(sec)
+                sim["wall"] += float(sec)
+
+            opts = CommanderOptions(
+                api_url="http://127.0.0.1:8787",
+                live=True,
+                once=False,
+                loop=True,
+                interval=0.0,
+                max_ticks=500,
+                max_actions=2,
+                log_dir=None,
+            )
+            with patch("time.monotonic", side_effect=lambda: sim["mono"]):
+                run_commander_loop(
+                    opts,
+                    api=_BridgeLoopApi(),
+                    config_loader=lambda _p: cfg_sim,
+                    logger=logging.getLogger("test.inbox_sweep.sim"),
+                    jitter_fn=lambda a, _b: a,
+                    sleep_fn=_sleep,
+                    monotonic_fn=lambda: sim["mono"],
+                )
+            for a, b in zip(slice_ticks, slice_ticks[1:], strict=False):
+                assert (b - a) >= 3
+            return {
+                "pages": float(len(slice_starts)),
+                "elapsed_s": (end_ts[0] - start_ts) if stop_on_complete else (sim["wall"] - start_ts),
+                "pages_per_hour": (len(slice_starts) * 3600.0) / max(1.0, sim["wall"] - start_ts),
+            }
+        finally:
+            br.close()
+
+    # Run 1: Today's first 10-page / 1,000-deletes run under permanent SPY watch + hourly 12m wave block
+    m_10 = _run_wave_sim(total_pages=10, rows_per_page=100, stop_on_complete=True, max_sim_s=7200.0)
+    assert m_10["pages"] == 10.0
+    assert 1400.0 <= m_10["elapsed_s"] <= 1650.0  # Observed: 1509.0s (25.15m)
+
+    # Run 2: 2-hour steady-state throughput under permanent SPY watch + hourly 12m wave block (`rows_per_page=10`, relaxed daily cap)
+    with patch("backend.runtime.bridge._inbox_sweep.has_hit_daily_sweep_cap", return_value=None):
+        m_2h = _run_wave_sim(total_pages=80, rows_per_page=10, stop_on_complete=False, max_sim_s=7200.0)
+    assert m_2h["elapsed_s"] >= 7200.0
+    assert 18.0 <= m_2h["pages_per_hour"] <= 24.0  # Observed: 21.96 pages/hour (44 pages / 7213.0s)
+
+
+def test_inbox_sweep_post_slice_control_recheck_pre_wave_cap_and_dry_budget(tmp_path: Path) -> None:
+    """Verify post-sweep control/hostile/watch re-check, `pre_wave_12m` wakeup cap, dry budget >=12s, and numeric SIDs."""
+    from dataclasses import replace
+    import logging
+
+    from backend.core.model import BuildingOffer, PlannedAction
+    from backend.runtime.commander import (
+        BotControlSnapshot,
+        execute_tick_batch,
+        run_post_tick_maintenance,
+    )
+    from backend.runtime.commander._inbox_sweep import InboxSweepTickState
+    from backend.runtime.commander_client import GameApiError
+
+    cfg = StrategyConfig(planner_mode="priority", max_planets=1, allow_research=False, allow_shipyard=False)
+    p2_build = PlannedAction(
+        priority="P2",
+        kind="BUILD",
+        planet_id=1,
+        planet_coords="02:380:12",
+        target_id=1,
+        target_level=6,
+        target_name="Metal mine",
+        reason="build",
+        executable_now=True,
+    )
+
+    def _run_batch(mode: str) -> tuple[list[str], list[str], dict[str, int]]:
+        cmds: list[str] = []
+        stops: list[str] = []
+        counts = {"home_check": 0}
+        ctrl: dict[str, object] = {"paused": False, "captcha_blocked": False, "login_blocked": False}
+        base_state = _sample_state(ts=_BASE_TS)
+        base_state = replace(
+            base_state,
+            planets=(
+                replace(
+                    base_state.planets[0],
+                    building_offers=(
+                        BuildingOffer(
+                            building_id=1,
+                            name="Metal mine",
+                            current_level=5,
+                            target_level=6,
+                            cost=Resources(pig_iron=100, metal=100, kryptonite=100, spice=0),
+                            can_build=True,
+                            status_text="Ready",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        refreshed_alerts = (
+            FleetAlert(
+                mission="attack",
+                summary="Incoming fleet",
+                origin_coords="02:390:01",
+                target_coords="02:380:12",
+                remaining_seconds=90,
+                arrival_ts=_BASE_TS + 90.0,
+                hostile=True,
+            ),
+        )
+
+        class _BatchApi:
+            def get_bot_control(self) -> dict[str, object]:
+                return dict(ctrl)
+
+            def get_state(self, *, refresh: bool = False, include_buildings: bool = False) -> GameState:
+                del refresh, include_buildings
+                return replace(
+                    base_state,
+                    timestamp=_BASE_TS + 25.0,
+                    fleet_alerts=refreshed_alerts if mode == "hostile_refresh" else (),
+                )
+
+            def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+                cmd = str(payload.get("command") or "")
+                cmds.append(cmd)
+                if cmd == "home_check":
+                    counts["home_check"] += 1
+                    return {
+                        "ok": True,
+                        "executed": True,
+                        "seconds_since_last_valid_home_observation": 0.0,
+                        "enemy_spy_watch_active": False,
+                        "fleet_alerts": [
+                            {
+                                "enemy_name": "Raider",
+                                "origin_coords": "02:390:01",
+                                "target_coords": "02:380:12",
+                                "eta_seconds": 90,
+                                "mission": "Attack",
+                                "is_hostile": True,
+                            }
+                        ]
+                        if mode == "hostile_refresh"
+                        else [],
+                    }
+                if cmd == "inbox_sweep":
+                    if mode == "pause_after_hostile_defer":
+                        ctrl["paused"] = True
+                        return {"ok": True, "deferred": True, "reason": "hostile_alert"}
+                    if mode == "captcha_503":
+                        ctrl["captcha_blocked"] = True
+                        raise GameApiError("HTTP 503 CAPTCHA")
+                    if mode == "restart_409":
+                        ctrl["browser_restart"] = {"priority_hold_active": True}
+                        raise GameApiError("HTTP 409 restart priority hold")
+                    if mode == "hostile_refresh":
+                        return {"ok": True, "deferred": True, "reason": "hostile_alert"}
+                    if mode == "watch_aged":
+                        return {
+                            "ok": True,
+                            "pages": 1,
+                            "enemy_spy_watch_active": True,
+                            "seconds_since_last_valid_home_observation": 160.0,
+                        }
+                return {"ok": True, "executed": True, "message": f"{cmd} ok"}
+
+        def _recompute(st: object, _mq: object) -> list[PlannedAction]:
+            if mode == "hostile_refresh" and hasattr(st, "fleet_alerts") and st.fleet_alerts:
+                return [
+                    PlannedAction(
+                        priority="P0",
+                        kind="ESCAPE_FLIGHT",
+                        planet_id=1,
+                        planet_coords="02:380:12",
+                        target_name="02:380:13",
+                        reason="Hostile attack",
+                        executable_now=True,
+                    )
+                ]
+            return [p2_build]
+
+        tick_st = InboxSweepTickState(
+            enabled_due=True,
+            hostile_alert_active=False,
+            tick=1,
+            last_sweep_tick=-10,
+            last_sweep_at=0.0,
+        )
+        execute_tick_batch(
+            _BatchApi(),  # type: ignore[arg-type]
+            base_state,
+            [p2_build],
+            None,
+            live=True,
+            max_actions=2,
+            cfg=cfg,
+            is_ai_planner=False,
+            active_fsc={},
+            recompute=_recompute,
+            enemy_spy_watch_active=(mode == "watch_aged"),
+            seconds_since_last_valid_home_observation=18.0 if mode == "watch_aged" else 5.0,
+            home_observation_known=True,
+            on_control_stop=stops.append,
+            inbox_sweep_tick_state=tick_st,
+        )
+        return cmds, stops, counts
+
+    cmds_pause, stops_pause, counts_pause = _run_batch("pause_after_hostile_defer")
+    assert cmds_pause == ["inbox_sweep"]
+    assert stops_pause == ["paused"]
+    assert counts_pause["home_check"] == 0
+
+    cmds_cap, stops_cap, _ = _run_batch("captcha_503")
+    assert cmds_cap == ["inbox_sweep"]
+    assert stops_cap == ["paused"]
+
+    cmds_409, stops_409, _ = _run_batch("restart_409")
+    assert cmds_409 == ["inbox_sweep"]
+    assert stops_409 == ["restart_hold"]
+
+    cmds_hostile, stops_hostile, counts_hostile = _run_batch("hostile_refresh")
+    assert cmds_hostile == ["inbox_sweep", "home_check", "escape_flight"]
+    assert stops_hostile == []
+    assert counts_hostile["home_check"] == 1
+
+    cmds_aged, stops_aged, counts_aged = _run_batch("watch_aged")
+    assert cmds_aged == ["inbox_sweep", "home_check", "build"]
+    assert stops_aged == []
+    assert counts_aged["home_check"] == 1
+
+    # 2) `pre_wave_12m` caps Commander sleep at <= 60s via `run_post_tick_maintenance`
+    tick_wave = InboxSweepTickState(
+        enabled_due=True,
+        hostile_alert_active=False,
+        tick=1,
+        last_sweep_tick=-10,
+        last_sweep_at=0.0,
+        attempted=True,
+        last_response={"ok": True, "deferred": True, "reason": "pre_wave_12m"},
+    )
+    sleep_cap = run_post_tick_maintenance(
+        object(),  # type: ignore[arg-type]
+        snapshot=BotControlSnapshot(),
+        state=_sample_state(),
+        actual_action=None,
+        actual_result=None,
+        next_action=None,
+        outcomes=[],
+        sleep_s=300.0,
+        eff_min_interval_s=5.0,
+        run_loop=True,
+        effective_live=False,
+        probation_active=False,
+        logger=logging.getLogger("test.inbox_sweep.wave_cap"),
+        inbox_sweep_tick_state=tick_wave,
+    )
+    assert sleep_cap == 60.0
+
+    # 3) `run_dry_sweep` enforces >=12s remaining budget before opening additional folders & ignores non-numeric `check_all`
+    dry_clock = {"wall": _BASE_TS + 50.0, "mono": 500.0}
+    dry_opens: list[str] = []
+    dry_deletes: list[list[str]] = []
+
+    class _DryBudgetClient:
+        driver = None
+        last_expand_fetch_count = 0
+        last_delete_single_clicks = 0
+        last_deleted_server_msg_ids: tuple[str, ...] = ()
+        last_message_ui_warnings: tuple[str, ...] = ()
+
+        def ensure_in_game(self, **_kw: object) -> None:
+            return None
+
+        def open_messages(self, msg_type: str = "", **_kw: object) -> str:
+            f = msg_type or "inbox"
+            dry_opens.append(f)
+            dry_clock["mono"] += 12.0
+            dry_clock["wall"] += 12.0
+            extra_all = "<input type='checkbox' name='check_all' value='1'>"
+            rows_html = {
+                "fleet": [{"sid": "555", "subject": "#Hub [02:380:12] fleet return", "body": "ok"}],
+                "spio": [{"sid": "556", "subject": "Spy [02:380:04]", "body": "Metal: 5000"}],
+                "battle": [{"sid": "557", "subject": "Combat [02:380:09]", "body": "Attacker Lost: 0"}],
+            }
+            html = _render_folder_html(
+                folder=f,
+                rows=rows_html.get(f, []),
+                counts={"fleet": (1, 1), "spio": (1, 1), "battle": (1, 1)},
+            )
+            return html.replace("<tbody>", f"<tbody>{extra_all}", 1)
+
+        def delete_messages_on_current_page(
+            self, server_msg_ids: Sequence[str] = (), **_kw: object
+        ) -> tuple[bool, str]:
+            dry_deletes.append(list(server_msg_ids))
+            return True, _render_folder_html(
+                folder="fleet", rows=[], counts={"fleet": (0, 0), "spio": (1, 1), "battle": (1, 1)}
+            )
+
+    dry_cli = _DryBudgetClient()
+    br_dry = _make_bridge(tmp_path / "dry_budget", dry_cli)
+    try:
+        watch_st = _sample_state(
+            ts=dry_clock["wall"],
+            fleet_alerts=(
+                FleetAlert(
+                    mission="SPY",
+                    summary="Enemy spy",
+                    origin_coords="02:390:01",
+                    target_coords="02:380:12",
+                    remaining_seconds=120,
+                    arrival_ts=dry_clock["wall"] + 120.0,
+                    hostile=True,
+                ),
+            ),
+        )
+        br_dry.state_cache.record_state(watch_st, fetched_home=True)
+        br_dry.ctx.last_home_check_ts = dry_clock["wall"] - 15.0  # watch budget = 35.0s; 2x12s=24s leaves 11s < 12s
+        dry_res = br_dry.intel_sync.inbox_sweep_locked(
+            dry_cli,  # type: ignore[arg-type]
+            watch_st,
+            dry_run=True,
+            clock_fn=lambda: dry_clock["mono"],
+            wall_clock_fn=lambda: dry_clock["wall"],  # type: ignore[arg-type]
+        )
+        assert dry_res["ok"] is True
+        assert dry_res["pages"] == 2
+        assert dry_res["yield_reason"] == "slice_budget"
+        assert dry_opens == ["fleet", "spio"]
+        assert (dry_clock["wall"] - float(br_dry.ctx.last_home_check_ts or 0.0)) == 39.0 < 50.0
+
+        # Non-numeric `check_all` is ignored and numeric `check_556` (`spio`) deletes normally
+        br_dry.ctx.last_home_check_ts = dry_clock["wall"] - 2.0
+        live_res = br_dry.intel_sync.inbox_sweep_locked(
+            dry_cli,  # type: ignore[arg-type]
+            watch_st,
+            dry_run=False,
+            clock_fn=lambda: dry_clock["mono"],
+            wall_clock_fn=lambda: dry_clock["wall"],  # type: ignore[arg-type]
+        )
+        assert live_res["ok"] is True and live_res["deleted"] == 1
+        assert dry_deletes == [["556"]]
+    finally:
+        br_dry.close()
