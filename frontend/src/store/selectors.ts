@@ -234,6 +234,10 @@ export function useNotifCenterOpen(): boolean {
   return useRuntimeSelector((r) => r.notifCenterOpen);
 }
 
+export function useNotifHistoryItems(): Record<string, any>[] | null {
+  return useRuntimeSelector((r) => r.notifHistoryItems);
+}
+
 export function useActiveHelpNotif(): Record<string, any> | null {
   return useRuntimeSelector((r) => r.activeHelpNotif);
 }

@@ -377,5 +377,21 @@ def record_action_and_manual_queue(
         )
         ctx.dash_ag_cache_json = None
     if not dry_run:
-        lifecycle.record_action_validation_notification_locked(cmd, res)
+        if not (res.executed and res.validated):
+            lifecycle.record_action_validation_notification_locked(cmd, res)
         lifecycle.persist_runtime_state()
+
+
+def reconcile_post_action_notifications(
+    lifecycle: BridgeLifecycleService,
+    cmd: str,
+    res: ExecutionResult,
+    after_state: GameState | None,
+    *,
+    dry_run: bool,
+    source: str,
+) -> None:
+    """Reconcile resolved notifications using the refreshed post-action snapshot."""
+    if not dry_run and res.executed and res.validated:
+        eff_st = after_state if after_state is not None else res.updated_state
+        lifecycle.reconcile_notifications_after_action_locked(cmd, res, state=eff_st, source=source)

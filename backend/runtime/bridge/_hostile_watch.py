@@ -99,6 +99,19 @@ def sync_hostile_watch_state(
         recalled_alert_keys=recalled_keys,
         now_ts=eff_now,
     )
+    if fetched_home or recalled_keys:
+        from backend.runtime.bridge._notif_autoclose import resolve_hostile_escape_notifications_locked
+
+        resolve_hostile_escape_notifications_locked(
+            ctx,
+            state=state,
+            resolved_alert_keys=tuple(sorted(recalled_keys)),
+            reason_text=(
+                "Hostile attack recalled before impact" if recalled_keys else "Hostile alert resolved on home read"
+            ),
+            fetched_home=fetched_home,
+            now_ts=eff_now,
+        )
 
 
 def serialize_hostile_watch_payload(ctx: BridgeContext) -> dict[str, object]:

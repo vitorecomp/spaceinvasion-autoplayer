@@ -5,19 +5,27 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Final
 
-from backend.db.repos.notifications import format_notification_code, parse_notification_id
 from backend.runtime.api.handlers._bridge_proto import BridgeApiFacade
 from backend.runtime.api.handlers._browser_restart import RestartBrowserParams as RestartBrowserParams
 from backend.runtime.api.handlers._browser_restart import register_browser_restart_handlers
+from backend.runtime.api.handlers._notifications import (
+    NotificationAckParams as NotificationAckParams,
+)
+from backend.runtime.api.handlers._notifications import (
+    NotificationGetParams as NotificationGetParams,
+)
+from backend.runtime.api.handlers._notifications import (
+    NotificationsAckAllParams as NotificationsAckAllParams,
+)
+from backend.runtime.api.handlers._notifications import (
+    NotificationsListParams as NotificationsListParams,
+)
+from backend.runtime.api.handlers._notifications import register_notification_handlers
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._commander_flow import record_commander_telemetry_for_ctx
 from backend.runtime.bridge._fresh_login import clear_fresh_login_attempt_latch
-from backend.runtime.bridge._helpers import (
-    bounded_api_str,
-    parse_command_int,
-    sanitize_json_dict,
-)
+from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._ledgers_plan_eval import (
     EVENT_BOT_PAUSED,
     EVENT_BOT_RESUMED,
@@ -31,12 +39,7 @@ from backend.runtime.bridge._resume_safe import (
     maybe_trigger_stale_ai_replan_at_resume,
 )
 from backend.runtime.bridge.operator_alerts import notify_operator_pause_state, send_operator_alert_test
-from backend.runtime.bridge.universe_guard import (
-    UNIVERSE_MISMATCH_NOTIFICATION_CODE,
-    get_universe_mismatch,
-    is_universe_mismatch_blocked,
-    merge_universe_mismatch_notifications,
-)
+from backend.runtime.bridge.universe_guard import get_universe_mismatch
 
 
 class _UnsetType:
@@ -59,39 +62,6 @@ class BotControlParams:
         metadata={"bounds": FieldBounds(strip=True, description="Optional 'pause' or 'resume' action")},
     )
     mode_override: str | None | _UnsetType = _UNSET
-
-
-@dataclass(frozen=True)
-class NotificationsListParams:
-    """Parameters for listing persisted operator notifications."""
-
-    limit: int = field(default=50, metadata={"bounds": FieldBounds(min_val=1, max_val=200)})
-    status: str | None = field(default="all", metadata={"bounds": FieldBounds(strip=True)})
-
-
-@dataclass(frozen=True)
-class NotificationGetParams:
-    """Parameters for fetching a single notification by numeric ID or `NTF-XXXX` code."""
-
-    notification_id: int | str | None = None
-    notification_code: str | None = None
-    id: int | str | None = None
-
-
-@dataclass(frozen=True)
-class NotificationAckParams:
-    """Parameters for acknowledging or updating a single notification's status."""
-
-    notification_id: int | str | None = None
-    notification_code: str | None = None
-    status: str | None = field(default="read", metadata={"bounds": FieldBounds(strip=True)})
-
-
-@dataclass(frozen=True)
-class NotificationsAckAllParams:
-    """Parameters for acknowledging all active notifications."""
-
-    status: str | None = field(default="read", metadata={"bounds": FieldBounds(strip=True)})
 
 
 @dataclass(frozen=True)
@@ -136,6 +106,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
     if mode_ov is not _UNSET and mode_ov not in (None, "live", "dry-run"):
         raise ApiRequestError("mode_override must be null, 'live', or 'dry-run'.", field="mode_override")
 
+    resumed_notif_summary: dict[str, object] | None = None
     with bridge.ctx.state_lock:
         mismatch_info = get_universe_mismatch(bridge.ctx)
         if mismatch_info is not None:
@@ -174,6 +145,7 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
                     bridge.lifecycle.ack_login_notifications_locked()
                     clear_fresh_login_attempt_latch(bridge.ctx)
                     bridge.ctx.invalidate_dashboard_cache()
+                    resumed_notif_summary = bridge.lifecycle.get_notifications_summary_locked()
             if mode_ov is not _UNSET:
                 bridge.ctx.bot_control["mode_override"] = mode_ov
             bridge.lifecycle.persist_runtime_state()
@@ -192,121 +164,10 @@ def _handle_bot_control(bridge: BridgeApiFacade, params: BotControlParams) -> di
             )
         if paused_in is not None:
             notify_operator_pause_state(bridge.ctx, paused=paused_in, was_gated=was_gated)
+    if resumed_notif_summary is not None and bridge.ctx.snapshot_publisher.current() is not None:
+        bridge.publish_section_snapshot({"notifications": resumed_notif_summary})
     bridge.publish_bot_control_snapshot()
     return sanitize_json_dict({"ok": True, "command": "bot_control", "bot_control": ctrl_copy})
-
-
-def _handle_notifications_list(bridge: BridgeApiFacade, params: NotificationsListParams) -> dict[str, object]:
-    """List persisted operator notifications and current unread count."""
-    n_status = bounded_api_str(params.status or "all", default="all").strip().lower()
-    with bridge.ctx.state_lock:
-        db = bridge.ctx.db
-        raw_items: list[dict[str, object]] = (
-            [dict(row) for row in db.get_notifications(status=n_status, limit=params.limit)] if db is not None else []
-        )
-        raw_unread = int(db.unread_notification_count()) if db is not None else 0
-        items, unread_cnt = merge_universe_mismatch_notifications(
-            bridge.ctx, raw_items, raw_unread, status=n_status, limit=params.limit
-        )
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "notifications_list",
-            "unread_count": unread_cnt,
-            "items": items,
-        }
-    )
-
-
-def _handle_notification_get(bridge: BridgeApiFacade, params: NotificationGetParams) -> dict[str, object]:
-    """Fetch a single notification by numeric ID or `NTF-XXXX` code."""
-    raw_nid: object = (
-        params.notification_id
-        if params.notification_id is not None
-        else (params.notification_code if params.notification_code is not None else params.id)
-    )
-    parsed_nid = parse_notification_id(raw_nid if isinstance(raw_nid, (int, str)) else None)
-    if parsed_nid is None:
-        raise ApiRequestError("'notification_get' requires a valid 'notification_id' (e.g. 42 or 'NTF-0042').")
-
-    with bridge.ctx.state_lock:
-        db = bridge.ctx.db
-        if db is None:
-            raise ApiRequestError("Database notifications are not configured.")
-        found_item = db.get_notification(parsed_nid)
-        if found_item is None:
-            raise ApiRequestError(f"Notification {format_notification_code(parsed_nid)} not found.")
-    return sanitize_json_dict({"ok": True, "command": "notification_get", "item": found_item})
-
-
-def _handle_notification_ack(bridge: BridgeApiFacade, params: NotificationAckParams) -> dict[str, object]:
-    """Acknowledge, dismiss, or re-mark a single notification as unread."""
-    raw_ack_nid: object = params.notification_id if params.notification_id is not None else params.notification_code
-    if (
-        isinstance(raw_ack_nid, str) and raw_ack_nid.strip().upper() == UNIVERSE_MISMATCH_NOTIFICATION_CODE
-    ) or is_universe_mismatch_blocked(bridge.ctx):
-        mismatch = get_universe_mismatch(bridge.ctx)
-        if mismatch is not None:
-            raise ApiRequestError(
-                f"{mismatch.get('message') or 'Database universe mismatch active.'} "
-                "Database writes are disabled until restart with a matching database."
-            )
-    nid = (
-        parse_notification_id(raw_ack_nid)
-        if isinstance(raw_ack_nid, str)
-        else parse_command_int("notification_id", raw_ack_nid, min_val=1, max_val=2**62)
-    )
-    if nid is None:
-        raise ApiRequestError("'notification_id' must be a positive integer or code like 'NTF-0042'.")
-
-    ack_st = bounded_api_str(params.status or "read", default="read").strip().lower()
-    if ack_st not in ("read", "dismissed", "unread"):
-        raise ApiRequestError("status must be 'read', 'dismissed', or 'unread'.")
-
-    with bridge.ctx.state_lock:
-        db = bridge.ctx.db
-        if db is None:
-            raise ApiRequestError("Database notifications are not configured.")
-        updated_item = db.acknowledge_notification(int(nid), status=ack_st)
-        if updated_item is None:
-            raise ApiRequestError(f"Notification #{nid} not found.")
-        summary = bridge.lifecycle.get_notifications_summary_locked()
-
-    bridge.publish_section_snapshot({"notifications": summary})
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "notification_ack",
-            "item": updated_item,
-            "notifications": summary,
-        }
-    )
-
-
-def _handle_notifications_ack_all(bridge: BridgeApiFacade, params: NotificationsAckAllParams) -> dict[str, object]:
-    """Mark all active notifications as `read` or `dismissed`."""
-    ack_st = bounded_api_str(params.status or "read", default="read").strip().lower()
-    if ack_st not in ("read", "dismissed"):
-        raise ApiRequestError("status must be 'read' or 'dismissed'.")
-
-    with bridge.ctx.state_lock:
-        db = bridge.ctx.db
-        changed = (
-            0
-            if (db is None or is_universe_mismatch_blocked(bridge.ctx))
-            else int(db.acknowledge_all_notifications(status=ack_st))
-        )
-        summary = bridge.lifecycle.get_notifications_summary_locked()
-
-    bridge.publish_section_snapshot({"notifications": summary})
-    return sanitize_json_dict(
-        {
-            "ok": True,
-            "command": "notifications_ack_all",
-            "updated_count": changed,
-            "notifications": summary,
-        }
-    )
 
 
 def _handle_operator_alert_test(
@@ -344,34 +205,7 @@ def register_bot_control_handlers(registry: CommandRegistry[BridgeApiFacade]) ->
         summary="Pause/resume automation, clear CAPTCHA gates on resume, or update mode_override.",
         params=BotControlParams,
     )(_handle_bot_control)
-    registry.command(
-        "notifications_list",
-        needs_browser=False,
-        mutates=False,
-        summary="List persisted operator notifications and current unread count.",
-        params=NotificationsListParams,
-    )(_handle_notifications_list)
-    registry.command(
-        "notification_get",
-        needs_browser=False,
-        mutates=False,
-        summary="Fetch a single operator notification by numeric ID or NTF-XXXX code.",
-        params=NotificationGetParams,
-    )(_handle_notification_get)
-    registry.command(
-        "notification_ack",
-        needs_browser=False,
-        mutates=True,
-        summary="Acknowledge, dismiss, or re-mark a single operator notification.",
-        params=NotificationAckParams,
-    )(_handle_notification_ack)
-    registry.command(
-        "notifications_ack_all",
-        needs_browser=False,
-        mutates=True,
-        summary="Mark all active operator notifications as read or dismissed.",
-        params=NotificationsAckAllParams,
-    )(_handle_notifications_ack_all)
+    register_notification_handlers(registry)
     registry.command(
         "operator_alert_test",
         needs_browser=False,
