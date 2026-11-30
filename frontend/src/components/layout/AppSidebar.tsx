@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import {
   feedbackKindForError,
   safeFiniteNumber } from "../../api/httpClient";
@@ -26,6 +26,7 @@ export const AppSidebar: React.FC = () => {
   const activePage = useActivePage();
   const uiPrefs = useUiPrefs();
   const nowEpochSec = useNowEpochSec();
+  const [specialEventsExpanded, setSpecialEventsExpanded] = useState(false);
   const sectorsData = useSectorsData();
   const espData = useEspData();
   const colonyData = useColonyData();
@@ -366,24 +367,43 @@ export const AppSidebar: React.FC = () => {
 
         <div className="sidebar-bottom">
           {specialEvents.length > 0 ? (
-            <div
-              className="special-events-banner sidebar-special-events"
+            <button
+              type="button"
+              className={`special-events-banner sidebar-special-events${specialEventsExpanded ? " is-expanded" : ""}`}
               id="special-events-strip"
-              role="status"
-              aria-live="polite"
+              aria-expanded={specialEventsExpanded ? "true" : "false"}
+              title={
+                specialEventsExpanded
+                  ? "Click to collapse special event notification"
+                  : "Click to view full special event notification"
+              }
+              onClick={() => setSpecialEventsExpanded((v) => !v)}
             >
-              <span className="module-code tabular special-events-badge" id="special-events-badge">
-                {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
+              <span className="sidebar-special-events-head">
+                <span className="module-code tabular special-events-badge" id="special-events-badge">
+                  {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
+                </span>
+                <span className="sidebar-special-events-caret" aria-hidden="true">
+                  {specialEventsExpanded ? "▴" : "▾"}
+                </span>
               </span>
-              <span id="special-events-list" className="special-events-copy tabular">
+              <span
+                id="special-events-list"
+                className="special-events-copy tabular"
+                hidden={!specialEventsExpanded}
+              >
                 {specialEvents
                   .map((ev) => (ev.datesLabel ? `${ev.name} (${ev.datesLabel})` : ev.name))
                   .join(" · ")}
               </span>
-              <span className="special-events-note tabular" id="special-events-note">
+              <span
+                className="special-events-note tabular"
+                id="special-events-note"
+                hidden={!specialEventsExpanded}
+              >
                 No bot action taken
               </span>
-            </div>
+            </button>
           ) : null}
           <FeedbackBanner />
           <div className="sidebar-foot tabular">
