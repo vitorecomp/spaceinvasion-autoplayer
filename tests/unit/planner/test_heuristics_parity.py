@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Sequence
+import cProfile
 from dataclasses import asdict
 import json
 from pathlib import Path
+import pstats
 import random
+import sys
 
 import pytest
 
@@ -376,6 +379,158 @@ def test_seeded_differential_fuzz_plan_actions_parity() -> None:
         )
         got = new_heur.plan_actions(st, config=cfg, scanned_systems={}, throttle_cooldowns={}, now_ts=GOLDEN_EPOCH)
         assert isinstance(got, list)
+
+
+def test_fleet_ctx_lazy_slot_counts_parity_and_single_pass() -> None:
+    """Slot lookups inside `_FleetContext` parse queues at most once and never re-scan per pair."""
+    planets = (
+        PlanetState(
+            planet_id=701,
+            name="Hub",
+            coords="02:380:06",
+            planet_type="normal",
+            temperature=20,
+            fields_used=40,
+            fields_max=300,
+            resources=Resources(500_000, 500_000, 500_000, 100_000),
+            storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+            energy=EnergyBalance(produced=4000, used=1000),
+            buildings={"b1": 15, "b2": 15, "b3": 15, "b4": 15, "b10": 10},
+            ships={"s3": 400, "s4": 100, "s10": 25, "s11": 20},
+        ),
+        PlanetState(
+            planet_id=702,
+            name="Col2",
+            coords="02:381:08",
+            planet_type="normal",
+            temperature=20,
+            fields_used=40,
+            fields_max=300,
+            resources=Resources(200_000, 200_000, 200_000, 50_000),
+            storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+            energy=EnergyBalance(produced=2000, used=500),
+            buildings={"b1": 10, "b10": 6},
+            ships={"s3": 150, "s10": 10},
+        ),
+        PlanetState(
+            planet_id=703,
+            name="Unparsed",
+            coords="",
+            planet_type="normal",
+            temperature=20,
+            fields_used=20,
+            fields_max=300,
+            resources=Resources(50_000, 50_000, 50_000, 10_000),
+            storage=Resources(1_000_000, 1_000_000, 1_000_000, 1_000_000),
+            energy=EnergyBalance(produced=1000, used=200),
+            buildings={"b1": 5, "b10": 4},
+            ships={"s3": 60},
+        ),
+    )
+    queues = (
+        QueueJob(
+            category="fleet",
+            name="Shipyard: Light fighter (5)",
+            detail="Shipyard: Light fighter (5)",
+            remaining_seconds=120,
+            origin_coords="02:380:06",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Attack -> 02:380:09",
+            detail="Attack -> 02:380:09",
+            remaining_seconds=600,
+            origin_coords="02:380:06",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Spy -> 02:380:11",
+            detail="Spy -> 02:380:11",
+            remaining_seconds=180,
+            origin_coords="02:380:06",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Spy -> 02:381:12",
+            detail="Spy -> 02:381:12",
+            remaining_seconds=180,
+            origin_coords="02:381:08",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Recycle -> 02:380:07",
+            detail="Recycle -> 02:380:07",
+            remaining_seconds=400,
+            origin_coords="02:381:08",
+        ),
+        QueueJob(
+            category="fleet",
+            name="Transport -> 02:380:06",
+            detail="Transport -> 02:380:06",
+            remaining_seconds=300,
+            origin_coords="",
+        ),
+    )
+    raid_targets = tuple(
+        {
+            "coords": f"02:380:{i:02d}",
+            "name": f"Target{i}",
+            "owner": f"Inactive{i}",
+            "status_color": "yellow",
+            "spied": True,
+            "spy_age_seconds": 120,
+            "ships": False,
+            "defense": False,
+            "fleet_score": 0,
+            "defense_score": 0,
+            "resources": {"pig_iron": 150_000, "metal": 150_000, "kryptonite": 100_000, "spice": 50_000},
+            "spy_report": {"ships": {}, "defense": {}},
+        }
+        for i in range(1, 16)
+    )
+    st = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="LazyTest",
+        timestamp=GOLDEN_EPOCH,
+        planets=planets,
+        active_planet_id=701,
+        researches={"r1": 8, "r2": 8, "r3": 8, "r4": 8, "r5": 8, "r6": 8, "r9": 8},
+        active_queues=queues,
+        raid_targets=raid_targets,
+        raid_stats={"fleet_slot_limits": {"701": 11, "702": 7, "703": 5}, "fleet_slots_filled": {"701": 4}},
+    )
+    cfg = StrategyConfig(planner_mode="priority", allow_raids=True, allow_multi_planet=True, allow_galaxy_scan=True)
+
+    # Repeatability check across full planner and fleet planner
+    actions_a = new_heur.plan_fleet_and_attack_actions(st, config=cfg, scanned_systems={}, now_ts=GOLDEN_EPOCH)
+    actions_b = new_heur.plan_fleet_and_attack_actions(st, config=cfg, scanned_systems={}, now_ts=GOLDEN_EPOCH)
+    assert actions_a == actions_b
+    assert any(a.kind == "ATTACK" for a in actions_a)
+
+    # Profile call counts: count_used_slots_by_planet parses once; per-planet fallback is never hammered.
+    if sys.getprofile() is None and sys.gettrace() is None:
+        pr = cProfile.Profile()
+        pr.enable()
+        try:
+            new_heur.plan_fleet_and_attack_actions(st, config=cfg, scanned_systems={}, now_ts=GOLDEN_EPOCH)
+        finally:
+            pr.disable()
+        stats = pstats.Stats(pr).stats  # type: ignore[attr-defined]
+        calls_by_func: dict[tuple[str, str], int] = {}
+        coords_from_slot_pass = 0
+        for (filename, _line, func_name), (_pcalls, ncalls, _tt, _ct, callers) in stats.items():
+            key = (Path(filename).name, func_name)
+            calls_by_func[key] = calls_by_func.get(key, 0) + int(ncalls)
+            if filename.endswith("coords.py") and func_name == "extract_coords_from_text":
+                for (_cf, _cl, c_name), c_data in callers.items():
+                    if c_name == "count_used_slots_by_planet":
+                        coords_from_slot_pass += int(c_data[1])
+        assert calls_by_func.get(("_fleet_slot_limits.py", "count_used_slots_by_planet"), 0) == 1
+        assert calls_by_func.get(("model.py", "count_in_flight_fleets_for_planet"), 0) == 0
+        assert calls_by_func.get(("model.py", "count_in_flight_spy_fleets_for_planet"), 0) == 0
+        # 5 in-flight fleet jobs (shipyard excluded) + 3 planets = 8 coord parses in one pass.
+        assert coords_from_slot_pass <= len(queues) + len(planets)
 
 
 def test_section4_ast_loc_and_layering_constraints() -> None:
