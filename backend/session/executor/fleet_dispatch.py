@@ -23,6 +23,7 @@ from backend.session.executor._fleet_errors import (
     is_unattackable_target_html,
     pick_send_fleet_form_css,
 )
+from backend.session.executor._fleet_p0_step2 import maybe_wait_complete_step2_html
 from backend.session.executor._fleet_radio import match_mission_radio
 from backend.session.executor._fleet_step1 import (
     BuildUpdatedStateFn,
@@ -72,6 +73,32 @@ def _has_step2_form(soup: BeautifulSoup) -> bool:
         soup.select_one('input[type="radio"]') is not None
         or soup.select_one('form[action*="internalSendFleetFinish"]') is not None
     )
+
+
+def _prepare_step2_html(
+    client: BrowserClientLike,
+    act: PlannedAction,
+    *,
+    nav_token1: str | None,
+    mission_kind: str,
+    tname_s: str,
+    ships_to_send: Mapping[str, int],
+) -> tuple[str, BeautifulSoup, str, ExecutionResult | None]:
+    send_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSendFleet", nav_token=nav_token1)
+    send_soup = BeautifulSoup(send_html or "", "html.parser")
+    block_res = check_step1_response_blocks(
+        send_html, send_soup, action=act, mission_kind=mission_kind, tname_s=tname_s, ships_to_send=ships_to_send
+    )
+    form_css = pick_send_fleet_form_css(send_soup)
+    send_html, send_soup = maybe_wait_complete_step2_html(
+        client, send_html, send_soup, form_css, mission_kind=mission_kind, step1_blocked=block_res is not None
+    )
+    if block_res is None:
+        form_css = pick_send_fleet_form_css(send_soup)
+        block_res = check_step1_response_blocks(
+            send_html, send_soup, action=act, mission_kind=mission_kind, tname_s=tname_s, ships_to_send=ships_to_send
+        )
+    return send_html, send_soup, form_css, block_res
 
 
 class FleetMissionDispatcher:
@@ -178,12 +205,9 @@ class FleetMissionDispatcher:
         pack_escape_cargo: bool = True,
         surplus_reserve: Resources | None = None,
     ) -> ExecutionResult:
-        send_html = client._wait_frame_ready("F_Hauptframe", expected_action="internalSendFleet", nav_token=nav_token1)
-        send_soup = BeautifulSoup(send_html or "", "html.parser")
-        step1_block_res = check_step1_response_blocks(
-            send_html, send_soup, action=act, mission_kind=mission_kind, tname_s=tname_s, ships_to_send=ships_to_send
+        send_html, send_soup, form_css, step1_block_res = _prepare_step2_html(
+            client, act, nav_token1=nav_token1, mission_kind=mission_kind, tname_s=tname_s, ships_to_send=ships_to_send
         )
-        form_css = pick_send_fleet_form_css(send_soup)
         esc_plan = (
             plan_escape_step2_cargo(
                 state,

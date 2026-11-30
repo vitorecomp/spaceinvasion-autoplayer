@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import random
 from typing import Protocol
 
+from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
 from backend.parsing.models import GameState, Resources
@@ -226,6 +227,9 @@ class ExecutorContext:
             except AttributeError:
                 raw_lim = None
         limiter = raw_lim if isinstance(raw_lim, PageViewLimiter) else self.page_limiter
+        p0_fast = is_p0_escape_fast_active()
+        eff_delay = (0.0, 0.0) if p0_fast else self.action_delay_range
+        eff_prio = "P0" if p0_fast else priority
         if isinstance(limiter, PageViewLimiter):
             max_wait = self.max_limiter_wait
             if max_wait is None and client is not None:
@@ -235,10 +239,11 @@ class ExecutorContext:
                     raw_cw = None
                 if isinstance(raw_cw, (int, float)) and not isinstance(raw_cw, bool):
                     max_wait = float(raw_cw)
-            limiter.acquire(cost=cost, priority=priority, delay_range=self.action_delay_range, max_wait=max_wait)
+            limiter.acquire(cost=cost, priority=eff_prio, delay_range=eff_delay, max_wait=max_wait)
             self.last_action_at = self.clock()
             return
-        low, high = self.action_delay_range
-        if high > 0:
-            self.sleeper(self.rng(low, high))
+        if not p0_fast:
+            low, high = self.action_delay_range
+            if high > 0:
+                self.sleeper(self.rng(low, high))
         self.last_action_at = self.clock()

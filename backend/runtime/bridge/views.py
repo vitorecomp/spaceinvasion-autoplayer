@@ -11,6 +11,7 @@ from backend.runtime.bridge._gate_probation import build_bot_control_probation_f
 from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import is_http_raw_dashboard, timed_lock
+from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager
 from backend.runtime.bridge._snapshot_rebuilder import (
     current_dirty_seq,
     finish_snapshot_publish,
@@ -175,6 +176,7 @@ class DashboardViewService:
     ) -> PublishedBridgeSnapshot:
         """Build and publish an immutable snapshot under `coord.build_lock` (never `ctx.state_lock`)."""
         ctx = self._ctx
+        flush_p0_deferred_if_eager(ctx)
         with get_rebuild_coordinator(ctx).build_lock:
             target_seq = current_dirty_seq(ctx)
             with timed_lock(ctx.state_lock, name="state_lock", caller="publish_snapshot.meta"):

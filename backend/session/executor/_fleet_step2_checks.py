@@ -7,6 +7,7 @@ from dataclasses import replace
 import time
 
 from bs4 import BeautifulSoup
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, WebDriverException
 
 from backend.core import catalog
 from backend.core.coords import normalize_coords
@@ -21,8 +22,10 @@ from backend.session.executor._fleet_errors import (
     extract_mission_forbidden_reason,
     is_unattackable_target_html,
     log_fleet_diag,
+    pick_send_fleet_form_css,
 )
 from backend.session.executor._fleet_radio import collect_available_mission_radio_values
+from backend.session.executor._protocols import BrowserClientLike
 from backend.session.executor._types import ExecutionResult
 
 _MISSION_LABEL_MAP: dict[str, str] = {
@@ -322,3 +325,73 @@ def build_dispatch_success_result(
         observed_fleet_slots_available=obs_avail_ok,
         observed_fleet_slots_filled=obs_filled_ok,
     )
+
+
+def log_missing_launch_button(
+    client: BrowserClientLike,
+    *,
+    send_html: str,
+    mission_kind: str,
+    tname_s: str,
+    form_css: str,
+    mission_radio: WebElementLike | None,
+) -> None:
+    """Capture redacted diagnostic form/text details when the Step 2 launch button is missing."""
+    post_click_html = str(client.driver.page_source or send_html or "")
+    post_soup = BeautifulSoup(post_click_html, "html.parser")
+    log_fleet_diag(
+        "launch_button_missing",
+        {
+            "mission_kind": mission_kind,
+            "target": tname_s,
+            "selected_radio_val": str(mission_radio.get_attribute("value") or "") if mission_radio else None,
+            "selected_radio_id": str(mission_radio.get_attribute("id") or "") if mission_radio else None,
+            "selected_radio_name": str(mission_radio.get_attribute("name") or "") if mission_radio else None,
+            "form_css": form_css,
+            "forms_tail": [str(redact_sensitive(str(f)))[-3500:] for f in post_soup.find_all("form")],
+            "page_text": " ".join(post_soup.get_text(" ", strip=True).split())[:1500],
+        },
+    )
+
+
+def map_step2_submit_exception(
+    client: BrowserClientLike,
+    action: PlannedAction,
+    exc: WebDriverException,
+    *,
+    attempt: int,
+    send_html: str,
+    send_soup: BeautifulSoup,
+    form_css: str,
+    launch_css: str,
+    mission_kind: str,
+    tname_s: str,
+    mission_radio: WebElementLike | None,
+    build_launch_css_fn: object,
+) -> tuple[str, BeautifulSoup, str, str, ExecutionResult | None]:
+    """Handle `submit_step2_launch` WebDriver errors; returns `ExecutionResult` when fatal."""
+    if isinstance(exc, StaleElementReferenceException):
+        if attempt == 1:
+            msg = f"Aborted: {mission_kind.title()} mission controls became stale on internalSendFleet."
+            return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)
+        client._switch_frame("F_Hauptframe")
+        refreshed_html = str(client.driver.page_source or "")
+        if refreshed_html.strip():
+            send_html = refreshed_html
+            send_soup = BeautifulSoup(send_html, "html.parser")
+            form_css = pick_send_fleet_form_css(send_soup)
+            launch_css = build_launch_css_fn(form_css) if callable(build_launch_css_fn) else launch_css
+        return send_html, send_soup, form_css, str(launch_css), None
+    if isinstance(exc, NoSuchElementException):
+        log_missing_launch_button(
+            client,
+            send_html=send_html,
+            mission_kind=mission_kind,
+            tname_s=tname_s,
+            form_css=form_css,
+            mission_radio=mission_radio,
+        )
+        msg = f"Aborted: {mission_kind.title()} mission launch button not found on internalSendFleet."
+        return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)
+    msg = f"Aborted: {mission_kind.title()} mission controls not interactable on internalSendFleet ({type(exc).__name__})."
+    return send_html, send_soup, form_css, launch_css, ExecutionResult(False, False, action, msg)

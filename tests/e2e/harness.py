@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import copy
 from html import escape as _html_escape
 import importlib
@@ -416,6 +416,9 @@ class FakeSpaceInvasionServer:
         self.inject_session_expired: bool = False
         self.async_nav_polls = int(async_nav_polls)
         self.async_href_lag = bool(async_href_lag)
+        self.async_intermediate_ready_state: str = "loading"
+        self.async_interactive_html_transform: Optional[Any] = None
+        self.p0_fast_batch_js_hook: Optional[Any] = None
         self.inject_intercepted_clicks = 0
         self.inject_stale_clicks = 0
         self.instant_builds = instant_builds
@@ -3613,6 +3616,13 @@ class FakeDriver:
         new_url, new_html = self.server.render_frame(frame_id, _normalize_fake_url(url), form_data=form_data)
         norm_url = _normalize_fake_url(new_url)
         if self.server.async_nav_polls > 0:
+            if self.server.async_intermediate_ready_state == "interactive":
+                inter_html = (
+                    self.server.async_interactive_html_transform(norm_url, new_html)
+                    if self.server.async_interactive_html_transform is not None
+                    else new_html
+                )
+                frame.commit_now(norm_url, inter_html)
             frame.start_async(norm_url, new_html, self.server.async_nav_polls)
         else:
             frame.commit_now(norm_url, new_html)
@@ -3667,6 +3677,17 @@ class FakeDriver:
             vis = "display:none" not in st and "visibility:hidden" not in st
             return {"exists": True, "visible": vis, "html": str(hit_tag)[:4000]}
 
+        # Handle P0 escape-fast batched JS DOM fill & readback against `frame.soup`
+        for p0_tag in (
+            "__SI_P0_STEP1_FILL__",
+            "__SI_P0_STEP1_READBACK__",
+            "__SI_P0_STEP2_FILL__",
+            "__SI_P0_STEP2_READBACK__",
+        ):
+            if p0_tag in script and frame is not None:
+                spec_arg = dict(args[0]) if (args and isinstance(args[0], dict)) else {}
+                return self._execute_p0_fast_batch_js(p0_tag, spec_arg, frame)
+
         # Handle compound ready/href/token probe from `_wait_frame_ready`
         if "return {" in text and "document.readyState" in text and "location.href" in text:
             if frame is None:
@@ -3674,7 +3695,11 @@ class FakeDriver:
             if frame.ready_polls_remaining > 0:
                 frame.maybe_advance_poll()
                 if frame.ready_polls_remaining > 0:
-                    ready_val = "complete" if self.server.async_href_lag else "loading"
+                    ready_val = (
+                        "complete"
+                        if self.server.async_href_lag
+                        else str(self.server.async_intermediate_ready_state or "loading")
+                    )
                     href_val = frame.url
                     token_val = frame.window_vars.get("__siNavToken")
                     return {"ready": ready_val, "href": href_val, "token": token_val}
@@ -3736,7 +3761,11 @@ class FakeDriver:
                 return "complete"
             if frame.ready_polls_remaining > 0:
                 frame.maybe_advance_poll()
-                return "complete" if self.server.async_href_lag else "loading"
+                return (
+                    "complete"
+                    if self.server.async_href_lag
+                    else str(self.server.async_intermediate_ready_state or "loading")
+                )
             return "complete"
 
         if ("return location.href" in text or "window.location.href" in text) or (
@@ -3916,6 +3945,163 @@ class FakeDriver:
             return frame.window_vars.get(m_ret_win.group(1), default_val)
 
         return None
+
+    def _execute_p0_fast_batch_js(self, tag: str, spec: dict[str, Any], frame: _FrameState) -> Any:
+        form_css = str(spec.get("form_css") or "").strip()
+        root: Any = frame.soup.select_one(form_css) if form_css else frame.soup
+        if root is None:
+            out: Any = {"ok": False, "reason": "no_form"}
+        elif tag == "__SI_P0_STEP1_FILL__":
+
+            def _find_by_names(names: Sequence[str]) -> Any:
+                for nm in names:
+                    hit = root.find(attrs={"name": nm})
+                    if hit is not None:
+                        return hit
+                return None
+
+            filled_names: dict[str, str] = {}
+            for s in spec.get("ships") or ():
+                cands = [s["name"]] if s.get("name") else list(s.get("candidates") or ())
+                el = _find_by_names(cands)
+                if el is not None:
+                    el["value"] = str(s["value"])
+                    filled_names[str(s["key"])] = str(el.get("name") or cands[0])
+            if not filled_names:
+                out = {"ok": False, "reason": "no_ships"}
+            else:
+                tgt = spec.get("targets") or {}
+                missing_t = next((tk for tk in ("gal", "sun", "pla") if _find_by_names([tk]) is None), None)
+                if missing_t is not None:
+                    out = {"ok": False, "reason": "missing_target", "field": missing_t}
+                else:
+                    for tk in ("gal", "sun", "pla"):
+                        _find_by_names([tk])["value"] = str(tgt.get(tk, ""))
+                    if spec.get("want_astro"):
+                        a_el = _find_by_names(["astro"])
+                        if a_el is None:
+                            out = {"ok": False, "reason": "missing_astro"}
+                        else:
+                            a_el["checked"] = "checked"
+                            out = {"ok": True, "filled_names": filled_names}
+                    else:
+                        out = {"ok": True, "filled_names": filled_names}
+        elif tag == "__SI_P0_STEP1_READBACK__":
+            ships_rb: dict[str, Any] = {}
+            for sk, sname in (spec.get("ship_names") or {}).items():
+                el = root.find(attrs={"name": sname})
+                ships_rb[str(sk)] = str(el.get("value") or "") if el is not None else None
+            tgts_rb = {
+                tk: (str(el.get("value") or "") if (el := root.find(attrs={"name": tk})) is not None else None)
+                for tk in ("gal", "sun", "pla")
+            }
+            a_el = root.find(attrs={"name": "astro"}) if spec.get("want_astro") else None
+            out = {
+                "ok": True,
+                "ships": ships_rb,
+                "targets": tgts_rb,
+                "astro": bool(a_el is not None and a_el.has_attr("checked")),
+            }
+        elif tag in ("__SI_P0_STEP2_FILL__", "__SI_P0_STEP2_READBACK__"):
+
+            def _find_radio(rsel: Mapping[str, Any]) -> Any:
+                rid = str(rsel.get("id") or "")
+                if rid:
+                    hit = root.find(id=rid)
+                    if hit is not None:
+                        return hit
+                for r in root.find_all("input", attrs={"type": "radio"}):
+                    if str(r.get("name") or "") == str(rsel.get("name") or "") and str(r.get("value") or "") == str(
+                        rsel.get("value") or ""
+                    ):
+                        return r
+                return None
+
+            r_el = _find_radio(spec.get("radio") or {})
+            spd = spec.get("speed")
+            if tag == "__SI_P0_STEP2_FILL__":
+                if r_el is None:
+                    out = {"ok": False, "reason": "no_radio"}
+                else:
+                    rname = str(r_el.get("name") or "")
+                    if rname:
+                        for sib in root.find_all("input", attrs={"type": "radio", "name": rname}):
+                            if "checked" in sib.attrs:
+                                del sib.attrs["checked"]
+                    r_el["checked"] = "checked"
+                    spd_ok = True
+                    if isinstance(spd, Mapping):
+                        if spd.get("kind") == "select":
+                            sel_tag = root.find("select", attrs={"name": "speed"}) or frame.soup.find(
+                                "select", attrs={"name": "speed"}
+                            )
+                            if sel_tag is None:
+                                spd_ok = False
+                            else:
+                                for opt in sel_tag.find_all("option"):
+                                    if str(opt.get("value") or "").strip() == str(spd.get("value") or ""):
+                                        opt["selected"] = "selected"
+                                    elif "selected" in opt.attrs:
+                                        del opt.attrs["selected"]
+                                sel_tag["value"] = str(spd.get("value") or "")
+                        else:
+                            sr = _find_radio({"name": "speed", "value": spd.get("value", ""), "id": spd.get("id", "")})
+                            if sr is None:
+                                spd_ok = False
+                            else:
+                                for sib in root.find_all("input", attrs={"type": "radio", "name": "speed"}):
+                                    if "checked" in sib.attrs:
+                                        del sib.attrs["checked"]
+                                sr["checked"] = "checked"
+                    if not spd_ok:
+                        out = {"ok": False, "reason": "no_speed"}
+                    else:
+                        missing_c = None
+                        for rk, ce in (spec.get("cargo") or {}).items():
+                            c_el = root.find(attrs={"name": ce["name"]})
+                            if c_el is None:
+                                missing_c = rk
+                                break
+                            c_el["value"] = str(ce["value"])
+                        out = (
+                            {"ok": False, "reason": "no_cargo_input", "resource": missing_c}
+                            if missing_c
+                            else {"ok": True}
+                        )
+            else:
+                spd_val = None
+                if isinstance(spd, Mapping):
+                    if spd.get("kind") == "select":
+                        sel_tag = root.find("select", attrs={"name": "speed"}) or frame.soup.find(
+                            "select", attrs={"name": "speed"}
+                        )
+                        if sel_tag is not None:
+                            spd_val = str(sel_tag.get("value") or "")
+                            if not spd_val:
+                                sel_opt = next((o for o in sel_tag.find_all("option") if o.has_attr("selected")), None)
+                                spd_val = str(sel_opt.get("value") or "") if sel_opt is not None else ""
+                    else:
+                        sr = _find_radio({"name": "speed", "value": spd.get("value", ""), "id": spd.get("id", "")})
+                        spd_val = str(sr.get("value") or "") if (sr is not None and sr.has_attr("checked")) else None
+                cargo_rb = {
+                    str(rk): (
+                        str(el.get("value") or "")
+                        if (el := root.find(attrs={"name": ce["name"]})) is not None
+                        else None
+                    )
+                    for rk, ce in (spec.get("cargo") or {}).items()
+                }
+                out = {
+                    "ok": True,
+                    "radio_checked": bool(r_el is not None and r_el.has_attr("checked")),
+                    "speed_value": spd_val,
+                    "cargo": cargo_rb,
+                }
+        else:
+            out = None
+        if self.server.p0_fast_batch_js_hook is not None:
+            return self.server.p0_fast_batch_js_hook(tag, spec, frame, out)
+        return out
 
     def _frame_bh_coords(self, frame: _FrameState) -> tuple[int, int]:
         holder = frame.soup.find(id="hole-container")

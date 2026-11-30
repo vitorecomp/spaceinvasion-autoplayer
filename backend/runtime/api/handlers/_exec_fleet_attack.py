@@ -356,6 +356,9 @@ def _cmd_escape_flight(bridge: BrowserBridgeFacade, params: EscapeFlightParams) 
         urgent_exec = (not params.dry_run) and is_urgent_hostile_escape_command(
             state, planet.planet_id, reason=esc_reason
         )
+        has_explicit_reason = isinstance(params.reason, str) and bool(params.reason.strip())
+        if urgent_exec and not is_standing and has_explicit_reason:
+            planned = replace(planned, priority="P0")
         if urgent_exec:
             note_active_browser_lock_meta(bridge.ctx, priority="P0")
         return bridge.execute_and_summarize_browser(

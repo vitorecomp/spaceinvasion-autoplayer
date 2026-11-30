@@ -2,25 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from bs4 import BeautifulSoup
-from selenium.common.exceptions import (
-    ElementNotInteractableException,
-    NoSuchElementException,
-    StaleElementReferenceException,
-    WebDriverException,
-)
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 
 from backend.core import catalog
+from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
-from backend.core.redaction import redact_sensitive
 from backend.parsing.models import Resources
 from backend.session.client._protocols import WebElementLike
 from backend.session.executor._dom import click_visible_element, safe_click, set_text_input_value
-from backend.session.executor._fleet_errors import log_fleet_diag, pick_send_fleet_form_css
+from backend.session.executor._fleet_errors import log_fleet_diag
+from backend.session.executor._fleet_p0_step2 import build_launch_css as build_launch_css
+from backend.session.executor._fleet_p0_step2 import run_step2_fast_phase
 from backend.session.executor._fleet_radio import match_mission_radio
 from backend.session.executor._fleet_step1 import pace_and_mark_nav
-from backend.session.executor._fleet_step2_checks import build_missing_radio_result
+from backend.session.executor._fleet_step2_checks import build_missing_radio_result, map_step2_submit_exception
 from backend.session.executor._fleet_step2_controls import (
     collect_cargo_input_names as collect_cargo_input_names_for_candidates,
 )
@@ -86,17 +85,6 @@ _TRANSPORT_INPUT_CANDIDATES: dict[str, tuple[str, ...]] = {
         "r4",
     ),
 }
-
-
-def build_launch_css(form_css: str) -> str:
-    """Build the multi-dialect CSS selector for the Step 2 fleet LAUNCH submit button."""
-    return (
-        f'{form_css} input[type="submit"], '
-        f'{form_css} button[type="submit"], '
-        f"{form_css} input#goButton, "
-        f"{form_css} input.fleet-start-button, "
-        f'{form_css} input[onclick*="startFleet"]'
-    )
 
 
 def _input_is_visible(el: WebElementLike) -> bool:
@@ -227,32 +215,6 @@ def _fill_step2_cargo_or_abort(
     )
 
 
-def _log_missing_launch_button(
-    client: BrowserClientLike,
-    *,
-    send_html: str,
-    mission_kind: str,
-    tname_s: str,
-    form_css: str,
-    mission_radio: WebElementLike | None,
-) -> None:
-    post_click_html = str(client.driver.page_source or send_html or "")
-    post_soup = BeautifulSoup(post_click_html, "html.parser")
-    log_fleet_diag(
-        "launch_button_missing",
-        {
-            "mission_kind": mission_kind,
-            "target": tname_s,
-            "selected_radio_val": str(mission_radio.get_attribute("value") or "") if mission_radio else None,
-            "selected_radio_id": str(mission_radio.get_attribute("id") or "") if mission_radio else None,
-            "selected_radio_name": str(mission_radio.get_attribute("name") or "") if mission_radio else None,
-            "form_css": form_css,
-            "forms_tail": [str(redact_sensitive(str(f)))[-3500:] for f in post_soup.find_all("form")],
-            "page_text": " ".join(post_soup.get_text(" ", strip=True).split())[:1500],
-        },
-    )
-
-
 def _apply_step2_speed_and_cargo(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -296,6 +258,47 @@ def _apply_step2_speed_and_cargo(
     return None
 
 
+def _select_native_step2_controls(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    *,
+    action: PlannedAction,
+    send_html: str,
+    send_soup: BeautifulSoup,
+    form_css: str,
+    mission_kind: str,
+    tname_s: str,
+    cargo_resources: Resources | None,
+    speed_pct: int | None,
+) -> tuple[WebElementLike | None, ExecutionResult | None]:
+    radios = client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]')
+    mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
+    if mission_radio is None:
+        return None, build_missing_radio_result(
+            send_html,
+            send_soup,
+            radios,
+            action=action,
+            mission_kind=mission_kind,
+            tname_s=tname_s,
+            form_css=form_css,
+        )
+    if not mission_radio.is_selected():
+        (click_visible_element if mission_kind == "COLONIZE-RK" else safe_click)(client, mission_radio)
+    step2_err = _apply_step2_speed_and_cargo(
+        ctx,
+        client,
+        action=action,
+        send_soup=send_soup,
+        form_css=form_css,
+        mission_kind=mission_kind,
+        tname_s=tname_s,
+        cargo_resources=cargo_resources,
+        speed_pct=speed_pct,
+    )
+    return mission_radio, step2_err
+
+
 def submit_step2_launch(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -313,75 +316,69 @@ def submit_step2_launch(
     client._switch_frame("F_Hauptframe")
     launch_css = build_launch_css(form_css)
     nav_token2: str | None = None
-    paced2 = False
-    mission_radio: WebElementLike | None = None
+    paced2, mission_radio = False, None
+    use_fast_p0, did_fallback = (is_p0_escape_fast_active() and mission_kind == "ESCAPE"), False
 
     for attempt in range(2):
         try:
-            radios = client.driver.find_elements(By.CSS_SELECTOR, f'{form_css} input[type="radio"]')
-            mission_radio = match_mission_radio(send_soup, form_css, radios, mission_kind)
-            if mission_radio is None:
-                return None, build_missing_radio_result(
-                    send_html,
-                    send_soup,
-                    radios,
-                    action=action,
-                    mission_kind=mission_kind,
-                    tname_s=tname_s,
-                    form_css=form_css,
-                )
-            if not mission_radio.is_selected():
-                if mission_kind == "COLONIZE-RK":
-                    click_visible_element(client, mission_radio)
-                else:
-                    safe_click(client, mission_radio)
-            step2_err = _apply_step2_speed_and_cargo(
-                ctx,
+            with p0_escape_fast_scope(False) if did_fallback else contextlib.nullcontext():
+                fast_ok = False
+                if use_fast_p0:
+                    fast_ok, send_html, send_soup, form_css, launch_css, f_abort2 = run_step2_fast_phase(
+                        ctx,
+                        client,
+                        action,
+                        send_html=send_html,
+                        send_soup=send_soup,
+                        form_css=form_css,
+                        launch_css=launch_css,
+                        mission_kind=mission_kind,
+                        cargo_resources=cargo_resources,
+                        speed_pct=speed_pct,
+                        available_cargo_inputs=collect_cargo_input_names(send_soup, form_css),
+                    )
+                    if f_abort2 is not None:
+                        return None, f_abort2
+                    if not fast_ok:
+                        use_fast_p0, did_fallback = False, True
+                if not fast_ok:
+                    mission_radio, step2_err = _select_native_step2_controls(
+                        ctx,
+                        client,
+                        action=action,
+                        send_html=send_html,
+                        send_soup=send_soup,
+                        form_css=form_css,
+                        mission_kind=mission_kind,
+                        tname_s=tname_s,
+                        cargo_resources=cargo_resources,
+                        speed_pct=speed_pct,
+                    )
+                    if step2_err is not None:
+                        return None, step2_err
+                launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
+                if not paced2:
+                    nav_token2 = pace_and_mark_nav(ctx, client)
+                    paced2 = True
+                safe_click(client, launch_btn)
+                return nav_token2, None
+        except WebDriverException as exc:
+            send_html, send_soup, form_css, launch_css, err_res2 = map_step2_submit_exception(
                 client,
-                action=action,
+                action,
+                exc,
+                attempt=attempt,
+                send_html=send_html,
                 send_soup=send_soup,
                 form_css=form_css,
+                launch_css=launch_css,
                 mission_kind=mission_kind,
                 tname_s=tname_s,
-                cargo_resources=cargo_resources,
-                speed_pct=speed_pct,
-            )
-            if step2_err is not None:
-                return None, step2_err
-            launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
-            if not paced2:
-                nav_token2 = pace_and_mark_nav(ctx, client)
-                paced2 = True
-            safe_click(client, launch_btn)
-            return nav_token2, None
-        except StaleElementReferenceException:
-            if attempt == 1:
-                msg = f"Aborted: {mission_kind.title()} mission controls became stale on internalSendFleet."
-                return None, ExecutionResult(False, False, action, msg)
-            client._switch_frame("F_Hauptframe")
-            refreshed_html = str(client.driver.page_source or "")
-            if refreshed_html.strip():
-                send_html = refreshed_html
-                send_soup = BeautifulSoup(send_html, "html.parser")
-                form_css = pick_send_fleet_form_css(send_soup)
-                launch_css = build_launch_css(form_css)
-        except NoSuchElementException:
-            _log_missing_launch_button(
-                client,
-                send_html=send_html,
-                mission_kind=mission_kind,
-                tname_s=tname_s,
-                form_css=form_css,
                 mission_radio=mission_radio,
+                build_launch_css_fn=build_launch_css,
             )
-            msg = f"Aborted: {mission_kind.title()} mission launch button not found on internalSendFleet."
-            return None, ExecutionResult(False, False, action, msg)
-        except (ElementNotInteractableException, WebDriverException) as exc:
-            msg = (
-                f"Aborted: {mission_kind.title()} mission controls not interactable on internalSendFleet "
-                f"({type(exc).__name__})."
-            )
-            return None, ExecutionResult(False, False, action, msg)
+            if err_res2 is not None:
+                return None, err_res2
     return nav_token2, None
 
 

@@ -7,6 +7,7 @@ from dataclasses import asdict, replace
 import logging
 import time
 
+from backend.core.hostile_fast import is_p0_escape_action
 from backend.core.merchant_status import is_merchant_window_closed
 from backend.core.model import GameState, PlanetState, PlannedAction
 from backend.core.page_purpose import RANK_ACTION, page_purpose
@@ -34,10 +35,15 @@ from backend.runtime.bridge._helpers import sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import supports_kwarg
 from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._ledgers_fleet import max_fleet_slots_for_planet
-from backend.runtime.bridge._ledgers_synth import record_synth_execution_outcome
+from backend.runtime.bridge._ledgers_synth import record_executor_synth_outcome
 from backend.runtime.bridge._ledgers_transmitter import attach_transmitter_execution_state
 from backend.runtime.bridge._lifecycle_gates import note_executed_action_for_gate_ledger
 from backend.runtime.bridge._lock_timing import timed_cmd_phase
+from backend.runtime.bridge._p0_deferred_persist import (
+    flush_p0_deferred_persist,
+    p0_escape_exec_fast_scope,
+    persist_runtime_or_defer,
+)
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.intel_sync import IntelSyncService
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
@@ -188,22 +194,6 @@ class ActionExecutionService:
             raise_if_automation_blocked(self._ctx)
         verify_or_stamp_live_universe(self._ctx, state)
 
-    def _apply_synth_outcome(self, executor: ActionExecutor, res: ExecutionResult, *, dry_run: bool) -> None:
-        if res.action.kind != "SYNTH_PLACE_NODES":
-            return
-        try:
-            synth_info: object = executor.last_synth_info
-        except AttributeError:
-            synth_info = None
-        record_synth_execution_outcome(
-            self._hooks.on_record_synth_state,
-            synth_info,
-            executed=res.executed,
-            validated=bool(res.validated),
-            dry_run=dry_run,
-            validation_error=res.validation_error,
-        )
-
     def _record_post_execution(
         self,
         cmd: str,
@@ -216,7 +206,15 @@ class ActionExecutionService:
         source: str,
     ) -> None:
         ctx = self._ctx
-        self._apply_synth_outcome(executor, res, dry_run=dry_run)
+        record_executor_synth_outcome(
+            self._hooks.on_record_synth_state,
+            executor,
+            kind=res.action.kind,
+            executed=res.executed,
+            validated=bool(res.validated),
+            dry_run=dry_run,
+            validation_error=res.validation_error,
+        )
         record_alien_setup_result(ctx, res, dry_run=dry_run)
         record_alien_attack_outcome(ctx, res, dry_run=dry_run)
         record_merchant_trade_outcome(ctx, res, dry_run=dry_run)
@@ -252,7 +250,7 @@ class ActionExecutionService:
             if ledger_hit:
                 ctx.invalidate_dashboard_cache()
             if slot_obs or slot_cd or ledger_hit:
-                self._lifecycle.persist_runtime_state()
+                persist_runtime_or_defer(ctx, self._lifecycle.persist_runtime_state)
         if res.executed and not dry_run:
             notify_action_executed(ctx, action_kind=res.action.kind)
         if not dry_run and isinstance(executor, ActionExecutor):
@@ -271,106 +269,40 @@ class ActionExecutionService:
                         ts=time.time(),
                     )
 
-    def _note_tutorial_done_if_applicable(
-        self,
-        state: GameState,
-        res: ExecutionResult,
-        after_state: GameState | None,
-        *,
-        dry_run: bool,
-    ) -> None:
-        if not (res.executed and not dry_run and res.action.kind == "CLAIM_TUTORIAL"):
-            return
-        finished = (after_state is not None and after_state.tutorial is None) or (
-            state.tutorial is not None
-            and state.tutorial.total_steps > 0
-            and state.tutorial.step >= state.tutorial.total_steps
-        )
-        if finished:
-            note_specialization_tutorial_completed(self._ctx)
-
-    def _execute_and_summarize(
+    def _finalize_and_summarize(
         self,
         cmd: str,
         client: GameBrowserClient | None,
+        executor: ActionExecutor,
         state: GameState,
-        action: PlannedAction,
+        res: ExecutionResult,
         *,
         dry_run: bool,
         return_home: bool,
-        active_planet_confirmed: bool,
         manual_queue_id: int | None,
         source: str,
     ) -> dict[str, object]:
         ctx = self._ctx
-        self._assert_universe_allowed(state)
-        planned: PlannedAction = (attach_action_etas(state, [action]) or [action])[0]
-
-        with p0_limiter_exempt_scope(str(planned.priority or "").strip().upper() == "P0"):
-            if not dry_run and planned.executable_now:
-                planned, abort_resp = self._run_preflight_guards(cmd, client, state, planned)
-                if abort_resp is not None:
-                    return abort_resp
-
-            exec_state = state
-            if planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT") and self._hooks.on_attach_raid_stats is not None:
-                exec_state = self._hooks.on_attach_raid_stats(state)
-            res: ExecutionResult | None = None
-            if planned.kind == "MERCHANT_TRADE":
-                ms_now = get_merchant_status(ctx)
-                exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
-                if is_merchant_window_closed(ms_now, now_ts=time.time()):
-                    res = build_merchant_window_closed_result(planned, dry_run=dry_run)
-            elif planned.kind == "ACTIVATE_TRANSMITTER":
-                exec_state = attach_transmitter_execution_state(ctx, exec_state)
-
-            executor = ctx.pick_executor(dry_run)
-            eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
-            if res is None:
-                try:
-                    if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
-                        res = executor.execute_action(
-                            client, exec_state, planned, active_planet_confirmed=eff_confirmed
-                        )
-                    else:
-                        res = executor.execute_action(client, exec_state, planned)
-                finally:
-                    if res is None and not dry_run:
-                        raw_pid = executor.last_observed_active_planet_id
-                        raw_conf = executor.last_observed_active_planet_confirmed
-                        self._state_cache.sync_observed_active_planet_state(
-                            state,
-                            obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
-                            obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
-                        )
-
-        if client is not None and (url_now := extract_client_current_url(client)):
-            ctx.last_url = url_now
-
         self._record_post_execution(
-            cmd,
-            executor,
-            state,
-            res,
-            dry_run=dry_run,
-            manual_queue_id=manual_queue_id,
-            source=source,
+            cmd, executor, state, res, dry_run=dry_run, manual_queue_id=manual_queue_id, source=source
         )
         record_space_pass_claim_outcome(ctx, client, res, dry_run=dry_run)
         record_specialization_outcome(ctx, res, dry_run=dry_run, state=state)
         record_teleporter_execution_outcome(ctx, res)
         with timed_cmd_phase("after_state_s"):
             after_state, after_plan = refresh_after_state_and_plan(
-                ctx,
-                self._state_cache,
-                self._hooks,
-                client,
-                state,
-                res,
-                dry_run=dry_run,
-                return_home=return_home,
+                ctx, self._state_cache, self._hooks, client, state, res, dry_run=dry_run, return_home=return_home
             )
-        self._note_tutorial_done_if_applicable(state, res, after_state, dry_run=dry_run)
+        if (
+            res.executed
+            and not dry_run
+            and res.action.kind == "CLAIM_TUTORIAL"
+            and (
+                (after_state is not None and after_state.tutorial is None)
+                or (state.tutorial is not None and 0 < state.tutorial.total_steps <= state.tutorial.step)
+            )
+        ):
+            note_specialization_tutorial_completed(ctx)
         reconcile_post_action_notifications(self._lifecycle, cmd, res, after_state, dry_run=dry_run, source=source)
         mark_snapshot_dirty_for(ctx)
         ctx.snapshot_dirty = True
@@ -386,4 +318,81 @@ class ActionExecutionService:
                 after_state,
                 after_plan,
                 serialize_action_fn=self._serialize_action,
+            )
+
+    def _execute_and_summarize(
+        self,
+        cmd: str,
+        client: GameBrowserClient | None,
+        state: GameState,
+        action: PlannedAction,
+        *,
+        dry_run: bool,
+        return_home: bool,
+        active_planet_confirmed: bool,
+        manual_queue_id: int | None,
+        source: str,
+    ) -> dict[str, object]:
+        ctx = self._ctx
+        flush_p0_deferred_persist(ctx)
+        self._assert_universe_allowed(state)
+        p0_fast_act = is_p0_escape_action(action)
+        planned: PlannedAction = action if p0_fast_act else (attach_action_etas(state, [action]) or [action])[0]
+
+        with p0_escape_exec_fast_scope(ctx, planned, dry_run=dry_run):
+            with p0_limiter_exempt_scope(str(planned.priority or "").strip().upper() == "P0"):
+                if not dry_run and planned.executable_now:
+                    planned, abort_resp = self._run_preflight_guards(cmd, client, state, planned)
+                    if abort_resp is not None:
+                        return abort_resp
+
+                exec_state = state
+                if (
+                    (not p0_fast_act)
+                    and planned.kind in ("ESCAPE_FLIGHT", "TRANSPORT")
+                    and self._hooks.on_attach_raid_stats is not None
+                ):
+                    exec_state = self._hooks.on_attach_raid_stats(state)
+                res: ExecutionResult | None = None
+                if planned.kind == "MERCHANT_TRADE":
+                    ms_now = get_merchant_status(ctx)
+                    exec_state = replace(state, raid_stats={**state.raid_stats, "merchant_status": ms_now})
+                    if is_merchant_window_closed(ms_now, now_ts=time.time()):
+                        res = build_merchant_window_closed_result(planned, dry_run=dry_run)
+                elif planned.kind == "ACTIVATE_TRANSMITTER":
+                    exec_state = attach_transmitter_execution_state(ctx, exec_state)
+
+                executor = ctx.pick_executor(dry_run)
+                eff_confirmed = bool(active_planet_confirmed and ctx.active_planet_confirmed)
+                if res is None:
+                    try:
+                        if supports_kwarg(executor.execute_action, "active_planet_confirmed"):
+                            res = executor.execute_action(
+                                client, exec_state, planned, active_planet_confirmed=eff_confirmed
+                            )
+                        else:
+                            res = executor.execute_action(client, exec_state, planned)
+                    finally:
+                        if res is None and not dry_run:
+                            raw_pid = executor.last_observed_active_planet_id
+                            raw_conf = executor.last_observed_active_planet_confirmed
+                            self._state_cache.sync_observed_active_planet_state(
+                                state,
+                                obs_pid=raw_pid if isinstance(raw_pid, int) and not isinstance(raw_pid, bool) else None,
+                                obs_confirmed=raw_conf if isinstance(raw_conf, bool) else None,
+                            )
+
+            if client is not None and (url_now := extract_client_current_url(client)):
+                ctx.last_url = url_now
+
+            return self._finalize_and_summarize(
+                cmd,
+                client,
+                executor,
+                state,
+                res,
+                dry_run=dry_run,
+                return_home=return_home,
+                manual_queue_id=manual_queue_id,
+                source=source,
             )
