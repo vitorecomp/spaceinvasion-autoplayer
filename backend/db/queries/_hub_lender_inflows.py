@@ -6,12 +6,11 @@ from collections.abc import Mapping
 import json
 import re
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core.catalog import cap_json_int
 from backend.core.coords import extract_coords_from_text, normalize_coords
-from backend.db.models import ActionHistory
+from backend.db.queries._action_window_cache import load_executed_actions_window
 from backend.db.queries._raid_stats_calc import attach_battle_report_origins, load_norm_battle_samples
 from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
@@ -101,26 +100,14 @@ def query_hub_inflows_48h(session: Session, *, now: float) -> dict[str, object]:
 
     conv_24: dict[str, dict[str, int]] = {}
     conv_48: dict[str, dict[str, int]] = {}
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.target_id,
-            ActionHistory.target_name,
-            ActionHistory.reason,
-            ActionHistory.details_json,
-        ).where(
-            ActionHistory.kind == "TRANSPORT",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= max(0.0, c_48 - _PEAK_LOOKBACK_EXTRA_S),
-        )
-    ).all()
-    for raw_ts, raw_tid, raw_tname, raw_reason, raw_det in rows:
-        row_ts = to_float(raw_ts, 0.0)
-        if row_ts <= 0.0:
+    fetch_lo = max(0.0, c_48 - _PEAK_LOOKBACK_EXTRA_S)
+    rows = load_executed_actions_window(session, min_ts=fetch_lo, now=ref)
+    for row in rows:
+        row_ts = row.ts
+        if row.kind != "TRANSPORT" or row_ts < fetch_lo or row_ts <= 0.0:
             continue
-        reason_s = str(raw_reason or "")
-        det = parse_json_mapping(raw_det)
+        reason_s = row.reason
+        det = row.details
         plan_obj = det.get("plan")
         plan_tag = str(plan_obj.get("tag") or "") if isinstance(plan_obj, Mapping) else ""
         plan_rsn = str(plan_obj.get("reason") or "") if isinstance(plan_obj, Mapping) else ""
@@ -135,8 +122,8 @@ def query_hub_inflows_48h(session: Session, *, now: float) -> dict[str, object]:
             cost_obj = plan_obj.get("cost")
         if not isinstance(cost_obj, Mapping):
             continue
-        tid = to_int(raw_tid, 0)
-        t_c = normalize_coords(extract_coords_from_text(str(raw_tname or "")))
+        tid = to_int(row.target_id, 0)
+        t_c = normalize_coords(extract_coords_from_text(row.target_name))
         keys = (str(tid) if tid > 0 else "", t_c)
         if not any(keys):
             continue
@@ -156,29 +143,16 @@ def query_station_received_6h(session: Session, *, now: float) -> dict[str, floa
     """Return `{dest_pid_or_coords: landed_ts}` for executed `STATION` flights within the last 6h (+inbound)."""
     ref = max(0.0, float(now))
     since_ts = max(0.0, ref - _STATION_FETCH_WINDOW_S)
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.target_id,
-            ActionHistory.target_name,
-            ActionHistory.reason,
-            ActionHistory.details_json,
-        ).where(
-            ActionHistory.kind == "STATION",
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= since_ts,
-        )
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=since_ts, now=ref)
     out: dict[str, float] = {}
-    for raw_ts, raw_tid, raw_tname, raw_reason, raw_det in rows:
-        row_ts = to_float(raw_ts, 0.0)
-        if row_ts <= 0.0:
+    for row in rows:
+        row_ts = row.ts
+        if row.kind != "STATION" or row_ts < since_ts or row_ts <= 0.0:
             continue
-        det = parse_json_mapping(raw_det)
+        det = row.details
         plan_obj = det.get("plan")
         plan_rsn = str(plan_obj.get("reason") or "") if isinstance(plan_obj, Mapping) else ""
-        if _extract_s11_count(det, str(raw_reason or ""), plan_rsn) <= 0:
+        if _extract_s11_count(det, row.reason, plan_rsn) <= 0:
             continue
         ow_s = max(
             0.0,
@@ -187,11 +161,11 @@ def query_station_received_6h(session: Session, *, now: float) -> dict[str, floa
         landed_ts = row_ts + ow_s
         if (ref - landed_ts) >= _STATION_COOLDOWN_S:
             continue
-        tid = to_int(raw_tid, 0)
+        tid = to_int(row.target_id, 0)
         t_c = normalize_coords(
-            extract_coords_from_text(str(raw_tname or ""))
+            extract_coords_from_text(row.target_name)
             or extract_coords_from_text(plan_rsn)
-            or extract_coords_from_text(str(raw_reason or ""))
+            or extract_coords_from_text(row.reason)
         )
         for key in (str(tid) if tid > 0 else "", t_c):
             if key:
@@ -204,31 +178,17 @@ def query_station_s11_peak_48h(session: Session, *, now: float) -> dict[str, int
     ref = max(0.0, float(now))
     win_start = max(0.0, ref - _WINDOW_48H)
     fetch_start = max(0.0, win_start - _PEAK_LOOKBACK_EXTRA_S)
-    rows = session.execute(
-        select(
-            ActionHistory.ts,
-            ActionHistory.planet_id,
-            ActionHistory.planet_coords,
-            ActionHistory.reason,
-            ActionHistory.details_json,
-        ).where(
-            ActionHistory.kind.in_(_ROUND_TRIP_SHIP_KINDS),
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= fetch_start,
-            ActionHistory.ts <= ref + 60.0,
-        )
-    ).all()
+    rows = load_executed_actions_window(session, min_ts=fetch_start, now=ref)
 
     events_by_key: dict[str, list[tuple[float, int]]] = {}
-    for raw_ts, raw_pid, raw_pc, raw_reason, raw_det in rows:
-        row_ts = to_float(raw_ts, 0.0)
-        if row_ts <= 0.0:
+    for row in rows:
+        row_ts = row.ts
+        if row.kind not in _ROUND_TRIP_SHIP_KINDS or row_ts < fetch_start or row_ts > ref + 60.0 or row_ts <= 0.0:
             continue
-        det = parse_json_mapping(raw_det)
+        det = row.details
         plan_obj = det.get("plan")
         plan_rsn = str(plan_obj.get("reason") or "") if isinstance(plan_obj, Mapping) else ""
-        s11 = _extract_s11_count(det, str(raw_reason or ""), plan_rsn)
+        s11 = _extract_s11_count(det, row.reason, plan_rsn)
         if s11 <= 0:
             continue
         rt_s = max(60.0, to_float(det.get("flight_seconds_round_trip"), 3600.0))
@@ -239,8 +199,8 @@ def query_station_s11_peak_48h(session: Session, *, now: float) -> dict[str, int
         e_clip = min(ref, end_ts)
         if e_clip < s_clip:
             continue
-        pid = to_int(det.get("origin_planet_id"), 0) or to_int(raw_pid, 0)
-        pc = normalize_coords(str(raw_pc or ""))
+        pid = to_int(det.get("origin_planet_id"), 0) or to_int(row.planet_id, 0)
+        pc = normalize_coords(row.planet_coords)
         for key in (str(pid) if pid > 0 else "", pc):
             if key:
                 buf = events_by_key.setdefault(key, [])

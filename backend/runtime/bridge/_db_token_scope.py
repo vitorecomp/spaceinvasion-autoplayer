@@ -21,9 +21,13 @@ NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
         "custom_planet_names",
         "economy_focus_loan_waits",
         "economy_focus_growth_progress",
+        "hub_truth_hold",
+        "hub_truth_weight_history",
         "latest_game_state",
         "lock_hold_stats",
+        "program_phase_latched",
         "runtime_stats",
+        "universe_research_records",
         "urplasma_status",
     }
 )
@@ -41,6 +45,7 @@ RAID_TARGET_META_KEYS: frozenset[str] = frozenset(
     {
         "colony_refusal_state",
         "discarded_colony_coords",
+        "galaxy_debris_amounts",
         "space_pass_status",
         "universe_status",
     }

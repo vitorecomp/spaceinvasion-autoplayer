@@ -15,6 +15,7 @@ from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import DEFAULT_COLONY_ESCAPE_RESERVED_SLOTS, effective_non_escape_slots
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources, game_state_from_dict
 from backend.db.models import LatestStateHot, LootRecycleHourly, StrategyConfigStore
+from backend.db.queries._action_window_cache import CachedActionRow
 from backend.db.repos._battle_loot import load_battle_stub_hourly_buckets
 from backend.db.repos._helpers import RESOURCE_KEYS, to_float, to_int
 
@@ -218,7 +219,7 @@ def _is_excluded_marginal_flight(det: Mapping[str, object]) -> bool:
 
 
 def _collect_action_history_events(
-    act_rows: Sequence[tuple[object, ...]],
+    act_rows: Sequence[object],
     since_ts: float,
     coords_by_pid: dict[int, str],
 ) -> tuple[dict[int, list[tuple[float, float, bool]]], list[float], list[float], dict[int, list[float]]]:
@@ -226,9 +227,20 @@ def _collect_action_history_events(
     rec_rphs: list[float] = []
     atk_rphs: list[float] = []
     rec_rphs_by_pid: dict[int, list[float]] = defaultdict(list)
-    for row_ts, raw_kind, raw_prio, raw_pid, raw_coords, raw_details in act_rows:
-        det_obj = _parse_json_obj(raw_details)
-        det = det_obj if isinstance(det_obj, Mapping) else {}
+    for item in act_rows:
+        if isinstance(item, CachedActionRow):
+            det: Mapping[str, object] = item.details
+            raw_pid: object = item.planet_id
+            raw_coords: object = item.planet_coords
+            row_ts: object = item.ts
+            raw_kind: object = item.kind
+            raw_prio: object = item.priority
+        elif isinstance(item, tuple) and len(item) >= 6:
+            row_ts, raw_kind, raw_prio, raw_pid, raw_coords, raw_details = item[:6]
+            det_obj = _parse_json_obj(raw_details)
+            det = det_obj if isinstance(det_obj, Mapping) else {}
+        else:
+            continue
         pid = to_int(det.get("origin_planet_id"), 0) or to_int(raw_pid, 0)
         if pid <= 0:
             continue

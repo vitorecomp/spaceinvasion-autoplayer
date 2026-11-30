@@ -137,22 +137,19 @@ def _restore_frame_focus(driver: WebDriverLike, saved_focus: object) -> None:
         _LOGGER.debug("Restoring browser frame focus failed: %s", exc)
 
 
-def _read_single_frame(
-    driver: WebDriverLike,
-    el: WebElementLike,
-    idx: int,
-) -> tuple[str, str, str, str, str]:
+def _read_frame_attrs(el: WebElementLike, idx: int) -> tuple[str, str, str, str]:
     raw_name = str(el.get_attribute("name") or "").strip()
     raw_id = str(el.get_attribute("id") or "").strip()
     raw_src = str(el.get_attribute("src") or "").strip()
-    frame_name = raw_name or raw_id or f"frame_{idx}"
-    frame_url = raw_src
-    frame_html = ""
+    return raw_name or raw_id or f"frame_{idx}", raw_id, raw_name, raw_src
+
+
+def _read_single_frame(driver: WebDriverLike, el: WebElementLike, frame_name: str, raw_src: str) -> tuple[str, str]:
+    frame_url, frame_html = raw_src, ""
     try:
         driver.switch_to.frame(el)
         try:
-            loc = driver.execute_script("return location.href;")
-            if isinstance(loc, str) and loc:
+            if isinstance((loc := driver.execute_script("return location.href;")), str) and loc:
                 frame_url = loc
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("Reading location.href failed for frame %s: %s", frame_name, exc)
@@ -167,7 +164,7 @@ def _read_single_frame(
             driver.switch_to.default_content()
         except SELENIUM_NAV_ERRORS as exc:
             _LOGGER.debug("Returning to default_content failed after frame %s: %s", frame_name, exc)
-    return frame_name, raw_id, raw_name, frame_url, frame_html
+    return frame_url, frame_html
 
 
 def read_page_frames_impl(
@@ -200,10 +197,14 @@ def read_page_frames_impl(
                     elements = list(driver.find_elements(By.CSS_SELECTOR, "iframe, frame"))
 
             for idx, el in enumerate(elements):
-                frame_name, raw_id, raw_name, frame_url, frame_html = _read_single_frame(driver, el, idx)
+                frame_name, raw_id, raw_name, raw_src = _read_frame_attrs(el, idx)
+                aliases = {val for val in (frame_name, raw_id, raw_name) if val}
+                if target_frame is not None and target_frame not in aliases:
+                    captured.append(CapturedFrame(name=frame_name, url=raw_src, html_bytes=0))
+                    continue
+                frame_url, frame_html = _read_single_frame(driver, el, frame_name, raw_src)
                 html_len = len(frame_html)
                 captured.append(CapturedFrame(name=frame_name, url=frame_url, html_bytes=html_len))
-                aliases = {val for val in (frame_name, raw_id, raw_name) if val}
                 if target_frame is not None and selected_name is None and target_frame in aliases:
                     selected_name = frame_name
                     selected_bytes = html_len

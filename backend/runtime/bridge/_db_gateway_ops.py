@@ -57,7 +57,8 @@ class _OpsGatewayMixin(_GatewayCore):
                 deduplicate_pending=deduplicate_pending,
                 ts=ts,
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return _queue_item_to_dict(rec)
 
     def update_manual_queue_item(
@@ -87,8 +88,10 @@ class _OpsGatewayMixin(_GatewayCore):
                     note=note,
                     ts=ts,
                 )
+            if rec is not None:
+                self._record_tx_own_xids(repos)
         if rec is not None:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
             return _queue_item_to_dict(rec)
         return None
 
@@ -98,24 +101,30 @@ class _OpsGatewayMixin(_GatewayCore):
         """Cancel one pending manual queue item."""
         with self._store.repositories() as repos:
             ok = repos.queue.cancel_item(queue_id, reason=reason, ts=ts)
+            if ok:
+                self._record_tx_own_xids(repos)
         if ok:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
         return ok
 
     def clear_manual_queue(self, *, reason: str = "Cleared by operator", ts: float | None = None) -> int:
         """Cancel all pending manual queue items and return the canceled count."""
         with self._store.repositories() as repos:
             cnt = repos.queue.clear_pending(reason=reason, ts=ts)
+            if cnt > 0:
+                self._record_tx_own_xids(repos)
         if cnt > 0:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
         return cnt
 
     def complete_manual_queue_item(self, queue_id: int, *, message: str = "", ts: float | None = None) -> bool:
         """Mark one pending manual queue item completed."""
         with self._store.repositories() as repos:
             ok = repos.queue.complete_item(queue_id, message=message, ts=ts)
+            if ok:
+                self._record_tx_own_xids(repos)
         if ok:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
         return ok
 
     def complete_matching_manual_command(
@@ -169,7 +178,8 @@ class _OpsGatewayMixin(_GatewayCore):
                 set_active=set_active,
                 ts=ts,
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return run_id
 
     def get_active_config_optimizer(self) -> dict[str, object] | None:
@@ -191,9 +201,11 @@ class _OpsGatewayMixin(_GatewayCore):
         """Promote a stored Config Optimizer run to active without modifying run history."""
         with self._store.repositories() as repos:
             activated = repos.planner_runs.activate_config_optimizer_run(run_id, ts=ts)
+            if activated is not None:
+                self._record_tx_own_xids(repos)
         if activated is None:
             return None
-        self._bump_change()
+        self._bump_change(telemetry=True, raid_targets=False)
         return _active_co_to_dict(activated[0])
 
     def list_config_optimizer_runs(self, limit: int = 20) -> list[dict[str, object]]:
@@ -220,7 +232,8 @@ class _OpsGatewayMixin(_GatewayCore):
         del reason
         with self._store.repositories() as repos:
             floors = repos.planner_runs.update_reserved_building_floor(planet_key, building_key, min_level, ts=ts)
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return floors
 
     def get_config_optimizer_specializations(self) -> dict[str, str]:
@@ -238,7 +251,8 @@ class _OpsGatewayMixin(_GatewayCore):
         """Upsert or replace per-planet specialization locks."""
         with self._store.repositories() as repos:
             specs = repos.planner_runs.update_config_optimizer_specializations(specializations, replace=replace, ts=ts)
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return specs
 
     def record_ai_planner_run(
@@ -263,7 +277,8 @@ class _OpsGatewayMixin(_GatewayCore):
                 set_active=set_active,
                 ts=ts,
             )
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return run_id
 
     def get_active_ai_planner(self) -> dict[str, object] | None:
@@ -293,7 +308,8 @@ class _OpsGatewayMixin(_GatewayCore):
         """Upsert a field-limit conflict prompt and append an audit event."""
         with self._store.repositories() as repos:
             rec = repos.planner_runs.upsert_field_conflict_prompt(conflict, ts=ts)
-        self._bump_change()
+            self._record_tx_own_xids(repos)
+        self._bump_change(telemetry=True, raid_targets=False)
         return _conflict_to_dict(rec)
 
     def resolve_field_conflict_prompt(
@@ -307,8 +323,10 @@ class _OpsGatewayMixin(_GatewayCore):
         """Resolve a field-limit conflict prompt and append a `resolved` audit event."""
         with self._store.repositories() as repos:
             rec = repos.planner_runs.resolve_field_conflict_prompt(conflict_key, decision, detail=detail, ts=ts)
+            if rec is not None:
+                self._record_tx_own_xids(repos)
         if rec is not None:
-            self._bump_change()
+            self._bump_change(telemetry=True, raid_targets=False)
             return _conflict_to_dict(rec)
         return None
 
