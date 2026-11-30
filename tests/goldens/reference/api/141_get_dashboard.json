@@ -1753,6 +1753,7 @@
    "last_attempt_ts": null,
    "last_elapsed_seconds": null,
    "last_error": null,
+   "last_login_ts": null,
    "last_pages_loaded": 0,
    "last_reason": null,
    "last_restart_ts": null,
@@ -1768,6 +1769,7 @@
    "restart_in_quiet_hours": true,
    "scheduled_due": false,
    "scheduled_ready": false,
+   "session_age_seconds": null,
    "standing_save": {
     "active": false,
     "in_flight_count": 0,

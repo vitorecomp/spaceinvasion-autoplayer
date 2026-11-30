@@ -1624,6 +1624,8 @@ export interface BrowserRestartStatusData {
   reason?: string | null;
   last_restart_ts?: number | null;
   last_attempt_ts?: number | null;
+  last_login_ts?: number | null;
+  session_age_seconds?: number | null;
   last_result?: string | null;
   last_reason?: string | null;
   last_elapsed_seconds?: number | null;
