@@ -9,12 +9,13 @@ import time
 import pytest
 
 from backend.core.browser_restart import (
+    EVENT_SESSION_LOST,
     EVENT_SESSION_RELOGIN,
     RESULT_FAILED,
     evaluate_browser_restart_readiness,
 )
 from backend.core.model import EnergyBalance, GameState, PlanetState, Resources
-from backend.core.page_purpose import note_page_views
+from backend.core.page_purpose import note_page_views, note_requested_page
 from backend.runtime.bridge import GameApiBridge
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, TwoFactorRequiredError
 from backend.session.browser import BrowserLoginResult
@@ -77,6 +78,9 @@ def _install_relogin_harness(
         "already_flags": list(reused_flags or [False, True, False]),
         "login_exc": None,
         "login_exc_pages": 1,
+        "fail_requested_page": None,
+        "fail_url": None,
+        "fail_error": "session expired",
     }
 
     class _FakeClient:
@@ -93,8 +97,21 @@ def _install_relogin_harness(
 
         def ensure_in_game(self, priority: str = "normal") -> None:
             _ = priority
+            if not bool(live.get("in_game_shell", live["in_game"])):
+                if live.get("fail_requested_page"):
+                    note_requested_page(live["fail_requested_page"])
+                if live.get("fail_url"):
+                    self.driver.current_url = str(live["fail_url"])
+                raise SpaceInvasionAuthError(str(live.get("fail_error") or "session expired"))
+
+        def navigate_menu(self, action: str, priority: str = "normal") -> str:
+            _ = priority
+            note_requested_page(action)
             if not bool(live["in_game"]):
-                raise SpaceInvasionAuthError("session expired")
+                if live.get("fail_url"):
+                    self.driver.current_url = str(live["fail_url"])
+                raise SpaceInvasionAuthError(str(live.get("fail_error") or "session expired"))
+            return "<html><body>Home</body></html>"
 
         def read_planets_overview(self, refresh: bool = False, priority: str = "normal") -> GameState:
             _ = (refresh, priority)
@@ -504,3 +521,124 @@ def test_ensure_session_failure_records_failed_relogin_with_pages_and_startup_pu
     assert isinstance(boot_br["last_login_ts"], float)
     assert boot_br["last_login_ts"] > 0.0
     assert isinstance(boot_br["session_age_seconds"], float)
+
+
+def test_session_lost_breadcrumb_captured_across_command_state_and_unrecovered_paths(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bridge, live = _install_relogin_harness(tmp_path, monkeypatch, pg_dsn=pg_dsn, boot_id="boot-stable-bc")
+    try:
+        # Establish initial login timestamp & recorded page view before loss occurs.
+        bridge.ctx.browser_restart.last_login_ts = time.time() - 1_200.0
+        bridge.ctx.page_limiter.record_view(1)
+        assert bridge.ctx.db is not None
+
+        # 1. POST /command (`plan`) hits SpaceInvasionAuthError mid-tick -> captures pre-recovery URL, command,
+        # requested_page, session age, and idle seconds BEFORE recovery overwrites `ctx.last_url` / `last_login_ts`.
+        live["in_game"] = False
+        live["fail_requested_page"] = "F_planets"
+        live["fail_url"] = "https://spaceinvasion.bitmeup.com/index.php?login=1&sid=SECRET_PLAN_SID"
+        live["fail_error"] = (
+            "SpaceInvasion session expired (missing #json-container in F_planets, sid=SECRET_PLAN_ERR)."
+        )
+        plan_res = bridge.handle_command({"command": "plan", "refresh": True})
+        assert plan_res["ok"] is True
+        assert bridge.ctx.last_url == "https://uni31.spaceinvasion.bitmeup.com/indexGame.es?sid=testsess"
+        assert bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_LOST,), limit=20) == []
+
+        ev_plan = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_RELOGIN,))
+        assert ev_plan is not None
+        det_plan = ev_plan["details"]
+        assert det_plan["trigger_command_kind"] == "plan"
+        assert det_plan["trigger_requested_page"] == "F_planets"
+        assert det_plan["pre_recovery_url"] == "https://spaceinvasion.bitmeup.com/index.php?login=1&sid=REDACTED"
+        assert "missing #json-container" in str(det_plan["trigger_error"])
+        assert "SECRET_PLAN_SID" not in repr(ev_plan) and "SECRET_PLAN_ERR" not in repr(ev_plan)
+        assert isinstance(det_plan["trigger_session_age_seconds"], float)
+        assert det_plan["trigger_session_age_seconds"] >= 1_199.0
+        assert isinstance(det_plan["idle_since_last_page_seconds"], float)
+        assert det_plan["idle_since_last_page_seconds"] >= 0.0
+
+        # 2. GET /state -> 503 emits one deduped `session_lost` breadcrumb, then `ensure_session` consumes it.
+        bridge.ctx.browser_restart.last_login_ts = time.time() - 900.0
+        bridge.ctx.page_limiter.record_view(1)
+        live["in_game"] = False
+        live["fail_requested_page"] = "internalHome"
+        live["fail_url"] = "https://spaceinvasion.bitmeup.com/portal?expired=1&sid=SECRET_STATE_SID"
+        live["fail_error"] = "Browser redirected to BitMeUp portal/login while reading game snapshot."
+        bridge.ctx.last_state = None
+        with pytest.raises(SpaceInvasionAuthError):
+            bridge.get_state(include_buildings=False)
+        # Second unrecovered GET /state poll must NOT duplicate the `session_lost` event in the same episode.
+        with pytest.raises(SpaceInvasionAuthError):
+            bridge.get_state(include_buildings=False)
+
+        lost_evs = bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_LOST,), limit=20)
+        assert len(lost_evs) == 1
+        lost1 = lost_evs[0]
+        assert lost1["source"] == "get_state"
+        assert lost1["details"]["command_kind"] == "get_state"
+        assert lost1["details"]["requested_page"] == "internalHome"
+        assert lost1["details"]["pre_recovery_url"] == "https://spaceinvasion.bitmeup.com/portal?expired=1&sid=REDACTED"
+        assert "portal/login" in str(lost1["details"]["error"])
+        assert isinstance(lost1["details"]["session_age_seconds"], float)
+        assert isinstance(lost1["details"]["idle_since_last_page_seconds"], float)
+        assert "SECRET_STATE_SID" not in repr(lost1)
+
+        ens_ok = bridge.handle_command({"command": "ensure_session"})
+        assert ens_ok["ok"] is True
+        ev_ens = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_RELOGIN,))
+        assert ev_ens is not None and ev_ens["id"] != ev_plan["id"]
+        det_ens = ev_ens["details"]
+        assert det_ens["trigger_command_kind"] == "get_state"
+        assert det_ens["trigger_requested_page"] == "internalHome"
+        assert det_ens["pre_recovery_url"] == "https://spaceinvasion.bitmeup.com/portal?expired=1&sid=REDACTED"
+        assert "portal/login" in str(det_ens["trigger_error"])
+
+        # 3. After recovery cleared the episode latch, a new GET /state loss + failed `ensure_session` keeps both errors.
+        bridge.ctx.browser_restart.last_login_ts = time.time() - 600.0
+        live["in_game"] = False
+        live["fail_requested_page"] = "F_planets"
+        live["fail_url"] = "https://spaceinvasion.bitmeup.com/portal?retry=1&sid=SECRET_FAIL_SID"
+        live["fail_error"] = "SpaceInvasion session expired on F_planets."
+        bridge.ctx.last_state = None
+        with pytest.raises(SpaceInvasionAuthError):
+            bridge.get_state(include_buildings=False)
+        lost_evs2 = bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_LOST,), limit=20)
+        assert len(lost_evs2) == 2
+
+        live["login_exc"] = TwoFactorRequiredError("2FA required on relogin")
+        with pytest.raises(TwoFactorRequiredError):
+            bridge.handle_command({"command": "ensure_session"})
+        ev_fail = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_RELOGIN,))
+        assert ev_fail is not None and ev_fail["details"]["result"] == RESULT_FAILED
+        assert "2fa" in str(ev_fail["details"]["error"]).lower()
+        assert ev_fail["details"]["trigger_command_kind"] == "get_state"
+        assert ev_fail["details"]["trigger_requested_page"] == "F_planets"
+        assert ev_fail["details"]["pre_recovery_url"] == "https://spaceinvasion.bitmeup.com/portal?retry=1&sid=REDACTED"
+        assert "expired on f_planets" in str(ev_fail["details"]["trigger_error"]).lower()
+
+        # 4. Unrecovered direct command (`home_check` with fresh-login disabled) preserves nested `requested_page` & URL.
+        bridge.handle_command({"command": "bot_control", "action": "resume"})
+        bridge.handle_command({"command": "update_config", "config": {"browser_fresh_login_on_restart": False}})
+        live["in_game"] = False
+        live["in_game_shell"] = True
+        live["fail_requested_page"] = None
+        live["fail_url"] = "https://spaceinvasion.bitmeup.com/login?from=home&sid=SECRET_HOME_SID"
+        live["fail_error"] = "Home check returned a logged-out internalHome page."
+        with pytest.raises(SpaceInvasionAuthError):
+            bridge.handle_command({"command": "home_check"})
+        lost_evs3 = bridge.ctx.db.get_runtime_events(kinds=(EVENT_SESSION_LOST,), limit=20)
+        assert len(lost_evs3) == 3
+        lost_home = lost_evs3[-1]
+        assert lost_home["source"] == "command"
+        assert lost_home["details"]["command_kind"] == "home_check"
+        assert lost_home["details"]["requested_page"] == "internalHome"
+        assert (
+            lost_home["details"]["pre_recovery_url"] == "https://spaceinvasion.bitmeup.com/login?from=home&sid=REDACTED"
+        )
+        assert "SECRET_HOME_SID" not in repr(lost_home)
+    finally:
+        bridge.close()

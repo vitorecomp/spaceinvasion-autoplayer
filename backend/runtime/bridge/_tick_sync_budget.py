@@ -22,6 +22,7 @@ from backend.runtime.bridge._gate_hygiene import (
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
 from backend.runtime.bridge._lock_timing import timed_state_phase
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
+from backend.runtime.bridge._session_loss_breadcrumb import auth_url_capture_scope, handle_live_state_auth_loss
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -37,19 +38,22 @@ def handle_live_state_fetch_error(
     on_publish_snapshot: Callable[[], None] | None,
 ) -> None:
     """Apply rate-limit, anti-bot pause, and crash-log side effects for live state read errors."""
+    log_event: str | None = None
     if isinstance(exc, RateLimitError):
         ctx.record_server_rate_limit(exc)
-        if ctx.log_dir is not None:
-            append_crash_debug_log(component="api_server.get_state", event="rate_limit", error=exc)
+        log_event = "rate_limit"
     elif isinstance(exc, AntiBotChallengeError):
         on_antibot_pause(exc)
         if on_publish_snapshot is not None:
             on_publish_snapshot()
-        if ctx.log_dir is not None:
-            append_crash_debug_log(component="api_server.get_state", event="antibot_challenge", error=exc)
+        log_event = "antibot_challenge"
     elif isinstance(exc, STATE_FETCH_ERRORS):
-        if ctx.log_dir is not None and not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
-            append_crash_debug_log(component="api_server.get_state", event="state_error", error=exc)
+        if isinstance(exc, SpaceInvasionAuthError):
+            handle_live_state_auth_loss(ctx, exc)
+        if not isinstance(exc, (ApiRequestError, GalaxyScanInProgressError)):
+            log_event = "state_error"
+    if log_event is not None and ctx.log_dir is not None:
+        append_crash_debug_log(component="api_server.get_state", event=log_event, error=exc)
 
 
 SYNC_BUDGET_MAX_SECONDS_PER_TICK: float = 20.0
@@ -141,9 +145,8 @@ class TickSyncBudget:
 
 
 def _safe_total_views(ctx: BridgeContext) -> int:
-    limiter = ctx.page_limiter
     try:
-        return int(limiter.total_views())
+        return int(ctx.page_limiter.total_views())
     except (AttributeError, TypeError, ValueError):
         return 0
 
@@ -301,8 +304,7 @@ def active_or_new_tick_sync_budget(
     *, max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK, max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK
 ) -> TickSyncBudget:
     """Return the active tick budget or a fresh standalone instance when called outside a scope."""
-    existing = _ACTIVE_TICK_BUDGET.get()
-    if existing is not None:
+    if (existing := _ACTIVE_TICK_BUDGET.get()) is not None:
         return existing
     return TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
 
@@ -315,8 +317,7 @@ def tick_sync_budget_scope(
     max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK,
 ) -> Iterator[TickSyncBudget]:
     """Bind or reuse a shared per-tick `TickSyncBudget` for nested sync stages under `ctx.lock`."""
-    existing = _ACTIVE_TICK_BUDGET.get()
-    if budget is None and existing is not None:
+    if budget is None and (existing := _ACTIVE_TICK_BUDGET.get()) is not None:
         yield existing
         return
     eff = budget or TickSyncBudget(started_mono=time.monotonic(), max_seconds=max_seconds, max_panels=max_panels)
@@ -349,36 +350,34 @@ def run_live_state_fetch_locked(
     with command_context("get_state", overwrite=False), post_gate_sync_scope(permit), tick_sync_budget_scope():
         try:
             with ctx.client_factory(ctx.debug_port) as client:
-                state = read_snapshot_fn(
-                    client,
-                    include_buildings=include_buildings,
-                    include_research=need_research,
-                    include_shipyard=need_shipyard,
-                    include_home=include_home,
-                    return_home=False,
-                    priority="normal",
-                    research_planet_id=research_planet_id,
-                )
-                return record_live_snapshot_and_post_syncs(
-                    ctx,
-                    client,
-                    state,
-                    requested_buildings=include_buildings,
-                    requested_research=need_research,
-                    requested_shipyard=need_shipyard,
-                    include_home=include_home,
-                    fast_resume=fast_resume,
-                    permit=permit,
-                    sync_spio_fn=sync_spio_fn,
-                    record_state_fn=record_state_fn,
-                    persist_runtime_fn=persist_runtime_fn,
-                )
+                with auth_url_capture_scope(ctx, client, clear_on_success=True):
+                    state = read_snapshot_fn(
+                        client,
+                        include_buildings=include_buildings,
+                        include_research=need_research,
+                        include_shipyard=need_shipyard,
+                        include_home=include_home,
+                        return_home=False,
+                        priority="normal",
+                        research_planet_id=research_planet_id,
+                    )
+                    return record_live_snapshot_and_post_syncs(
+                        ctx,
+                        client,
+                        state,
+                        requested_buildings=include_buildings,
+                        requested_research=need_research,
+                        requested_shipyard=need_shipyard,
+                        include_home=include_home,
+                        fast_resume=fast_resume,
+                        permit=permit,
+                        sync_spio_fn=sync_spio_fn,
+                        record_state_fn=record_state_fn,
+                        persist_runtime_fn=persist_runtime_fn,
+                    )
         except STATE_FETCH_ERRORS as exc:
             handle_live_state_fetch_error(
-                ctx,
-                exc,
-                on_antibot_pause=on_antibot_pause,
-                on_publish_snapshot=on_publish_snapshot,
+                ctx, exc, on_antibot_pause=on_antibot_pause, on_publish_snapshot=on_publish_snapshot
             )
             raise
 

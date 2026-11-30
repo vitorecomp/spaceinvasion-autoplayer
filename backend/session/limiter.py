@@ -106,6 +106,11 @@ class PageViewLimiter:
         with self._lock:
             return float(self._last_view_at or 0.0)
 
+    def idle_since_last_view_seconds(self) -> float | None:
+        """Return elapsed seconds on the limiter clock since the last recorded view, or None."""
+        with self._lock:
+            return None if self._last_view_at is None else max(0.0, self._clock() - self._last_view_at)
+
     @property
     def rate_limit_hits(self) -> int:
         with self._lock:
