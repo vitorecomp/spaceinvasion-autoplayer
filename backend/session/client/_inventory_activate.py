@@ -7,6 +7,7 @@ from collections.abc import Callable
 from selenium.common.exceptions import UnexpectedAlertPresentException
 
 from backend.core.bounded_poll import run_bounded_poll
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing._inventory_match import match_inventory_activate_target
 from backend.parsing._inventory_rows import InventoryItemRow
 from backend.parsing.inventory import BonusInventoryPanelState, parse_bonus_inventory_panel
@@ -119,9 +120,11 @@ def _run_live_activate_click(
 ) -> InventoryActivateResult:
     driver = state.driver
     snap_box: dict[str, str] = {"html": before_html, "alert": ""}
+    begin_page_load("internalEconomy")
     nav_token = frames.mark_frame_navigation("F_Hauptframe")
     try:
-        scroll_and_click_once(driver, live_ctrl)
+        with page_nav_trigger_scope("internalEconomy", clock_fn=client_monotonic):
+            scroll_and_click_once(driver, live_ctrl)
     except UnexpectedAlertPresentException:
         pass
     except SELENIUM_NAV_ERRORS as exc:

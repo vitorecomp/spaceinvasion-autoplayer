@@ -11,6 +11,7 @@ from typing import Protocol, runtime_checkable
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction
 from backend.core.model import Resources as ModelResources
+from backend.core.page_timing import timed_deliberate_sleep
 from backend.parsing.models import GameState, Resources
 from backend.session.client._protocols import WebDriverLike
 from backend.session.executor._types import ExecutionResult, safe_hourly_cap, safe_optional_wait_limit
@@ -260,5 +261,5 @@ class ExecutorContext:
         if not p0_fast:
             low, high = self.action_delay_range
             if high > 0:
-                self.sleeper(self.rng(low, high))
+                timed_deliberate_sleep(self.sleeper, self.rng(low, high), clock_fn=self.clock)
         self.last_action_at = self.clock()

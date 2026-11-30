@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from bs4 import BeautifulSoup, Tag
 
 from backend.core import catalog
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.models import GameState, PlanetState
 from backend.session.executor._dom import mark_frame_nav
 from backend.session.executor._planet_state import (
@@ -198,12 +199,14 @@ class SettingsSyncOps:
             }
 
         client._switch_frame("F_Hauptframe")
+        begin_page_load("internalSettings")
         pace_client_action(self._ctx, client, priority="interactive")
-        nav_token = mark_frame_nav(client)
+        nav_token = mark_frame_nav(client, page_kind="internalSettings")
         sleep_action_delay(self._ctx)
 
         js_payload = {f"planet_{pid}": val for pid, val in to_change.items()}
-        submit_result = client.driver.execute_script(_RENAME_SUBMIT_JS, js_payload)
+        with page_nav_trigger_scope("internalSettings", clock_fn=self._ctx.clock):
+            submit_result = client.driver.execute_script(_RENAME_SUBMIT_JS, js_payload)
         if isinstance(submit_result, Mapping) and not bool(submit_result.get("ok", True)):
             err_code = str(submit_result.get("error") or "submit_failed")
             return {

@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 import random
 
 from backend.core.model import PlannedAction
+from backend.core.page_timing import flush_active_page_load
 from backend.parsing.models import GalaxySlot, GameState, Resources
 from backend.session.executor._alien_attack import execute_alien_attack_impl
 from backend.session.executor._alien_setup import execute_alien_wave_setup_impl
@@ -367,6 +368,7 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._missions.execute_escape_flight(
                 client, state, act, active_planet_confirmed=active_planet_confirmed
             )
+        flush_active_page_load()
         return self._ctx.attach_observed_planet(res)
 
     def _dispatch_fleet_mission(

@@ -12,6 +12,7 @@ from selenium.common.exceptions import (
 )
 
 from backend.core.model import GameState, PlannedAction
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.core.specialization import (
     SPECIALIZATION_MAX_TIER,
     SpecializationCandidate,
@@ -74,13 +75,7 @@ def _abort_result(
     details: dict[str, object],
 ) -> ExecutionResult:
     return ExecutionResult(
-        executed=False,
-        dry_run=dry_run,
-        action=action,
-        message=message,
-        validated=validated,
-        validation_error=validation_error,
-        details=details,
+        False, dry_run, action, message, validated=validated, validation_error=validation_error, details=details
     )
 
 
@@ -116,12 +111,14 @@ def _perform_native_click(
             ),
         )
 
+    begin_page_load("internalSpecs")
     ctx.pace_action(client, cost=1, priority="interactive")
     nav_token = mark_frame_nav(client, "F_Hauptframe")
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
         client.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", live_el)
     try:
-        live_el.click()
+        with page_nav_trigger_scope("internalSpecs", clock_fn=ctx.clock):
+            live_el.click()
     except UnexpectedAlertPresentException:
         pass
     except SECURITY_ERRORS:

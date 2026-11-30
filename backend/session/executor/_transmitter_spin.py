@@ -11,11 +11,12 @@ from selenium.webdriver.common.by import By
 
 from backend.core.coercion import coerce_int
 from backend.core.model import PlannedAction
+from backend.core.page_timing import begin_page_load
 from backend.core.transmitter_hold import TRANSMITTER_SEPARATE_GIFT_POOL_ENABLED, compute_transmitter_batch_headroom
 from backend.parsing.account_pages import parse_transmitter_page
 from backend.parsing.models import GameState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
-from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._dom import mark_frame_nav, timed_nav_safe_click
 from backend.session.executor._planet_state import (
     extract_selected_planet_id,
     homeworld_planet_id_from_state,
@@ -160,9 +161,10 @@ def _click_visible_src_anchor(
                 with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
                     vis = bool(el.is_displayed())
                 if vis:
+                    begin_page_load("internalTransmitter")
                     pace_client_action(ctx, client, priority="interactive")
                     nav_tok_sw = mark_frame_nav(client, "F_Hauptframe")
-                    safe_click(client, el)
+                    timed_nav_safe_click(client, el, page_kind="internalTransmitter", clock_fn=ctx.clock)
                     return True, nav_tok_sw
     return False, None
 

@@ -13,6 +13,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import PlannedAction
 from backend.core.redaction import format_clean_error
 from backend.runtime.commander._batch_deduct import (
+    action_dedup_key,
     deduct_and_prune_batch_state,
     should_recompute_after_execution,
 )
@@ -32,6 +33,11 @@ from backend.runtime.commander._executor_hostile import (
     select_batch_candidate_with_home_refresh,
 )
 from backend.runtime.commander._executor_plan import ActionDedupKey
+from backend.runtime.commander._inbox_sweep import (
+    InboxSweepTickState,
+    has_higher_priority_work_for_inbox_sweep,
+)
+from backend.runtime.commander._inbox_sweep_batch import maybe_run_inbox_sweep_in_batch
 from backend.runtime.commander._standing_save_wakeup import state_timestamp_or_zero
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import (
@@ -119,6 +125,38 @@ class _BatchRunState:
     raid_attempted_in_tick: bool = False
     dirty_since_recompute: bool = False
     stopped_early: bool = False
+    higher_prio_ran_in_tick: bool = False
+    inbox_sweep_tick_state: InboxSweepTickState | None = None
+
+
+def _try_inbox_sweep_in_batch(api: CommanderApiLike, bs: _BatchRunState, ready: PlannedAction | None) -> bool:
+    if bs.inbox_sweep_tick_state is None or not bs.inbox_sweep_tick_state.can_attempt():
+        return False
+    if ready is None and bs.higher_prio_ran_in_tick:
+        bs.inbox_sweep_tick_state.attempted = True
+        return False
+    bs.state, bs.actions, urgent_found = maybe_run_inbox_sweep_in_batch(
+        api,
+        bs.state,
+        bs.actions,
+        bs.cur_mq,
+        bs.cfg,
+        bs.active_fsc,
+        bs.attempted_keys,
+        bs.home_obs,
+        bs.recompute,
+        action_dedup_key,
+        prepare_urgent_tick_actions,
+        live=bs.live,
+        acted=bs.acted,
+        max_actions=bs.max_actions,
+        ready=ready,
+        tick_state=bs.inbox_sweep_tick_state,
+        logger=LOGGER,
+    )
+    if bs.inbox_sweep_tick_state.attempted and bs.live:
+        bs.allow_pre_first_action_home_check = True
+    return urgent_found
 
 
 def _apply_batch_outcome(
@@ -145,6 +183,8 @@ def _apply_batch_outcome(
     bs.actual_result = res_dict
     bs.outcomes.append(res_dict)
     bs.acted += 1
+    if bool(res_dict.get("executed")) and has_higher_priority_work_for_inbox_sweep(bs.state, ready):
+        bs.higher_prio_ran_in_tick = True
     if not bs.live:
         return False
     stopped, bs.state, stopped_after = stop_batch_if_controlled(
@@ -247,8 +287,15 @@ def _run_batch_step(api: CommanderApiLike, bs: _BatchRunState) -> bool:
     if ready is None or should_stop_batch_for_control(
         api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER, action=ready
     ):
+        if ready is None and not should_stop_batch_for_control(
+            api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER, action=None
+        ):
+            if _try_inbox_sweep_in_batch(api, bs, None):
+                return True
         bs.stopped_early = ready is not None
         return False
+    if _try_inbox_sweep_in_batch(api, bs, ready):
+        return True
     dkey_ready, pre_s, pre_sp, bs.raid_attempted_in_tick, bs.tier1_before_raid = prepare_ready_attempt(
         ready,
         bs.state,
@@ -292,6 +339,7 @@ def execute_tick_batch(
     on_control_stop: Callable[[str], None] | None = None,
     allow_pre_first_action_home_check: bool = False,
     night_flush_attempted_pids: set[int] | None = None,
+    inbox_sweep_tick_state: InboxSweepTickState | None = None,
 ) -> BatchResult:
     """Execute one tick's action batch up to limits, controls, and mid-tick home refresh bounds."""
     max_failures, streak_max, allow_parallel, parallel_cap = init_tick_batch_flags(cfg, live, max_actions, state)
@@ -323,10 +371,20 @@ def execute_tick_batch(
         baseline_ts=state_timestamp_or_zero(state),
         baseline_mono=time.monotonic(),
         night_flush_attempted_pids=night_flush_attempted_pids,
+        inbox_sweep_tick_state=inbox_sweep_tick_state,
     )
     with enter_automation_scope(api):
         while _run_batch_step(api, bs):
             pass
+        if (
+            not bs.stopped_early
+            and bs.inbox_sweep_tick_state is not None
+            and bs.inbox_sweep_tick_state.can_attempt()
+            and not should_stop_batch_for_control(
+                api, live=bs.live, stop_early=False, on_control_stop=bs.on_control_stop, logger=LOGGER, action=None
+            )
+        ):
+            _try_inbox_sweep_in_batch(api, bs, None)
         if bs.dirty_since_recompute and bs.live and not bs.stopped_early:
             bs.actions = bs.recompute(bs.state, bs.cur_mq)
     return bs.state, bs.actions, bs.actual_action, bs.actual_result, bs.outcomes, bs.after_live

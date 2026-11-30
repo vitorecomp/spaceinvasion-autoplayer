@@ -12,6 +12,7 @@ from selenium.webdriver.common.by import By
 from backend.core.catalog import SHIP_SLUG_BY_KEY, SHIPS
 from backend.core.coercion import parse_game_int
 from backend.core.page_purpose import RANK_ACTION, page_purpose
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.core.redaction import redact_text
 from backend.parsing.alien import AlienWavePage, parse_alien_page
 from backend.parsing.models import GameState
@@ -208,11 +209,13 @@ def _execute_live_setup(
             None,
         )
 
+    begin_page_load("internalAlien")
     call_with_interactive_priority(client._pace)
     nav_token = client._mark_frame_navigation("F_Hauptframe")
     client._switch_frame("F_Hauptframe")
     try:
-        client.driver.execute_script("app.send();")
+        with page_nav_trigger_scope("internalAlien"):
+            client.driver.execute_script("app.send();")
     except (WebDriverException, StaleElementReferenceException) as exc:
         return (False, f"Aborted: app.send() failed: {exc}", None, None)
 

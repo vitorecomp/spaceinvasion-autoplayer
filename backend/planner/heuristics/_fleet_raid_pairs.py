@@ -11,6 +11,7 @@ from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
 from backend.core.open_price import open_price_night_pricing_scope
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
+from backend.planner.heuristics._fleet_open_price_fast import build_open_price_fast_context
 from backend.planner.heuristics._fleet_raid_eval import _RankKey, select_best_open_raid
 from backend.planner.heuristics._fleet_raid_fast import _RaidPlanCache, cached_raid_payloads
 from backend.planner.heuristics._fleet_raid_holds import (
@@ -28,6 +29,10 @@ from backend.planner.heuristics._fleet_raid_prep import (
     build_origin_meta,
     build_raid_ship_table,
     hub_can_hold_for_origin,
+)
+from backend.planner.heuristics._fleet_raid_refresh import (
+    materialize_raid_candidate,
+    refresh_open_targets_for_origin,
 )
 from backend.planner.heuristics._fleet_raid_rules import _raid_rules
 
@@ -121,6 +126,9 @@ def _get_or_build_raid_cache(
     tbl = build_raid_ship_table(state, cfg, rules)
     origins_meta = {planet.planet_id: build_origin_meta(state, ctx, planet) for planet, _ships in origins}
     targets_meta = build_eligible_targets(cfg, ctx, rules, tbl, list(entry_of.values()))
+    op_ctx = build_open_price_fast_context(
+        state, ctx, night_pricing=bool(getattr(cfg, "open_price_night_pricing", False))
+    )
     cache = _RaidPlanCache(
         entries_ref=attack_entries,
         cfg=cfg,
@@ -128,6 +136,7 @@ def _get_or_build_raid_cache(
         tbl=tbl,
         origins=origins_meta,
         targets=targets_meta,
+        open_price_ctx=op_ctx,
     )
     ctx.raid_plan_cache["shared"] = cache
     return cache
@@ -219,33 +228,37 @@ def _run_greedy_raid_pairing(
             low_taken[oid] = low_taken.get(oid, 0) + 1
         rem = [t for t in open_pairs[oid] if t not in chosen_keys]
         if docked[oid] and rem and _origin_has_raid_slot(planet_of[oid], None, ctx, slots, raids_taken, low_taken):
-            pools_by_pid[oid] = build_docked_pool(docked[oid], cache.tbl)
-            new_open = _launchable_candidates(
-                _score_origin_targets(
-                    cache,
-                    ctx,
-                    oid,
-                    rem,
-                    pools_by_pid[oid],
-                    has_fleet=True,
-                    slots=slots,
-                    harvest_demand=harvest_demand,
-                    raids_taken=raids_taken[oid],
-                    low_taken=low_taken.get(oid, 0),
-                    hub_can_hold=hub_hold_by_pid[oid],
-                )
+            old_pool = pools_by_pid[oid]
+            new_pool = build_docked_pool(docked[oid], cache.tbl)
+            pools_by_pid[oid] = new_pool
+            new_open, changed = refresh_open_targets_for_origin(
+                cache,
+                ctx,
+                oid,
+                rem,
+                open_pairs[oid],
+                old_pool,
+                new_pool,
+                slots=slots,
+                harvest_demand=harvest_demand,
+                raids_taken=raids_taken[oid],
+                low_taken=low_taken.get(oid, 0),
+                hub_can_hold=hub_hold_by_pid[oid],
             )
             open_pairs[oid] = new_open
-            ranked[oid] = sorted(
-                ((_rank(c, t, tutorial_fight=tut), t, c) for t, c in new_open.items()), key=lambda x: x[0]
-            )
+            if changed:
+                ranked[oid] = sorted(
+                    ((_rank(c, t, tutorial_fight=tut), t, c) for t, c in new_open.items()), key=lambda x: x[0]
+                )
+                cursors[oid] = 0
         else:
             open_pairs[oid], ranked[oid] = {}, []
-        cursors[oid] = 0
+            cursors[oid] = 0
     return chosen
 
 
 def _finalize_raid_payloads(
+    cache: _RaidPlanCache,
     entry_of: Mapping[str, _AttackEntry],
     chosen: Mapping[str, _AttackCandidate],
     with_all_hulls: Mapping[int, Mapping[str, _AttackCandidate]],
@@ -276,7 +289,11 @@ def _finalize_raid_payloads(
                 raids_taken=raids_taken,
                 low_taken=low_taken,
             )
-        payloads.append(_AttackWorkPayload(target, entry.tag, entry.target_label, [picked]))
+        payloads.append(
+            _AttackWorkPayload(
+                target, entry.tag, entry.target_label, [materialize_raid_candidate(cache, picked, target)]
+            )
+        )
     return payloads
 
 
@@ -364,6 +381,7 @@ def plan_raid_pairs(
             else {}
         )
     payloads = _finalize_raid_payloads(
+        cache,
         entry_of,
         chosen,
         with_all_hulls,

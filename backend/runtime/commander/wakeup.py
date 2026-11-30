@@ -185,6 +185,7 @@ def parse_bot_control_snapshot(
         planet_switch_hold_kind=hold_kind,
         planet_switch_hold_remaining_seconds=hold_rem,
         p0_escape_flight_ready=bool(bot_ctrl.get("p0_escape_flight_ready", False)),
+        hostile_alert_active=bool(bot_ctrl.get("hostile_alert_active", False)),
     )
 
 

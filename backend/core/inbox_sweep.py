@@ -19,10 +19,12 @@ INBOX_SWEEP_PERSONAL_FOLDERS: tuple[str, ...] = ("normal", "alliance", "admin")
 INBOX_SWEEP_ALL_FOLDERS: tuple[str, ...] = ("spio", "battle", "fleet", "normal", "alliance", "admin")
 
 INBOX_SWEEP_PRE_WAVE_BLOCK_SECONDS: float = 720.0
-INBOX_SWEEP_SLICE_MAX_SECONDS: float = 18.0
-INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS: float = 30.0
+INBOX_SWEEP_SLICE_MAX_SECONDS: float = 45.0
+INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS: float = 24.0
+INBOX_SWEEP_DRY_OPEN_MIN_BUDGET_SECONDS: float = 12.0
+INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS: float = 20.0
 INBOX_SWEEP_WATCH_HOME_OBS_CEILING_SECONDS: float = 50.0
-INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS: float = 15.0
+INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS: float = 40.0
 INBOX_SWEEP_SLICE_MAX_PAGES: int = 8
 INBOX_SWEEP_TARGET_PAGE_SIZE: int = 100
 INBOX_SWEEP_RUN_MAX_PAGES: int = 60
@@ -135,7 +137,7 @@ def start_fresh_run(prev: InboxSweepRunState, *, day_utc: str, carry_error: bool
         deleted=0,
         seconds=0.0,
         folders_touched=[],
-        folder_totals=dict(prev.folder_totals),
+        folder_totals={},
         last_slice_ts=0.0,
         last_error=prev.last_error if carry_error else "",
         last_error_ts=prev.last_error_ts if carry_error else 0.0,
@@ -253,12 +255,40 @@ def build_personal_inbox_notification_spec(
     }
 
 
+def advance_past_known_empty_folders(
+    run_state: InboxSweepRunState,
+    *,
+    unread_messages: Mapping[str, int] | None,
+    cached_folder_totals: Mapping[str, int] | None,
+) -> bool:
+    """Advance cursor past folders whose known header total is 0 unless `unread_messages > 0`."""
+    unread = unread_messages or {}
+    cached = cached_folder_totals or {}
+    advanced = False
+    while run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
+        folder = INBOX_SWEEP_ALL_FOLDERS[run_state.folder_index]
+        if int(unread.get(folder, 0)) > 0:
+            break
+        total = run_state.folder_totals.get(folder)
+        if total is None and folder in cached:
+            total = int(cached[folder])
+            run_state.folder_totals[folder] = total
+        if total is None or int(total) > 0:
+            break
+        if folder not in run_state.folders_touched:
+            run_state.folders_touched.append(folder)
+        run_state.folder_index += 1
+        run_state.current_start = 0
+        advanced = True
+    return advanced
+
+
 def resolve_inbox_sweep_slice_budget_seconds(
     *,
     watch_active: bool,
     obs_age_seconds: float | None,
 ) -> float:
-    """Return slice monotonic budget: 18s normal, or <=15s under watch keeping home-obs age under 50s."""
+    """Return slice monotonic budget: 45s normal, or up to 40s under watch keeping home-obs age under 50s."""
     if not watch_active:
         return INBOX_SWEEP_SLICE_MAX_SECONDS
     if obs_age_seconds is None:
@@ -273,6 +303,7 @@ __all__ = [
     "INBOX_SWEEP_ERROR_RETRY_COOLDOWN_SECONDS",
     "INBOX_SWEEP_EVENT_KIND",
     "INBOX_SWEEP_META_KEY",
+    "INBOX_SWEEP_MIN_PAGE_BUDGET_SECONDS",
     "INBOX_SWEEP_PAGE_PURPOSE",
     "INBOX_SWEEP_PERSONAL_FOLDERS",
     "INBOX_SWEEP_PRE_WAVE_BLOCK_SECONDS",
@@ -286,6 +317,7 @@ __all__ = [
     "INBOX_SWEEP_WATCH_HOME_OBS_START_MAX_SECONDS",
     "INBOX_SWEEP_WATCH_SLICE_MAX_SECONDS",
     "InboxSweepRunState",
+    "advance_past_known_empty_folders",
     "build_personal_inbox_notification_spec",
     "compute_remaining_sweep_messages",
     "has_hit_daily_sweep_cap",

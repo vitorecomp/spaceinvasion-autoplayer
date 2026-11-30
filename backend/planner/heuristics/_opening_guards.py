@@ -284,7 +284,7 @@ def build_attack_gate_note(
             (hold_for_escape_tutorial, "tutorial escape flight pending"),
             (not ctx.pools.has_attack_fleet, "need stationed attack/transport ships"),
             (not cfg.allow_raids, "allow_raids=false in Config"),
-            (not rec.combat.safe_to_attack, rec.combat.reason),
+            (rec is not None and not rec.combat.safe_to_attack, rec.combat.reason if rec is not None else ""),
             (best_ac.hold_ships, "its hulls fly a better raid this cycle"),
             (
                 getattr(best_ac, "hold_slots", False)

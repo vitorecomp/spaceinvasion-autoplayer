@@ -28,6 +28,7 @@ from backend.runtime.bridge._intel_messages import extract_client_current_url
 from backend.runtime.bridge._intel_sectors import get_scanned_systems_for_ctx
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._planet_switch_hold import build_bot_control_planet_switch_fields
+from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats, page_timing_scope
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge._sweep_smart import has_urgent_p0_escape_flight_for_ctx
@@ -208,7 +209,8 @@ def probe_health_with_client_locked(
 
             with command_context("health", overwrite=False):
                 try:
-                    in_game, current_url = run_with_pooled_driver_retry(ctx, _probe_health, retry_enabled=True)
+                    with page_timing_scope(ctx):
+                        in_game, current_url = run_with_pooled_driver_retry(ctx, _probe_health, retry_enabled=True)
                 except RateLimitError as exc:
                     ctx.record_server_rate_limit(exc)
                     in_game = True
@@ -222,6 +224,8 @@ def probe_health_with_client_locked(
                     if not is_fatal_driver_error(wd_exc):
                         raise
                     in_game = False
+                finally:
+                    flush_runtime_stats(ctx)
     payload = _base_health_fields(
         ctx,
         port_open=port_open,

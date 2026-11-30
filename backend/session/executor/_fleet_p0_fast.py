@@ -12,6 +12,7 @@ from selenium.common.exceptions import WebDriverException
 from backend.core import catalog
 from backend.core.hostile_fast import is_p0_warm_session_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
+from backend.core.page_timing import ready_wait_extension_scope
 from backend.parsing.models import GameState
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, invalidate_client_shell_cache
@@ -74,7 +75,7 @@ def wait_complete_frame_fallback_once(client: BrowserClientLike, *, expected_act
         cur_ready = None
     if not isinstance(cur_ready, str) or cur_ready not in ("interactive", "loading"):
         return ""
-    with p0_escape_fast_scope(False):
+    with ready_wait_extension_scope(), p0_escape_fast_scope(False):
         html = client._wait_frame_ready("F_Hauptframe", expected_action=expected_action, nav_token=None)
     return str(html or "")
 

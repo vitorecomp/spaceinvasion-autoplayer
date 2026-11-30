@@ -14,10 +14,11 @@ from backend.core.coords import normalize_coords
 from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
 from backend.core.page_purpose import note_requested_page
+from backend.core.page_timing import begin_page_load, timed_deliberate_sleep
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
 from backend.session.client._protocols import WebElementLike
-from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value
+from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value, timed_nav_safe_click
 from backend.session.executor._escape_fuel_ops import (
     refresh_step1_live_ships,
     resolve_live_escape_ships,
@@ -75,14 +76,16 @@ def mismatch_abort_result(
     )
 
 
-def pace_and_mark_nav(ctx: ExecutorContext, client: BrowserClientLike) -> str | None:
+def pace_and_mark_nav(ctx: ExecutorContext, client: BrowserClientLike, *, page_kind: str = "") -> str | None:
     """Acquire interactive limiter pacing, stamp pre-nav token, and apply non-P0 jitter."""
+    if page_kind:
+        begin_page_load(page_kind)
     ctx.pace_action(client)
     nav_token = mark_frame_nav(client)
     if not is_p0_escape_fast_active():
         low, high = ctx.action_delay_range
         if high > 0:
-            ctx.sleeper(ctx.rng(low, high))
+            timed_deliberate_sleep(ctx.sleeper, ctx.rng(low, high), clock_fn=ctx.clock)
     return nav_token
 
 
@@ -375,9 +378,9 @@ def submit_step1_form(
                 cont_btn = client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
                 if not paced1:
                     note_requested_page("internalSendFleet")
-                    nav_token1 = pace_and_mark_nav(ctx, client)
+                    nav_token1 = pace_and_mark_nav(ctx, client, page_kind="internalSendFleet")
                     paced1 = True
-                safe_click(client, cont_btn)
+                timed_nav_safe_click(client, cont_btn, page_kind="internalSendFleet", clock_fn=ctx.clock)
                 return nav_token1, slot_status, None
         except WebDriverException as exc:
             err_res = map_step1_submit_exception(client, action, exc, attempt=attempt)

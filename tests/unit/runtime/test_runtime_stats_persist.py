@@ -15,6 +15,7 @@ import requests
 
 from backend.core.model import GameState
 from backend.core.page_purpose import PAGE_LEDGER
+from backend.core.page_timing import PageLoadTimingSample
 from backend.runtime._arrival_timing import (
     arrival_timing_scope,
     note_first_browser_call,
@@ -426,3 +427,194 @@ def test_http_arrival_first_browser_call_plan_build_and_pool_attach_reattach_in_
     assert isinstance(snap_empty, dict)
     assert snapshot_runtime_stats(SimpleNamespace(), now_wall=DAY0_TS) is None
     assert isinstance(GameState, type) and isinstance(MeteredBrowserLock, type)
+
+
+def test_page_load_tracker_retention_512_cap_compact_event_and_legacy_hydration() -> None:
+    """`page_load` keeps 14 UTC days, caps per-phase `samples_s` at 512, keeps events compact, and hydrates legacy meta."""
+    tracker = RuntimeStatsTracker()
+    day0 = DAY0_TS
+
+    # Hydrate legacy `runtime_stats` without `"page_load"` key (backward compatibility on first upgrade boot).
+    legacy_meta = {
+        "version": 1,
+        "updated_at": day0,
+        "last_event_at": day0,
+        "driver_pool": {"attach": 1, "reattach": 0, "reuse": 2, "invalidate": 0, "fatal_drop": 0, "ephemeral": 0},
+        "days": {
+            "2026-11-29": {
+                "driver_pool": {
+                    "attach": 1,
+                    "reattach": 0,
+                    "reuse": 2,
+                    "invalidate": 0,
+                    "fatal_drop": 0,
+                    "ephemeral": 0,
+                },
+                "first_browser_call": {},
+                "plan_build": {},
+            }
+        },
+    }
+    tracker.hydrate_from_meta(legacy_meta, now_wall=day0)
+
+    # Record 600 samples on day 0 + overflow cardinality > 48 distinct kinds + 15 days forward to prune old buckets.
+    for i in range(600):
+        dur = float((i % 50) + 1) * 0.01
+        tracker.record_page_load(
+            PageLoadTimingSample(
+                page_kind="internalBuildings",
+                nav_to_response_s=dur,
+                response_to_ready_s=dur * 0.5,
+                dom_ipc_s=0.02,
+                deliberate_delay_s=0.10,
+                total_s=dur * 1.5 + 0.12,
+                used_nav_timing=(i % 2 == 0),
+            ),
+            now_wall=day0 + i,
+        )
+    for k_idx in range(55):
+        tracker.record_page_load(
+            PageLoadTimingSample(
+                page_kind=f"kind_{k_idx}",
+                nav_to_response_s=0.05,
+                response_to_ready_s=0.05,
+                dom_ipc_s=0.01,
+                deliberate_delay_s=0.0,
+                total_s=0.11,
+                used_nav_timing=False,
+            ),
+            now_wall=day0,
+        )
+
+    day0_key = dt.datetime.fromtimestamp(day0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    pre_snap = tracker.snapshot(now_wall=day0 + 600.0)
+    assert len(pre_snap["days"][day0_key]["page_load"]["internalBuildings"]["total"]["samples_s"]) == 512
+
+    for day_off in range(1, 14):
+        day_ts = day0 + day_off * 86400.0
+        tracker.record_page_load(
+            PageLoadTimingSample(
+                page_kind="internalHome",
+                nav_to_response_s=0.12,
+                response_to_ready_s=0.08,
+                dom_ipc_s=0.04,
+                deliberate_delay_s=0.0,
+                total_s=0.25,
+                used_nav_timing=True,
+            ),
+            now_wall=day_ts,
+        )
+    day_latest = day0 + 13 * 86400.0
+
+    meta_out, event_out, _, _ = tracker.take_flush_snapshot(now_wall=day_latest, force=True)
+    assert meta_out is not None and event_out is not None
+    assert "2026-11-29" not in meta_out["days"]  # pruned once > 14 UTC days exist
+    assert len(meta_out["days"]) == 14
+
+    day0_key = dt.datetime.fromtimestamp(day0, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    day_lat_key = dt.datetime.fromtimestamp(day_latest, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+
+    d0_pl = meta_out["days"][day0_key]["page_load"]
+    assert "other" in d0_pl  # > 48 distinct kinds clamped safely
+    b_entry = d0_pl["internalBuildings"]
+    assert b_entry["count"] == 600
+    assert b_entry["nav_timing_count"] == 300
+    assert "samples_s" not in b_entry["total"]  # non-latest day strips samples_s
+    assert b_entry["nav_to_response"]["max_s"] == pytest.approx(0.50)
+
+    lat_entry = meta_out["days"][day_lat_key]["page_load"]["internalHome"]
+    assert lat_entry["nav_to_response"]["samples_s"] == [0.12]
+    assert lat_entry["total"]["sum_s"] == pytest.approx(0.25)
+
+    # Runtime events omit `samples_s` and `sum_s` (`compact=True`).
+    ev_pl = event_out["page_load"]["internalHome"]
+    assert ev_pl["count"] == 1
+    assert "samples_s" not in ev_pl["total"]
+    assert "sum_s" not in ev_pl["total"]
+
+    # Reboot hydration preserves counts, nav_timing_count, and samples_s.
+    rebooted = RuntimeStatsTracker()
+    rebooted.hydrate_from_meta(meta_out, now_wall=day_latest)
+    reboot_snap = rebooted.snapshot(now_wall=day_latest)
+    assert reboot_snap["days"][day0_key]["page_load"]["internalBuildings"]["count"] == 600
+    assert reboot_snap["days"][day_lat_key]["page_load"]["internalHome"]["nav_to_response"]["samples_s"] == [0.12]
+
+
+def test_http_state_and_command_persist_page_load_and_isolate_db_work(
+    pg_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP `/state` & `/command` record multi-phase `page_load` stats into PG without DB/planner time or extra views."""
+    clock = FrozenClock(DAY0_TS)
+    srv = build_server(clock)
+    mono_now = 100.0
+    monkeypatch.setattr("backend.session.client.time.monotonic", lambda: mono_now)
+    monkeypatch.setattr("backend.session.client.time.sleep", lambda s: None)
+    monkeypatch.setattr("backend.runtime.bridge._runtime_stats.time.time", lambda: DAY0_TS)
+    monkeypatch.setattr("backend.runtime.bridge._runtime_stats_flush.time.time", lambda: DAY0_TS)
+    monkeypatch.setattr("backend.runtime.bridge._lock_hold_meter.time.time", lambda: DAY0_TS)
+
+    orig_plan_actions = plan_assembly_mod.plan_actions
+    orig_record_state = state_cache_mod.StateCacheService.record_state
+
+    def _slow_plan(*args: object, **kwargs: object) -> object:
+        nonlocal mono_now
+        mono_now += 1.20
+        return orig_plan_actions(*args, **kwargs)  # type: ignore[arg-type]
+
+    def _slow_record_state(self: state_cache_mod.StateCacheService, *args: object, **kwargs: object) -> object:
+        nonlocal mono_now
+        mono_now += 1.50
+        return orig_record_state(self, *args, **kwargs)
+
+    monkeypatch.setattr(plan_assembly_mod, "plan_actions", _slow_plan)
+    monkeypatch.setattr(state_cache_mod.StateCacheService, "record_state", _slow_record_state)
+
+    with ExitStack() as stack:
+        stack.enter_context(timing_clock_override(lambda: mono_now))
+        h = stack.enter_context(E2ETestHarness(server=srv, clock=clock, config=build_config()))
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+
+        http = requests.Session()
+        http.trust_env = False
+        stack.callback(http.close)
+
+        views_before = dict(PAGE_LEDGER.snapshot()["by_purpose"])  # type: ignore[arg-type]
+        assert http.get(f"{h.base_url}/state?refresh=1", timeout=10.0).status_code == 200
+        views_after_state = dict(PAGE_LEDGER.snapshot()["by_purpose"])  # type: ignore[arg-type]
+        assert sum(views_after_state.values()) > sum(views_before.values())
+        assert (
+            http.post(
+                f"{h.base_url}/command",
+                json={"command": "plan", "planner_mode": "priority", "refresh": False},
+                timeout=10.0,
+            ).status_code
+            == 200
+        )
+        assert dict(PAGE_LEDGER.snapshot()["by_purpose"]) == views_after_state
+        assert (
+            http.post(
+                f"{h.base_url}/command",
+                json={"command": "navigate", "action": "internalBuildings"},
+                timeout=10.0,
+            ).status_code
+            == 200
+        )
+        # Flush runtime_stats deterministically on bridge close before inspecting PG.
+        db_url = str(bridge.ctx.resolved_postgres_url or "")
+
+    with psycopg.connect(db_url, autocommit=True) as conn:
+        conn.execute("SET default_transaction_read_only = on")
+        row = conn.execute("SELECT value FROM meta WHERE key = %s", (RUNTIME_STATS_META_KEY,)).fetchone()
+    assert row is not None
+    persisted = json.loads(row[0]) if isinstance(row[0], str) else row[0]
+    day_key = dt.datetime.fromtimestamp(DAY0_TS, tz=dt.timezone.utc).strftime("%Y-%m-%d")
+    pl_sec = persisted["days"][day_key]["page_load"]
+    assert "F_planets" in pl_sec
+    assert "internalBuildings" in pl_sec
+    # DB record_state (1.50s) and plan_actions (1.20s) must never leak into any page's dom_ipc or total.
+    for entry in pl_sec.values():
+        assert entry["count"] >= 1
+        assert entry["dom_ipc"]["max_s"] < 0.80
+        assert entry["total"]["max_s"] < 0.80

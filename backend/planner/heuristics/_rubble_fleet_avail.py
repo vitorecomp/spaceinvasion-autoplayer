@@ -12,9 +12,11 @@ from backend.combat.cargo import (
 )
 from backend.combat.flight import (
     DEFAULT_UNKNOWN_DEBRIS_RESOURCES,
+    FLIGHT_SECONDS_SCALE,
     estimate_fleet_flight_seconds,
     estimate_resource_per_hour,
     normalize_coords,
+    ship_effective_speed,
 )
 from backend.combat.harvest_floor import (
     MAX_RECYCLE_OUTBOUND_SECONDS,
@@ -29,7 +31,7 @@ from backend.core._rubble_pace import (
     resolve_rubble_pace_state,
 )
 from backend.core.config import StrategyConfig
-from backend.core.coords import extract_coords_from_text
+from backend.core.coords import extract_coords_from_text, extract_coords_parts, flight_time_factor_parts
 from backend.core.event_rules import find_rubble_space_pass_task, resolve_rubblefields_event_state
 from backend.core.hostile_alerts import effective_now_ts, resolve_hostile_locked_planet_ids
 from backend.core.hub_drain import resolve_hub_planet
@@ -95,14 +97,25 @@ def _collect_debris_targets(state: GameState, in_flight_rec: set[str]) -> list[t
     return out
 
 
+def _s11_cargo_cap(qty: int, *, base_s11_cap: int, miner_spec_clamped: int) -> int:
+    total = qty * base_s11_cap
+    if miner_spec_clamped > 0:
+        try:
+            return int(total * (1.0 + 0.05 * miner_spec_clamped))
+        except OverflowError:
+            return (total * (100 + 5 * miner_spec_clamped)) // 100
+    return total
+
+
 def _best_planet_rubble_rph(
-    state: GameState,
     cfg: StrategyConfig,
     planet: PlanetState,
-    debris_targets: list[tuple[str, int]],
+    debris_targets: list[tuple[tuple[int, int, int] | None, str, int]],
     *,
     per_rec_cap: int,
-    miner_spec: int,
+    base_s11_cap: int,
+    miner_spec_clamped: int,
+    s11_sqrt_speed: float,
     cost_gate: RecycleCostGate,
     yardstick: SlotYardstickSnapshot | None,
     event_slots_open: bool,
@@ -114,36 +127,40 @@ def _best_planet_rubble_rph(
         return 0.0
     eff_floor = effective_colony_harvest_floor(cfg, yardstick, planet.planet_id)
     orig_gal = _galaxy_prefix(orig_c)
+    orig_parts = extract_coords_parts(orig_c)
+    avail_cap = _s11_cargo_cap(avail_s11, base_s11_cap=base_s11_cap, miner_spec_clamped=miner_spec_clamped)
     debris_count = len(debris_targets)
     best_rph = 0.0
+    unknown_qty = max(1, min(avail_s11, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap))))
+    unknown_cap = _s11_cargo_cap(unknown_qty, base_s11_cap=base_s11_cap, miner_spec_clamped=miner_spec_clamped)
 
-    for tc, known_d in debris_targets:
+    for tc_parts, tc_gal, known_d in debris_targets:
+        flight_s = round(
+            max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * flight_time_factor_parts(orig_parts, tc_parts) / s11_sqrt_speed)),
+            2,
+        )
+        if flight_s <= 0.0 or (flight_s / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
+            continue
+        if flight_s > 12.0 * 3600.0 and orig_gal != tc_gal:
+            continue
         is_full_event = False
-        if (
-            known_d > 0
-            and event_slots_open
-            and fleet_cargo_capacity({"s11": avail_s11}, miner_spec_level=miner_spec) >= known_d
-        ):
+        if known_d > 0 and event_slots_open and avail_cap >= known_d:
             qty = max(1, min(avail_s11, math.ceil(known_d / per_rec_cap)))
-            while qty < avail_s11 and fleet_cargo_capacity({"s11": qty}, miner_spec_level=miner_spec) < known_d:
+            while qty < avail_s11 and (
+                _s11_cargo_cap(qty, base_s11_cap=base_s11_cap, miner_spec_clamped=miner_spec_clamped) < known_d
+            ):
                 qty += 1
             is_full_event = True
             exp_rubble = known_d
         else:
             if debris_count <= 1:
-                qty = avail_s11
+                cap = avail_cap
             elif known_d > 0:
                 qty = max(1, min(avail_s11, math.ceil(known_d / per_rec_cap)))
+                cap = _s11_cargo_cap(qty, base_s11_cap=base_s11_cap, miner_spec_clamped=miner_spec_clamped)
             else:
-                qty = max(1, min(avail_s11, max(2, math.ceil(DEFAULT_UNKNOWN_DEBRIS_RESOURCES / per_rec_cap))))
-            cap = fleet_cargo_capacity({"s11": qty}, miner_spec_level=miner_spec)
+                cap = unknown_cap
             exp_rubble = min(cap, known_d if known_d > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES)
-
-        flight_s = estimate_fleet_flight_seconds(orig_c, tc, {"s11": qty}, researches=state.researches, round_trip=True)
-        if flight_s <= 0.0 or (flight_s / 2.0) > MAX_RECYCLE_OUTBOUND_SECONDS + 1e-6:
-            continue
-        if flight_s > 12.0 * 3600.0 and orig_gal != _galaxy_prefix(tc):
-            continue
 
         rph = estimate_resource_per_hour(exp_rubble, flight_s)
         if is_full_event:
@@ -187,7 +204,12 @@ def ready_rubble_rph_by_pid(
         return {}
 
     miner_spec = _safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
-    per_rec_cap = max(1, fleet_cargo_capacity({"s11": 1}, miner_spec_level=miner_spec))
+    miner_spec_clamped = min(100_000, max(0, miner_spec))
+    base_s11_cap = fleet_cargo_capacity({"s11": 1}, miner_spec_level=0)
+    per_rec_cap = max(1, _s11_cargo_cap(1, base_s11_cap=base_s11_cap, miner_spec_clamped=miner_spec_clamped))
+    s11_spd = ship_effective_speed("s11", state.researches)
+    s11_sqrt_speed = math.sqrt(s11_spd if s11_spd > 0.0 else 3000.0)
+    prepped_debris = [(extract_coords_parts(tc), _galaxy_prefix(tc), known_d) for tc, known_d in debris_targets]
     cost_gate = extract_recycle_cost_gate(state, cfg, ref_now=ref_now)
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=ref_now)
 
@@ -215,12 +237,13 @@ def ready_rubble_rph_by_pid(
         if not orig_c or used_by_orig.get(orig_c, 0) >= fleet_slot_limit(state, planet):
             continue
         rph = _best_planet_rubble_rph(
-            state,
             cfg,
             planet,
-            debris_targets,
+            prepped_debris,
             per_rec_cap=per_rec_cap,
-            miner_spec=miner_spec,
+            base_s11_cap=base_s11_cap,
+            miner_spec_clamped=miner_spec_clamped,
+            s11_sqrt_speed=s11_sqrt_speed,
             cost_gate=cost_gate,
             yardstick=yardstick,
             event_slots_open=event_slots_open,

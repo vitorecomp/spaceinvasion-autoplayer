@@ -11,13 +11,14 @@ from selenium.webdriver.common.by import By
 from backend.core.hostile_fast import is_p0_escape_fast_active, p0_escape_fast_scope
 from backend.core.model import PlannedAction
 from backend.core.page_purpose import note_requested_page
+from backend.core.page_timing import timed_deliberate_sleep
 from backend.parsing.models import Resources
 from backend.session.client._protocols import (
     WebElementLike,
     note_client_hauptframe_action,
     supports_direct_dom_selectors,
 )
-from backend.session.executor._dom import click_visible_element, safe_click
+from backend.session.executor._dom import click_visible_element, safe_click, timed_nav_safe_click
 from backend.session.executor._fleet_errors import log_fleet_diag
 from backend.session.executor._fleet_p0_step2 import build_launch_css as build_launch_css
 from backend.session.executor._fleet_p0_step2 import run_step2_fast_phase
@@ -54,7 +55,7 @@ def _fill_step2_cargo_or_abort(
     require_visible: bool = False,
     send_soup: BeautifulSoup | None = None,
 ) -> ExecutionResult | None:
-    ctx.sleeper(0.15)
+    timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
     cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
         client, form_css, cargo_resources, require_visible=require_visible, send_soup=send_soup
     )
@@ -242,9 +243,9 @@ def submit_step2_launch(
                 launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
                 if not paced2:
                     note_requested_page("internalSendFleetFinish")
-                    nav_token2 = pace_and_mark_nav(ctx, client)
+                    nav_token2 = pace_and_mark_nav(ctx, client, page_kind="internalSendFleetFinish")
                     paced2 = True
-                safe_click(client, launch_btn)
+                timed_nav_safe_click(client, launch_btn, page_kind="internalSendFleetFinish", clock_fn=ctx.clock)
                 note_client_hauptframe_action(client, "internalSendFleetFinish")
                 return nav_token2, None
         except WebDriverException as exc:

@@ -9,6 +9,7 @@ import time
 from backend.core.browser_restart import BROWSER_RESTART_PORT_WAIT_TIMEOUT_SECONDS
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
+from backend.runtime.bridge._browser_ensure import ensure_verified_game_session
 from backend.runtime.bridge._browser_restart_state import (
     handle_restart_failure,
     hydrate_browser_restart_state,
@@ -47,7 +48,6 @@ from backend.session._browser_restart import (
     read_browser_container_boot_id,
     read_cdp_version_info,
     restart_sentinel_paths,
-    verify_client_game_ready,
     wait_for_browser_restart_reopen,
     write_browser_restart_sentinel,
 )
@@ -77,13 +77,12 @@ def _perform_restart_recovery_locked(
         page_purpose("browser_restart", rank=RANK_ACTION),
         expect_login_form_scope(enabled=fresh_login),
     ):
-        login_t0 = monotonic_fn()
         invalidate_bridge_client(ctx)
-        ctx.ensure_session_fn()
-        if fresh_login:
-            login_seconds = round(max(0.0, monotonic_fn() - login_t0), 3)
-        with ctx.client_factory(ctx.debug_port) as client:
-            snap, cur_url = verify_client_game_ready(client)
+        snap, cur_url, login_seconds = ensure_verified_game_session(
+            ctx,
+            fresh_login=fresh_login,
+            monotonic_fn=monotonic_fn,
+        )
         verify_or_stamp_live_universe(ctx, snap)
         if cur_url:
             ctx.last_url = cur_url

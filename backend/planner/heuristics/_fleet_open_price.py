@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+from typing import TYPE_CHECKING
 
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import estimate_resource_per_hour
@@ -22,8 +23,16 @@ from backend.core.target_blocks import is_discovery_scan_fresh
 from backend.planner._eta_helpers import format_duration
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext
-from backend.planner.heuristics._fleet_spy_respy import _SpyContextMeta
+from backend.planner.heuristics._fleet_open_price_fast import (
+    _OpenPriceFastContext,
+    build_open_price_fast_context,
+    eval_attack_open_price_hold_fast,
+    eval_spy_open_price_fast,
+)
 from backend.planner.heuristics._transport_format import format_loan_action
+
+if TYPE_CHECKING:
+    from backend.planner.heuristics._fleet_spy_respy import _SpyContextMeta
 
 
 def resolve_attack_open_price_hold(
@@ -122,6 +131,8 @@ def evaluate_discovery_spy_with_ev(
     cfg: StrategyConfig,
     ctx: _FleetContext,
     meta: _SpyContextMeta,
+    *,
+    precomputed_rt_s: float | None = None,
 ) -> tuple[OpenPriceVerdict, str, float] | None:
     """Check discovery freshness/view-price and return `(verdict, ev_note, rank_rph)` when eligible."""
     max_scan_age_h = max(0, _safe_strategy_int(getattr(cfg, "discovery_max_scan_age_hours", 24), 24))
@@ -145,10 +156,19 @@ def evaluate_discovery_spy_with_ev(
         is_tutorial=ctx.tutorial_spy_pending,
     ):
         return None
-    _, rt_s = min_flight_times_seconds(
-        meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
-    )
-    op_verdict = resolve_spy_open_price_verdict(raw, ctx, plunder_pct=meta.plunder_pct, is_respy=False)
+    if precomputed_rt_s is not None:
+        rt_s = precomputed_rt_s
+    else:
+        _, rt_s = min_flight_times_seconds(
+            meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
+        )
+    if meta.open_price_ctx is not None:
+        probe_pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
+        op_verdict = eval_spy_open_price_fast(
+            meta.open_price_ctx, probe_pid=probe_pid, raw=raw, plunder_pct=meta.plunder_pct, is_respy=False
+        )
+    else:
+        op_verdict = resolve_spy_open_price_verdict(raw, ctx, plunder_pct=meta.plunder_pct, is_respy=False)
     ev_note, ev_rph = format_discovery_spy_ev_note(
         cfg,
         ctx,
@@ -206,6 +226,10 @@ def format_and_gate_hub_loan(
 
 
 __all__ = [
+    "_OpenPriceFastContext",
+    "build_open_price_fast_context",
+    "eval_attack_open_price_hold_fast",
+    "eval_spy_open_price_fast",
     "evaluate_discovery_spy_with_ev",
     "format_and_gate_hub_loan",
     "format_discovery_spy_ev_note",

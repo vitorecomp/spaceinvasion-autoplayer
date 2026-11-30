@@ -19,6 +19,7 @@ from backend.core.bounded_poll import (
     emit_bounded_wait_timeout,
     get_active_poll_deadline_remaining,
 )
+from backend.core.page_timing import timed_deliberate_sleep
 
 
 class _RecoveryLimiterHost(Protocol):
@@ -299,6 +300,15 @@ def raise_limiter_acquire_timeout(
     raise RateLimitError(msg, retry_after=wait_s, server_throttle=False)
 
 
+def timed_limiter_sleep(
+    sleeper: Callable[[float], None],
+    sleep_chunk: float,
+    clock_fn: Callable[[], float],
+) -> None:
+    """Execute one limiter pacing sleep while recording deliberate delay `(d)` cleanly."""
+    timed_deliberate_sleep(sleeper, sleep_chunk, clock_fn=clock_fn)
+
+
 __all__ = [
     "activate_limiter_resume_ramp",
     "begin_limiter_recovery_or_wait",
@@ -312,5 +322,6 @@ __all__ = [
     "p0_limiter_exempt_scope",
     "raise_limiter_acquire_timeout",
     "seed_limiter_hour_buckets",
+    "timed_limiter_sleep",
     "wait_limiter_recovery_in_flight",
 ]

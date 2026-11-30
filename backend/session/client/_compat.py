@@ -7,6 +7,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
+from backend.core.page_timing import flush_active_page_load
 from backend.session._browser_driver import is_fatal_driver_error
 from backend.session.client._frames_linked import open_linked_page_impl
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic
@@ -342,6 +343,7 @@ class ClientCompatMixin:
 
     def release_pooled_checkout(self) -> bool:
         """Restore `default_content()` frame focus after a pooled checkout; return False if driver died."""
+        flush_active_page_load()
         reset_needed = bool(self._state.reset_frame_on_close)
         self._state.reset_frame_on_close = True
         if reset_needed:

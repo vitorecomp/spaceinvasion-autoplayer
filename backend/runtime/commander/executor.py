@@ -24,6 +24,7 @@ from backend.runtime.commander._executor_plan import (
     sync_active_planet_economy,
 )
 from backend.runtime.commander._executor_wait import run_home_check_refresh
+from backend.runtime.commander._inbox_sweep import InboxSweepTickState
 from backend.runtime.commander._types import CommanderApiLike, GameStateCmdLike
 from backend.runtime.commander.errors import enter_automation_scope, safe_cmd_str
 from backend.runtime.commander.summary import (
@@ -57,6 +58,7 @@ def _run_wait_and_batch_stage(
     home_obs: ApiHomeObservationState,
     local_stops: list[str],
     note_stop: Callable[[str], None],
+    inbox_sweep_tick_state: InboxSweepTickState | None,
     logger: logging.Logger,
 ) -> _TickResult:
     urgent_p0 = build_urgent_p0_escape_actions(
@@ -97,6 +99,7 @@ def _run_wait_and_batch_stage(
             night_flush_attempted_pids=plan_ctx.night_flush_attempted_pids,
             on_control_stop=note_stop,
             allow_pre_first_action_home_check=bool(plan_ctx.stale_resume_observe_only or plan_ctx.home_obs_stale),
+            inbox_sweep_tick_state=inbox_sweep_tick_state,
         )
         if not local_stops
         else (state, actions, None, None, [], False)
@@ -186,6 +189,7 @@ def run_commander_tick(
     last_gate_cleared_ts: float | None = None,
     api_boot_ts: float | None = None,
     on_control_stop: Callable[[str], None] | None = None,
+    inbox_sweep_tick_state: InboxSweepTickState | None = None,
     logger: logging.Logger = LOGGER,
 ) -> _TickResult:
     """Fetch state via HTTP, compute planned actions, and dispatch ready commands."""
@@ -240,6 +244,7 @@ def run_commander_tick(
             home_obs=home_obs,
             local_stops=local_stops,
             note_stop=note_stop,
+            inbox_sweep_tick_state=inbox_sweep_tick_state,
             logger=logger,
         )
 

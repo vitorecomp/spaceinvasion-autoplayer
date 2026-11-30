@@ -21,6 +21,7 @@ from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int, safe_key
 from backend.core.coords import extract_coords_from_text
 from backend.core.model import normalize_planet_type
+from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.models import GameState, PlanetState
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike
 from backend.session.executor._dom import mark_frame_nav, safe_click
@@ -245,17 +246,21 @@ def trigger_colony_deletion_dom(
             modal_err = _verify_delete_modal_target(client, planet_id, coords_s)
             if modal_err is not None:
                 return None, modal_err
+            begin_page_load("internalSettings")
             pace_client_action(ctx, client, priority="interactive")
             nav_token = mark_frame_nav(client)
             sleep_action_delay(ctx)
             click_stage = "confirm_btn"
-            _click_allow_js(client, confirm_btn)
+            with page_nav_trigger_scope("internalSettings", clock_fn=ctx.clock):
+                _click_allow_js(client, confirm_btn)
         else:
+            begin_page_load("internalSettings")
             pace_client_action(ctx, client, priority="interactive")
             nav_token = mark_frame_nav(client)
             sleep_action_delay(ctx)
             click_stage = "direct_delete"
-            _click_allow_js(client, del_trigger)
+            with page_nav_trigger_scope("internalSettings", clock_fn=ctx.clock):
+                _click_allow_js(client, del_trigger)
         return nav_token, None
     except (
         StaleElementReferenceException,
