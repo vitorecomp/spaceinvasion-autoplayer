@@ -13,12 +13,22 @@ from backend.planner.ai._payback import (
     coerce_price_vector,
     compute_problem_starbase_prices,
     empire_pig_iron_surplus_hr,
-    normalize_planner_valuation,
     starbase_adjusted_planet_gain,
     step_passes_payback,
     step_payback_days_for_report,
 )
 from backend.planner.ai._payback_reachability import classify_field_reserved_builds
+from backend.planner.ai._points_valuation import (
+    POINTS_VALUATION_MODE,
+    empire_smelt_and_raw_deltas,
+    normalize_sim_valuation,
+    planet_delta_raw_gain,
+    points_colony_output,
+    points_planet_gain,
+    points_price_weights,
+    points_research_gain,
+    points_tail_rank,
+)
 from backend.planner.ai._sim_types import (
     AcceleratorOptionLike,
     Blocker,
@@ -46,13 +56,15 @@ def build_sim_payback_setup(
 ) -> tuple[str, Vec4, float, list[bool], list[bool], list[bool], list[Vec4], list[int], int]:
     """Compute pre-indexed Starbase valuation and payback tables for ``SimProblemData``."""
     step_keys = [str(s.get("key") or "") for s in steps]
-    val_mode = normalize_planner_valuation(valuation_mode, default="merchant")
+    val_mode = normalize_sim_valuation(valuation_mode, default="merchant")
     pb_hours = max(0.0, coerce_finite_float(payback_window_hours, 0.0)) if val_mode == "starbase" else 0.0
     if val_mode == "starbase":
         price_w = (
             coerce_price_vector(starbase_prices)
             or compute_problem_starbase_prices(problem, payback_window_hours=pb_hours)[0]
         )
+    elif val_mode == POINTS_VALUATION_MODE:
+        price_w = coerce_price_vector(starbase_prices) or points_price_weights()
     else:
         price_w = merchant_rates
     cap_gain = [vec4_from_object(s.get("starbase_capacity_gain")) for s in steps]
@@ -76,48 +88,6 @@ def build_sim_payback_setup(
     return val_mode, price_w, pb_hours, pb_econ_bldg, is_econ, is_extra, cap_gain, non_econ_res, req_target_count
 
 
-def _empire_smelt_and_raw_deltas(
-    planet_count: int,
-    founded: Sequence[bool],
-    before_totals: Sequence[Sequence[float]],
-    after_totals: Sequence[Sequence[float]],
-    pig_stock: float,
-    keep: Vec4,
-    *,
-    starbase_mode: bool,
-) -> Vec4:
-    before_cap = before_mined = after_cap = after_mined = 0.0
-    before_left = after_left = d_metal_local = d_kry = d_spice = 0.0
-    for p in range(planet_count):
-        if not founded[p]:
-            continue
-        t0, t1 = before_totals[p], after_totals[p]
-        pw0 = min(1.0, t0[6] / t0[7]) if t0[7] > 0.0 else 1.0
-        pw1 = min(1.0, t1[6] / t1[7]) if t1[7] > 0.0 else 1.0
-        m0, m1 = t0[0] * pw0, t1[0] * pw1
-        c0, c1 = t0[1] * pw0, t1[1] * pw1
-        before_mined += m0
-        after_mined += m1
-        before_cap += c0
-        after_cap += c1
-        sm0 = min(c0, 0.5 * m0)
-        sm1 = min(c1, 0.5 * m1)
-        before_left += m0 - 2.0 * sm0
-        after_left += m1 - 2.0 * sm1
-        d_metal_local += sm1 - sm0
-        d_kry += t1[2] * pw1 - t0[2] * pw0
-        d_spice += (t1[3] * pw1 - t1[5]) - (t0[3] * pw0 - t0[5])
-    if starbase_mode:
-        idle_pig = max(0.0, pig_stock) / 24.0
-        d_metal = min(after_cap, 0.5 * (after_mined + idle_pig)) - min(before_cap, 0.5 * (before_mined + idle_pig))
-        surplus = before_mined + idle_pig - 2.0 * before_cap
-        d_pig = (after_mined - before_mined) - 2.0 * d_metal if surplus > 0.0 else after_left - before_left
-    else:
-        d_metal = d_metal_local
-        d_pig = after_left - before_left
-    return (keep[0] * d_pig, keep[1] * d_metal, keep[2] * d_kry, keep[3] * d_spice)
-
-
 def starbase_research_gain(
     sim: SimulatorView,
     outputs: Sequence[tuple[float, ...]],
@@ -125,7 +95,7 @@ def starbase_research_gain(
 ) -> Vec4:
     """Compute empire net gain for ``r1``/``r2`` without crediting fake local Metal smelting."""
     _ = outputs
-    return _empire_smelt_and_raw_deltas(
+    return empire_smelt_and_raw_deltas(
         sim.planet_count, sim.founded, sim.totals, after_totals, sim.stock[0], sim.keep, starbase_mode=True
     )
 
@@ -142,14 +112,18 @@ def eval_research_gain(sim: SimulatorView, key: str, cache: dict[str, tuple[int,
         sim.planet_totals(planet, sim.levels[planet], sim.solar[planet], mining, energy)
         for planet in range(sim.planet_count)
     ]
-    gain = _empire_smelt_and_raw_deltas(
-        sim.planet_count,
-        sim.founded,
-        sim.totals,
-        after_totals,
-        sim.stock[0],
-        sim.keep,
-        starbase_mode=(sim.valuation_mode == "starbase"),
+    gain = (
+        points_research_gain(sim.planet_count, sim.founded, sim.totals, after_totals, sim.keep)
+        if sim.valuation_mode == POINTS_VALUATION_MODE
+        else empire_smelt_and_raw_deltas(
+            sim.planet_count,
+            sim.founded,
+            sim.totals,
+            after_totals,
+            sim.stock[0],
+            sim.keep,
+            starbase_mode=(sim.valuation_mode == "starbase"),
+        )
     )
     cache[key] = (token, gain)
     return gain
@@ -158,7 +132,9 @@ def eval_research_gain(sim: SimulatorView, key: str, cache: dict[str, tuple[int,
 def starbase_colony_output(
     sim: SimulatorView, totals: Sequence[float], raw_out: Sequence[float]
 ) -> tuple[float, float, float, float]:
-    """Adjust colony output under Starbase mode for empire-level Pig availability."""
+    """Adjust colony output under Starbase or Points mode."""
+    if sim.valuation_mode == POINTS_VALUATION_MODE:
+        return points_colony_output(raw_out)
     if sim.valuation_mode != "starbase":
         return float(raw_out[1]), float(raw_out[2]), float(raw_out[3]), float(raw_out[4])
     surplus = empire_pig_iron_surplus_hr(sim)
@@ -249,6 +225,8 @@ def evaluate_offer_with_payback(
         sim.payback_rejected[step] = pb_h
         return False, rank, price, enablers
     sim.payback_rejected.pop(step, None)
+    if rank <= 0.0 and sim.valuation_mode == POINTS_VALUATION_MODE:
+        rank = points_tail_rank(sim, step, price=price, duration_hours=cur_dur)
     if rank > 0.0 and pb_h is not None and math.isfinite(pb_h):
         pb_d = round(pb_h / 24.0, 2)
         sim.step_offer_payback_days[step] = pb_d
@@ -257,18 +235,6 @@ def evaluate_offer_with_payback(
             if prev_e is None or pb_d < prev_e:
                 sim.step_enabler_payback_days[en_s] = pb_d
     return rank > 0.0, rank, price, enablers
-
-
-def _planet_delta_raw_gain(bef: Sequence[float], aft: Sequence[float], keep: Vec4) -> Vec4:
-    pw0 = min(1.0, bef[6] / bef[7]) if bef[7] > 0.0 else 1.0
-    pw1 = min(1.0, aft[6] / aft[7]) if aft[7] > 0.0 else 1.0
-    sm0, sm1 = min(bef[1] * pw0, 0.5 * bef[0] * pw0), min(aft[1] * pw1, 0.5 * aft[0] * pw1)
-    return (
-        keep[0] * ((aft[0] * pw1 - 2.0 * sm1) - (bef[0] * pw0 - 2.0 * sm0)),
-        keep[1] * (sm1 - sm0),
-        keep[2] * (aft[2] * pw1 - bef[2] * pw0),
-        keep[3] * ((aft[3] * pw1 - aft[5]) - (bef[3] * pw0 - bef[5])),
-    )
 
 
 def build_steps_payback_days(
@@ -311,20 +277,27 @@ def build_steps_payback_days(
                 p_idx, {**levels[p_idx], key: lvl_to}, solar[p_idx], res.get("r1", 0), res.get("r2", 0)
             )
             bef = totals[p_idx]
-            raw_g = _planet_delta_raw_gain(bef, aft, keep)
-            gain = (
-                starbase_adjusted_planet_gain(
-                    simulator, p_idx, {key: lvl_to}, raw_gain=raw_g, before_totals=bef, after_totals=aft
+            if val_mode == POINTS_VALUATION_MODE:
+                gain = points_planet_gain(simulator, p_idx, {key: lvl_to}, before_totals=bef, after_totals=aft)
+            else:
+                raw_g = planet_delta_raw_gain(bef, aft, keep)
+                gain = (
+                    starbase_adjusted_planet_gain(
+                        simulator, p_idx, {key: lvl_to}, raw_gain=raw_g, before_totals=bef, after_totals=aft
+                    )
+                    if val_mode == "starbase"
+                    else raw_g
                 )
-                if val_mode == "starbase"
-                else raw_g
-            )
             levels[p_idx][key], totals[p_idx] = lvl_to, aft
         elif kind == "research" and key in ("r1", "r2"):
             r1, r2 = res.get("r1", 0) + (1 if key == "r1" else 0), res.get("r2", 0) + (1 if key == "r2" else 0)
             after_t = [simulator.planet_totals(i, levels[i], solar[i], r1, r2) for i in range(len(planets))]
-            gain = _empire_smelt_and_raw_deltas(
-                len(planets), founded, totals, after_t, pig_stock, keep, starbase_mode=(val_mode == "starbase")
+            gain = (
+                points_research_gain(len(planets), founded, totals, after_t, keep)
+                if val_mode == POINTS_VALUATION_MODE
+                else empire_smelt_and_raw_deltas(
+                    len(planets), founded, totals, after_t, pig_stock, keep, starbase_mode=(val_mode == "starbase")
+                )
             )
             res[key], totals = lvl_to, after_t
         elif kind == "build" and 0 <= p_idx < len(planets):
@@ -336,12 +309,17 @@ def build_steps_payback_days(
             bef = totals[p_idx]
             solar[p_idx] += lvl_to
             aft = simulator.planet_totals(p_idx, levels[p_idx], solar[p_idx], res.get("r1", 0), res.get("r2", 0))
-            raw_g = _planet_delta_raw_gain(bef, aft, keep)
-            gain = (
-                starbase_adjusted_planet_gain(simulator, p_idx, {}, raw_gain=raw_g, before_totals=bef, after_totals=aft)
-                if val_mode == "starbase"
-                else raw_g
-            )
+            if val_mode == POINTS_VALUATION_MODE:
+                gain = points_planet_gain(simulator, p_idx, {}, before_totals=bef, after_totals=aft)
+            else:
+                raw_g = planet_delta_raw_gain(bef, aft, keep)
+                gain = (
+                    starbase_adjusted_planet_gain(
+                        simulator, p_idx, {}, raw_gain=raw_g, before_totals=bef, after_totals=aft
+                    )
+                    if val_mode == "starbase"
+                    else raw_g
+                )
             totals[p_idx] = aft
         replay_pb = step_payback_days_for_report(
             price_weights=price_w, cost=simulator.cost[s_id], gain=gain, duration_hours=dur_hr
@@ -365,23 +343,25 @@ def flow_building_gain_and_energy(
     level: int,
     energy_steps_fn: Callable[[SimulatorView, int, Sequence[float]], list[int]],
 ) -> tuple[Vec4, list[int] | None]:
-    """Compute Starbase-adjusted production gain and optional energy enablers for a flow building."""
+    """Compute Starbase/Points/Merchant production gain and optional energy enablers for a flow building."""
     totals = sim.changed_totals(planet, {key: level})
-    after = planet_hourly_output(totals)
-    before = sim.output[planet]
-    raw_gain: Vec4 = (
-        sim.keep[0] * (after[1] - before[1]),
-        sim.keep[1] * (after[2] - before[2]),
-        sim.keep[2] * (after[3] - before[3]),
-        sim.keep[3] * (after[4] - before[4]),
-    )
-    gain = (
-        starbase_adjusted_planet_gain(
-            sim, planet, {key: level}, raw_gain=raw_gain, before_totals=sim.totals[planet], after_totals=totals
+    if sim.valuation_mode == POINTS_VALUATION_MODE:
+        gain = points_planet_gain(sim, planet, {key: level}, before_totals=sim.totals[planet], after_totals=totals)
+    else:
+        after, before = planet_hourly_output(totals), sim.output[planet]
+        raw_gain: Vec4 = (
+            sim.keep[0] * (after[1] - before[1]),
+            sim.keep[1] * (after[2] - before[2]),
+            sim.keep[2] * (after[3] - before[3]),
+            sim.keep[3] * (after[4] - before[4]),
         )
-        if sim.valuation_mode == "starbase"
-        else raw_gain
-    )
+        gain = (
+            starbase_adjusted_planet_gain(
+                sim, planet, {key: level}, raw_gain=raw_gain, before_totals=sim.totals[planet], after_totals=totals
+            )
+            if sim.valuation_mode == "starbase"
+            else raw_gain
+        )
     return gain, (energy_steps_fn(sim, planet, totals) if key in PATH_MINE_KEYS else None)
 
 

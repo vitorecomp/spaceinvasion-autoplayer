@@ -13,6 +13,7 @@ from backend.planner.ai._payback_sim import (
     evaluate_offer_with_payback,
     starbase_colony_output,
 )
+from backend.planner.ai._points_valuation import POINTS_VALUATION_MODE, points_planet_gain
 from backend.planner.ai._sim_types import (
     Blocker,
     PriorityKey,
@@ -59,18 +60,20 @@ def value_of(values: Vec4, amounts: Sequence[float]) -> float:
 
 def planet_gain(sim: SimulatorView, planet: int, changes: Mapping[str, int], *, extra_solar: int = 0) -> Vec4:
     """Compute net hourly resource gain from applying ``changes`` (plus optional ``extra_solar``) on ``planet``."""
-    if extra_solar > 0:
-        merged = dict(sim.levels[planet])
-        for k, v in changes.items():
-            merged[k] = int(v)
-        after_totals = sim.planet_totals(
-            planet, merged, sim.solar[planet] + extra_solar, sim.research["r1"], sim.research["r2"]
+    after_totals = (
+        sim.planet_totals(
+            planet,
+            {**sim.levels[planet], **{k: int(v) for k, v in changes.items()}},
+            sim.solar[planet] + extra_solar,
+            sim.research["r1"],
+            sim.research["r2"],
         )
-    else:
-        after_totals = sim.changed_totals(planet, changes)
-    after = planet_hourly_output(after_totals)
-    before = sim.output[planet]
-    keep = sim.keep
+        if extra_solar > 0
+        else sim.changed_totals(planet, changes)
+    )
+    if sim.valuation_mode == POINTS_VALUATION_MODE:
+        return points_planet_gain(sim, planet, changes, before_totals=sim.totals[planet], after_totals=after_totals)
+    after, before, keep = planet_hourly_output(after_totals), sim.output[planet], sim.keep
     b10_atk = (
         b10_slot_gain_vec(
             sim.problem,
@@ -167,16 +170,15 @@ def collect_enablers(
                     if step >= 0:
                         candidates.append(step)
         elif len(blocker) == 4:
+            owner, level = blocker[1], blocker[3]
             if reason == "level":
-                owner = blocker[1]
-                req_key = str(blocker[2])
-                level = blocker[3]
-                chain = sim.research_chains.get(req_key) if owner < 0 else sim.build_chains[owner].get(req_key)
+                chain = (
+                    sim.research_chains.get(str(blocker[2]))
+                    if owner < 0
+                    else sim.build_chains[owner].get(str(blocker[2]))
+                )
             else:
-                owner = blocker[1]
-                pos = int(blocker[2])
-                level = blocker[3]
-                chain = sim.build_chains[owner].get(WAREHOUSE_KEYS[pos])
+                chain = sim.build_chains[owner].get(WAREHOUSE_KEYS[int(blocker[2])])
             if chain is not None:
                 for step in sim.chain_steps[chain][sim.next_step[chain] :]:
                     if sim.level_to[step] > level:
@@ -360,7 +362,13 @@ def offer_step(
         gain = planet_gain(sim, bundle_planet, changes, extra_solar=extra_solar)
     added = value_of(values, gain)
     own_hours = other_hours = 0.0
-    if added > 0.0 or urgent > 0.0 or (sim.payback_window_hours > 0.0 and sim.is_economy_step[step]):
+    need_dur = (
+        added > 0.0
+        or urgent > 0.0
+        or sim.valuation_mode == POINTS_VALUATION_MODE
+        or (sim.payback_window_hours > 0.0 and sim.is_economy_step[step])
+    )
+    if need_dur:
         own_hours = sim.duration(step)
         queue = sim.queue[step]
         other_hours = sum(sim.duration(enabler) for enabler in enablers if sim.queue[enabler] == queue)

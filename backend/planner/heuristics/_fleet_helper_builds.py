@@ -12,6 +12,7 @@ from backend.core.hostile_alerts import is_hostile_attack_alert
 from backend.core.model import GameState, PlanetState
 from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end
 from backend.core.spy_hygiene import check_spy_probe_hygiene, extract_recent_spy_launch_map
+from backend.core.standing_save_slots import append_standing_save_relaunch_hold
 from backend.planner.heuristics._common import (
     _norm_planet_type,
     _parse_gal_sys_pos,
@@ -144,12 +145,8 @@ def _build_colony_ship_action(
     total_s8_slots = sum(
         max(
             0,
-            ctx.max_slots_for(p)
-            - (
-                min(ctx.res_spy_cfg_pre, max(0, ctx.max_slots_for(p) - 1))
-                if _safe_strategy_int(p.ships.get("s10", 0), 0) > 0
-                else 0
-            ),
+            (eff_s := max(0, ctx.max_slots_for(p) - ctx.save_res_for(p)))
+            - (min(ctx.res_spy_cfg_pre, max(0, eff_s - 1)) if _safe_strategy_int(p.ships.get("s10", 0), 0) > 0 else 0),
         )
         for p in slot_planets
     )
@@ -296,6 +293,8 @@ def _enqueue_colony_probe_candidate(
     if probe_planet is None:
         return
     max_spy_slots_col = ctx.max_slots_for(probe_planet)
+    save_res_col = ctx.save_res_for(probe_planet)
+    max_non_save_col = max(0, max_spy_slots_col - save_res_col)
     used_spy_col = ctx.used_slots_for(probe_planet)
     p_gal_c, p_sys_c, p_pos_c = _parse_gal_sys_pos(probe_planet.coords)
     phys_dist_col = (
@@ -303,7 +302,7 @@ def _enqueue_colony_probe_candidate(
     )
     zone_prio = 0 if 7 <= pos <= 12 else (1 if 4 <= pos <= 6 else (2 if 13 <= pos <= 16 else 3))
     can_exec_pcol = bool(
-        (cfg.allow_galaxy_scan or cfg.allow_colonize) and ctx.pools.has_probes and used_spy_col < max_spy_slots_col
+        (cfg.allow_galaxy_scan or cfg.allow_colonize) and ctx.pools.has_probes and used_spy_col < max_non_save_col
     )
     pcol_reason = (
         f"Probe free slot {norm_coords} (pos {pos}, {grade_info['orbital_zone']}) "
@@ -313,6 +312,8 @@ def _enqueue_colony_probe_candidate(
         pcol_reason += " [Hold: No Spy probes (s10) stationed on designated spy colony]"
     elif used_spy_col >= max_spy_slots_col:
         pcol_reason += f" [Hold: Fleet slots full ({used_spy_col}/{max_spy_slots_col} in flight)]"
+    elif save_res_col > 0 and used_spy_col >= max_non_save_col:
+        pcol_reason = append_standing_save_relaunch_hold(pcol_reason, used_spy_col, max_spy_slots_col, save_res_col)
     elif not (cfg.allow_galaxy_scan or cfg.allow_colonize):
         pcol_reason += " [Hold: allow_galaxy_scan/allow_colonize disabled in Config]"
     colony_spy_actions.append(

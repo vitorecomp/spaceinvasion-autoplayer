@@ -10,7 +10,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-from backend.core.economy_stacking import classify_stacking_reading, parse_multi_production_win_text
+from backend.core.economy_stacking import (
+    classify_stacking_reading,
+    parse_multi_production_win_text,
+    reading_active_bucket_and_factor,
+)
 from backend.core.model import EnergyBalance, GameState, PlannedAction, PlanetState, Resources
 from backend.parsing.pages import parse_economy_stacking_reading
 from backend.runtime.bridge import GameApiBridge
@@ -123,6 +127,9 @@ class _SubmitButton:
         self._drv = drv
 
     def is_displayed(self) -> bool:
+        return True
+
+    def is_enabled(self) -> bool:
         return True
 
     def click(self) -> None:
@@ -576,6 +583,139 @@ class TestStackingCheck(unittest.TestCase):
                 self.assertEqual(driver.probe_calls, 73)
             finally:
                 bridge.close()
+
+    def test_first_reading_after_boot_and_timer_required_never_trigger_on_global_time(self) -> None:
+        # globalTime=28 with prodLeft=null and eventLeft=null is NEVER an active boost, even if a table row exists.
+        no_timer_html = _economy_html(
+            multi_row=("+ Production bonus", "x1", 0, 0, 0, 0),
+            prod_left=None,
+            event_left=None,
+            global_time=28,
+        )
+        no_timer_r = parse_economy_stacking_reading(no_timer_html)
+        assert no_timer_r is not None
+        self.assertEqual(no_timer_r["eco_overview"]["global_time"], 28)
+        self.assertEqual(reading_active_bucket_and_factor(no_timer_r), (None, 1))
+
+        # First reading after an API boot is always baseline-only (never records a boost start even with prod_left > 0).
+        active_first_html = _economy_html(prod_left=3600, global_time=28)
+        clock = [datetime(2026, 11, 29, 18, 58, 13, tzinfo=timezone.utc).timestamp()]
+        mono = [100.0]
+        driver = _StackingDriver(
+            tm_before="", tm_after="", econ_pages=[active_first_html, no_timer_html, no_timer_html]
+        )
+        client = _StackingClient(driver, now_ts=clock[0])
+
+        with (
+            tempfile.TemporaryDirectory() as td,
+            mock.patch("time.time", side_effect=lambda: clock[0]),
+            mock.patch("time.monotonic", side_effect=lambda: mono[0]),
+        ):
+            cfg = Path(td) / "cfg.json"
+            cfg.write_text(json.dumps({"planner_mode": "priority"}), encoding="utf-8")
+            bridge = GameApiBridge(
+                config_path=cfg,
+                db_path=Path(td) / "sc_boot.db",
+                log_dir=None,
+                client_factory=lambda _p: client,
+                ensure_session_fn=lambda: None,
+            )
+            bridge.ctx.last_state = client._state
+            bridge.ctx.last_state_ts = clock[0]
+            try:
+                assert bridge.ctx.db is not None
+                clock[0] += 61.0
+                bridge.handle_command({"command": "navigate", "action": "internalEconomy"})
+                bridge.handle_command({"command": "navigate", "action": "internalEconomy"})
+                meta_st = bridge.ctx.db.load_meta_json("economy_stacking_state")
+                assert isinstance(meta_st, dict)
+                self.assertNotIn("active_detection", meta_st)
+                self.assertIn("baseline", meta_st)
+
+                clock[0] += 700.0
+                mono[0] += 700.0
+                with mock.patch.object(bridge.plan_assembly, "plan_with_context", return_value=[]):
+                    bridge.handle_command({"command": "tick_once", "dry_run": False})
+                ah = [a for a in bridge.ctx.db.get_recent_actions(limit=20) if a.get("kind") == "STACKING_CHECK"]
+                self.assertEqual(ah, [])
+                self.assertEqual(len(bridge.handle_command({"command": "notifications_list"})["items"]), 0)
+            finally:
+                bridge.close()
+
+    def test_inconclusive_without_boost_day_is_info_stored_as_read_and_defers_boot_probation(self) -> None:
+        base_html = _economy_html(prod_left=None, event_left=None, global_time=28)
+        inconcl_html = _economy_html(prod_left=None, event_left=None, global_time=28)
+        boot_ts = datetime(2026, 11, 29, 18, 58, 13, tzinfo=timezone.utc).timestamp()
+        clock = [boot_ts]
+        mono = [200.0]
+
+        for boost_day, exp_sev, exp_status, exp_unread in (
+            ("", "info", "read", 0),
+            ("2026-12-16T14:00:00Z", "warning", "unread", 1),
+        ):
+            clock[0] = boot_ts
+            mono[0] = 200.0
+            driver = _StackingDriver(tm_before="", tm_after="", econ_pages=[base_html, inconcl_html])
+            client = _StackingClient(driver, now_ts=boot_ts)
+            with (
+                tempfile.TemporaryDirectory() as td,
+                mock.patch("time.time", side_effect=lambda: clock[0]),
+                mock.patch("time.monotonic", side_effect=lambda: mono[0]),
+            ):
+                cfg = Path(td) / "cfg.json"
+                cfg_data: dict[str, object] = {"planner_mode": "priority"}
+                if boost_day:
+                    cfg_data["boost_day_start_utc"] = boost_day
+                cfg.write_text(json.dumps(cfg_data), encoding="utf-8")
+                bridge = GameApiBridge(
+                    config_path=cfg,
+                    db_path=Path(td) / "sc_quiet.db",
+                    log_dir=None,
+                    client_factory=lambda _p: client,
+                    ensure_session_fn=lambda: None,
+                )
+                bridge.ctx.last_state = client._state
+                bridge.ctx.last_state_ts = boot_ts
+                try:
+                    assert bridge.ctx.db is not None
+                    # Seed a stale passive detection from 61s earlier: must wait out boot probation first.
+                    bridge.ctx.db.save_meta_json(
+                        "economy_stacking_state",
+                        {
+                            "active_detection": {
+                                "detection_id": f"2026-11-29:{int(boot_ts)}:normal",
+                                "source": "eco_overview",
+                                "bucket": "normal",
+                                "started_ts": boot_ts - 61.0,
+                                "detected_ts": boot_ts - 61.0,
+                                "last_attempt_ts": 0.0,
+                                "attempts": 0,
+                                "completed": False,
+                            }
+                        },
+                        ts=boot_ts - 61.0,
+                    )
+                    clock[0] = boot_ts + 90.0
+                    mono[0] += 120.0
+                    with mock.patch.object(bridge.plan_assembly, "plan_with_context", return_value=[]):
+                        bridge.handle_command({"command": "tick_once", "dry_run": False})
+                        self.assertEqual(driver.econ_navs, 0)
+
+                        # After 10m boot probation ends, inconclusive check classifies & follows boost_day rule.
+                        clock[0] = boot_ts + 620.0
+                        mono[0] += 600.0
+                        bridge.handle_command({"command": "tick_once", "dry_run": False})
+                        self.assertEqual(driver.econ_navs, 1)
+
+                    nl = bridge.handle_command({"command": "notifications_list"})
+                    sc_notifs = [n for n in nl["items"] if n.get("category") == "stacking_check"]
+                    self.assertEqual(len(sc_notifs), 1)
+                    self.assertEqual(sc_notifs[0]["severity"], exp_sev)
+                    self.assertEqual(sc_notifs[0]["status"], exp_status)
+                    self.assertEqual(nl["unread_count"], exp_unread)
+                    self.assertIn("prodLeft/eventLeft", sc_notifs[0]["message"])
+                finally:
+                    bridge.close()
 
 
 if __name__ == "__main__":

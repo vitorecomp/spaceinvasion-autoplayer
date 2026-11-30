@@ -20,14 +20,27 @@ from backend.core.browser_restart import (
 )
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome, consume_last_browser_login_outcome
-from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
+from backend.runtime.bridge._browser_restart_status import ledger_total_pages
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_BROWSER_RESTART, record_runtime_event
+from backend.runtime.bridge._session_loss_breadcrumb import (
+    apply_session_loss_breadcrumb_details,
+    build_session_loss_breadcrumb,
+    clear_session_loss_breadcrumb_state,
+    consume_pending_session_loss_breadcrumb,
+)
 from backend.runtime.bridge.universe_guard import UniverseMismatchError
-from backend.session.auth import AntiBotChallengeError, delete_saved_session_cookies
+from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, delete_saved_session_cookies
+from backend.session.client import RateLimitError
 
 _LOGGER = logging.getLogger(__name__)
+_ENSURE_SESSION_FAILURE_ERRORS: tuple[type[BaseException], ...] = (
+    AntiBotChallengeError,
+    SpaceInvasionAuthError,
+    UniverseMismatchError,
+    *BRIDGE_RUNTIME_ERRORS,
+)
 
 
 class _SessionLifecycle(Protocol):
@@ -103,15 +116,17 @@ def extract_login_flags(login_meta: Mapping[str, object]) -> tuple[bool | None, 
     return None, None
 
 
-def record_startup_browser_login(ctx: BridgeContext, lifecycle: _SessionLifecycle) -> None:
+def record_startup_browser_login(ctx: BridgeContext, lifecycle: _SessionLifecycle) -> bool:
     """Persist `last_login_ts` if `bin/game_api.py` performed a fresh login before bridge construction."""
     meta = consume_last_browser_login_outcome()
     if not isinstance(meta, Mapping) or not bool(meta.get("performed")):
-        return
+        return False
     login_ts = safe_api_float(meta.get("ts"), 0.0) or time.time()
     if login_ts > ctx.browser_restart.last_login_ts:
         ctx.browser_restart.last_login_ts = login_ts
         lifecycle.persist_runtime_state()
+        return True
+    return False
 
 
 def record_session_relogin_outcome(
@@ -124,6 +139,7 @@ def record_session_relogin_outcome(
     login_seconds: float | None,
     form_submitted: bool | None,
     portal_session_reused: bool | None,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> None:
     """Record `session_relogin` without touching restart timers; emit bell alert from 3rd loss in 12h."""
     br = ctx.browser_restart
@@ -152,6 +168,7 @@ def record_session_relogin_outcome(
         "portal_session_reused": portal_session_reused,
         "login_method": method_str,
     }
+    apply_session_loss_breadcrumb_details(details, breadcrumb)
     record_runtime_event(
         ctx,
         EVENT_SESSION_RELOGIN,
@@ -160,6 +177,7 @@ def record_session_relogin_outcome(
         details=details,
         ts=attempt_ts,
     )
+    clear_session_loss_breadcrumb_state(ctx)
     if ctx.db is not None:
         try:
             recent = ctx.db.get_runtime_events(
@@ -212,25 +230,29 @@ def record_session_relogin_failure(
     elapsed_s: float,
     pages_loaded: int,
     now_ts: float,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> None:
     """Record a failed unchanged-boot relogin without mutating restart schedule timers."""
     err_clean = bounded_api_str(redact_text(str(exc)), default="session relogin failed")
     ctx.browser_restart.last_error = err_clean[:256]
+    details: dict[str, object] = {
+        "fresh_login": True,
+        "boot_id_unchanged": True,
+        "result": RESULT_FAILED,
+        "elapsed_seconds": round(max(0.0, elapsed_s), 2),
+        "pages_loaded": max(0, int(pages_loaded)),
+        "error": redact_text(err_clean)[:256],
+    }
+    apply_session_loss_breadcrumb_details(details, breadcrumb)
     record_runtime_event(
         ctx,
         EVENT_SESSION_RELOGIN,
         source="session_loss",
         message=redact_text(f"Session relogin failed: {err_clean}"),
-        details={
-            "fresh_login": True,
-            "boot_id_unchanged": True,
-            "result": RESULT_FAILED,
-            "elapsed_seconds": round(max(0.0, elapsed_s), 2),
-            "pages_loaded": max(0, int(pages_loaded)),
-            "error": redact_text(err_clean)[:256],
-        },
+        details=details,
         ts=now_ts,
     )
+    clear_session_loss_breadcrumb_state(ctx)
     if isinstance(exc, AntiBotChallengeError):
         lifecycle.record_antibot_pause(exc)
     elif not isinstance(exc, UniverseMismatchError):
@@ -241,22 +263,45 @@ def record_session_relogin_failure(
 
 def run_ensure_session_with_tracking(
     ctx: BridgeContext,
-    lifecycle: _SessionLifecycle,
+    lifecycle: _SessionFailureLifecycle,
     *,
     fresh_mode: bool,
     clear_latch_fn: Callable[[BridgeContext], None],
 ) -> None:
-    """Invoke `ensure_session_fn()` while tracking relogin telemetry when a login actually occurs."""
-    before_pages = ledger_restart_pages()
+    """Invoke `ensure_session_fn()` while tracking relogin telemetry (successes and failures)."""
+    before_pages = ledger_total_pages()
     start_m = time.monotonic()
     attempt_ts = time.time()
-    with capture_browser_login_outcome() as login_meta:
-        ctx.ensure_session_fn()
+    pending_bc = consume_pending_session_loss_breadcrumb(ctx)
+    breadcrumb = (
+        pending_bc if pending_bc is not None else build_session_loss_breadcrumb(ctx, command_kind="ensure_session")
+    )
+    try:
+        with capture_browser_login_outcome() as login_meta:
+            ctx.ensure_session_fn()
+    except RateLimitError:
+        raise
+    except _ENSURE_SESSION_FAILURE_ERRORS as exc:
+        if fresh_mode:
+            elapsed_s = max(0.0, time.monotonic() - start_m)
+            pages_loaded = max(0, ledger_total_pages() - before_pages)
+            record_session_relogin_failure(
+                ctx,
+                lifecycle,
+                exc=exc,
+                elapsed_s=elapsed_s,
+                pages_loaded=pages_loaded,
+                now_ts=attempt_ts + elapsed_s,
+                breadcrumb=breadcrumb,
+            )
+        else:
+            clear_session_loss_breadcrumb_state(ctx)
+        raise
     if fresh_mode:
         clear_latch_fn(ctx)
     if bool(login_meta.get("performed")):
         elapsed_s = max(0.0, time.monotonic() - start_m)
-        pages_loaded = max(0, ledger_restart_pages() - before_pages)
+        pages_loaded = max(0, ledger_total_pages() - before_pages)
         form_sub, portal_reused = extract_login_flags(login_meta)
         if fresh_mode:
             record_session_relogin_outcome(
@@ -268,10 +313,14 @@ def run_ensure_session_with_tracking(
                 login_seconds=round(elapsed_s, 3),
                 form_submitted=form_sub,
                 portal_session_reused=portal_reused,
+                breadcrumb=breadcrumb,
             )
         else:
+            clear_session_loss_breadcrumb_state(ctx)
             ctx.browser_restart.last_login_ts = attempt_ts + elapsed_s
             lifecycle.persist_runtime_state()
+    else:
+        clear_session_loss_breadcrumb_state(ctx)
 
 
 __all__ = [

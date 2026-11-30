@@ -2,31 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 import logging
 import time
 from typing import Protocol, TypeVar
 
-from backend.core.browser_restart import RESULT_FAILED, RESULT_RESTARTED
+from backend.core.browser_restart import RESULT_FAILED as RESULT_FAILED
 from backend.core.model import GameState
 from backend.core.page_purpose import RANK_ACTION, command_context, page_purpose
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._browser_ensure import capture_browser_login_outcome
 from backend.runtime.bridge._browser_restart_state import (
     _RestartLifecycle,
-    handle_restart_failure,
-    record_restart_outcome,
+    record_fresh_recovery_failure,
+    record_fresh_recovery_outcome,
 )
 from backend.runtime.bridge._browser_restart_status import ledger_restart_pages
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, expect_login_form_scope
-from backend.runtime.bridge._session_relogin import (
-    extract_login_flags,
-    record_session_relogin_failure,
-    record_session_relogin_outcome,
-    sync_fresh_login_disk_state,
+from backend.runtime.bridge._session_loss_breadcrumb import (
+    build_session_loss_breadcrumb,
+    consume_pending_session_loss_breadcrumb,
+    note_client_url_on_auth_error,
+    record_session_lost_breadcrumb,
 )
+from backend.runtime.bridge._session_relogin import sync_fresh_login_disk_state
 from backend.runtime.bridge.universe_guard import UniverseMismatchError, verify_or_stamp_live_universe
 from backend.session._browser_restart import (
     read_browser_container_boot_id,
@@ -104,10 +105,12 @@ def _perform_fresh_self_login_locked(
     reason: str,
     cur_boot: str,
     is_container_restart: bool,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> bool:
     attempt_ts = time.time()
     start_m = time.monotonic()
     before_pages = ledger_restart_pages()
+    eff_breadcrumb = dict(breadcrumb) if breadcrumb is not None else consume_pending_session_loss_breadcrumb(ctx)
     ctx.browser_restart.failed_fresh_login_boot_id = cur_boot or _ATTEMPTED_NO_BOOT_ID
     try:
         sync_fresh_login_disk_state(ctx.sessions_dir, ctx.account, enabled=True)
@@ -133,58 +136,37 @@ def _perform_fresh_self_login_locked(
         ctx.browser_restart.last_known_boot_id = after_boot or cur_boot or ctx.browser_restart.last_known_boot_id
         ctx.browser_restart.failed_fresh_login_boot_id = ""
         elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
-        if is_container_restart:
-            msg = (
-                f"Browser container self-restarted with fresh login and game session verified "
-                f"({pages_loaded} page(s), {elapsed_s:.1f}s)."
-            )
-            record_restart_outcome(
-                ctx,
-                lifecycle,
-                attempt_ts=end_ts,
-                reason=reason,
-                elapsed_s=elapsed_s,
-                pages_loaded=pages_loaded,
-                result=RESULT_RESTARTED,
-                message=msg,
-                fresh_login=True,
-                login_seconds=login_seconds,
-            )
-            ctx.invalidate_dashboard_cache()
-        else:
-            form_sub, portal_reused = extract_login_flags(login_meta)
-            record_session_relogin_outcome(
-                ctx,
-                lifecycle,
-                attempt_ts=end_ts,
-                elapsed_s=elapsed_s,
-                pages_loaded=pages_loaded,
-                login_seconds=login_seconds,
-                form_submitted=form_sub,
-                portal_session_reused=portal_reused,
-            )
+        record_fresh_recovery_outcome(
+            ctx,
+            lifecycle,
+            is_container_restart=is_container_restart,
+            reason=reason,
+            end_ts=end_ts,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            login_seconds=login_seconds,
+            login_meta=login_meta,
+            breadcrumb=eff_breadcrumb,
+        )
         return True
-    except RateLimitError:
+    except RateLimitError as exc:
         ctx.browser_restart.failed_fresh_login_boot_id = ""
+        if eff_breadcrumb is not None:
+            record_session_lost_breadcrumb(ctx, exc=exc, source="command", breadcrumb=eff_breadcrumb)
         raise
     except _RECOVERY_ERRORS as exc:
         elapsed_s, pages_loaded, end_ts = _restart_timing_metrics(start_m, before_pages, attempt_ts)
-        if is_container_restart:
-            handle_restart_failure(
-                ctx,
-                lifecycle,
-                exc=exc,
-                reason=reason,
-                elapsed_s=elapsed_s,
-                pages_loaded=pages_loaded,
-                now_ts=end_ts,
-                fresh_login=True,
-                login_seconds=None,
-            )
-        else:
-            record_session_relogin_failure(
-                ctx, lifecycle, exc=exc, elapsed_s=elapsed_s, pages_loaded=pages_loaded, now_ts=end_ts
-            )
+        record_fresh_recovery_failure(
+            ctx,
+            lifecycle,
+            is_container_restart=is_container_restart,
+            exc=exc,
+            reason=reason,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            end_ts=end_ts,
+            breadcrumb=eff_breadcrumb,
+        )
         raise
 
 
@@ -209,6 +191,7 @@ def detect_and_recover_self_restart_locked(
     *,
     reason: str = "self_restart",
     force_on_auth_error: bool = False,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> bool:
     """Recover ONCE under lock when fresh-login mode is enabled and the container restarted externally."""
     if not bool(ctx.strategy_config.browser_fresh_login_on_restart):
@@ -243,7 +226,13 @@ def detect_and_recover_self_restart_locked(
 
     is_container_restart = bool(cur_boot and (not last_boot or cur_boot != last_boot))
     return _perform_fresh_self_login_locked(
-        ctx, state_cache, lifecycle, reason=reason, cur_boot=cur_boot, is_container_restart=is_container_restart
+        ctx,
+        state_cache,
+        lifecycle,
+        reason=reason,
+        cur_boot=cur_boot,
+        is_container_restart=is_container_restart,
+        breadcrumb=breadcrumb,
     )
 
 
@@ -294,12 +283,14 @@ def run_with_single_fresh_login_recovery(
         if target is None:
             raise
         ctx, state_cache, lifecycle = target
+        if ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked"):
+            raise
+        breadcrumb = build_session_loss_breadcrumb(ctx, exc=exc)
         if (
             not bool(ctx.strategy_config.browser_fresh_login_on_restart)
-            or ctx.bot_control.get("captcha_blocked")
-            or ctx.bot_control.get("login_blocked")
             or ctx.browser_restart.failed_fresh_login_boot_id
         ):
+            record_session_lost_breadcrumb(ctx, exc=exc, source="command", breadcrumb=breadcrumb)
             raise
         recovered = detect_and_recover_self_restart_locked(
             ctx,
@@ -307,8 +298,10 @@ def run_with_single_fresh_login_recovery(
             lifecycle,
             reason="self_restart",
             force_on_auth_error=True,
+            breadcrumb=breadcrumb,
         )
         if not recovered:
+            record_session_lost_breadcrumb(ctx, exc=exc, source="command", breadcrumb=breadcrumb)
             raise
         return run_once_fn()
 
@@ -338,16 +331,20 @@ def fetch_sweep_step_with_guards(
     with command_context("galaxy_sweep", overwrite=False):
         try:
             with client_cm as client:
-                html, actual_gal, actual_sys, used_arrow = fetch_page_fn(
-                    ctx,
-                    client,
-                    step_idx=step_idx,
-                    cur_gal=cur_gal,
-                    cur_sys=cur_sys,
-                    priority=priority,
-                    pure_arrows=pure_arrows,
-                    on_intermediate=on_intermediate,
-                )
+                try:
+                    html, actual_gal, actual_sys, used_arrow = fetch_page_fn(
+                        ctx,
+                        client,
+                        step_idx=step_idx,
+                        cur_gal=cur_gal,
+                        cur_sys=cur_sys,
+                        priority=priority,
+                        pure_arrows=pure_arrows,
+                        on_intermediate=on_intermediate,
+                    )
+                except SpaceInvasionAuthError:
+                    note_client_url_on_auth_error(ctx, client)
+                    raise
                 if used_arrow:
                     counters.arrow_steps_used += 1
                 eff_max_g = observe_bounds_fn(client=client, html=html)
@@ -361,6 +358,7 @@ def fetch_sweep_step_with_guards(
                 on_publish_snapshot()
             return f"Anti-bot challenge detected: {ab_exc}"
         except (TwoFactorRequiredError, LoginRejectedError, SpaceInvasionAuthError) as auth_exc:
+            record_session_lost_breadcrumb(ctx, exc=auth_exc, source="galaxy_sweep")
             if bool(ctx.strategy_config.browser_fresh_login_on_restart):
                 lifecycle.record_login_pause(auth_exc)
                 if on_publish_snapshot is not None:

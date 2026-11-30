@@ -7,11 +7,7 @@ import logging
 import time
 from typing import Protocol
 
-from backend.core.browser_restart import (
-    RESULT_FAILED,
-    RESULT_RELAUNCHED_OLD_ENTRYPOINT,
-    RESULT_RESTARTED,
-)
+from backend.core.browser_restart import RESULT_FAILED, RESULT_RELAUNCHED_OLD_ENTRYPOINT, RESULT_RESTARTED
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._browser_restart_status import build_browser_restart_status
 from backend.runtime.bridge._context import BridgeContext
@@ -23,7 +19,16 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._ledgers_plan_eval import EVENT_BROWSER_RESTART, record_runtime_event
-from backend.runtime.bridge._session_relogin import hydrate_login_history_from_events
+from backend.runtime.bridge._session_loss_breadcrumb import (
+    apply_session_loss_breadcrumb_details,
+    clear_session_loss_breadcrumb_state,
+)
+from backend.runtime.bridge._session_relogin import (
+    extract_login_flags,
+    hydrate_login_history_from_events,
+    record_session_relogin_failure,
+    record_session_relogin_outcome,
+)
 from backend.runtime.bridge.universe_guard import UniverseMismatchError
 from backend.session.auth import AntiBotChallengeError
 
@@ -142,6 +147,7 @@ def record_restart_outcome(
     err_msg: str = "",
     fresh_login: bool = False,
     login_seconds: float | None = None,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> None:
     """Persist outcome fields on `ctx.browser_restart`, emit a `runtime_events` row, and flush state."""
     br = ctx.browser_restart
@@ -167,6 +173,7 @@ def record_restart_outcome(
     }
     if err_msg:
         details["error"] = redact_text(err_msg)[:256]
+    apply_session_loss_breadcrumb_details(details, breadcrumb)
     record_runtime_event(
         ctx,
         EVENT_BROWSER_RESTART,
@@ -175,6 +182,7 @@ def record_restart_outcome(
         details=details,
         ts=attempt_ts,
     )
+    clear_session_loss_breadcrumb_state(ctx)
     lifecycle.persist_runtime_state()
 
 
@@ -189,6 +197,7 @@ def handle_restart_failure(
     now_ts: float,
     fresh_login: bool = False,
     login_seconds: float | None = None,
+    breadcrumb: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Latch anti-bot/login gates cleanly after restart failure without retrying."""
     err_clean = bounded_api_str(redact_text(str(exc)), default="browser restart failed")
@@ -205,6 +214,7 @@ def handle_restart_failure(
         err_msg=err_clean,
         fresh_login=fresh_login,
         login_seconds=login_seconds,
+        breadcrumb=breadcrumb,
     )
     if isinstance(exc, AntiBotChallengeError):
         lifecycle.record_antibot_pause(exc)
@@ -296,10 +306,89 @@ def record_restart_success(
     )
 
 
+def record_fresh_recovery_outcome(
+    ctx: BridgeContext,
+    lifecycle: _RestartLifecycle,
+    *,
+    is_container_restart: bool,
+    reason: str,
+    end_ts: float,
+    elapsed_s: float,
+    pages_loaded: int,
+    login_seconds: float,
+    login_meta: Mapping[str, object],
+    breadcrumb: Mapping[str, object] | None,
+) -> None:
+    """Record either container-restart or unchanged-boot session-relogin success."""
+    if is_container_restart:
+        msg = f"Browser container self-restarted with fresh login and game session verified ({pages_loaded} page(s), {elapsed_s:.1f}s)."
+        record_restart_outcome(
+            ctx,
+            lifecycle,
+            attempt_ts=end_ts,
+            reason=reason,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            result=RESULT_RESTARTED,
+            message=msg,
+            fresh_login=True,
+            login_seconds=login_seconds,
+            breadcrumb=breadcrumb,
+        )
+        ctx.invalidate_dashboard_cache()
+        return
+    form_sub, portal_reused = extract_login_flags(login_meta)
+    record_session_relogin_outcome(
+        ctx,
+        lifecycle,
+        attempt_ts=end_ts,
+        elapsed_s=elapsed_s,
+        pages_loaded=pages_loaded,
+        login_seconds=login_seconds,
+        form_submitted=form_sub,
+        portal_session_reused=portal_reused,
+        breadcrumb=breadcrumb,
+    )
+
+
+def record_fresh_recovery_failure(
+    ctx: BridgeContext,
+    lifecycle: _RestartLifecycle,
+    *,
+    is_container_restart: bool,
+    exc: BaseException,
+    reason: str,
+    elapsed_s: float,
+    pages_loaded: int,
+    end_ts: float,
+    breadcrumb: Mapping[str, object] | None,
+) -> None:
+    """Record either container-restart or unchanged-boot session-relogin failure."""
+    if is_container_restart:
+        handle_restart_failure(
+            ctx,
+            lifecycle,
+            exc=exc,
+            reason=reason,
+            elapsed_s=elapsed_s,
+            pages_loaded=pages_loaded,
+            now_ts=end_ts,
+            fresh_login=True,
+            login_seconds=None,
+            breadcrumb=breadcrumb,
+        )
+        return
+    record_session_relogin_failure(
+        ctx, lifecycle, exc=exc, elapsed_s=elapsed_s, pages_loaded=pages_loaded, now_ts=end_ts, breadcrumb=breadcrumb
+    )
+
+
 __all__ = [
     "handle_restart_failure",
     "hydrate_browser_restart_state",
     "note_standing_save_launched",
+    "record_fresh_recovery_failure",
+    "record_fresh_recovery_outcome",
     "record_restart_outcome",
     "record_restart_success",
     "serialize_browser_restart_payload",

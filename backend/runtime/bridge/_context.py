@@ -263,6 +263,7 @@ class BridgeContext:
         self.last_drift_check_mono: float = 0.0
         self.ai_planner_latched: bool | None = None
         self.auto_handoff_last_ts: float = 0.0
+        self.stacking_boot_reading_seen: bool = False
         self.auto_handoff_consecutive_failures: int = 0
         self.inflight_browser_waiters: int = 0
         self.tracked_browser_lock = TrackedBrowserLock(self)

@@ -210,7 +210,7 @@ def _check_attack_holds(
         return replace(held, priced_rph=eff_priced)
     if not ctx.tutorial_fight_pending and not entry.res.is_zero():
         spy_r = slots.spy_res_for(ctx, origin) if slots is not None else 0
-        free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - spy_r)
+        free_u = max(0, ctx.max_slots_for(origin) - ctx.used_slots_for(origin) - ctx.save_res_for(origin) - spy_r)
         hub_held, adj_p, shadow = is_hub_slot_cost_held(
             state,
             origin.planet_id,

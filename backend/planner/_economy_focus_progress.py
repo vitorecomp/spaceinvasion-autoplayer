@@ -8,6 +8,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.economy_focus import (
     ECONOMY_FOCUS_GROWTH,
+    ECONOMY_FOCUS_RANK,
     resolve_economy_focus,
     resolve_growth_payback_days,
 )
@@ -179,6 +180,7 @@ def _extract_active_step_keys(plan_result: Mapping[str, object] | None) -> list[
 def _resolve_session_steps(
     session_state: Mapping[str, object] | None,
     *,
+    mode: str,
     co_run_id: int | None,
     growth_pb: float,
     active_keys: Sequence[str],
@@ -189,7 +191,8 @@ def _resolve_session_steps(
         prev_co = session_state.get("co_run_id")
         prev_co_i = int(prev_co) if isinstance(prev_co, int) and not isinstance(prev_co, bool) else None
         prev_pb = coerce_finite_float(session_state.get("growth_payback_days"), -1.0)
-        same_session = (prev_co_i == co_run_id) and abs(prev_pb - growth_pb) <= 1e-4
+        prev_mode = str(session_state.get("economy_focus") or ECONOMY_FOCUS_GROWTH).strip().lower()
+        same_session = (prev_mode == mode) and (prev_co_i == co_run_id) and abs(prev_pb - growth_pb) <= 1e-4
     if not track_growth_session:
         raw_seen = session_state.get("seen_steps") if isinstance(session_state, Mapping) else None
         kept = (
@@ -293,9 +296,10 @@ def compute_growth_buildout_progress(
     plan_total = len(active_keys)
     plan_remaining = max(0, plan_total - plan_done)
 
-    track_growth = mode == ECONOMY_FOCUS_GROWTH and plan_matches_focus
+    track_growth = mode in (ECONOMY_FOCUS_GROWTH, ECONOMY_FOCUS_RANK) and plan_matches_focus
     seen_steps, n90, n100 = _resolve_session_steps(
         session_state,
+        mode=mode,
         co_run_id=co_run_id,
         growth_pb=growth_pb,
         active_keys=active_keys,
@@ -325,6 +329,7 @@ def compute_growth_buildout_progress(
     )
     updated_session: dict[str, object] = (
         {
+            "economy_focus": mode,
             "co_run_id": co_run_id,
             "growth_payback_days": growth_pb,
             "seen_steps": sorted(seen_steps),

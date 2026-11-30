@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 import time
 
 from backend.core.config import StrategyConfig
-from backend.core.economy_focus import is_growth_economy_focus
+from backend.core.economy_focus import is_growth_or_rank_economy_focus
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.planner import ai as ai_mod
 from backend.planner._urplasma_co import merge_ai_plan_research_rows
@@ -70,7 +70,7 @@ def _plan_hybrid_pre_actions(
         planned_research_rows=get_active_co_planned_research_rows(ctx),
         urplasma_lab_ledger=get_urplasma_lab_ledger_input(ctx, now_ts=now_wall),
         now_ts=now_wall,
-        include_starbase_sink=not is_growth_economy_focus(cfg),
+        include_starbase_sink=not is_growth_or_rank_economy_focus(cfg),
     )
     ai_actions = filter_demolish_actions(enriched_state, raw_ai_actions, active_plan_result)
     if record_conflicts and field_conflicts and on_upsert_field_conflict is not None:
@@ -139,6 +139,7 @@ def plan_hybrid_ai_actions(
         fleet_fn=plan_fleet_and_attack_actions,
         throttle_fn=plan_ai_blast_furnace_throttles,
     )
+    m_status = get_merchant_status(ctx, now_ts=now_wall)
     ai_actions, _loan_wait_snap = apply_growth_sink_and_record_loan_waits(
         ctx,
         enriched_state,
@@ -148,6 +149,7 @@ def plan_hybrid_ai_actions(
         fleet_actions=fleet_actions,
         planned_research_rows=merged_research_rows,
         prev_waits=prev_loan_waits,
+        merchant_status=m_status,
         now_ts=now_wall,
         persist=record_conflicts,
     )
@@ -173,6 +175,7 @@ def plan_hybrid_ai_actions(
         fleet_actions,
         throttle_actions,
         sp_status=sp_status,
+        merchant_status=m_status,
         now_wall=now_wall,
     )
 
@@ -187,6 +190,7 @@ def _finalize_hybrid_plan(
     throttle_actions: Sequence[PlannedAction],
     *,
     sp_status: Mapping[str, object] | None = None,
+    merchant_status: Mapping[str, object] | None = None,
     now_wall: float | None = None,
 ) -> list[PlannedAction]:
     eff_now = time.time() if now_wall is None else now_wall
@@ -211,7 +215,7 @@ def _finalize_hybrid_plan(
         *throttle_actions,
     ]
     pre.extend(plan_teleporter_pair_actions(enriched_state, cfg, existing_plan=pre))
-    m_status = get_merchant_status(ctx, now_ts=eff_now)
+    m_status = get_merchant_status(ctx, now_ts=eff_now) if merchant_status is None else merchant_status
     m_acts = plan_merchant_actions(
         enriched_state,
         cfg,

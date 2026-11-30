@@ -4,69 +4,33 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
+from dataclasses import replace
 import math
 
 from backend.core import catalog
 from backend.core.config import StrategyConfig
-from backend.core.model import GameState, PlanetState, is_in_flight_fleet_job
+from backend.core.model import GameState, PlanetState
 from backend.planner._boost_prep_plan import plan_boost_prep_furnace_lock_for_planet
 from backend.planner._starbase_prices import PriceVec4
-from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._common import _safe_strategy_float, _safe_strategy_int
 from backend.planner.heuristics._furnace_ai_adaptive import (
     _adaptive_colony_smelt_decision,
     _AdaptiveEmpireContext,
-    _build_adaptive_empire_context,
 )
-from backend.planner.heuristics._furnace_jit_value import JitValueContext, annotate_held_save_step
+from backend.planner.heuristics._furnace_jit_value import annotate_held_save_step
+from backend.planner.heuristics._furnace_rank import (
+    filter_rank_non_starbase_actions,
+    resolve_rank_colony_smelt,
+)
 from backend.planner.heuristics._furnace_starbase_pig import finalize_ai_furnace_decision
-from backend.planner.heuristics._furnace_starvation import extract_externally_funded_pig_pids
+from backend.planner.heuristics._furnace_starvation import (
+    EmpirePoolContext as _EmpirePoolContext,
+)
+from backend.planner.heuristics._furnace_starvation import (
+    build_ai_colony_contexts,
+)
 from backend.planner.heuristics._furnace_surplus import _sum_action_cost
 from backend.planner.heuristics._types import BLAST_FURNACE, METAL_OVERFLOW_RESUME_PCT, PlannedAction
-
-
-@dataclass(frozen=True)
-class _EmpirePoolContext:
-    """Pooled empire smelting intent for non-adaptive multi-planet transport mode."""
-
-    reserved_step: PlannedAction | None = None
-    reserved_metal_gap: int = 0
-    reserved_pig_gap: int = 0
-    empire_wants_smelt: bool = False
-
-
-def _build_empire_pool_context(
-    state: GameState,
-    normal_planets: Sequence[PlanetState],
-    ready_ai: Sequence[PlannedAction],
-    reserved_step: PlannedAction | None,
-) -> _EmpirePoolContext:
-    empire_metal_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "metal", 0), 0)) for p in normal_planets)
-    empire_pig_stock = sum(max(0, _safe_strategy_int(getattr(p.resources, "pig_iron", 0), 0)) for p in normal_planets)
-    for fq in getattr(state, "active_queues", None) or ():
-        if not is_in_flight_fleet_job(fq) or getattr(fq, "cargo", None) is None:
-            continue
-        fq_txt = (
-            f"{_safe_strategy_str(getattr(fq, 'name', ''))} {_safe_strategy_str(getattr(fq, 'detail', ''))}".lower()
-        )
-        if "hostile" in fq_txt or "enemy" in fq_txt:
-            continue
-        if any(tok in fq_txt for tok in ("transport", "station", "return")):
-            empire_metal_stock += max(0, _safe_strategy_int(getattr(fq.cargo, "metal", 0), 0))
-            empire_pig_stock += max(0, _safe_strategy_int(getattr(fq.cargo, "pig_iron", 0), 0))
-
-    avail_empire_metal = max(0, empire_metal_stock - _sum_action_cost(ready_ai, "metal"))
-    avail_empire_pig = max(0, empire_pig_stock - _sum_action_cost(ready_ai, "pig_iron"))
-    if reserved_step is None:
-        return _EmpirePoolContext()
-    reserved_metal_gap = max(0, max(0, _safe_strategy_int(reserved_step.cost.metal, 0)) - avail_empire_metal)
-    reserved_pig_gap = max(0, max(0, _safe_strategy_int(reserved_step.cost.pig_iron, 0)) - avail_empire_pig)
-    return _EmpirePoolContext(
-        reserved_step=reserved_step,
-        reserved_metal_gap=reserved_metal_gap,
-        reserved_pig_gap=reserved_pig_gap,
-        empire_wants_smelt=reserved_metal_gap > 0,
-    )
 
 
 def _resolve_colony_smelt_intent(
@@ -88,8 +52,23 @@ def _resolve_colony_smelt_intent(
     bf_pig_used_full: float,
     idle_complete: bool = False,
     prod_ratio: float = 1.0,
+    rank_demand_only: bool = False,
 ) -> tuple[bool, PlannedAction | None, int, int, str | None, str, bool]:
     extra_energy = int(math.ceil(catalog.mine_energy_needed(BLAST_FURNACE, b2_lvl) * (100 - cur_b2_pct) / 100.0))
+    if rank_demand_only and adaptive_ctx is not None:
+        return resolve_rank_colony_smelt(
+            planet,
+            adaptive_ctx,
+            waiting_ai=waiting_ai,
+            ready_ai=ready_ai,
+            e_prod=e_prod,
+            e_used=e_used,
+            extra_energy=extra_energy,
+            cur_b2_pct=cur_b2_pct,
+            metal_is_full=metal_is_full,
+            bf_pig_used_full=bf_pig_used_full,
+        )
+
     if idle_complete and not metal_is_full:
         energy_ok = (e_prod <= 0 and e_used <= 0) or (e_prod - e_used) >= extra_energy
         ready_pig = _sum_action_cost([a for a in ready_ai if a.planet_id == planet.planet_id], "pig_iron")
@@ -216,6 +195,7 @@ def _plan_single_colony_ai_throttle(
     ready_ai: Sequence[PlannedAction],
     idle_complete_pids: AbstractSet[int] = frozenset(),
     toggles_24h_map: Mapping[int, int] | None = None,
+    rank_demand_only: bool = False,
 ) -> PlannedAction | None:
     b2_lvl = planet.building_level(BLAST_FURNACE)
     was_overflow_paused = planet.planet_id in overflow_paused_set
@@ -224,8 +204,9 @@ def _plan_single_colony_ai_throttle(
             cleared_overflow_pids.add(planet.planet_id)
         return None
 
-    rates = getattr(planet, "economy_rates", None) or {}
-    cur_b2_pct = max(0, min(100, _safe_strategy_int(rates.get("resource2", 100), 100)))
+    cur_b2_pct = max(
+        0, min(100, _safe_strategy_int((getattr(planet, "economy_rates", None) or {}).get("resource2", 100), 100))
+    )
     e_prod = _safe_strategy_int(getattr(planet.energy, "produced", 0), 0)
     e_used = _safe_strategy_int(getattr(planet.energy, "used", 0), 0)
     res_pig, res_met = _safe_strategy_int(planet.resources.pig_iron, 0), _safe_strategy_int(planet.resources.metal, 0)
@@ -255,6 +236,7 @@ def _plan_single_colony_ai_throttle(
         bf_pig_used_full=bf_pig_used_full,
         idle_complete=planet.planet_id in idle_complete_pids,
         prod_ratio=prod_ratio,
+        rank_demand_only=rank_demand_only,
     )
     step_lbl = active_step.target_name if active_step is not None else "next step"
     target_pct, prio, reason = _format_binary_ai_intent(
@@ -323,49 +305,46 @@ def _run_ai_colony_throttles(
     value_weights: PriceVec4 = (0.0, 1.0, 1.0, 0.2),
     toggles_24h_map: Mapping[int, int] | None = None,
     fleet_actions: Sequence[PlannedAction] = (),
+    rank_demand_only: bool = False,
 ) -> list[PlannedAction]:
     adaptive = bool(getattr(cfg, "ai_adaptive_execution", False))
     speedup = max(1.0, _safe_strategy_float(getattr(state, "speedup_factor", 1.0), 1.0))
     ai_steps = [a for a in ai_actions if a.kind in ("BUILD", "WAIT_RESOURCES", "RESEARCH")]
+    if rank_demand_only:
+        ai_steps = filter_rank_non_starbase_actions(ai_steps)
     ready_ai = [a for a in ai_steps if a.executable_now]
     waiting_ai = [a for a in ai_steps if not a.executable_now and not a.missing.is_zero()]
-    use_empire_pool = bool(cfg.allow_transport and cfg.allow_multi_planet) and not adaptive
-    empire_ctx = _build_empire_pool_context(
+    use_empire_pool = bool(cfg.allow_transport and cfg.allow_multi_planet) and not adaptive and not rank_demand_only
+    empire_ctx, adaptive_ctx, held_save_sink = build_ai_colony_contexts(
         state,
-        normal_planets if use_empire_pool else (),
-        ready_ai if use_empire_pool else (),
-        (waiting_ai[0] if waiting_ai else None) if use_empire_pool else None,
-    )
-    held_save_sink: dict[int, tuple[PlannedAction | None, str]] = {}
-    funded = extract_externally_funded_pig_pids(state, fleet_actions, inbound_cargo_by_planet)
-    jit_ctx = JitValueContext(
-        value_weights, ai_plan_result, False, pig_unprofitable, held_save_sink, funded, ref_now, events_map
-    )
-    adaptive_ctx = (
-        _build_adaptive_empire_context(
-            state,
-            normal_planets,
-            waiting_ai,
-            ready_ai,
-            ref_now,
-            inbound_cargo_by_planet=inbound_cargo_by_planet,
-            in_progress_rem_by_planet=in_progress_rem_by_planet,
-            in_progress_research_rem_seconds=in_progress_research_rem_seconds,
-            enable_donor_smelting=enable_donor_smelting,
-            enable_surplus_smelting=enable_surplus_smelting,
-            cfg=cfg,
-            ai_plan_result=ai_plan_result,
-            pig_unprofitable=pig_unprofitable,
-            starbase_value_saturated=starbase_value_saturated,
-            starbase_pig_weight=starbase_pig_weight,
-            jit_ctx=jit_ctx,
-        )
-        if adaptive
-        else None
+        normal_planets,
+        waiting_ai,
+        ready_ai,
+        cfg,
+        adaptive=adaptive,
+        use_empire_pool=use_empire_pool,
+        ref_now=ref_now,
+        events_map=events_map,
+        inbound_cargo_by_planet=inbound_cargo_by_planet,
+        in_progress_rem_by_planet=in_progress_rem_by_planet,
+        in_progress_research_rem_seconds=in_progress_research_rem_seconds,
+        enable_donor_smelting=enable_donor_smelting,
+        enable_surplus_smelting=enable_surplus_smelting,
+        ai_plan_result=ai_plan_result,
+        pig_unprofitable=pig_unprofitable,
+        starbase_value_saturated=starbase_value_saturated,
+        starbase_pig_weight=starbase_pig_weight,
+        value_weights=value_weights,
+        fleet_actions=fleet_actions,
+        rank_demand_only=rank_demand_only,
     )
     out: list[PlannedAction] = []
     for planet in target_planets:
-        locked, lock_act = plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
+        locked, lock_act = (
+            (False, None)
+            if rank_demand_only
+            else plan_boost_prep_furnace_lock_for_planet(state, planet, cfg, now_ts=ref_now)
+        )
         act = (
             lock_act
             if locked
@@ -385,6 +364,7 @@ def _run_ai_colony_throttles(
                 ready_ai=ready_ai,
                 idle_complete_pids=idle_complete_set,
                 toggles_24h_map=toggles_24h_map,
+                rank_demand_only=rank_demand_only,
             )
         )
         if act is not None:

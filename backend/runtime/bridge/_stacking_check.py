@@ -21,6 +21,7 @@ from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState, homeworld_planet_id
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
 from backend.parsing.pages import parse_economy_stacking_reading
+from backend.runtime.bridge._boot_probation import get_api_boot_ts, is_boot_probation_active
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
@@ -163,6 +164,11 @@ def _finalize_stacking_classification(
         verdict = classify_stacking_reading(baseline, after_reading, expected_factor=exp_factor)
     else:
         bucket, row_fac = reading_active_bucket_and_factor(after_reading)
+        no_timer_summary = "No active multi-production timer (prodLeft/eventLeft) found on internalEconomy."
+        missing_base_summary = (
+            "Outcome INCONCLUSIVE: multi-production active on Hub internalEconomy, "
+            "but no pre-boost baseline reading was recorded before boost start."
+        )
         verdict = {
             "outcome": "inconclusive",
             "decision": "INCONCLUSIVE",
@@ -171,10 +177,7 @@ def _finalize_stacking_classification(
             "subcheck_q3": "unknown",
             "after_total": after_reading.get("total_production"),
             "after_per_hour": after_reading.get("production_per_hour"),
-            "summary": (
-                "Outcome INCONCLUSIVE: multi-production active on Hub internalEconomy, "
-                "but no pre-boost baseline reading was recorded before boost start."
-            ),
+            "summary": no_timer_summary if bucket is None else missing_base_summary,
         }
 
     act_map["completed"] = True
@@ -196,6 +199,10 @@ def _finalize_stacking_classification(
     summary_msg = str(verdict.get("summary") or "Completed 1-minute stacking check.")
     outcome = str(verdict.get("outcome") or "inconclusive")
     decision = str(verdict.get("decision") or "INCONCLUSIVE")
+    boost_day_set = bool(str(ctx.strategy_config.boost_day_start_utc or "").strip())
+    quiet_inconclusive = outcome.strip().lower() == "inconclusive" and not boost_day_set
+    sev = "info" if quiet_inconclusive else "warning"
+    notif_status = "read" if quiet_inconclusive else "unread"
     if ctx.db is not None:
         ctx.db.record_action(
             ts=eff_now,
@@ -218,7 +225,8 @@ def _finalize_stacking_classification(
             title=f"Boost Stacking Check: Outcome {outcome} ({decision})",
             message=summary_msg,
             help_prompt="Verdict from 1-minute Hub internalEconomy reading (Page 18 decision table).",
-            severity="warning",
+            severity=sev,
+            status=notif_status,
             category="stacking_check",
             action_kind="STACKING_CHECK",
             planet_coords=hub_coords,
@@ -244,6 +252,13 @@ def record_economy_stacking_observed(
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
     hub_pid, hub_coords = _resolve_hub_target(ctx, state)
     cur = _load_stacking_state(ctx)
+    first_after_boot = not ctx.stacking_boot_reading_seen
+    ctx.stacking_boot_reading_seen = True
+    if first_after_boot:
+        changed, next_state = apply_baseline_reading_to_state(cur, reading, hub_planet_id=(hub_pid or None), ts=eff_now)
+        if changed:
+            _save_stacking_state(ctx, next_state, ts=eff_now)
+        return None
     bucket, row_fac = reading_active_bucket_and_factor(reading)
     if bucket is None:
         changed, next_state = apply_baseline_reading_to_state(cur, reading, hub_planet_id=(hub_pid or None), ts=eff_now)
@@ -332,6 +347,12 @@ def sync_stacking_check_if_due(
 
     raw_act_cur = cur.get("active_detection")
     act_upd = dict(raw_act_cur) if isinstance(raw_act_cur, Mapping) else {}
+    act_src = str(act_upd.get("source") or "")
+    started_ts = coerce_optional_finite_float(act_upd.get("started_ts")) or 0.0
+    if is_boot_probation_active(ctx, now_ts=eff_now) and (
+        act_src == "eco_overview" or started_ts < get_api_boot_ts(ctx)
+    ):
+        return False
     act_upd["attempts"] = coerce_int(act_upd.get("attempts"), 0) + 1
     act_upd["last_attempt_ts"] = eff_now
     cur_with_attempt = {**cur, "active_detection": act_upd}
