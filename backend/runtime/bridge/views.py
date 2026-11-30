@@ -25,6 +25,7 @@ from backend.runtime.bridge._views_assembly import (
     build_dashboard_payload_from_state,
     extract_snapshot_sections,
 )
+from backend.runtime.bridge._views_cache import get_cached_state_section_version
 from backend.runtime.bridge._views_fetch import fetch_live_dashboard_snapshot_locked, read_connection_meta
 from backend.runtime.bridge._views_health import (
     ViewHooks,
@@ -177,6 +178,8 @@ class DashboardViewService:
         ctx = self._ctx
         with get_rebuild_coordinator(ctx).build_lock:
             target_seq = current_dirty_seq(ctx)
+            pre_snap = ctx.snapshot_publisher.current()
+            base_gen = pre_snap.generation if pre_snap is not None else 0
             with timed_lock(ctx.state_lock, name="state_lock", caller="publish_snapshot.meta"):
                 port_open, in_game, current_url = (
                     refresh_live if refresh_live is not None else self._read_connection_meta()
@@ -202,17 +205,20 @@ class DashboardViewService:
                 bot_ctrl_dict = build_bot_control_payload_locked(ctx, self._hooks)
                 bot_seq = current_bot_status_seq(ctx)
             raw_state = dash_dict.get("state")
+            state_ver = get_cached_state_section_version(ctx, raw_state)
             sections, prod_rows, loot_rows = extract_snapshot_sections(dash_dict)
             snap = ctx.snapshot_publisher.publish(
                 health=health_dict,
                 bot_control=bot_ctrl_dict,
                 state=raw_state if isinstance(raw_state, Mapping) else {},
                 sections=sections,
+                section_versions={"state": state_ver} if state_ver is not None else None,
                 hourly_production_history=prod_rows,
                 loot_recycle_hourly=loot_rows,
                 full_payload=dash_dict,
                 pre_warm_http=get_http_meta_hint(ctx),
                 bot_control_seq=bot_seq,
+                base_generation=base_gen,
             )
             note_bot_status_published(ctx, snap.effective_bot_control_published_at)
             ctx.snapshot_dirty = not finish_snapshot_publish(
