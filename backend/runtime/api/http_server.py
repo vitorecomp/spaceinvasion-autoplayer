@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
 import logging
 from pathlib import Path
 import sys
@@ -32,6 +31,7 @@ from backend.runtime.api._http_helpers import (
     build_antibot_response,
     build_rate_limit_response,
     build_shutting_down_response,
+    encode_json_response_bytes,
     is_client_disconnect_error,
     parse_dashboard_delta_query,
     read_post_body_json,
@@ -51,6 +51,7 @@ from backend.runtime.bridge._helpers import (
     sanitize_json_dict,
 )
 from backend.runtime.bridge._helpers_sig import automation_caller_scope, compute_ui_assets_state
+from backend.runtime.bridge._runtime_persist_scope import synchronous_state_snapshot_scope
 from backend.runtime.bridge._shutdown_state import BridgeShuttingDownError, inflight_http_request_scope
 from backend.runtime.bridge.snapshot import PreSanitizedJsonDict, SnapshotBackedDashboardDict
 from backend.runtime.logs import append_api_log
@@ -117,8 +118,7 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         *,
         extra_headers: Mapping[str, str] | None = None,
     ) -> None:
-        clean_body = body if isinstance(body, PreSanitizedJsonDict) else sanitize_finite_json(dict(body))
-        raw = json.dumps(clean_body, allow_nan=False).encode("utf-8")
+        raw = encode_json_response_bytes(body, sanitize_fn=sanitize_finite_json)
         self._send_bytes(status, raw, content_type="application/json; charset=utf-8", extra_headers=extra_headers)
 
     def _send_static(self, filename: str, content_type: str) -> None:
@@ -217,9 +217,11 @@ class _BaseApiRequestHandler(BaseHTTPRequestHandler):
         if path == "/state":
             qs = parse_qs(query)
             inc = qs.get("include_buildings", ["1"])[0].lower() not in ("0", "false", "no")
+            ref = qs.get("refresh", ["0"])[0].lower() in ("1", "true", "yes")
             with inflight_http_request_scope(self.bridge), state_read_timing_scope() as st_timing:
                 try:
-                    state_body = self.bridge.get_state(include_buildings=inc)
+                    with synchronous_state_snapshot_scope(ref):
+                        state_body = self.bridge.get_state(include_buildings=inc)
                     with timed_state_phase("send_json_s"):
                         self._send_json(HTTPStatus.OK, state_body)
                 finally:

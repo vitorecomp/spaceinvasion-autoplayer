@@ -26,7 +26,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
 from backend.runtime.bridge._inbox_sweep import get_inbox_sweep_status
 from backend.runtime.bridge._lifecycle_gates import sync_gate_resuming_state
 from backend.runtime.bridge._planet_switch_hold import build_bot_control_planet_switch_fields
-from backend.runtime.bridge._space_pass import get_space_pass_mem_status
+from backend.runtime.bridge._space_pass import get_space_pass_mem_status, has_space_pass_mem_status
 from backend.runtime.bridge._sweep_format import sweep_value_decision_for_ctx
 from backend.runtime.bridge.merchant_status import get_merchant_mem_status, has_merchant_mem_status
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts, get_operator_alerts_status
@@ -245,6 +245,8 @@ def _build_live_overlay(
         overlay["alien_status"] = get_alien_mem_status(ctx)
     if has_merchant_mem_status(ctx):
         overlay["merchant_status"] = get_merchant_mem_status(ctx)
+    if has_space_pass_mem_status(ctx):
+        overlay["space_pass_status"] = get_space_pass_mem_status(ctx)
     if is_busy:
         overlay["busy"] = True
     return overlay

@@ -45,7 +45,7 @@ class _CombatGatewayMixin(_GatewayCore):
         include_telemetry_summary: bool = True,
     ) -> dict[str, object]:
         """Compute full raid KPIs, per-target stats, bash blocks, and telemetry summary."""
-        with self._read_session() as session:
+        with self._unflushed_or_read_session() as session:
             return query_raid_stats_detailed(
                 session,
                 window_seconds=window_seconds,
@@ -280,7 +280,7 @@ class _CombatGatewayMixin(_GatewayCore):
         )
         eff_limit = max(1, _safe_int(limit, 200))
         norm_origin = normalize_coords(origin_coords) if origin_coords else ""
-        with self._read_session() as session:
+        with self._unflushed_or_read_session() as session:
             rows = query_colony_candidates(
                 session,
                 origin_coords=norm_origin,

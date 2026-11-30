@@ -41,6 +41,7 @@ from backend.runtime.bridge._db_gateway_startup import run_gateway_startup_maint
 from backend.runtime.bridge._db_gateway_state import _StateGatewayMixin
 from backend.runtime.bridge._db_gateway_synth import _SynthGatewayMixin
 from backend.runtime.bridge._db_gateway_telemetry import _normalize_cargo_dict, _TelemetryGatewayMixin
+from backend.runtime.bridge._db_token_scope import XidTrackState, cached_snapshot_xid_state
 
 
 class RuntimeDatabaseGateway(
@@ -69,12 +70,14 @@ class RuntimeDatabaseGateway(
         self._change_lock = threading.Lock()
         self._change_counter = 0
         self._telemetry_counter = 0
-        self._telemetry_last_xid: int | None = None
-        self._telemetry_external_bumps = 0
-        self._own_non_telemetry_xids: set[int] = set()
-        self._telemetry_accounted_xids: set[int] = set()
+        self._raid_targets_counter = 0
+        self._meta_counter = 0
+        self._telemetry_track = XidTrackState()
+        self._raid_track = XidTrackState()
+        self._meta_track = XidTrackState()
         self._last_slot_history_sig: tuple[float, tuple[str, ...]] | None = None
         self._last_recorded_exec_action_id = 0
+        self._last_own_planet_coords = None
         if run_startup_maintenance:
             run_gateway_startup_maintenance(self._store)
 
@@ -158,9 +161,10 @@ class RuntimeDatabaseGateway(
 
     def change_token(self) -> tuple[int, int, int]:
         """Return a monotonic change token `(gw_id, local_writes, pg_xmax)` for cache invalidation."""
+        xmax = int(cached_snapshot_xid_state(self._store)[1])
         with self._change_lock:
             n = self._change_counter
-        return (id(self), n, self._store.snapshot_xid())
+        return (id(self), n, xmax)
 
     def close(self) -> None:
         """Dispose the underlying `DatabaseStore` connection pool."""

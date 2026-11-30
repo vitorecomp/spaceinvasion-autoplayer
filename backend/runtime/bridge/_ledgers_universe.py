@@ -16,6 +16,7 @@ from backend.planner import research_program, starbase_program
 from backend.runtime.bridge._colony_refusal import get_colony_refusal_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway_common import server_day_key
+from backend.runtime.bridge._db_token_scope import load_meta_json_cached
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._intel_messages import is_real_client_method
@@ -73,7 +74,7 @@ def get_universe_status(ctx: BridgeContext) -> dict[str, object]:
     raw: object = ctx.universe_status
     if ctx.db is not None:
         try:
-            loaded = ctx.db.load_meta_json(_META_UNIVERSE_STATUS)
+            loaded = load_meta_json_cached(ctx, _META_UNIVERSE_STATUS)
             if isinstance(loaded, Mapping) and loaded:
                 raw = loaded
         except BRIDGE_RUNTIME_ERRORS:

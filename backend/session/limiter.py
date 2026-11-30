@@ -32,6 +32,7 @@ from backend.core._limiter_persist import (
 from backend.core._limiter_recovery import (
     activate_limiter_resume_ramp,
     begin_limiter_recovery_or_wait,
+    clamp_limiter_acquire_wait,
     compute_limiter_acquire_step,
     compute_limiter_effective_cap,
     finish_limiter_recovery,
@@ -39,6 +40,7 @@ from backend.core._limiter_recovery import (
     limiter_resume_ramp_remaining,
     limiter_stats,
     p0_limiter_exempt_scope,
+    raise_limiter_acquire_timeout,
     seed_limiter_hour_buckets,
     wait_limiter_recovery_in_flight,
 )
@@ -306,6 +308,7 @@ class PageViewLimiter:
         n = _safe_clamped_int(cost, 1, min_val=1, max_val=10_000)
         hard_m = LIMITER_HARD_MAX_WAIT_SECONDS
         safe_max = _safe_bounded_float(hard_m if max_wait is None else max_wait, hard_m, min_val=0.0, max_val=hard_m)
+        safe_max, clamped_dl = clamp_limiter_acquire_wait(safe_max, self._clock)
         deadline, waited_total = float(self._clock()) + safe_max, 0.0
         for _ in range(LIMITER_ACQUIRE_MAX_ITERS):
             with self._lock:
@@ -317,10 +320,7 @@ class PageViewLimiter:
                     return waited_total
                 rem = deadline - now
                 if (waited_total + wait_s) > safe_max or rem <= 0.0:
-                    emit_bounded_wait_timeout("page_view_limiter.acquire", waited_total, reason="max_wait")
-                    win_s = max(1, int(round(self.window_seconds)))
-                    msg = f"Page-view budget reached ({len(self._views)}/{eff_cap} in {win_s}s); retry after {wait_s:.1f}s."
-                    raise RateLimitError(msg, retry_after=wait_s, server_throttle=False)
+                    raise_limiter_acquire_timeout(self, clamped_dl, waited_total, eff_cap, wait_s)
                 sleep_chunk = min(wait_s, rem)
             self._sleeper(sleep_chunk)
             waited_total += sleep_chunk
