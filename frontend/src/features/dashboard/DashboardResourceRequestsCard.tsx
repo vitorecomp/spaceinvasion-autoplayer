@@ -15,8 +15,6 @@ export interface DashboardResourceRequestsCardProps {
   customPlanetNames?: Record<string, string>;
   emptyText: string;
   nowEpochSec: number;
-  onAddTransportClick: () => void;
-  onGotoFleetControl: () => void;
 }
 
 function normalizeRequestStatus(raw: string | undefined): {
@@ -40,8 +38,6 @@ export const DashboardResourceRequestsCard: React.FC<DashboardResourceRequestsCa
   customPlanetNames,
   emptyText,
   nowEpochSec,
-  onAddTransportClick,
-  onGotoFleetControl,
 }) => {
   const reqList = Array.isArray(resourceRequests) ? resourceRequests : [];
   const planetNameMaps = useMemo(
@@ -73,26 +69,6 @@ export const DashboardResourceRequestsCard: React.FC<DashboardResourceRequestsCa
           {scopeBadge ? (
             <span className="module-meta tabular dash-q-scope">{scopeBadge}</span>
           ) : null}
-        </div>
-        <div className="inline-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            id="btn-dash-add-transport-queue"
-            aria-label="Queue resource transport command"
-            onClick={onAddTransportClick}
-          >
-            + Transport
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            id="btn-dash-goto-fleet-control"
-            data-goto-page="fleet-control"
-            onClick={onGotoFleetControl}
-          >
-            Flights →
-          </button>
         </div>
       </div>
 

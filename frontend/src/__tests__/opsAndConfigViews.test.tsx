@@ -1058,6 +1058,9 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     const dashOutpost = container.querySelector('[data-dash-planet-scope="12499"]')!;
     expect(dashForge.classList.contains("is-constructing")).toBe(true);
     expect(dashForge.getAttribute("data-constructing")).toBe("true");
+    expect(dashForge.querySelector(".planet-chip-top")?.textContent).toContain("02:379:05");
+    expect(dashForge.querySelector(".planet-chip-fields")?.textContent).toBe("12/315");
+    expect(dashOutpost.querySelector(".planet-chip-fields")?.textContent).toBe("10/300");
     expect(dashHome.classList.contains("is-constructing")).toBe(false);
     expect(dashHome.classList.contains("has-ready")).toBe(false);
     expect(dashOutpost.classList.contains("is-constructing")).toBe(false);
@@ -1068,6 +1071,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     const opsForge = container.querySelector('[data-ops-planet="12453"]')!;
     const opsOutpost = container.querySelector('[data-ops-planet="12499"]')!;
     expect(opsForge.classList.contains("is-constructing")).toBe(true);
+    expect(opsForge.querySelector(".planet-chip-fields")?.textContent).toBe("12/315");
     expect(opsHome.classList.contains("is-constructing")).toBe(false);
     expect(opsHome.classList.contains("has-ready")).toBe(false);
     expect(opsOutpost.classList.contains("is-constructing")).toBe(false);
@@ -1433,17 +1437,13 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       );
     });
 
-    // 5. Dashboard Resource Requests jump button navigates directly to top-level "fleet-control" page
+    // 5. Dashboard Resource Requests header omits the removed + Transport and Flights -> buttons
     fireEvent.click(sidebar.querySelector('[data-page="dashboard"]')!);
     await waitFor(() => {
       expect(header.querySelector("#hud-page-title")?.textContent).toBe("DASHBOARD // OVERVIEW");
     });
-    fireEvent.click(container.querySelector("#btn-dash-goto-fleet-control")!);
-    await waitFor(() => {
-      expect(header.querySelector("#hud-page-title")?.textContent).toBe(
-        "FLEET CONTROL // CURRENT FLIGHTS"
-      );
-    });
+    expect(container.querySelector("#btn-dash-add-transport-queue")).toBeNull();
+    expect(container.querySelector("#btn-dash-goto-fleet-control")).toBeNull();
 
     // 6. renamePlanet helper dispatches rename_planet command with exact payload
     await renamePlanet(12476, "Citadel Prime");

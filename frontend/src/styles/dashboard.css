@@ -180,7 +180,7 @@
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 6px 10px;
+  padding: 6px 6px;
   text-align: center;
   line-height: 1.2;
   overflow: hidden;
@@ -189,11 +189,21 @@
 
 .planet-chip-top {
   max-width: 100%;
-  font-size: 0.84rem;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 5px;
+  font-size: 0.82rem;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.planet-chip-fields {
+  font-size: 0.79rem;
+  font-weight: 500;
+  opacity: 0.84;
 }
 
 .planet-chip-sub {

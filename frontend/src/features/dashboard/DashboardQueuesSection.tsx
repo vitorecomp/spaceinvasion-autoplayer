@@ -5,6 +5,7 @@ import type {
   PlannedActionData,
   QueueJobData,
 } from "../../types/api";
+import { finiteNum } from "../../utils/formatters";
 import { DashboardFleetQueueCard } from "./DashboardFleetQueueCard";
 import { DashboardQueueCard } from "./DashboardQueueCard";
 import { DashboardResourceRequestsCard } from "./DashboardResourceRequestsCard";
@@ -29,8 +30,6 @@ export interface DashboardQueuesSectionProps {
   fleetSlotUsage?: FleetSlotUsage | null;
   onSelectAllScope: () => void;
   onSelectPlanetScope: (planetId: number) => void;
-  onOpenComposerWithKind: (kind: string) => void;
-  onGotoFleetControl: () => void;
   onDispatch: (action: PlannedActionData, dryRun: boolean) => void;
   onUpdateQueue: (queueId: number, patch: Record<string, any>) => void;
   onCancelQueue: (queueId: number) => void;
@@ -56,8 +55,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
   fleetSlotUsage = null,
   onSelectAllScope,
   onSelectPlanetScope,
-  onOpenComposerWithKind,
-  onGotoFleetControl,
   onDispatch,
   onUpdateQueue,
   onCancelQueue,
@@ -108,6 +105,12 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
                 const stats = planetQueueStats.get(p.planet_id) || { total: 0, ready: 0 };
                 const isConstructing = constructingPlanetIds.has(Number(p.planet_id));
                 const planetLabel = p.name || "Colony";
+                const fUsed = finiteNum(p.fields_used, null);
+                const fMax = finiteNum(p.fields_max, null);
+                const fieldsLabel =
+                  fUsed !== null || fMax !== null
+                    ? `${fUsed === null ? "—" : Math.trunc(fUsed)}/${fMax === null ? "—" : Math.trunc(fMax)}`
+                    : null;
                 return (
                   <button
                     key={pidKey}
@@ -115,10 +118,15 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
                     className={`chip-btn planet-scope-chip tabular${activeDashScope === pidKey ? " active" : ""}${isConstructing ? " is-constructing" : ""}`}
                     data-dash-planet-scope={pidKey}
                     data-constructing={isConstructing ? "true" : "false"}
-                    title={`${planetLabel} [${p.coords}] — ${isConstructing ? "Building in progress" : "Builder idle"} · ${stats.ready} ready / ${stats.total} queued`}
+                    title={`${planetLabel} [${p.coords}]${fieldsLabel ? ` (${fieldsLabel} fields)` : ""} — ${isConstructing ? "Building in progress" : "Builder idle"} · ${stats.ready} ready / ${stats.total} queued`}
                     onClick={() => onSelectPlanetScope(p.planet_id)}
                   >
-                    <span className="planet-chip-top">{p.coords || planetLabel}</span>
+                    <span className="planet-chip-top">
+                      <span>{p.coords || planetLabel}</span>
+                      {fieldsLabel ? (
+                        <span className="planet-chip-fields">{fieldsLabel}</span>
+                      ) : null}
+                    </span>
                     <span className="planet-chip-sub">
                       {isConstructing
                         ? `${planetLabel} · Building`
@@ -200,8 +208,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
               : "No active resource requests."
           }
           nowEpochSec={effNowSec}
-          onAddTransportClick={() => onOpenComposerWithKind("TRANSPORT")}
-          onGotoFleetControl={onGotoFleetControl}
         />
       </div>
     </>

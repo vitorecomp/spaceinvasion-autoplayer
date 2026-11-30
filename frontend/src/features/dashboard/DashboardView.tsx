@@ -1,5 +1,4 @@
 import React, { useCallback, useMemo } from "react";
-import { flushSync } from "react-dom";
 import { feedbackKindForError } from "../../api/httpClient";
 import { ScannerHud } from "../../components/layout/ScannerHud";
 import {
@@ -40,7 +39,6 @@ export const DashboardView: React.FC = () => {
   const uiPrefs = useUiPrefs();
   const buildingsEtaData = useBuildingsEtaData();
   const {
-    setActivePage,
     setSelectedPlanetId,
     showFeedback,
     apiCommand,
@@ -330,26 +328,6 @@ export const DashboardView: React.FC = () => {
     }
   }, [apiCommand, loadDashboard, showFeedback]);
 
-  const openComposerWithKind = useCallback(
-    (presetKind: string) => {
-      flushSync(() => {
-        setUiPref("mqKind", presetKind);
-        setUiPref("mqPresetSeq", Number(uiPrefs.mqPresetSeq || 0) + 1);
-        setActivePage("operations");
-      });
-      if (typeof document !== "undefined") {
-        document.getElementById("mq-kind")?.focus?.();
-      }
-    },
-    [setActivePage, setUiPref, uiPrefs.mqPresetSeq]
-  );
-
-  const handleGotoFleetControl = useCallback(() => {
-    flushSync(() => {
-      setActivePage("fleet-control");
-    });
-  }, [setActivePage]);
-
   const handleDispatch = useCallback(
     async (action: PlannedActionData, dryRun: boolean) => {
       const payload = actionPayloadFor(action, dryRun);
@@ -497,8 +475,6 @@ export const DashboardView: React.FC = () => {
         fleetSlotUsage={scopedFleetSlotUsage}
         onSelectAllScope={() => setUiPref("dashQueuePlanetScope", "all")}
         onSelectPlanetScope={handleSelectPlanetScope}
-        onOpenComposerWithKind={openComposerWithKind}
-        onGotoFleetControl={handleGotoFleetControl}
         onDispatch={handleDispatch}
         onUpdateQueue={handleUpdateQueue}
         onCancelQueue={handleCancelQueue}

@@ -1026,13 +1026,13 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#colony-tbody")).toBeNull();
     expect(container.querySelector("#active-queues-list")).toBeNull();
 
-    // Dedicated Incoming Attacks card shows active & historical hostile attacks directly
+    // Dedicated Incoming Attacks card shows ONLY active hostile attacks inline (recalled appears in modal)
     await waitFor(() => {
       const cardTbody = container.querySelector("#dash-attacks-card-tbody") as HTMLElement;
       expect(cardTbody).not.toBeNull();
       expect(cardTbody.textContent).toContain("Bald Eagle");
       expect(cardTbody.textContent).toContain("2.390 Spaceships");
-      expect(cardTbody.textContent).toContain("Bodasee");
+      expect(cardTbody.textContent).not.toContain("Bodasee");
       expect(cardTbody.textContent).not.toContain("HarmlessScout");
     });
 
@@ -1151,10 +1151,13 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(container.querySelector("#dash-planner-mode-badge")).toBeNull();
     expect(container.querySelector("#dash-builders-summary-badge")).toBeNull();
 
-    // Building Queue has no + Queue or Buildings -> header buttons
+    // Building Queue & Resource Requests have no + Queue / + Transport / nav header buttons
     const bldCard = container.querySelector("#dash-queue-card-building") as HTMLElement;
     expect(bldCard.querySelector("#btn-dash-add-queue")).toBeNull();
     expect(bldCard.querySelector('[data-goto-page="buildings"]')).toBeNull();
+    const reqCard = container.querySelector("#dash-queue-card-requests") as HTMLElement;
+    expect(reqCard.querySelector("#btn-dash-add-transport-queue")).toBeNull();
+    expect(reqCard.querySelector("#btn-dash-goto-fleet-control")).toBeNull();
 
     // Fleet Queue has Expand button, combined count/total fleet slots pill (no duplicate count badge), and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
