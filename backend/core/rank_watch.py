@@ -23,6 +23,7 @@ AHEAD_WATCH_COUNT: int = 10
 MAX_PASS_HORIZON_DAYS: float = 36_500.0
 MAX_GAIN_WINDOW_DAYS: int = 14
 MIN_OWN_PACE_SECONDS: float = 180.0
+MIN_RANK_GAIN_SPAN_SECONDS: float = 6.0 * 3_600.0
 PASS_DATE_NEVER_AT_THIS_PACE: str = "never at this pace"
 PASS_DATE_ALREADY_AHEAD: str = "passed"
 RANK_WATCH_PAGE_PURPOSE: str = "rank_watch"
@@ -142,8 +143,14 @@ def _rank_daily_gain(series: Sequence[ToplistSample]) -> float | None:
     if len(windowed) < 2:
         windowed = list(ordered[-2:])
     first, last = windowed[0], windowed[-1]
-    dt_days = (last.ts - first.ts) / 86_400.0
-    if not math.isfinite(dt_days) or dt_days <= 0.0:
+    dt_sec = last.ts - first.ts
+    if not math.isfinite(dt_sec):
+        return None
+    if dt_sec > 0.0:
+        if dt_sec < MIN_RANK_GAIN_SPAN_SECONDS:
+            return None
+        dt_days = dt_sec / 86_400.0
+    else:
         day_span = (date.fromisoformat(last.day_utc) - date.fromisoformat(first.day_utc)).days
         if day_span <= 0:
             return None
@@ -296,8 +303,8 @@ def compute_rank_watch_payload(
         }
 
     latest_day_utc = max(all_days)
-    latest_ranks = sorted(rk for rk, by_day in per_rank_day.items() if latest_day_utc in by_day)
-    bench_ranks, ahead_ranks, groups = _select_watched_ranks(latest_ranks, our_rank)
+    observed_ranks = sorted(per_rank_day)
+    bench_ranks, ahead_ranks, groups = _select_watched_ranks(observed_ranks, our_rank)
     ref_ts = _resolve_reference_ts(state=state, latest_toplist_ts=latest_ts, now_ts=now_ts)
 
     row_by_rank: dict[int, dict[str, object]] = {}
@@ -338,6 +345,7 @@ __all__ = [
     "MAX_PASS_HORIZON_DAYS",
     "MAX_TOPLIST_READ_PAGE_VIEWS",
     "MIN_OWN_PACE_SECONDS",
+    "MIN_RANK_GAIN_SPAN_SECONDS",
     "PASS_DATE_ALREADY_AHEAD",
     "PASS_DATE_NEVER_AT_THIS_PACE",
     "RANK_WATCH_PAGE_PURPOSE",
