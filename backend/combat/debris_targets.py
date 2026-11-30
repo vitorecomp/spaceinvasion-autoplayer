@@ -81,6 +81,127 @@ def _origin_coords_from_iterable(origin_coords: Iterable[str]) -> list[tuple[str
     return out
 
 
+def _is_canonical_gsp(raw: str) -> bool:
+    return (
+        len(raw) == 9
+        and raw[2] == ":"
+        and raw[6] == ":"
+        and raw[:2].isascii()
+        and raw[:2].isdigit()
+        and raw[3:6].isascii()
+        and raw[3:6].isdigit()
+        and raw[7:9].isascii()
+        and raw[7:9].isdigit()
+    )
+
+
+def _best_same_and_cross_origin(
+    same_origins: Sequence[tuple[int, int]] | None,
+    cross_gals: Sequence[int],
+    tg: int,
+    tsys: int,
+    tp: int,
+) -> list[tuple[int, int, int]]:
+    candidates: list[tuple[int, int, int]] = []
+    if same_origins:
+        best_same_key: tuple[int, int] | None = None
+        best_same_pt: tuple[int, int, int] | None = None
+        for osys, op in same_origins:
+            if osys == tsys:
+                key = (0, 0) if op == tp else (1, 0)
+            else:
+                ds = abs(osys - tsys)
+                if ds > 200:
+                    ds = 400 - ds
+                key = (2, ds)
+            if best_same_key is None or key < best_same_key:
+                best_same_key = key
+                best_same_pt = (tg, osys, op)
+                if key == (0, 0):
+                    break
+        if best_same_pt is not None:
+            candidates.append(best_same_pt)
+    if cross_gals:
+        best_dg: int | None = None
+        best_og = 0
+        for og in cross_gals:
+            if og == tg:
+                continue
+            dg = abs(og - tg)
+            if best_dg is None or dg < best_dg:
+                best_dg = dg
+                best_og = og
+        if best_dg is not None:
+            candidates.append((best_og, 1, 1))
+    return candidates
+
+
+def _score_debris_row(
+    idx: int,
+    rec: object,
+    *,
+    coords: str,
+    is_own: bool,
+    debris_lookup: Mapping[str, tuple[int, int, int, int]],
+    origins_by_gal: Mapping[int, list[tuple[int, int]]],
+    unique_gals: Sequence[int],
+    has_origins: bool,
+    rec_sqrt: float,
+    rt_cache: dict[tuple[int, int, int, int, int, int], float],
+) -> tuple[tuple[int, float, int, float, int, float, str], RankedDebrisCandidate]:
+    d_tup = debris_lookup.get(coords)
+    known_tot = max(0, sum(d_tup)) if d_tup is not None else 0
+    eff_tot = known_tot if known_tot > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
+    scanned_ts = float(getattr(rec, "last_scanned_ts", 0.0) or 0.0)
+    p_t = parse_coords(coords, strict_bounds=True)
+
+    if has_origins and p_t is not None:
+        tg, tsys, tp = p_t.galaxy, p_t.system, p_t.position
+        t_parts = (tg, tsys, tp)
+        best_key: tuple[int, float, int, float] | None = None
+        for og, osys, op in _best_same_and_cross_origin(origins_by_gal.get(tg), unique_gals, tg, tsys, tp):
+            same_sys = og == tg and osys == tsys
+            ckey = (og, osys, op if same_sys else 0, tg, tsys, tp if same_sys else 0)
+            rt_s = rt_cache.get(ckey)
+            if rt_s is None:
+                one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor_parts((og, osys, op), t_parts) / rec_sqrt
+                rt_s = round(max(1.0, 2.0 * one_way_s), 2)
+                rt_cache[ckey] = rt_s
+            reachable = _is_debris_flight_reachable(og, tg, rt_s)
+            rph = estimate_resource_per_hour(eff_tot, rt_s)
+            circ_sys = circular_system_distance(osys, tsys) if og == tg else (1000 * abs(tg - og) + tsys)
+            orig_key = (0 if reachable else 1, -rph, circ_sys, rt_s)
+            if best_key is None or orig_key < best_key:
+                best_key = orig_key
+        assert best_key is not None
+        tier, neg_rph, circ_sys, best_rt = best_key
+        cand = RankedDebrisCandidate(
+            index=idx,
+            coords=coords,
+            is_own=is_own,
+            known_total=known_tot,
+            effective_total=eff_tot,
+            best_rph=-neg_rph,
+            min_rt_seconds=best_rt,
+            circular_sys_dist=circ_sys,
+            reachable=(tier == 0),
+        )
+        return (tier, neg_rph, circ_sys, best_rt, -eff_tot, -scanned_ts, coords), cand
+
+    cand = RankedDebrisCandidate(
+        index=idx,
+        coords=coords,
+        is_own=is_own,
+        known_total=known_tot,
+        effective_total=eff_tot,
+        best_rph=float(eff_tot),
+        min_rt_seconds=0.0,
+        circular_sys_dist=0,
+        reachable=True,
+    )
+    return (0, -float(eff_tot), 0, 0.0, -eff_tot, -scanned_ts, coords), cand
+
+
 def select_ranked_debris_indices(
     rows: Sequence[object],
     debris_lookup: Mapping[str, tuple[int, int, int, int]],
@@ -94,6 +215,10 @@ def select_ranked_debris_indices(
     lim = max(1, coerce_int(limit, 200))
     origins = _origin_coords_from_iterable(origin_coords)
     own_coord_set = {nc for nc, _ in origins}
+    origins_by_gal: dict[int, list[tuple[int, int]]] = {}
+    for _nc, (og, osys, op) in origins:
+        origins_by_gal.setdefault(og, []).append((osys, op))
+    unique_gals = sorted(origins_by_gal)
     rec_speed = fleet_effective_speed(_RECYCLE_PROBE_SHIPS, researches)
     rec_sqrt = math.sqrt(rec_speed if rec_speed > 0.0 else 3000.0)
     rt_cache: dict[tuple[int, int, int, int, int, int], float] = {}
@@ -103,7 +228,12 @@ def select_ranked_debris_indices(
     scored: list[tuple[tuple[int, float, int, float, int, float, str], RankedDebrisCandidate]] = []
 
     for idx, rec in enumerate(rows):
-        coords = normalize_coords(str(getattr(rec, "coords", "") or ""))
+        raw_c = getattr(rec, "coords", "") or ""
+        coords = (
+            raw_c
+            if (isinstance(raw_c, str) and _is_canonical_gsp(raw_c) and raw_c != "00:000:00")
+            else normalize_coords(str(raw_c))
+        )
         if not coords:
             continue
         seen += 1
@@ -111,59 +241,20 @@ def select_ranked_debris_indices(
         if not include_own and is_own:
             dropped_own += 1
             continue
-
-        d_tup = debris_lookup.get(coords)
-        known_tot = max(0, sum(d_tup)) if d_tup is not None else 0
-        eff_tot = known_tot if known_tot > 0 else DEFAULT_UNKNOWN_DEBRIS_RESOURCES
-        scanned_ts = float(getattr(rec, "last_scanned_ts", 0.0) or 0.0)
-        p_t = parse_coords(coords, strict_bounds=True)
-
-        if origins and p_t is not None:
-            tg, tsys, tp = p_t.galaxy, p_t.system, p_t.position
-            t_parts = (tg, tsys, tp)
-            best_key: tuple[int, float, int, float] | None = None
-            for _orig_c, (og, osys, op) in origins:
-                same_sys = og == tg and osys == tsys
-                ckey = (og, osys, op if same_sys else 0, tg, tsys, tp if same_sys else 0)
-                rt_s = rt_cache.get(ckey)
-                if rt_s is None:
-                    one_way_s = FLIGHT_SECONDS_SCALE * flight_time_factor_parts((og, osys, op), t_parts) / rec_sqrt
-                    rt_s = round(max(1.0, 2.0 * one_way_s), 2)
-                    rt_cache[ckey] = rt_s
-                reachable = _is_debris_flight_reachable(og, tg, rt_s)
-                rph = estimate_resource_per_hour(eff_tot, rt_s)
-                circ_sys = circular_system_distance(osys, tsys) if og == tg else (1000 * abs(tg - og) + tsys)
-                orig_key = (0 if reachable else 1, -rph, circ_sys, rt_s)
-                if best_key is None or orig_key < best_key:
-                    best_key = orig_key
-            assert best_key is not None
-            tier, neg_rph, circ_sys, best_rt = best_key
-            cand = RankedDebrisCandidate(
-                index=idx,
+        scored.append(
+            _score_debris_row(
+                idx,
+                rec,
                 coords=coords,
                 is_own=is_own,
-                known_total=known_tot,
-                effective_total=eff_tot,
-                best_rph=-neg_rph,
-                min_rt_seconds=best_rt,
-                circular_sys_dist=circ_sys,
-                reachable=(tier == 0),
+                debris_lookup=debris_lookup,
+                origins_by_gal=origins_by_gal,
+                unique_gals=unique_gals,
+                has_origins=bool(origins),
+                rec_sqrt=rec_sqrt,
+                rt_cache=rt_cache,
             )
-            sort_key = (tier, neg_rph, circ_sys, best_rt, -eff_tot, -scanned_ts, coords)
-        else:
-            cand = RankedDebrisCandidate(
-                index=idx,
-                coords=coords,
-                is_own=is_own,
-                known_total=known_tot,
-                effective_total=eff_tot,
-                best_rph=float(eff_tot),
-                min_rt_seconds=0.0,
-                circular_sys_dist=0,
-                reachable=True,
-            )
-            sort_key = (0, -float(eff_tot), 0, 0.0, -eff_tot, -scanned_ts, coords)
-        scored.append((sort_key, cand))
+        )
 
     scored.sort(key=lambda item: item[0])
     kept_cands = tuple(cand for _, cand in scored[:lim])

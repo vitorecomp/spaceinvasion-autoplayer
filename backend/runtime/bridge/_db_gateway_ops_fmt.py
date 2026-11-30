@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from backend.core.catalog import cap_json_int
 from backend.db.dto import (
     AiPlannerRunRecord,
@@ -11,8 +13,9 @@ from backend.db.dto import (
     ManualQueueRecord,
 )
 from backend.db.queries import ColonyAttemptsSummary
-from backend.db.repos import normalize_floors
-from backend.runtime.bridge._db_gateway_common import _loads_dict
+from backend.db.repos import GameMessageInput, normalize_floors
+from backend.parsing.models import InboxMessage
+from backend.runtime.bridge._db_gateway_common import _clean_str, _loads_dict
 
 
 def _queue_item_to_dict(rec: ManualQueueRecord) -> dict[str, object]:
@@ -129,9 +132,37 @@ def _colony_attempts_summary_to_dict(s: ColonyAttemptsSummary) -> dict[str, obje
     }
 
 
+def _build_game_message_inputs(
+    messages: Sequence[InboxMessage],
+) -> tuple[dict[str, InboxMessage], list[GameMessageInput]]:
+    by_uid: dict[str, InboxMessage] = {}
+    inputs: list[GameMessageInput] = []
+    for m in messages:
+        uid = _clean_str(m.msg_uid, 120).strip()
+        if uid and uid not in by_uid:
+            by_uid[uid] = m
+        inputs.append(
+            GameMessageInput(
+                msg_uid=m.msg_uid,
+                server_msg_id=m.server_msg_id,
+                folder_type=m.folder_type,
+                category=m.category,
+                msg_date_text=m.msg_date_text,
+                sender=m.sender,
+                subject=m.subject,
+                coords=m.coords,
+                body_text=m.body_text,
+                raw_html=m.raw_html,
+                parsed_data=m.parsed_data,
+            )
+        )
+    return by_uid, inputs
+
+
 __all__ = [
     "_active_co_to_dict",
     "_ai_run_to_dict",
+    "_build_game_message_inputs",
     "_cfg_run_to_dict",
     "_colony_attempts_summary_to_dict",
     "_conflict_to_dict",

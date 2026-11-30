@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 import json
 import re
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.core._inflight import parse_ship_counts_text
@@ -21,15 +21,23 @@ from backend.core.raid_ships import parse_raid_fleet_note
 from backend.core.shipyard_ledger import SHIPYARD_LEDGER_WINDOW_SECONDS, parse_ordered_message_qty_ship
 from backend.db.models import PlanetSnapshot
 from backend.db.queries._action_window_cache import load_executed_actions_window
-from backend.db.queries._query_watermark_cache import db_watermark_cache_scope
+from backend.db.queries._query_watermark_cache import (
+    WatermarkedValueCache,
+    db_watermark_cache_scope,
+    query_table_watermark,
+    session_bind_key,
+)
 from backend.db.repos._helpers import normalize_coords, to_float, to_int
 
 _WINDOW_24H_S: float = 86_400.0
+_PEAK_CACHE_PAD_S: float = 4.0 * 3600.0
+_MAX_PEAK_ID_GAP: int = 2000
 _RECENT_RAID_WINDOW_S: float = 12.0 * 3600.0
 _WINDOW_1H_S: float = 3600.0
 _RAID_LOOKBACK_PAD_S: float = 6.0 * 3600.0
 _CLOCK_SKEW_S: float = 60.0
 _STATION_S3_RE = re.compile(r"\b(\d{1,9})x\s*s3\b", re.IGNORECASE | re.ASCII)
+_PEAK_MKS_CACHE = WatermarkedValueCache()
 
 
 def _parse_details_dict(raw_json: str | None) -> dict[str, object]:
@@ -57,29 +65,68 @@ def _extract_station_s3_qty(details: Mapping[str, object], reason: str, message:
     return 0
 
 
+def _parse_peak_rows(rows: Sequence[object]) -> tuple[tuple[float, int, str, int], ...]:
+    parsed: list[tuple[float, int, str, int]] = []
+    for row in rows:
+        raw_ts, raw_pid, raw_coords, raw_mks = row[0], row[1], row[2], row[3]  # type: ignore[index]
+        mks = max(0, to_int(raw_mks, 0))
+        if mks <= 0:
+            continue
+        pid = to_int(raw_pid, 0)
+        coords = normalize_coords(str(raw_coords or ""))
+        if pid <= 0 and not coords:
+            continue
+        parsed.append((to_float(raw_ts, 0.0), pid, coords, mks))
+    return tuple(parsed)
+
+
+def _load_peak_snapshot_window(session: Session, *, cutoff: float) -> tuple[tuple[float, int, str, int], ...]:
+    bkey = session_bind_key(session)
+    wm = query_table_watermark(session, PlanetSnapshot.id, PlanetSnapshot.ts)
+    if (hit := _PEAK_MKS_CACHE.get(bkey, wm, required_floor_ts=cutoff)) is not None:
+        return hit  # type: ignore[return-value]
+    fetch_floor = max(0.0, cutoff - _PEAK_CACHE_PAD_S)
+    cols = (
+        PlanetSnapshot.ts,
+        PlanetSnapshot.planet_id,
+        PlanetSnapshot.coords,
+        PlanetSnapshot.metal + PlanetSnapshot.kryptonite + PlanetSnapshot.spice,
+    )
+    if (inc := _PEAK_MKS_CACHE.get_incremental(bkey, wm, required_floor_ts=cutoff)) is not None:
+        old_wm, cached_floor, cached_val = inc
+        if isinstance(cached_val, tuple) and 0 < (wm[1] - old_wm[1]) <= _MAX_PEAK_ID_GAP:
+            delta = _parse_peak_rows(
+                session.execute(
+                    select(*cols).where(PlanetSnapshot.id > old_wm[1], PlanetSnapshot.ts >= cached_floor)
+                ).all()
+            )
+            if fetch_floor > cached_floor + _PEAK_CACHE_PAD_S:
+                merged = tuple(r for r in (*cached_val, *delta) if r[0] >= fetch_floor)
+                stored_floor = fetch_floor
+            else:
+                merged = (*cached_val, *delta) if delta else cached_val
+                stored_floor = cached_floor
+            _PEAK_MKS_CACHE.put(bkey, wm, merged, floor_ts=stored_floor)
+            return merged
+    rows = session.execute(select(*cols).where(PlanetSnapshot.ts >= fetch_floor)).all()
+    parsed = _parse_peak_rows(rows)
+    _PEAK_MKS_CACHE.put(bkey, wm, parsed, floor_ts=fetch_floor)
+    return parsed
+
+
 def query_colony_peak_mks_24h(session: Session, *, now: float) -> dict[str, int]:
     """Return `{planet_id_or_coords: max(metal + kryptonite + spice)}` over the trailing 24 hours."""
     ref = max(0.0, float(now))
     cutoff = max(0.0, ref - _WINDOW_24H_S)
-    rows = session.execute(
-        select(
-            PlanetSnapshot.planet_id,
-            PlanetSnapshot.coords,
-            func.max(PlanetSnapshot.metal + PlanetSnapshot.kryptonite + PlanetSnapshot.spice),
-        )
-        .where(PlanetSnapshot.ts >= cutoff, PlanetSnapshot.ts <= ref + _CLOCK_SKEW_S)
-        .group_by(PlanetSnapshot.planet_id, PlanetSnapshot.coords)
-    ).all()
+    max_ts = ref + _CLOCK_SKEW_S
     peaks: dict[str, int] = {}
-    for raw_pid, raw_coords, raw_max in rows:
-        peak = max(0, to_int(raw_max, 0))
-        if peak <= 0:
+    for ts_val, pid, coords, peak in _load_peak_snapshot_window(session, cutoff=cutoff):
+        if ts_val < cutoff or ts_val > max_ts or peak <= 0:
             continue
-        pid = to_int(raw_pid, 0)
-        coords = normalize_coords(str(raw_coords or ""))
+        capped = cap_json_int(peak)
         for key in (str(pid) if pid > 0 else "", coords):
-            if key and peak > peaks.get(key, 0):
-                peaks[key] = cap_json_int(peak)
+            if key and capped > peaks.get(key, 0):
+                peaks[key] = capped
     return peaks
 
 

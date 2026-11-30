@@ -99,6 +99,30 @@ class WatermarkedValueCache:
             return c_val
         return None
 
+    def get_incremental(
+        self,
+        bind_key: object,
+        watermark: TableWatermark,
+        *,
+        required_floor_ts: float = 0.0,
+    ) -> tuple[TableWatermark, float, object] | None:
+        """Return `(cached_wm, cached_floor, cached_val)` when only `max_id` grew on an append-only table."""
+        with self._lock:
+            hit = self._entries.get(bind_key)
+        if hit is None:
+            return None
+        c_wm, c_floor, c_val = hit
+        if (
+            c_wm[0] > 0
+            and c_wm[0] == watermark[0]
+            and c_wm[2] == watermark[2]
+            and c_wm[1] > 0
+            and watermark[1] > c_wm[1]
+            and c_floor <= float(required_floor_ts)
+        ):
+            return c_wm, c_floor, c_val
+        return None
+
     def put(
         self,
         bind_key: object,

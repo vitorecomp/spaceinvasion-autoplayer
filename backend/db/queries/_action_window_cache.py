@@ -67,46 +67,27 @@ def _parse_details_readonly(raw: str | None) -> tuple[str, Mapping[str, object]]
     return txt, _EMPTY_DETAILS
 
 
-def load_executed_actions_window(
-    session: Session,
-    *,
-    min_ts: float,
-    now: float | None = None,
-) -> tuple[CachedActionRow, ...]:
-    """Return executed non-dry-run fleet/shipyard rows since `min_ts` ordered `(ts ASC, id ASC)`."""
-    req_floor = max(0.0, float(min_ts))
-    bkey = session_bind_key(session)
-    wm = query_table_watermark(session, ActionHistory.id, ActionHistory.ts)
-    if (hit := _ACTION_WINDOW_CACHE.get(bkey, wm, required_floor_ts=req_floor)) is not None:
-        return hit  # type: ignore[return-value]
+_MAX_INCREMENTAL_ID_GAP: int = 500
+_ACTION_SELECT_COLS = (
+    ActionHistory.id,
+    ActionHistory.ts,
+    ActionHistory.kind,
+    ActionHistory.priority,
+    ActionHistory.planet_id,
+    ActionHistory.planet_coords,
+    ActionHistory.target_id,
+    ActionHistory.target_name,
+    ActionHistory.target_level,
+    ActionHistory.reason,
+    ActionHistory.message,
+    ActionHistory.details_json,
+)
 
-    eff_now = req_floor if now is None else max(0.0, float(now))
-    fetch_floor = max(0.0, min(req_floor - _LOOKBACK_PAD_S, eff_now - _STANDARD_FLOOR_LOOKBACK_S))
-    raw_rows = session.execute(
-        select(
-            ActionHistory.id,
-            ActionHistory.ts,
-            ActionHistory.kind,
-            ActionHistory.priority,
-            ActionHistory.planet_id,
-            ActionHistory.planet_coords,
-            ActionHistory.target_id,
-            ActionHistory.target_name,
-            ActionHistory.target_level,
-            ActionHistory.reason,
-            ActionHistory.message,
-            ActionHistory.details_json,
-        )
-        .where(
-            ActionHistory.kind.in_(_TRACKED_ACTION_KINDS),
-            ActionHistory.executed == 1,
-            ActionHistory.dry_run == 0,
-            ActionHistory.ts >= fetch_floor,
-        )
-        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
-    ).all()
 
+def _rows_to_cached(raw_rows: object) -> list[CachedActionRow]:
     out: list[CachedActionRow] = []
+    if not isinstance(raw_rows, (list, tuple)):
+        return out
     for row in raw_rows:
         m = row._mapping
         det_txt, det_map = _parse_details_readonly(m["details_json"])
@@ -127,7 +108,88 @@ def load_executed_actions_window(
                 details=det_map,
             )
         )
-    frozen = tuple(out)
+    return out
+
+
+def _merge_incremental_actions(
+    cached_rows: tuple[CachedActionRow, ...],
+    new_rows: list[CachedActionRow],
+    *,
+    cached_floor: float,
+    fetch_floor: float,
+) -> tuple[tuple[CachedActionRow, ...], float]:
+    out_floor = cached_floor
+    if fetch_floor > cached_floor + _LOOKBACK_PAD_S:
+        merged = [r for r in cached_rows if r.ts >= fetch_floor]
+        merged.extend(r for r in new_rows if r.ts >= fetch_floor)
+        out_floor = fetch_floor
+        merged.sort(key=lambda r: (r.ts, r.id))
+        return tuple(merged), out_floor
+    if not new_rows:
+        return cached_rows, out_floor
+    last_ts = cached_rows[-1].ts if cached_rows else float("-inf")
+    in_order = True
+    prev_ts = last_ts
+    for r in new_rows:
+        if r.ts < prev_ts:
+            in_order = False
+            break
+        prev_ts = r.ts
+    if in_order:
+        return (*cached_rows, *new_rows), out_floor
+    merged = [*cached_rows, *new_rows]
+    merged.sort(key=lambda r: (r.ts, r.id))
+    return tuple(merged), out_floor
+
+
+def load_executed_actions_window(
+    session: Session,
+    *,
+    min_ts: float,
+    now: float | None = None,
+) -> tuple[CachedActionRow, ...]:
+    """Return executed non-dry-run fleet/shipyard rows since `min_ts` ordered `(ts ASC, id ASC)`."""
+    req_floor = max(0.0, float(min_ts))
+    bkey = session_bind_key(session)
+    wm = query_table_watermark(session, ActionHistory.id, ActionHistory.ts)
+    if (hit := _ACTION_WINDOW_CACHE.get(bkey, wm, required_floor_ts=req_floor)) is not None:
+        return hit  # type: ignore[return-value]
+
+    eff_now = req_floor if now is None else max(0.0, float(now))
+    fetch_floor = max(0.0, min(req_floor - _LOOKBACK_PAD_S, eff_now - _STANDARD_FLOOR_LOOKBACK_S))
+    if (inc := _ACTION_WINDOW_CACHE.get_incremental(bkey, wm, required_floor_ts=req_floor)) is not None:
+        old_wm, cached_floor, cached_val = inc
+        if isinstance(cached_val, tuple) and 0 < (wm[1] - old_wm[1]) <= _MAX_INCREMENTAL_ID_GAP:
+            delta_raw = session.execute(
+                select(*_ACTION_SELECT_COLS)
+                .where(
+                    ActionHistory.id > old_wm[1],
+                    ActionHistory.kind.in_(_TRACKED_ACTION_KINDS),
+                    ActionHistory.executed == 1,
+                    ActionHistory.dry_run == 0,
+                    ActionHistory.ts >= cached_floor,
+                )
+                .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
+            ).all()
+            frozen, stored_floor = _merge_incremental_actions(
+                cached_val,
+                _rows_to_cached(delta_raw),
+                cached_floor=cached_floor,
+                fetch_floor=fetch_floor,
+            )
+            _ACTION_WINDOW_CACHE.put(bkey, wm, frozen, floor_ts=stored_floor)
+            return frozen
+    raw_rows = session.execute(
+        select(*_ACTION_SELECT_COLS)
+        .where(
+            ActionHistory.kind.in_(_TRACKED_ACTION_KINDS),
+            ActionHistory.executed == 1,
+            ActionHistory.dry_run == 0,
+            ActionHistory.ts >= fetch_floor,
+        )
+        .order_by(ActionHistory.ts.asc(), ActionHistory.id.asc())
+    ).all()
+    frozen = tuple(_rows_to_cached(raw_rows))
     _ACTION_WINDOW_CACHE.put(bkey, wm, frozen, floor_ts=fetch_floor)
     return frozen
 
