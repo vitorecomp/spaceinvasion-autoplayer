@@ -30,8 +30,6 @@ export interface DashboardQueuesSectionProps {
   fleetSlotUsage?: FleetSlotUsage | null;
   onSelectAllScope: () => void;
   onSelectPlanetScope: (planetId: number) => void;
-  onOpenComposerWithKind: (kind: string) => void;
-  onGotoFleetControl: () => void;
   onDispatch: (action: PlannedActionData, dryRun: boolean) => void;
   onUpdateQueue: (queueId: number, patch: Record<string, any>) => void;
   onCancelQueue: (queueId: number) => void;
@@ -57,8 +55,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
   fleetSlotUsage = null,
   onSelectAllScope,
   onSelectPlanetScope,
-  onOpenComposerWithKind,
-  onGotoFleetControl,
   onDispatch,
   onUpdateQueue,
   onCancelQueue,
@@ -212,8 +208,6 @@ export const DashboardQueuesSection: React.FC<DashboardQueuesSectionProps> = ({
               : "No active resource requests."
           }
           nowEpochSec={effNowSec}
-          onAddTransportClick={() => onOpenComposerWithKind("TRANSPORT")}
-          onGotoFleetControl={onGotoFleetControl}
         />
       </div>
     </>

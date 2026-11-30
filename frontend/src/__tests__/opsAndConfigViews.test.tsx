@@ -1437,17 +1437,13 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       );
     });
 
-    // 5. Dashboard Resource Requests jump button navigates directly to top-level "fleet-control" page
+    // 5. Dashboard Resource Requests header omits the removed + Transport and Flights -> buttons
     fireEvent.click(sidebar.querySelector('[data-page="dashboard"]')!);
     await waitFor(() => {
       expect(header.querySelector("#hud-page-title")?.textContent).toBe("DASHBOARD // OVERVIEW");
     });
-    fireEvent.click(container.querySelector("#btn-dash-goto-fleet-control")!);
-    await waitFor(() => {
-      expect(header.querySelector("#hud-page-title")?.textContent).toBe(
-        "FLEET CONTROL // CURRENT FLIGHTS"
-      );
-    });
+    expect(container.querySelector("#btn-dash-add-transport-queue")).toBeNull();
+    expect(container.querySelector("#btn-dash-goto-fleet-control")).toBeNull();
 
     // 6. renamePlanet helper dispatches rename_planet command with exact payload
     await renamePlanet(12476, "Citadel Prime");
