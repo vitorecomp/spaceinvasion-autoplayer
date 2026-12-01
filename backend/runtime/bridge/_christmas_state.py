@@ -13,6 +13,7 @@ from backend.core.christmas_event import (
     GIFT_COLORS,
     GIFT_O_MAT_DURATION_SECONDS,
     format_gift_balances_summary,
+    format_gift_delta_text,
     is_gift_o_mat_due,
     normalize_christmas_event_state,
 )
@@ -153,7 +154,45 @@ def _compute_ready_ts(
     return 0.0, 0.0
 
 
-def observe_event_shop_html(
+def _resolve_auto_credit_update(
+    prev: Mapping[str, object],
+    prev_gom: Mapping[str, object],
+    parsed: ChristmasEventShopStatus,
+    *,
+    eff_now: float,
+    started_now: bool,
+    collected_now: bool,
+) -> tuple[bool, str | None]:
+    if collected_now or started_now:
+        return False, None
+    if str(prev_gom.get("state") or "").strip().lower() != "running":
+        return False, None
+    if parsed.gift_o_mat.state != "idle":
+        return False, None
+    prev_ready = safe_api_float(prev_gom.get("ready_ts"), 0.0)
+    raw_prev_gifts = prev.get("gifts")
+    prev_gifts: Mapping[str, object] = raw_prev_gifts if isinstance(raw_prev_gifts, Mapping) else {}
+    raw_cycle_gifts = prev.get("cycle_start_gifts")
+    cycle_gifts: Mapping[str, object] = raw_cycle_gifts if isinstance(raw_cycle_gifts, Mapping) else {}
+    after_gifts = parsed.gifts or {}
+    base_gifts: Mapping[str, object] = prev_gifts
+    if after_gifts and not any(
+        coerce_int(after_gifts.get(c), 0) > coerce_int(prev_gifts.get(c), 0) for c in GIFT_COLORS
+    ):
+        if cycle_gifts and any(
+            coerce_int(after_gifts.get(c), 0) > coerce_int(cycle_gifts.get(c), 0) for c in GIFT_COLORS
+        ):
+            base_gifts = cycle_gifts
+    gifts_increased = bool(
+        after_gifts and any(coerce_int(after_gifts.get(c), 0) > coerce_int(base_gifts.get(c), 0) for c in GIFT_COLORS)
+    )
+    if not (gifts_increased or (prev_ready > 0.0 and eff_now >= prev_ready - 60.0)):
+        return False, None
+    delta_txt = format_gift_delta_text(base_gifts, after_gifts) if after_gifts else ""
+    return True, (delta_txt or "Gift-O-Mat auto-credited")[:240]
+
+
+def observe_event_shop_with_auto_credit(
     ctx: BridgeContext,
     html: object,
     *,
@@ -163,10 +202,10 @@ def observe_event_shop_html(
     started_now: bool = False,
     collected_now: bool = False,
     reward_text: str | None = None,
-) -> dict[str, object] | None:
-    """Parse & persist Gift-O-Mat timer/state, 4-color gifts, treasure hunt, globalCollect, and shop catalog."""
+) -> tuple[dict[str, object] | None, str | None]:
+    """Observe `internalEventShop` HTML and detect running->idle Gift-O-Mat auto-credit transitions."""
     if not isinstance(html, str) or not is_confirmed_event_shop_html(html):
-        return None
+        return None, None
     eff_now = resolve_bridge_now_wall(ctx, state if state is not None else ctx.last_state, now_ts)
     prev = load_christmas_event_meta(ctx, now_ts=eff_now)
     raw_gom = prev.get("gift_o_mat")
@@ -175,7 +214,17 @@ def observe_event_shop_html(
     ready_ts, rem_s = _compute_ready_ts(
         parsed, prev_gom, eff_now=eff_now, selected_hours=selected_hours, started_now=started_now
     )
+    auto_credited, auto_reward = _resolve_auto_credit_update(
+        prev,
+        prev_gom,
+        parsed,
+        eff_now=eff_now,
+        started_now=started_now,
+        collected_now=collected_now,
+    )
     prev_runs = max(0, coerce_int(prev_gom.get("runs_completed"), 0))
+    eff_collected = collected_now or auto_credited
+    eff_reward_txt = reward_text if reward_text is not None else (auto_reward if auto_credited else None)
     gom_block: dict[str, object] = {
         "state": parsed.gift_o_mat.state,
         "ready_ts": round(ready_ts, 3),
@@ -183,10 +232,12 @@ def observe_event_shop_html(
         "selected_hours": selected_hours if selected_hours is not None else prev_gom.get("selected_hours"),
         "last_started_ts": round(eff_now, 3) if started_now else safe_api_float(prev_gom.get("last_started_ts"), 0.0),
         "last_collected_ts": (
-            round(eff_now, 3) if collected_now else safe_api_float(prev_gom.get("last_collected_ts"), 0.0)
+            round(eff_now, 3) if eff_collected else safe_api_float(prev_gom.get("last_collected_ts"), 0.0)
         ),
-        "last_reward_text": reward_text if reward_text is not None else str(prev_gom.get("last_reward_text") or ""),
-        "runs_completed": prev_runs + 1 if collected_now else prev_runs,
+        "last_reward_text": eff_reward_txt
+        if eff_reward_txt is not None
+        else str(prev_gom.get("last_reward_text") or ""),
+        "runs_completed": prev_runs + 1 if eff_collected else prev_runs,
     }
     gc_payload = (
         {
@@ -210,7 +261,7 @@ def observe_event_shop_html(
         for o in parsed.offers
     ]
     next_gifts = parsed.gifts if parsed.gifts is not None else prev.get("gifts")
-    updated = {
+    updated: dict[str, object] = {
         "gifts": next_gifts,
         "gifts_seen_ts": round(eff_now, 3)
         if parsed.gifts is not None
@@ -227,7 +278,38 @@ def observe_event_shop_html(
         "last_error": "",
         "last_error_ts": 0.0,
     }
-    return save_christmas_event_meta(ctx, updated, ts=eff_now)
+    raw_cycle = prev.get("cycle_start_gifts")
+    if started_now and isinstance(next_gifts, Mapping):
+        updated["cycle_start_gifts"] = dict(next_gifts)
+    elif not eff_collected and isinstance(raw_cycle, Mapping):
+        updated["cycle_start_gifts"] = dict(raw_cycle)
+    saved = save_christmas_event_meta(ctx, updated, ts=eff_now)
+    return saved, (auto_reward if auto_credited else None)
+
+
+def observe_event_shop_html(
+    ctx: BridgeContext,
+    html: object,
+    *,
+    state: GameState | None = None,
+    now_ts: float | None = None,
+    selected_hours: int | None = None,
+    started_now: bool = False,
+    collected_now: bool = False,
+    reward_text: str | None = None,
+) -> dict[str, object] | None:
+    """Parse & persist Gift-O-Mat timer/state, 4-color gifts, treasure hunt, globalCollect, and shop catalog."""
+    saved, _ = observe_event_shop_with_auto_credit(
+        ctx,
+        html,
+        state=state,
+        now_ts=now_ts,
+        selected_hours=selected_hours,
+        started_now=started_now,
+        collected_now=collected_now,
+        reward_text=reward_text,
+    )
+    return saved
 
 
 def _build_christmas_status(
@@ -305,5 +387,6 @@ __all__ = [
     "observe_christmas_gifts_dict",
     "observe_christmas_header_html",
     "observe_event_shop_html",
+    "observe_event_shop_with_auto_credit",
     "save_christmas_event_meta",
 ]
