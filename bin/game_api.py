@@ -9,6 +9,7 @@ supports `--reload` so API/parser edits restart the server without closing Chrom
 from __future__ import annotations
 
 import argparse
+import logging
 from pathlib import Path
 import signal
 import sys
@@ -56,6 +57,17 @@ from backend.session.browser import (  # noqa: E402
 
 WATCH_PATHS = discover_watch_paths(_REPO_ROOT, entrypoints=(Path(__file__).resolve(),))
 _STARTUP_ERRORS = (SpaceInvasionAuthError, OSError, RuntimeError, ValueError)
+
+
+def _configure_api_logging() -> None:
+    """Enable `backend.*` INFO/WARNING logs (`frame_wait.slow`, `frame_wait.timeout`) to stdout."""
+    root = logging.getLogger()
+    if not root.handlers:
+        logging.basicConfig(format="[%(levelname)s] %(name)s: %(message)s", level=logging.INFO, stream=sys.stdout)
+    elif logging.getLogger("backend").getEffectiveLevel() > logging.INFO:
+        logging.getLogger("backend").setLevel(logging.INFO)
+    for noisy_name in ("urllib3", "selenium", "sqlalchemy", "werkzeug"):
+        logging.getLogger(noisy_name).setLevel(logging.WARNING)
 
 
 def _emit(line: str, *, err: bool = False) -> None:
@@ -197,6 +209,7 @@ def main(argv: list[str] | None = None) -> int:
             grace_seconds=resolve_api_reload_grace_seconds(),
         )
 
+    _configure_api_logging()
     t_boot0 = time.monotonic()
     sessions_dir = _resolve_sessions_dir()
     is_reload_child = get_env(RELOAD_CHILD_ENV) == "1"
