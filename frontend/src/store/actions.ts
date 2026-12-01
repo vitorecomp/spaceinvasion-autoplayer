@@ -705,19 +705,10 @@ export function createConsoleActions(
     const frozen = notifSnapshot ?? activeRt.activeHelpNotif;
     const kind: "captcha" | "login" = isCaptchaGate ? "captcha" : "login";
     const optimisticUntilMs = Date.now() + GATE_RESUMING_TIMEOUT_MS;
-    const displayNotif = frozen
-      ? { ...frozen }
-      : {
-          title: isCaptchaGate ? "CAPTCHA Gate Resuming" : "Login Gate Resuming",
-          severity: "info",
-          category: isCaptchaGate ? "captcha_gate" : "login_gate",
-          message: GATE_RESUMING_MSG,
-          help_prompt: GATE_RESUMING_MSG,
-        };
     store.setRuntime({
       resumingGateKind: kind,
       resumingGateUntilMs: optimisticUntilMs,
-      resumingGateModalNotif: displayNotif,
+      resumingGateModalNotif: frozen ? { ...frozen } : null,
     });
     try {
       const cmdResp = await rawApiCommand({
@@ -725,7 +716,7 @@ export function createConsoleActions(
         paused: false,
         ...(isCaptchaGate ? { captcha_solved: true } : {}),
       });
-      store.setRuntime({ activeHelpNotif: null });
+      store.setRuntime({ activeHelpNotif: null, resumingGateModalNotif: null });
       const respBc = cmdResp?.bot_control;
       if (respBc && respBc.resuming_from_gate) {
         const srvUntilSec = safeFiniteNumber(respBc.resuming_until_ts, 0) ?? 0;

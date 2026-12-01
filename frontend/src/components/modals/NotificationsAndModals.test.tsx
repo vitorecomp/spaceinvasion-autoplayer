@@ -2,6 +2,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppHeader } from "../../components/layout/AppHeader";
+import { FeedbackBanner } from "../../components/layout/FeedbackBanner";
 import { ConsoleProvider, useConsoleActions } from "../../store";
 import { HelpAlertModal } from "./HelpAlertModal";
 import { NotificationCenterModal } from "./NotificationCenterModal";
@@ -410,7 +411,7 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
     expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
   });
 
-  it("(ii) shows non-blocking resuming popup with disabled button until first executed action and renders latest_gate ledger", async () => {
+  it("(ii) closes blocking #notif-help-modal immediately on Resume HTTP 200 while keeping non-blocking top banner until live state clears, and renders latest_gate ledger", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     let notifState = {
       unread_count: 1,
@@ -507,7 +508,12 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
       expect(
         postedCommands.some((c) => c.command === "bot_control" && c.paused === false && c.captcha_solved === true)
       ).toBe(true);
-      expect(container.querySelector("#notif-help-prompt")?.textContent).toBe(
+      // Blocking modal closes immediately once bot_control HTTP 200 succeeds.
+      expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
+      const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
+      expect(banner.hidden).toBe(false);
+      expect(banner.className).toContain("is-resuming");
+      expect(banner.textContent).toContain(
         "Resuming — the bot first reads the game again; the first action follows in about a minute"
       );
     });
@@ -516,14 +522,15 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
     expect(requestedUrls.some((u) => u.includes("refresh=1"))).toBe(false);
 
     const helpModal = container.querySelector("#notif-help-modal") as HTMLElement;
-    const resumeBtn = container.querySelector("#btn-captcha-resume") as HTMLButtonElement;
     const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
-    const headerBtn = container.querySelector("#btn-header-captcha-resume") as HTMLButtonElement;
-    expect(helpModal.hidden).toBe(false);
-    expect(resumeBtn.disabled).toBe(true);
+    const bannerResumeBtn = banner.querySelector("#btn-captcha-resume") as HTMLButtonElement;
+    expect(helpModal.hidden).toBe(true);
+    expect(helpModal.querySelector("#btn-captcha-resume")).toBeNull();
     expect(banner.hidden).toBe(false);
     expect(banner.className).toContain("is-resuming");
-    expect(headerBtn.disabled).toBe(true);
+    expect(bannerResumeBtn).not.toBeNull();
+    expect(bannerResumeBtn.disabled).toBe(true);
+    expect(bannerResumeBtn.textContent).toBe("Resuming Bot...");
 
     // Notification center renders latest_gate cause ledger
     fireEvent.click(container.querySelector("#btn-notifications")!);
@@ -539,7 +546,7 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
       expect(ledger.textContent).toContain("BUILD");
     });
 
-    // Server clears resuming_from_gate after first executed action -> modal and banner close
+    // Server clears resuming_from_gate after first fresh live GET /state -> top banner closes too
     botCtrl = { paused: false, captcha_blocked: false };
     await act(async () => {
       await actionsRef!.loadDashboard({ refresh: false, force: true });
@@ -550,7 +557,7 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
     });
   });
 
-  it("auto-clears resuming popup after 5 minutes (300s) even without a poll clear", async () => {
+  it("auto-clears resuming top banner after 5 minutes (300s) fallback while modal already closed on HTTP 200", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const nowSec = Math.floor(Date.now() / 1000);
     let notifState = {
@@ -619,7 +626,11 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
 
     fireEvent.click(container.querySelector("#btn-captcha-resume")!);
     await waitFor(() => {
-      expect((container.querySelector("#btn-captcha-resume") as HTMLButtonElement).disabled).toBe(true);
+      expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
+      const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
+      expect(banner.hidden).toBe(false);
+      expect(banner.className).toContain("is-resuming");
+      expect((banner.querySelector("#btn-captcha-resume") as HTMLButtonElement).disabled).toBe(true);
     });
 
     await act(async () => {
@@ -629,6 +640,76 @@ describe("Top-bar notification bell severity, action-only HelpAlertModal, and No
     await waitFor(() => {
       expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
       expect((container.querySelector("#captcha-gate-banner") as HTMLElement).hidden).toBe(true);
+    });
+  });
+
+  it("never re-traps operator inside #notif-help-modal when resuming_from_gate=true with stale unread gate notif and shows feedback toast on Resume", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    let botCtrl: Record<string, any> = {
+      paused: true,
+      captcha_blocked: true,
+      captcha_message: "Turnstile check",
+    };
+    const staleGateNotif = {
+      id: 217,
+      code: "NTF-0217",
+      severity: "error",
+      category: "captcha_gate",
+      action_kind: "SECURITY_CHECK",
+      title: "CAPTCHA / Security Verification Required",
+      message: "Turnstile check",
+      help_prompt: "Solve in Chrome.",
+      status: "unread",
+      occurrence_count: 1,
+      updated_ts: nowSec - 5,
+    };
+
+    installMockFetch({
+      getDashboard: () =>
+        createBaseDashboard({
+          bot_control: { ...botCtrl },
+          notifications: { unread_count: 1, items: [staleGateNotif] },
+        }),
+      onCommand: (body) => {
+        if (body.command === "bot_control" && body.paused === false) {
+          botCtrl = {
+            paused: false,
+            captcha_blocked: false,
+            resuming_from_gate: true,
+            resuming_started_ts: nowSec,
+            resuming_until_ts: nowSec + 300,
+          };
+          return { ok: true, command: "bot_control", bot_control: { ...botCtrl } };
+        }
+        // Simulate notification_ack failing so stale gate notification remains unread during resuming window.
+        if (body.command === "notification_ack") {
+          throw new Error("transient ack failure");
+        }
+        return { ok: true };
+      },
+    });
+
+    const { container } = render(
+      <ConsoleProvider>
+        <AppHeader />
+        <FeedbackBanner />
+        <HelpAlertModal />
+      </ConsoleProvider>
+    );
+
+    await waitFor(() => {
+      expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(false);
+    });
+
+    fireEvent.click(container.querySelector("#btn-captcha-resume")!);
+    await waitFor(() => {
+      expect((container.querySelector("#notif-help-modal") as HTMLElement).hidden).toBe(true);
+      const banner = container.querySelector("#captcha-gate-banner") as HTMLElement;
+      expect(banner.hidden).toBe(false);
+      expect(banner.className).toContain("is-resuming");
+      const toast = container.querySelector("#feedback-banner") as HTMLElement;
+      expect(toast.hidden).toBe(false);
+      expect(toast.textContent).toContain("Resuming — the bot first reads the game again");
     });
   });
 
