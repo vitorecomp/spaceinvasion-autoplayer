@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+import time
 from typing import cast
 
 import pytest
@@ -258,7 +259,7 @@ def test_bridge_pg_end_to_end_cache_reserve_restart_cold_start_and_dashboard(
             return orig_query(hub_planet_id=hub_planet_id, since_ts=since_ts, until_ts=until_ts)
 
         monkeypatch.setattr(db, "get_hub_ship_inflow", _counting_query)
-        mono_base = 10_000.0
+        mono_base = time.monotonic() + HUB_TRUTH_SERIES_REFRESH_SECONDS + 1_000.0
         first = refresh_hub_truth_for_ctx(bridge.ctx, live_state, now_mono=mono_base)
         second = refresh_hub_truth_for_ctx(bridge.ctx, live_state, now_mono=mono_base + 120.0)
         third = refresh_hub_truth_for_ctx(
@@ -341,12 +342,13 @@ def test_bridge_pg_end_to_end_cache_reserve_restart_cold_start_and_dashboard(
     bridge2 = _make_bridge(tmp_path)
     try:
         # 59 min after challenger started: still holds Kryptonite.
+        mono_base2 = mono_base + 10_000.0
         still_held_state = replace(metal_short, timestamp=t_chal + 3540.0)
-        still_held = refresh_hub_truth_for_ctx(bridge2.ctx, still_held_state, now_mono=20_000.0)
+        still_held = refresh_hub_truth_for_ctx(bridge2.ctx, still_held_state, now_mono=mono_base2)
         assert still_held is not None and still_held["binding"] == "kryptonite" and still_held["flipped"] is False
         # 60 min after challenger started: flips to Metal and persists the new binding.
         flipped_state = replace(metal_short, timestamp=t_chal + 3600.0)
-        flipped = refresh_hub_truth_for_ctx(bridge2.ctx, flipped_state, now_mono=20_010.0)
+        flipped = refresh_hub_truth_for_ctx(bridge2.ctx, flipped_state, now_mono=mono_base2 + 10.0)
         assert flipped is not None and flipped["binding"] == "metal" and flipped["flipped"] is True
         assert bridge2.ctx.db is not None
         persisted = bridge2.ctx.db.load_meta_json(HUB_TRUTH_HOLD_META_KEY)
@@ -534,7 +536,8 @@ def test_live_nested_escape_rows_and_active_queue_guard_keep_stock_and_binding_n
 
         # (a) Pure PG ledger path (empty active_queues): both nested live flights counted, Spice never binds.
         eval_st = states_by_ts[eval_ts]
-        res_pg = refresh_hub_truth_for_ctx(bridge.ctx, eval_st, now_mono=10_000.0)
+        mono_base = time.monotonic() + HUB_TRUTH_SERIES_REFRESH_SECONDS + 1_000.0
+        res_pg = refresh_hub_truth_for_ctx(bridge.ctx, eval_st, now_mono=mono_base)
         assert res_pg is not None
         assert res_pg["binding"] == "kryptonite"
         assert res_pg["raw_binding"] == "kryptonite"
@@ -606,7 +609,7 @@ def test_live_nested_escape_rows_and_active_queue_guard_keep_stock_and_binding_n
                 ),
             ),
         )
-        res_q = refresh_hub_truth_for_ctx(bridge.ctx, sudden_escape_st, now_mono=10_030.0)
+        res_q = refresh_hub_truth_for_ctx(bridge.ctx, sudden_escape_st, now_mono=mono_base + 30.0)
         assert res_q is not None
         assert res_q["binding"] == "kryptonite"
         assert res_q["in_flight"] == {
@@ -634,7 +637,7 @@ def test_live_nested_escape_rows_and_active_queue_guard_keep_stock_and_binding_n
                 ),
             ),
         )
-        res_landed = refresh_hub_truth_for_ctx(bridge.ctx, landed_st, now_mono=10_060.0)
+        res_landed = refresh_hub_truth_for_ctx(bridge.ctx, landed_st, now_mono=mono_base + 60.0)
         assert res_landed is not None
         assert res_landed["binding"] == "kryptonite"
         assert res_landed["in_flight"] == {
@@ -655,8 +658,9 @@ def test_hub_truth_persists_rolling_24h_trailing_weights(tmp_path: Path) -> None
     bridge = _make_bridge(tmp_path, _cfg())
     try:
         t0 = BASE_TS
+        mono_base = time.monotonic() + HUB_TRUTH_SERIES_REFRESH_SECONDS + 1_000.0
         live_k_bind = _seed_hub_history(bridge, t0, hours=12, with_airborne_save=False)
-        res_k = refresh_hub_truth_for_ctx(bridge.ctx, live_k_bind, now_mono=20_000.0)
+        res_k = refresh_hub_truth_for_ctx(bridge.ctx, live_k_bind, now_mono=mono_base)
         assert res_k is not None
         assert res_k["binding"] == "kryptonite"
         tw_k = cast(Mapping[str, float], res_k["trailing_weights"])
@@ -674,9 +678,9 @@ def test_hub_truth_persists_rolling_24h_trailing_weights(tmp_path: Path) -> None
                 live_k_bind.planets[1],
             ),
         )
-        refresh_hub_truth_for_ctx(bridge.ctx, m_bind_1, now_mono=20_020.0)
+        refresh_hub_truth_for_ctx(bridge.ctx, m_bind_1, now_mono=mono_base + 20.0)
         m_bind_2 = replace(m_bind_1, timestamp=m_bind_1.timestamp + 3_600.0)
-        res_m = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_2, now_mono=20_040.0)
+        res_m = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_2, now_mono=mono_base + 40.0)
         assert res_m is not None
         assert res_m["binding"] == "metal"
         w_m = cast(Mapping[str, float], res_m["weights"])
@@ -687,7 +691,7 @@ def test_hub_truth_persists_rolling_24h_trailing_weights(tmp_path: Path) -> None
 
         # Advance > 24h past the K-binding sample -> expired from rolling window, trailing w_K decays!
         m_bind_old = replace(m_bind_2, timestamp=live_k_bind.timestamp + 25.0 * HOUR_S)
-        res_old = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_old, now_mono=20_060.0)
+        res_old = refresh_hub_truth_for_ctx(bridge.ctx, m_bind_old, now_mono=mono_base + 60.0)
         assert res_old is not None
         tw_old = cast(Mapping[str, float], res_old["trailing_weights"])
         assert tw_old["kryptonite"] < 0.25
