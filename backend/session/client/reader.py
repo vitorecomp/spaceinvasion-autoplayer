@@ -266,7 +266,6 @@ class StateSnapshotReader:
         tuple[QueueJob, ...],
         tuple[FleetAlert, ...],
     ]:
-        self._state.last_header_gifts = parse_header_gift_counters(home_html or raw_main_html)
         if home_html:
             home_soup = BeautifulSoup(home_html, "html.parser")
             self._state.last_header_gifts = parse_header_gift_counters(home_html, soup=home_soup)
@@ -288,6 +287,7 @@ class StateSnapshotReader:
                 home_html, tutorial, origin_coords=orig_c, soup=home_soup
             )
             return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
+        self._state.last_header_gifts = parse_header_gift_counters(raw_main_html)
         self._state.last_home_daily_bonus_present = None
         self._state.last_home_daily_bonus_info = None
         self._state.last_home_advent_status = None

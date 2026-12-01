@@ -1175,13 +1175,15 @@ def test_batched_messages_ipc_fast_paths_and_read_link_break() -> None:
     cb_101 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_101", "value": "1"})
     cb_102 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_102", "value": "1"})
     cb_top._on_click = lambda _el: (setattr(cb_101, "_selected", True), setattr(cb_102, "_selected", True)) and None
+    cb_bot._on_click = lambda _el: (setattr(cb_101, "_selected", True), setattr(cb_102, "_selected", True)) and None
     sel_top = _FakeWebElement("select", attrs={"name": "todo_top"}, options=[("DELETED", "Delete")])
     opt_del = _FakeOption("DELETED", "Delete", sel_top)
 
     class _BatchDrv(_FakeMessageDriver):
         def __init__(self) -> None:
             super().__init__(page_html)
-            self.force_top_broken = False
+            self.select_all_prechecked = False
+            self.fallback_el: _FakeWebElement | None = cb_bot
             self.legacy_finds = 0
 
         def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
@@ -1214,8 +1216,8 @@ def test_batched_messages_ipc_fast_paths_and_read_link_break() -> None:
                         {"el": sel_top, "opt_el": opt_del, "value": "DELETED", "exact": True, "already": False}
                     ],
                     "select_all_el": cb_top,
-                    "select_all_checked": False,
-                    "select_all_fallback_el": cb_bot,
+                    "select_all_checked": self.select_all_prechecked,
+                    "select_all_fallback_el": self.fallback_el,
                     "first_row_el": cb_101,
                     "row_count": 2,
                     "all_row_ids": ["101", "102"],
@@ -1283,6 +1285,38 @@ def test_batched_messages_ipc_fast_paths_and_read_link_break() -> None:
         assert ok_part is True
         assert clicked_actions == [cb_101, cb_102]
         assert cli.last_delete_single_clicks == 2
+
+        # 2b) select_all_checked=True still verifies row checkboxes and aborts if unchecked without fallback
+        drv.set_main_html(page_html)
+        drv.select_all_prechecked = True
+        drv.fallback_el = None
+        cb_top._selected = True
+        cb_101._selected = False
+        cb_102._selected = False
+        opt_del._selected = False
+        sel_top.selected_value = ""
+        cli._state.last_message_ui_warnings = ()
+        ok_sa_abort, _ = cli.delete_messages_on_current_page(["101", "102"], all_on_page_persisted=True)
+        assert ok_sa_abort is False
+        assert btn_sub.click_count == 2
+        assert cb_top.click_count == 1 and cb_bot.click_count == 0
+        assert cli.last_deleted_server_msg_ids == ()
+        assert "messages: select_all did not check row checkboxes" in cli.last_message_ui_warnings
+
+        # 2c) select_all_checked=True with unchecked rows falls back to #check and succeeds once verified
+        drv.set_main_html(page_html)
+        drv.select_all_prechecked = True
+        drv.fallback_el = cb_bot
+        cb_top._selected = True
+        cb_101._selected = False
+        cb_102._selected = False
+        opt_del._selected = False
+        sel_top.selected_value = ""
+        cli._state.last_message_ui_warnings = ()
+        ok_sa_fb, _ = cli.delete_messages_on_current_page(["101", "102"], all_on_page_persisted=True)
+        assert ok_sa_fb is True
+        assert cb_top.click_count == 1 and cb_bot.click_count == 1 and btn_sub.click_count == 3
+        assert cli.last_deleted_server_msg_ids == ("101", "102")
 
     # 3) expand_collapsed stops after read_link navigates F_Hauptframe away from the list
     fleet_two = """

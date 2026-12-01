@@ -27,12 +27,8 @@ from backend.core.page_timing import (
     timed_deliberate_sleep,
 )
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._frames_focus import (
-    get_tracked_frame as get_tracked_frame,
-)
-from backend.session.client._frames_focus import (
-    mark_tracked_frame as mark_tracked_frame,
-)
+from backend.session.client._frames_focus import get_tracked_frame as get_tracked_frame
+from backend.session.client._frames_focus import mark_tracked_frame as mark_tracked_frame
 from backend.session.client._guards_diag import is_renderer_timeout
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -113,6 +109,7 @@ _STEP2_FORM_TOKENS = (
     "name='fleet'",
 )
 _STEP2_BLOCK_TOKENS = ("error-box", "(forbidden)", "(verboten)")
+_EARLY_FINISH = frozenset("indexinternal.es internalsendfleet internalsendfleetfinish internalfleet".split())
 
 
 def is_frame_switch_recovery_error(exc: BaseException) -> bool:
@@ -155,10 +152,11 @@ def resolve_interactive_wait_action(expected_action: str | None, href: str, page
         return expected_action
     href_l = str(href or "").lower()
     hint_act = normalize_page_kind(page_kind_hint, fallback="").lower() if page_kind_hint else ""
-    if hint_act == "internalsendfleetfinish" and ("indexinternal.es" in href_l or "fleeterr." in href_l):
-        href_act = normalize_page_kind(href_l, fallback="").lower()
-        if href_act in ("indexinternal.es", "internalsendfleet", "internalsendfleetfinish", "internalfleet"):
-            return page_kind_hint
+    if hint_act == "internalsendfleetfinish" and (
+        "fleeterr." in href_l
+        or ("indexinternal.es" in href_l and normalize_page_kind(href_l, fallback="").lower() in _EARLY_FINISH)
+    ):
+        return page_kind_hint
     if "indexinternal.es" in href_l and "action=" not in href_l and hint_act in _EARLY_OK:
         return page_kind_hint
     return expected_action
