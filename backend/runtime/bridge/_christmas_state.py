@@ -9,6 +9,7 @@ from typing import Protocol, runtime_checkable
 from weakref import WeakKeyDictionary
 
 from backend.core.christmas_event import (
+    CHRISTMAS_BUFF_TIMER_KEYS,
     CHRISTMAS_EVENT_META_KEY,
     GIFT_COLORS,
     GIFT_O_MAT_DURATION_SECONDS,
@@ -283,6 +284,9 @@ def observe_event_shop_with_auto_credit(
         updated["cycle_start_gifts"] = dict(next_gifts)
     elif not eff_collected and isinstance(raw_cycle, Mapping):
         updated["cycle_start_gifts"] = dict(raw_cycle)
+    for timer_key in CHRISTMAS_BUFF_TIMER_KEYS:
+        if (t_val := safe_api_float(prev.get(timer_key), 0.0)) > 0.0:
+            updated[timer_key] = t_val
     saved = save_christmas_event_meta(ctx, updated, ts=eff_now)
     return saved, (auto_reward if auto_credited else None)
 
@@ -354,6 +358,9 @@ def _build_christmas_status(
         "last_error": st.get("last_error", ""),
         "last_error_ts": st.get("last_error_ts", 0.0),
     }
+    for timer_key in CHRISTMAS_BUFF_TIMER_KEYS:
+        if (t_val := safe_api_float(st.get(timer_key), 0.0)) > 0.0:
+            payload[timer_key] = t_val
     return sanitize_json_dict(payload) if sanitize else payload
 
 
