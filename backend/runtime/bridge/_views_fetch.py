@@ -17,7 +17,11 @@ from backend.runtime.bridge._gate_hygiene import (
 )
 from backend.runtime.bridge._hostile_watch import read_client_snapshot_flags
 from backend.runtime.bridge._intel_messages import extract_client_current_url
-from backend.runtime.bridge._lifecycle_gates import can_use_fast_resume_planets_only, is_post_gate_fast_resume
+from backend.runtime.bridge._lifecycle_gates import (
+    can_use_fast_resume_planets_only,
+    is_post_gate_fast_resume,
+    note_live_state_for_gate_resume,
+)
 from backend.runtime.bridge._runtime_stats_flush import flush_runtime_stats, page_timing_scope
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.state_cache import StateCacheService
@@ -97,8 +101,12 @@ def fetch_live_dashboard_snapshot_locked(
                     fetched_home=bool(eff_inc and obs_home),
                     observed_active_planet=obs_active,
                 )
+                with ctx.state_lock:
+                    cleared_resume = note_live_state_for_gate_resume(ctx)
                 if not fast_resume and permit.active:
                     consume_post_gate_tick_sync(ctx, permit)
+                    lifecycle.persist_runtime_state()
+                elif cleared_resume:
                     lifecycle.persist_runtime_state()
                 ctx.last_url = str(cur_u) if cur_u else None
                 current_url, in_game = cur_u, True

@@ -301,6 +301,8 @@ def is_portal_redirect_url(url: str) -> bool:
     if "spaceinvasion.bitmeup.com" in url_low or "bitmeup.com" in url_low:
         if "action=externallogin" in url_low or "action=logout" in url_low or "/login" in url_low:
             return True
+        if "action=internal" in url_low:
+            return False
         path_part = url_low.split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0]
         if path_part.rstrip("/").endswith(("spaceinvasion.bitmeup.com", "bitmeup.com", "/index.es", "/index.php")):
             return True

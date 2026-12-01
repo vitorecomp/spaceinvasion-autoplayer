@@ -25,6 +25,7 @@ from backend.session.executor._build_cancel_research import (
     ABORT_CONFIRM_BUTTON_SELECTOR,
     resolve_research_planet_id_from_state,
 )
+from backend.session.executor._christmas_shop import execute_buy_christmas_offer_impl
 from backend.session.executor._dom import find_newplanet_switch_target
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
 from backend.session.executor._fleet_radio import match_mission_radio
@@ -78,6 +79,7 @@ __all__ = [
     "execute_alien_explore_impl",
     "execute_alien_scan_impl",
     "execute_alien_wave_setup_impl",
+    "execute_buy_christmas_offer_impl",
     "execute_merchant_trade_impl",
     "execute_teleporter_action_impl",
     "extract_fleet_server_error",

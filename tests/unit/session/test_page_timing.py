@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 
 import pytest
@@ -31,7 +32,14 @@ from backend.core.page_timing import (
     timed_deliberate_sleep,
 )
 from backend.planner.heuristics import FUSION_PLANT
-from backend.session.client import GameBrowserClient, PageViewLimiter, reset_default_page_view_limiter
+from backend.session.client import (
+    GameBrowserClient,
+    PageViewLimiter,
+    SpaceInvasionAuthError,
+    clear_last_frame_wait_timeout_diag,
+    consume_last_frame_wait_timeout_diag,
+    reset_default_page_view_limiter,
+)
 from backend.session.executor import ActionExecutor
 
 
@@ -686,3 +694,88 @@ def test_step_galaxy_system_pace_attributes_deliberate_delay_to_galaxy_step(monk
     assert samples[0].page_kind == "F_planets"
     assert samples[1].page_kind == "galaxy_step"
     assert samples[1].deliberate_delay_s >= 0.25
+
+
+def test_wait_frame_ready_timeout_diagnostics_and_portal_url_fast_fail(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Timeout paths record redacted `frame_wait.timeout` diagnostics and portal URLs fail fast."""
+    reset_default_page_view_limiter()
+    clear_last_frame_wait_timeout_diag()
+    clk = _FakeClock()
+    _bind_client_clock(monkeypatch, clk)
+
+    drv = _TimingFakeDriver(clk)
+    hf = drv.frames["F_Hauptframe"]
+    limiter = PageViewLimiter(
+        max_views_per_minute=200,
+        min_delay_range=(0.0, 0.0),
+        clock=clk.monotonic,
+        sleeper=clk.sleep,
+    )
+    client = GameBrowserClient(drv, min_nav_delay=(0.0, 0.0), page_limiter=limiter, timeout=0.35)
+
+    with caplog.at_level(logging.WARNING):
+        # 1) Token unchanged (e.g. ignored F_Navi click or zero navigation)
+        hf.href = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid=SECRET_TOK"
+        hf.ready_state = "complete"
+        hf.nav_token = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid=SECRET_TOK|12"
+        with pytest.raises(SpaceInvasionAuthError, match=r"Timed out waiting for frame F_Hauptframe"):
+            client._wait_frame_ready("F_Hauptframe", expected_action="internalWeaponFactory", nav_token=hf.nav_token)
+        d_tok = consume_last_frame_wait_timeout_diag()
+        assert d_tok is not None
+        assert d_tok["stage"] == "token_unchanged"
+        assert d_tok["token_same"] is True
+        assert d_tok["ready"] == "complete"
+        assert "SECRET_TOK" not in repr(d_tok) and "sid=REDACTED" in str(d_tok["href"])
+        assert consume_last_frame_wait_timeout_diag() is None
+
+        # 2) Not ready (`loading`) after token changes
+        hf.href = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalBuildings&sid=SECRET_WAIT"
+        hf.ready_state = "loading"
+        hf.nav_token = "changed-tok|1"
+        with pytest.raises(SpaceInvasionAuthError, match=r"Timed out waiting for frame F_Hauptframe"):
+            client._wait_frame_ready("F_Hauptframe", expected_action="internalBuildings", nav_token="old-tok|1")
+        d_wait = consume_last_frame_wait_timeout_diag()
+        assert d_wait is not None
+        assert d_wait["stage"] == "not_ready"
+        assert d_wait["token_same"] is False
+        assert d_wait["ready"] == "loading"
+        assert "SECRET_WAIT" not in repr(d_wait) and "sid=REDACTED" in str(d_wait["href"])
+
+        # 3) Wrong DOM action landed (`action_mismatch`) with preview redaction
+        hf.href = "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid=SECRET_DOM"
+        hf.html = "<html><body><div>Home Page sid=SECRET_BODY</div></body></html>"
+        hf.ready_state = "complete"
+        with pytest.raises(SpaceInvasionAuthError, match=r"Timed out waiting for frame F_Hauptframe"):
+            client._wait_frame_ready("F_Hauptframe", expected_action="internalBuildings", nav_token="old-tok|1")
+        d_act = consume_last_frame_wait_timeout_diag()
+        assert d_act is not None
+        assert d_act["stage"] == "action_mismatch"
+        assert d_act["html_len"] == len(hf.html)
+        assert "Home Page" in str(d_act["preview"]) and "SECRET_BODY" not in str(d_act["preview"])
+        assert "SECRET_DOM" not in repr(d_act)
+
+        # 4) Root-relative `?action=internal...` URL does NOT trigger false portal redirect;
+        # real BitMeUp logout/portal URL fails fast even when ready_state is still `loading`.
+        hf.href = "https://spaceinvasion.bitmeup.com/?action=internalResearch&newPlanet=200&sid=abc123"
+        hf.html = "<html><body><div>Research Lab</div></body></html>"
+        hf.ready_state = "complete"
+        hf.nav_token = "rel-tok|1"
+        got_rel = client._wait_frame_ready("F_Hauptframe", expected_action="internalResearch", nav_token="old-tok|1")
+        assert "Research Lab" in got_rel
+
+        hf.poll_count = 0
+        hf.ready_state = "loading"
+        hf.nav_token = "logout-tok|1"
+        hf.href = "https://spaceinvasion.bitmeup.com/index.es?action=logout&sid=SECRET_LOGOUT"
+        with pytest.raises(SpaceInvasionAuthError, match=r"portal/login"):
+            client._wait_frame_ready("F_Hauptframe", expected_action="internalFleet", nav_token="old-tok|1")
+        assert hf.poll_count == 1
+        assert consume_last_frame_wait_timeout_diag() is None
+
+    joined = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert joined.count("frame_wait.timeout") == 3
+    assert "frame_wait.portal_redirect" in joined
+    assert "SECRET_" not in joined
