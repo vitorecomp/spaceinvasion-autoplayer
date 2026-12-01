@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
 from pathlib import Path
 import time
 
@@ -19,6 +20,11 @@ from backend.core.page_purpose import note_page_views, note_requested_page
 from backend.runtime.bridge import GameApiBridge
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, TwoFactorRequiredError
 from backend.session.browser import BrowserLoginResult
+from backend.session.client import (
+    GameBrowserClient,
+    clear_last_frame_wait_timeout_diag,
+    consume_last_frame_wait_timeout_diag,
+)
 from backend.session.limiter import PageViewLimiter, RateLimitError
 
 
@@ -642,3 +648,116 @@ def test_session_lost_breadcrumb_captured_across_command_state_and_unrecovered_p
         assert "SECRET_HOME_SID" not in repr(lost_home)
     finally:
         bridge.close()
+
+
+def test_frame_timeout_diag_propagates_to_session_lost_and_relogin_events(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`wait_frame_ready` timeout diagnostics flow cleanly into both `session_lost` and `session_relogin` PG events."""
+    clear_last_frame_wait_timeout_diag()
+    bridge, live = _install_relogin_harness(tmp_path, monkeypatch, pg_dsn=pg_dsn, boot_id="boot-ft-diag")
+    now = [500.0]
+    monkeypatch.setattr("backend.session.client.time.monotonic", lambda: now[0])
+    monkeypatch.setattr("backend.session.client.time.sleep", lambda s: now.__setitem__(0, now[0] + max(0.0, float(s))))
+
+    class _Switch:
+        def default_content(self) -> None:
+            return None
+
+        def frame(self, _el: object) -> None:
+            return None
+
+    class _StuckFrameDriver:
+        current_url = "https://uni31.spaceinvasion.bitmeup.com/indexGame.es?sid=SECRET_FRAME_SID"
+        switch_to = _Switch()
+        page_source = "<html><body></body></html>"
+
+        def find_element(self, *_a: object, **_kw: object) -> object:
+            return object()
+
+        def execute_script(self, script: str, *_a: object) -> object:
+            if "window.__siNavToken" in script:
+                return {
+                    "ready": "complete",
+                    "href": "https://spaceinvasion.bitmeup.com/indexInternal.es?action=internalHome&sid=SECRET_HREF",
+                    "token": "stuck|1",
+                }
+            return None
+
+    orig_factory = bridge.ctx.client_factory
+
+    def _timeout_factory(port: int):
+        inner = orig_factory(port)
+        orig_read = inner.read_full_snapshot
+
+        def _failing_read(**kw: object) -> GameState:
+            if not bool(live["in_game"]):
+                note_requested_page("internalWeaponFactory")
+                cli = GameBrowserClient(
+                    _StuckFrameDriver(),
+                    page_limiter=PageViewLimiter(
+                        min_delay_range=(0.0, 0.0),
+                        max_views_per_minute=2000,
+                        clock=lambda: now[0],
+                        sleeper=lambda _s: None,
+                    ),
+                    min_nav_delay=(0.0, 0.0),
+                    timeout=0.1,
+                )
+                cli._wait_frame_ready("F_Hauptframe", expected_action="internalWeaponFactory", nav_token="stuck|1")
+            return orig_read(**kw)
+
+        inner.read_full_snapshot = _failing_read  # type: ignore[method-assign]
+        return inner
+
+    bridge.ctx.client_factory = _timeout_factory  # type: ignore[assignment]
+    try:
+        assert bridge.ctx.db is not None
+        live["in_game"] = False
+        bridge.ctx.last_state = None
+        with pytest.raises(SpaceInvasionAuthError, match=r"Timed out waiting for frame F_Hauptframe"):
+            bridge.get_state(include_buildings=False)
+
+        lost = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_LOST,))
+        assert lost is not None
+        lost_ft = lost["details"].get("frame_timeout_diag")
+        assert isinstance(lost_ft, dict)
+        assert lost_ft["stage"] == "token_unchanged"
+        assert lost_ft["expected_action"] == "internalWeaponFactory"
+        assert lost_ft["token_same"] is True
+        assert "SECRET_HREF" not in repr(lost)
+        assert "sid=REDACTED" in str(lost_ft["href"])
+        assert consume_last_frame_wait_timeout_diag() is None
+
+        live["in_game"] = False
+        res = bridge.handle_command({"command": "ensure_session"})
+        assert res["ok"] is True
+        rel = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_SESSION_RELOGIN,))
+        assert rel is not None
+        rel_ft = rel["details"].get("frame_timeout_diag")
+        assert isinstance(rel_ft, dict)
+        assert rel_ft["stage"] == "token_unchanged"
+        assert rel_ft["expected_action"] == "internalWeaponFactory"
+    finally:
+        clear_last_frame_wait_timeout_diag()
+        bridge.close()
+
+
+def test_game_api_configure_logging_enables_backend_info_without_breaking_handlers() -> None:
+    """`bin/game_api` startup logging enables `backend.*` INFO (`frame_wait.slow`) while muting driver chatter."""
+    import bin.game_api as game_api_cli
+
+    loggers = ("backend", "urllib3", "selenium", "sqlalchemy", "werkzeug")
+    saved = {name: logging.getLogger(name).level for name in loggers}
+    try:
+        logging.getLogger("backend").setLevel(logging.WARNING)
+        logging.getLogger("urllib3").setLevel(logging.DEBUG)
+        game_api_cli._configure_api_logging()
+        assert logging.getLogger("backend").getEffectiveLevel() == logging.INFO
+        for noisy in ("urllib3", "selenium", "sqlalchemy", "werkzeug"):
+            assert logging.getLogger(noisy).level == logging.WARNING
+    finally:
+        for name, level in saved.items():
+            logging.getLogger(name).setLevel(level)
