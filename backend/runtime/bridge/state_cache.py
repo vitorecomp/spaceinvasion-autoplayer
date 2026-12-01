@@ -20,6 +20,7 @@ from backend.runtime.bridge._hostile_watch import (
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
+from backend.runtime.bridge._lifecycle_gates import note_live_state_for_gate_resume
 from backend.runtime.bridge._lock_timing import (
     note_state_read_end,
     note_state_read_start,
@@ -341,12 +342,17 @@ class StateCacheService:
                     monotonic_fn=time.monotonic,
                     resolve_cache_hit_fn=resolve_get_state_cache_hit,
                 )
-                if (
-                    merged is not None
-                    and self._on_maybe_trigger_ai_drift_replan is not None
-                    and not has_active_hostile_attack(merged)
-                ):
-                    self._on_maybe_trigger_ai_drift_replan()
+                if merged is not None:
+                    with ctx.state_lock:
+                        gate_resumed_cleared = note_live_state_for_gate_resume(ctx)
+                    if gate_resumed_cleared:
+                        self._lifecycle.persist_runtime_state()
+                        if self._on_publish_snapshot is not None:
+                            self._on_publish_snapshot()
+                        elif self._on_refresh_bot_status is not None:
+                            self._on_refresh_bot_status()
+                    if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
+                        self._on_maybe_trigger_ai_drift_replan()
                 return state_resp
             finally:
                 note_state_read_end(ctx.page_limiter)
