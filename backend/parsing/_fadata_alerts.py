@@ -322,6 +322,7 @@ def build_tutorial_escape_capture(
     tutorial: TutorialStatus | None,
     *,
     origin_coords: str = "",
+    soup: BeautifulSoup | None = None,
 ) -> dict[str, object] | None:
     """Capture redacted `internalHome` HTML and `var faData` while the tutorial escape step is open."""
     if not isinstance(home_html, str) or not home_html.strip() or tutorial is None or tutorial.can_complete:
@@ -332,8 +333,8 @@ def build_tutorial_escape_capture(
     )
     div_txt = ""
     if not escape_open:
-        soup = BeautifulSoup(home_html, "html.parser")
-        tut_div = soup.find(id="tutorial.text")
+        eff_soup = BeautifulSoup(home_html, "html.parser") if soup is None else soup
+        tut_div = eff_soup.find(id="tutorial.text")
         if isinstance(tut_div, Tag):
             div_txt = collapse_ws(tag_text(tut_div))
             if any(tok in div_txt.lower() for tok in ("escape", "flucht", "fleetsave")):

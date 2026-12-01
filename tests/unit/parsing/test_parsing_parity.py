@@ -329,3 +329,32 @@ def test_live_fleet_msg_top_bar_ignored_and_all_rows_preserve_server_ids() -> No
     ]
     tasks = plan_message_expansions(html, folder_type="fleet", max_reads=12)
     assert [(t.server_msg_id, t.kind) for t in tasks] == [("9901004", "read_link")]
+
+
+def test_single_soup_home_parsers_match_standalone_calls() -> None:
+    """Verify shared `soup=` kwarg across home parsers returns identical results to standalone HTML parses."""
+    from bs4 import BeautifulSoup
+
+    from backend.parsing.advent import parse_advent_calendar
+    from backend.parsing.christmas_event import parse_header_gift_counters
+
+    home_html = (Path(__file__).resolve().parents[2] / "goldens" / "pages" / "home.html").read_text(encoding="utf-8")
+    bonus_html = (Path(__file__).resolve().parents[2] / "goldens" / "pages" / "daily_bonus.html").read_text(
+        encoding="utf-8"
+    )
+    advent_html = (
+        home_html
+        + "<div class='xmc'><a href='#' onclick='openXmasCal(1)'>1</a></div>"
+        + "<div id='speedup.info'>Speedup active factor: x2.00</div>"
+        + "<div id='tutorial.text'>Tutorial 1 / 5 You receive the following resources: 500 Pig iron</div>"
+    )
+    shared = BeautifulSoup(advent_html, "html.parser")
+    assert parsing.parse_home_metadata(advent_html, now_ts=GOLDEN_EPOCH, soup=shared) == parsing.parse_home_metadata(
+        advent_html, now_ts=GOLDEN_EPOCH
+    )
+    assert parsing.parse_tutorial_from_home(advent_html, soup=shared) == parsing.parse_tutorial_from_home(advent_html)
+    assert parse_header_gift_counters(advent_html, soup=shared) == parse_header_gift_counters(advent_html)
+    assert parsing.parse_speed_bonus(advent_html, soup=shared) == parsing.parse_speed_bonus(advent_html)
+    assert parse_advent_calendar(advent_html, soup=shared) == parse_advent_calendar(advent_html)
+    bonus_soup = BeautifulSoup(bonus_html, "html.parser")
+    assert parsing.parse_daily_login_bonus(bonus_html, soup=bonus_soup) == parsing.parse_daily_login_bonus(bonus_html)

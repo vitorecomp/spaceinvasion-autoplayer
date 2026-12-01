@@ -1041,3 +1041,91 @@ def test_login_with_browser_resets_default_content_and_keeps_normal_strategy(tmp
     assert any(e.startswith("get:") for e in events)
     get_idx = next(i for i, e in enumerate(events) if e.startswith("get:"))
     assert "default_content" in events[:get_idx]
+
+
+def test_page_speed_2_send_fleet_finish_and_step2_form_dialects() -> None:
+    """Verify Step 2 `name='fleet'` interactive readiness and `internalSendFleetFinish` early exit."""
+    assert (
+        resolve_interactive_wait_action(
+            None,
+            "https://uni.test/indexInternal.es?action=internalSendFleet&step=launch&sid=s1",
+            "internalSendFleetFinish",
+        )
+        == "internalSendFleetFinish"
+    )
+    assert (
+        resolve_interactive_wait_action(
+            None,
+            "https://uni.test/indexInternal.es?action=internalFleet&sid=s1",
+            "internalSendFleetFinish",
+        )
+        == "internalSendFleetFinish"
+    )
+    assert (
+        resolve_interactive_wait_action(
+            None,
+            "https://uni.test/fleeterr.es?msg=1",
+            "internalSendFleetFinish",
+        )
+        == "internalSendFleetFinish"
+    )
+    assert (
+        resolve_interactive_wait_action(
+            None,
+            "https://uni.test/indexInternal.es?action=internalBuildings&sid=s1",
+            "internalSendFleetFinish",
+        )
+        is None
+    )
+
+    step2_name_fleet_html = (
+        "<!doctype html><html><body>"
+        "<form name='fleet' method='POST' action='indexInternal.es'>"
+        "<input type='radio' name='todo' value='ATTACK'>"
+        "<input id='goButton' type='submit' value='Start'>"
+        "</form></body></html>"
+    )
+    assert is_interactive_dom_usable(
+        "internalSendFleet",
+        "https://uni.test/indexInternal.es?action=internalSendFleet&sid=s1",
+        step2_name_fleet_html,
+    )
+
+    confirm_html = (
+        "<!doctype html><html><body>"
+        "<div class='success'>Fleet dispatched</div>"
+        "<div class='planet-chooser'>P1</div>"
+        "</body></html>"
+    )
+    drv = _SeleniumLikeFakeDriver()
+    cli = _make_client(drv)
+    fin_url = "https://uni.test/indexInternal.es?action=internalSendFleet&step=launch&sid=s1"
+    drv.frames["F_Hauptframe"]["href"] = fin_url
+    drv.frames["F_Hauptframe"]["html"] = confirm_html
+    drv.probe_results = [
+        {
+            "ready": "interactive",
+            "href": fin_url,
+            "token": "new-tok",
+            "fid": "F_Hauptframe",
+            "nav": {"rs": 5, "re": 12, "di": 40, "dc": 0},
+        }
+    ]
+    samples: list[PageLoadTimingSample] = []
+    cli._switch_frame("F_Hauptframe")
+    with page_timing_session_scope(samples.append):
+        from backend.core.page_timing import begin_page_load, flush_active_page_load, page_nav_trigger_scope
+
+        # Even if stale `note_requested_page("internalMessages")` precedes `internalSendFleetFinish`, active timing wins.
+        note_requested_page("internalMessages")
+        begin_page_load("internalSendFleetFinish")
+        with page_nav_trigger_scope("internalSendFleetFinish"):
+            pass
+        got = cli._wait_frame_ready("F_Hauptframe", nav_token="old-tok")
+        flush_active_page_load()
+    note_requested_page("")
+    assert got == confirm_html
+    assert drv.probe_results == []
+    assert drv.page_source_calls == 1
+    assert len(samples) == 1 and samples[0].used_nav_timing is True
+    assert samples[0].page_kind == "internalSendFleetFinish"
