@@ -1,4 +1,4 @@
-"""API command handler for `run_gift_o_mat` (zero-Urplasma Christmas Event Gift-O-Mat runner)."""
+"""API command handlers for `run_gift_o_mat` and `buy_christmas_offer` (zero-Urplasma Event Shop)."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._christmas import run_gift_o_mat_locked
+from backend.runtime.bridge._christmas_shop import buy_christmas_offer_locked
 from backend.runtime.bridge._helpers import parse_command_int
 
 
@@ -66,8 +67,72 @@ def _cmd_run_gift_o_mat(bridge: BrowserBridgeFacade, params: RunGiftOMatParams) 
     )
 
 
+@dataclass(frozen=True)
+class BuyChristmasOfferParams:
+    """Parameters for `buy_christmas_offer` (`dry_run` defaults to true; zero Urplasma)."""
+
+    tier: int = field(
+        metadata={
+            "bounds": FieldBounds(min_val=1, max_val=4, description="Gift tier (1=green, 2=blue, 3=yellow, 4=red).")
+        }
+    )
+    idx: int = field(
+        metadata={"bounds": FieldBounds(min_val=0, max_val=99, description="Zero-based offer index inside tier.")}
+    )
+    amount: int = field(
+        default=1,
+        metadata={"bounds": FieldBounds(min_val=1, max_val=50, description="Quantity to purchase (1..50).")},
+    )
+    dry_run: bool = True
+    allow_counter_trap: bool = False
+
+
+def _cmd_buy_christmas_offer(bridge: BrowserBridgeFacade, params: BuyChristmasOfferParams) -> dict[str, object]:
+    tier = parse_command_int("tier", params.tier, allow_none=False, min_val=1, max_val=4)
+    idx = parse_command_int("idx", params.idx, allow_none=False, min_val=0, max_val=99)
+    amount = parse_command_int("amount", params.amount, allow_none=False, min_val=1, max_val=50)
+    if tier is None or idx is None or amount is None:
+        raise ApiRequestError("Parameters 'tier', 'idx', and 'amount' are required integers.", field="tier")
+
+    def _run(session: BrowserCommandSession) -> dict[str, object]:
+        state = session.cached_or_fetch(
+            include_buildings=False,
+            include_research=False,
+            include_shipyard=False,
+            include_home=False,
+        )
+        res = buy_christmas_offer_locked(
+            bridge.ctx,
+            None,
+            state,
+            client_provider=session.get_client,
+            tier=tier,
+            idx=idx,
+            amount=amount,
+            dry_run=bool(params.dry_run),
+            allow_counter_trap=bool(params.allow_counter_trap),
+        )
+        if bool(res.get("executed")) or not bool(params.dry_run):
+            bridge.ctx.invalidate_dashboard_cache()
+            bridge.refresh_bot_control_status_snapshot()
+        return res
+
+    return run_browser_command(
+        bridge,
+        "buy_christmas_offer",
+        {
+            "tier": tier,
+            "idx": idx,
+            "amount": amount,
+            "dry_run": bool(params.dry_run),
+            "allow_counter_trap": bool(params.allow_counter_trap),
+        },
+        _run,
+    )
+
+
 def register_christmas_handlers(registry: CommandRegistry[BrowserBridgeFacade]) -> None:
-    """Register the `run_gift_o_mat` command."""
+    """Register `run_gift_o_mat` and `buy_christmas_offer` commands."""
     registry.command(
         "run_gift_o_mat",
         needs_browser=True,
@@ -75,6 +140,13 @@ def register_christmas_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
         summary="Inspect Event Shop or collect/start one free Gift-O-Mat cycle on internalEventShop (dry_run defaults to true).",
         params=RunGiftOMatParams,
     )(_cmd_run_gift_o_mat)
+    registry.command(
+        "buy_christmas_offer",
+        needs_browser=True,
+        mutates=True,
+        summary="Preview or purchase one free-gift Event Shop offer on internalEventShop (dry_run defaults to true; zero Urplasma).",
+        params=BuyChristmasOfferParams,
+    )(_cmd_buy_christmas_offer)
 
 
-__all__ = ["RunGiftOMatParams", "register_christmas_handlers"]
+__all__ = ["BuyChristmasOfferParams", "RunGiftOMatParams", "register_christmas_handlers"]
