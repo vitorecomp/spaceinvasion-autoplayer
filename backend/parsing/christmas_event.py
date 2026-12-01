@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup, Tag
 from backend.core.christmas_event import GIFT_TIER_TO_COLOR
 from backend.core.coercion import coerce_int
 from backend.core.redaction import redact_text
-from backend.parsing._common import HMS_TIMER_RE, attr_str, collapse_ws, safe_text, tag_text
+from backend.parsing._common import HMS_TIMER_RE, attr_str, collapse_ws, is_non_reward_diff_line, safe_text, tag_text
 
 _GIFT_IMG_TIER_RE = re.compile(r"/gift_([1-4])_(?:25|50|100|200)\b", re.IGNORECASE | re.ASCII)
 _FORBIDDEN_ROBOT_RE = re.compile(
@@ -31,8 +31,15 @@ _BUY_PACK_RE = re.compile(
     r"buy_pack\(\s*(\d+)\s*,\s*(['\"])(.*?)\2\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])([^'\"]*)\6\s*\)",
     re.IGNORECASE | re.DOTALL | re.ASCII,
 )
+_ROBOT_CD_COUNTER_RE = re.compile(
+    r"handleSpaceInvasionCounter\(\s*['\"]robot-cd['\"]\s*,\s*(\d{1,6})\s*\)", re.IGNORECASE | re.ASCII
+)
+_WALL_CLOCK_STRIP_RE = re.compile(
+    r"come\s+back\s+on\s*:[^\n]*?(?:\b(?:am|pm)\b)?|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}[^\n]*|\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:am|pm)\b",
+    re.IGNORECASE | re.ASCII,
+)
 _JS_SECONDS_RE = re.compile(
-    r"(?:countdown|timer|remain(?:ing)?|seconds)\s*(?:=|\(|:)\s*(\d{1,6})\b",
+    r"(?:countdown|timer|remain(?:ing)?|seconds)\s*(?:=|\(|:)\s*(\d{1,6})\b(?!\s*:)",
     re.IGNORECASE | re.ASCII,
 )
 _RATE_LIMIT_MARKERS: tuple[str, ...] = ("too many requests", "zu viele anfragen", "rate limit", "please wait a moment")
@@ -96,22 +103,17 @@ class ChristmasEventShopStatus:
 
 def _parse_locale_int(raw: str, default: int = 0) -> int:
     digits = re.sub(r"[^\d]", "", str(raw or ""))
-    if not digits:
-        return default
-    return coerce_int(digits, default)
+    return coerce_int(digits, default) if digits else default
 
 
 def _hms_to_seconds(text: str) -> float | None:
-    m = HMS_TIMER_RE.search(text or "")
-    if m is None:
+    if (m := HMS_TIMER_RE.search(text or "")) is None:
         return None
     if m.group(5) is not None and m.group(6) is not None:
         return float(int(m.group(5)) * 60 + int(m.group(6)))
-    days = int(m.group(1) or 0)
-    hours = int(m.group(2) or 0)
-    mins = int(m.group(3) or 0)
-    secs = int(m.group(4) or 0)
-    return float(days * 86400 + hours * 3600 + mins * 60 + secs)
+    return float(
+        int(m.group(1) or 0) * 86400 + int(m.group(2) or 0) * 3600 + int(m.group(3) or 0) * 60 + int(m.group(4) or 0)
+    )
 
 
 def is_confirmed_event_shop_html(html: object) -> bool:
@@ -124,13 +126,9 @@ def is_confirmed_event_shop_html(html: object) -> bool:
         return False
     if any(tok in low for tok in _RATE_LIMIT_MARKERS) and "hrobot" not in low and "buy_pack" not in low:
         return False
-    return (
-        'name="hrobot"' in low
-        or 'id="robot"' in low
-        or "buy_pack(" in low
-        or 'name="globalcollect"' in low
-        or "treasure hunt" in low
-        or "schatzsuche" in low
+    return any(
+        tok in low
+        for tok in ('name="hrobot"', 'id="robot"', "buy_pack(", 'name="globalcollect"', "treasure hunt", "schatzsuche")
     )
 
 
@@ -152,22 +150,13 @@ def parse_header_gift_counters(html: object) -> dict[str, int] | None:
         color = GIFT_TIER_TO_COLOR.get(tier)
         if not color or color in counts:
             continue
-        td = img.find_parent("td")
-        if isinstance(td, Tag):
-            nxt = td.find_next_sibling("td")
-            if isinstance(nxt, Tag):
-                val_txt = tag_text(nxt)
-                if re.fullmatch(r"[\d.,]+", val_txt):
-                    counts[color] = _parse_locale_int(val_txt, 0)
-                    continue
-        if isinstance(img.parent, Tag):
-            ptxt = tag_text(img.parent)
-            m_num = re.search(r"([\d.,]+)", ptxt)
-            if m_num is not None:
-                counts[color] = _parse_locale_int(m_num.group(1), 0)
-    if not counts:
-        return None
-    return {color: counts.get(color, 0) for color in ("green", "blue", "yellow", "red")}
+        if isinstance(td := img.find_parent("td"), Tag) and isinstance(nxt := td.find_next_sibling("td"), Tag):
+            if re.fullmatch(r"[\d.,]+", val_txt := tag_text(nxt)):
+                counts[color] = _parse_locale_int(val_txt, 0)
+                continue
+        if isinstance(img.parent, Tag) and (m_num := re.search(r"([\d.,]+)", tag_text(img.parent))) is not None:
+            counts[color] = _parse_locale_int(m_num.group(1), 0)
+    return {color: counts.get(color, 0) for color in ("green", "blue", "yellow", "red")} if counts else None
 
 
 def _robot_container(soup: BeautifulSoup) -> Tag | None:
@@ -182,26 +171,38 @@ def _robot_container(soup: BeautifulSoup) -> Tag | None:
 
 
 def _is_enabled_collect_control(el: Tag) -> bool:
-    if el.has_attr("disabled") or attr_str(el, "aria-disabled").lower() == "true":
-        return False
-    if attr_str(el, "name") == "hsendBtn":
+    if el.has_attr("disabled") or attr_str(el, "aria-disabled").lower() == "true" or attr_str(el, "name") == "hsendBtn":
         return False
     el_type = attr_str(el, "type").lower()
-    if el.name == "input":
-        if el_type not in ("submit", "button"):
-            return False
-    elif el.name == "a":
-        if not (el.has_attr("href") or el.has_attr("onclick")):
-            return False
-    elif el.name == "div":
-        if not el.has_attr("onclick"):
-            return False
-    elif el.name != "button":
+    interactive = (
+        (el.name == "input" and el_type in ("submit", "button"))
+        or el.name == "button"
+        or (el.name == "a" and (el.has_attr("href") or el.has_attr("onclick")))
+        or (el.name == "div" and el.has_attr("onclick"))
+    )
+    if not interactive:
         return False
     label = collapse_ws(f"{attr_str(el, 'value')} {tag_text(el)} {attr_str(el, 'onclick')} {attr_str(el, 'href')}")
     if not label or _FORBIDDEN_ROBOT_RE.search(label):
         return False
     return (el.name == "input" and el_type == "submit") or bool(_COLLECT_LABEL_RE.search(label))
+
+
+def _parse_running_robot_seconds(card: Tag) -> float | None:
+    card_html = str(card)
+    if (m_cd := _ROBOT_CD_COUNTER_RE.search(card_html)) is not None:
+        return float(int(m_cd.group(1)))
+    if (
+        isinstance(cd_el := card.select_one("#robot-cd"), Tag)
+        and (cd_sec := _hms_to_seconds(tag_text(cd_el))) is not None
+    ):
+        return cd_sec
+    if (m_js := _JS_SECONDS_RE.search(card_html)) is not None:
+        return float(int(m_js.group(1)))
+    clone = BeautifulSoup(card_html, "html.parser")
+    for noise in clone.select("h3, script, style"):
+        noise.decompose()
+    return _hms_to_seconds(_WALL_CLOCK_STRIP_RE.sub(" ", tag_text(clone)))
 
 
 def parse_gift_o_mat_card(html: object) -> GiftOMatStatus:
@@ -228,9 +229,7 @@ def parse_gift_o_mat_card(html: object) -> GiftOMatStatus:
     ):
         return GiftOMatStatus(state="ready", has_collect_button=True)
 
-    sec = _hms_to_seconds(tag_text(card))
-    if sec is None and (m_js := _JS_SECONDS_RE.search(str(card))) is not None:
-        sec = float(int(m_js.group(1)))
+    sec = _parse_running_robot_seconds(card)
     if sec is not None:
         return GiftOMatStatus(state="ready" if sec <= 0.0 else "running", remaining_seconds=0.0 if sec <= 0.0 else sec)
     return GiftOMatStatus(state="running", remaining_seconds=0.0)
@@ -273,22 +272,21 @@ def parse_global_collect_catalog(html: object) -> GlobalCollectCatalog | None:
     selectable: dict[str, tuple[int, ...]] = {}
     for tier, color in GIFT_TIER_TO_COLOR.items():
         sel = form.find("select", attrs={"name": f"gift{tier}"})
-        if isinstance(sel, Tag):
-            vals = sorted(
-                {
-                    max(0, coerce_int(attr_str(opt, "value").strip(), 0))
-                    for opt in sel.find_all("option")
-                    if isinstance(opt, Tag) and attr_str(opt, "value").strip().isdigit()
-                }
+        selectable[color] = (
+            tuple(
+                sorted(
+                    {
+                        max(0, coerce_int(attr_str(opt, "value").strip(), 0))
+                        for opt in sel.find_all("option")
+                        if isinstance(opt, Tag) and attr_str(opt, "value").strip().isdigit()
+                    }
+                )
             )
-            selectable[color] = tuple(vals)
-        else:
-            selectable[color] = ()
+            if isinstance(sel, Tag)
+            else ()
+        )
     return GlobalCollectCatalog(
-        target_name=target_name,
-        max_amount=max_amount,
-        already_collected=already,
-        selectable_counts=selectable,
+        target_name=target_name, max_amount=max_amount, already_collected=already, selectable_counts=selectable
     )
 
 
@@ -301,19 +299,11 @@ def parse_event_shop_offers(html: object) -> tuple[EventShopOffer, ...]:
     out: list[EventShopOffer] = []
     seen: set[tuple[int, int]] = set()
     for el in soup.find_all(True):
-        if not isinstance(el, Tag):
+        if not isinstance(el, Tag) or "buy_pack" not in (oc := attr_str(el, "onclick")):
             continue
-        oc = attr_str(el, "onclick")
-        if "buy_pack" not in oc:
+        if (m := _BUY_PACK_RE.search(oc)) is None:
             continue
-        m = _BUY_PACK_RE.search(oc)
-        if m is None:
-            continue
-        tier = int(m.group(1))
-        name = redact_text(collapse_ws(m.group(3)))[:160]
-        cost = int(m.group(4))
-        idx = int(m.group(5))
-        input_id = str(m.group(7) or "").strip()[:64]
+        tier, cost, idx = int(m.group(1)), int(m.group(4)), int(m.group(5))
         key = (tier, idx)
         if key in seen:
             continue
@@ -322,10 +312,10 @@ def parse_event_shop_offers(html: object) -> tuple[EventShopOffer, ...]:
             EventShopOffer(
                 tier=tier,
                 tier_color=GIFT_TIER_TO_COLOR.get(tier, "unknown"),
-                name=name,
+                name=redact_text(collapse_ws(m.group(3)))[:160],
                 cost=cost,
                 idx=idx,
-                input_id=input_id,
+                input_id=str(m.group(7) or "").strip()[:64],
             )
         )
     return tuple(out)
@@ -339,7 +329,7 @@ def _strip_noise_lines(html: str) -> list[str]:
         for node in soup.select(sel):
             node.decompose()
     raw_text = soup.get_text("\n", strip=True)
-    return [collapse_ws(ln) for ln in raw_text.splitlines() if collapse_ws(ln)]
+    return [collapse_ws(ln) for ln in raw_text.splitlines() if not is_non_reward_diff_line(ln)]
 
 
 def extract_gift_o_mat_reward_text(before_html: object, after_html: object) -> str:

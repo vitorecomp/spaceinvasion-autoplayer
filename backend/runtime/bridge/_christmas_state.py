@@ -47,6 +47,12 @@ def load_christmas_event_meta(ctx: BridgeContext, *, now_ts: float | None = None
             raw = load_meta_json_cached(ctx, CHRISTMAS_EVENT_META_KEY)
             if raw is not None:
                 st = normalize_christmas_event_state(raw, now_ts=now_ts)
+                raw_gom = raw.get("gift_o_mat") if isinstance(raw, Mapping) else None
+                prev_ready = safe_api_float(raw_gom.get("ready_ts"), 0.0) if isinstance(raw_gom, Mapping) else 0.0
+                norm_gom = st.get("gift_o_mat")
+                norm_ready = safe_api_float(norm_gom.get("ready_ts"), 0.0) if isinstance(norm_gom, Mapping) else 0.0
+                if prev_ready > 0.0 and abs(norm_ready - prev_ready) > 0.5:
+                    return save_christmas_event_meta(ctx, st, ts=now_ts)
                 _CHRISTMAS_MEM[ctx] = dict(st)
                 return st
         except BRIDGE_RUNTIME_ERRORS:

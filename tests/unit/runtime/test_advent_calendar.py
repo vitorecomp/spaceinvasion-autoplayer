@@ -178,6 +178,19 @@ def test_parse_advent_calendar_and_warehouse_headroom_selection() -> None:
     assert "SECRET" not in rew
     assert "IDT free spins" not in rew
 
+    # Ticking fleet arrival timers, pure counts, and wall-clock date/time lines never leak into fallback reward text.
+    before_tick = html.replace(
+        '<select name="planet">',
+        "<div>00:06:10</div><div>00:09:19</div><div>1d 02:03:05</div><div>12/1/2026, 3:02:18 AM</div>"
+        '<select name="planet">',
+    )
+    after_tick = _advent_home_html(openable=(), login_popup=False).replace(
+        '<select name="planet">',
+        "<div>00:06:09</div><div>00:09:18</div><div>1400</div><div>1d 02:03:04</div><div>12/1/2026, 3:02:19 AM</div>"
+        '<select name="planet">',
+    )
+    assert extract_advent_reward_text(before_tick, after_tick, door=1) == "Advent Calendar door 1 opened"
+
     # Warehouse headroom preference: prefers Hub when Hub has headroom even if colony 20 is active; falls back when Hub full.
     st_hub_ok = _sample_empire_state(hub_full=False, active_pid=20)
     assert select_advent_target_planet_id(st_hub_ok) == 10
