@@ -9,6 +9,7 @@ from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_timing import flush_active_page_load
 from backend.runtime.bridge._advent_state import observe_advent_client_snapshot
+from backend.runtime.bridge._christmas_state import observe_christmas_client_snapshot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
@@ -159,6 +160,7 @@ class StateCacheService:
             )
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)
             observe_advent_client_snapshot(self._ctx, client, state=raw_snap)
+            observe_christmas_client_snapshot(self._ctx, client, state=raw_snap)
             maybe_record_client_stacking_reading(self._ctx, client, state=raw_snap)
             sync_urplasma_client_balance(self._ctx, client)
         if is_post_snapshot_syncs_deferred():

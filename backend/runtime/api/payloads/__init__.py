@@ -44,6 +44,14 @@ from backend.runtime.api.payloads.alien import (
     AlienWavePageData,
     AlienWaveSetupResponse,
 )
+from backend.runtime.api.payloads.christmas import (
+    ChristmasEventStatusPayload,
+    ChristmasGiftCountsData,
+    EventShopOfferData,
+    GiftOMatStatusData,
+    GlobalCollectCatalogData,
+    TreasureHuntProgressData,
+)
 from backend.runtime.api.payloads.dashboard import (
     BotControlPayload,
     CommanderFlowData,
@@ -244,6 +252,8 @@ __all__ = [
     "BuildingResourceRequestItem",
     "CancelResearchInspection",
     "CancelResearchResponse",
+    "ChristmasEventStatusPayload",
+    "ChristmasGiftCountsData",
     "ColonyAttemptCoordStats",
     "ColonyAttemptItem",
     "ColonyAttemptsSummary",
@@ -259,6 +269,7 @@ __all__ = [
     "DbBackendPayload",
     "EventCalendarData",
     "EventCalendarEntryData",
+    "EventShopOfferData",
     "FeedbackKind",
     "FeedbackState",
     "FieldConflictCandidate",
@@ -271,6 +282,8 @@ __all__ = [
     "GameStatisticsPayload",
     "GateLedgerEventData",
     "GateProbationData",
+    "GiftOMatStatusData",
+    "GlobalCollectCatalogData",
     "HealthPayload",
     "HomeCheckPayload",
     "HostileAttackHistoryItem",
@@ -367,6 +380,7 @@ __all__ = [
     "TeleporterStatusData",
     "ToplistEntryPayload",
     "ToplistReadPayload",
+    "TreasureHuntProgressData",
     "TutorialState",
     "TutorialTaskItem",
     "UniverseResearchMaxRow",

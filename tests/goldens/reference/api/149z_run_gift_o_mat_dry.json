@@ -1,0 +1,64 @@
+{
+ "http_status": 200,
+ "request": {
+  "json": {
+   "command": "run_gift_o_mat",
+   "dry_run": true
+  },
+  "method": "POST",
+  "path": "/command"
+ },
+ "response": {
+  "command": "run_gift_o_mat",
+  "dry_run": true,
+  "enemy_spy_watch_active": false,
+  "executed": false,
+  "hours": 2,
+  "ok": true,
+  "seconds_since_last_valid_home_observation": 60.0,
+  "status": {
+   "configured_hours": 2,
+   "due": false,
+   "enabled": true,
+   "gift_o_mat": {
+    "last_collected_ts": 0.0,
+    "last_reward_text": "",
+    "last_started_ts": 0.0,
+    "ready_ts": 0.0,
+    "remaining_seconds": 0.0,
+    "runs_completed": 0,
+    "selected_hours": null,
+    "state": "unknown"
+   },
+   "gifts": {
+    "blue": 0,
+    "green": 0,
+    "red": 0,
+    "yellow": 0
+   },
+   "gifts_seen_ts": 0.0,
+   "gifts_summary": "G:0 B:0 Y:0 R:0",
+   "global_collect": {
+    "already_collected": 0,
+    "max_amount": 0,
+    "selectable": {
+     "blue": [],
+     "green": [],
+     "red": [],
+     "yellow": []
+    },
+    "target_name": ""
+   },
+   "last_error": "",
+   "last_error_ts": 0.0,
+   "offers": [],
+   "offers_count": 0,
+   "shop_last_seen_ts": 0.0,
+   "treasure_hunt": {
+    "weekly_count": 0,
+    "weekly_max": 0
+   }
+  },
+  "would_run": false
+ }
+}

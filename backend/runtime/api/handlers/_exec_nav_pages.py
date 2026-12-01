@@ -29,6 +29,7 @@ from backend.runtime.api.handlers._exec_nav_frames import (
 )
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._advent_state import observe_advent_home_html
+from backend.runtime.bridge._christmas_state import observe_christmas_header_html, observe_event_shop_html
 from backend.runtime.bridge._helpers import (
     ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_TOOL_SUBPAGES,
@@ -159,6 +160,7 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
     ctx = bridge.ctx
     if not html:
         return None
+    observe_christmas_header_html(ctx, html)
     if action == "internalHome":
         low_h = html.lower()
         if not is_server_rate_limit_html(html) and "bitmeup-login" not in low_h and "sip-tab-universe" not in low_h:
@@ -188,6 +190,8 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
         bridge.publish_snapshot()
     elif action == "internalTransmitter" and observe_transmitter_html(ctx, html) is not None:
         bridge.publish_snapshot()
+    elif action == "internalEventShop" and observe_event_shop_html(ctx, html) is not None:
+        bridge.refresh_bot_control_status_snapshot()
     if action in _PLANET_SELECT_ACTIONS:
         return GameBrowserClient._extract_selected_planet_id(html, action)
     return None

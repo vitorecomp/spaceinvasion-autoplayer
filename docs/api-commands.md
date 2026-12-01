@@ -73,6 +73,7 @@ Generated automatically from `CommandRegistry`.
 | `research_queue` | No | No | `ResearchQueueParams` | Return the ordered, numbered Class A/B research queue and Urplasma lab-share ledger. |
 | `resolve_field_conflict` | No | Yes | `ResolveFieldConflictParams` | Resolve a pending colony field-capacity conflict. |
 | `restart_browser` | No | Yes | `RestartBrowserParams` | Inspect the 4 preconditions or safely restart the browser container via CDP Browser.close. |
+| `run_gift_o_mat` | Yes | Yes | `RunGiftOMatParams` | Inspect Event Shop or collect/start one free Gift-O-Mat cycle on internalEventShop (dry_run defaults to true). |
 | `scan_galaxy` | Yes | Yes | `ScanGalaxyParams` | Scan a single galaxy sector and persist slots and debris fields. |
 | `scanned_sectors` | No | No | `ScannedSectorsParams` | List scanned sectors, galaxy stats, and smart sweep queue. |
 | `ship_ledger` | No | No | `ShipLedgerParams` | List chronological Built, Combat-Lost, and Settled ships with per-hull totals. |
@@ -827,6 +828,17 @@ Inspect the 4 preconditions or safely restart the browser container via CDP Brow
 | `background` | `bool` | No | `False` | — |
 | `reason` | `str` | No | `'manual'` | — |
 | `ignore_boot_cooldown` | `bool` | No | `False` | — |
+
+## `run_gift_o_mat`
+
+Inspect Event Shop or collect/start one free Gift-O-Mat cycle on internalEventShop (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `hours` | `object` | No | `None` | min=2, max=12 |
+| `dry_run` | `bool` | No | `True` | — |
+| `refresh` | `bool` | No | `False` | — |
+| `auto` | `bool` | No | `False` | — |
 
 ## `scan_galaxy`
 
