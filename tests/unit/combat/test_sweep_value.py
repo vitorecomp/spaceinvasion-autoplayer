@@ -7,6 +7,7 @@ import datetime as dt
 from backend.combat.sweep_value import (
     RUBBLE_OFF_MIN_AGE_MINUTES,
     RUBBLE_ON_MIN_AGE_MINUTES,
+    SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS,
     colony_systems_for_galaxy,
     estimate_empire_recycler_daily_capacity,
     evaluate_debris_backlog_coverage,
@@ -181,3 +182,82 @@ def test_rubblefields_off_72h_floor_ignores_legacy_age_knob_and_lowers_during_ev
     assert on_info["rubble_event_active"] is True
     assert on_info["floor_minutes"] == RUBBLE_ON_MIN_AGE_MINUTES == 720
     assert int(on_info["effective_max_age_minutes"]) >= 720  # type: ignore[arg-type]
+
+
+def test_debris_backlog_filters_stale_ghost_and_out_of_galaxy_debris() -> None:
+    """Scoped backlog drops >72h ghost debris & other galaxies while keeping backwards compatibility."""
+    t_now = 1_795_900_000.0
+    st = _make_state(planets=(_planet(1, "02:380:12", s11=80),), researches={"r5": 12})
+    deb_map: dict[str, dict[str, object]] = {
+        "02:100:05": {
+            "pig_iron": 2_500_000,
+            "metal": 2_500_000,
+            "kryptonite": 0,
+            "spice": 0,
+            "updated_ts": t_now - 10.0 * 3600.0,
+        },
+        "02:200:05": {
+            "pig_iron": 15_000_000,
+            "metal": 15_000_000,
+            "kryptonite": 0,
+            "spice": 0,
+            "updated_ts": t_now - 100.0 * 3600.0,
+        },
+        "03:050:05": {
+            "pig_iron": 15_000_000,
+            "metal": 15_000_000,
+            "kryptonite": 0,
+            "spice": 0,
+            "updated_ts": t_now - 5.0 * 3600.0,
+        },
+    }
+    raids = [
+        {
+            "coords": "02:210:05",
+            "has_debris": True,
+            "debris": {"pig_iron": 12_500_000, "metal": 12_500_000},
+            "last_scanned_ts": t_now - 96.0 * 3600.0,
+        },
+        {
+            "coords": "01:010:05",
+            "has_debris": True,
+            "debris": {"pig_iron": 12_500_000, "metal": 12_500_000},
+            "last_scanned_ts": t_now - 1.0 * 3600.0,
+        },
+    ]
+
+    # Unscoped call preserves legacy unfiltered behavior.
+    legacy = evaluate_debris_backlog_coverage(st, galaxy_debris_amounts=deb_map, raid_targets=raids)
+    assert legacy["field_count"] == 5
+    assert legacy["known_debris_res"] == 115_000_000
+    assert legacy["paused"] is True
+
+    # Scoped home-galaxy + 72h freshness drops ghost & cross-galaxy debris.
+    scoped = evaluate_debris_backlog_coverage(
+        st,
+        galaxy_debris_amounts=deb_map,
+        raid_targets=raids,
+        now_ts=t_now,
+        max_age_seconds=SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS,
+        allowed_galaxies=(2,),
+    )
+    assert scoped["field_count"] == 1
+    assert scoped["known_debris_res"] == 5_000_000
+    assert scoped["paused"] is False
+
+    # Synthetic/no-ts entry in home galaxy counts, and >=2.5d fresh home-galaxy debris still pauses.
+    deb_with_fresh = {
+        **deb_map,
+        "02:250:05": {"pig_iron": 15_000_000, "metal": 15_000_000, "kryptonite": 0, "spice": 0},
+    }
+    paused_fresh = evaluate_debris_backlog_coverage(
+        st,
+        galaxy_debris_amounts=deb_with_fresh,
+        raid_targets=raids,
+        now_ts=t_now,
+        max_age_seconds=SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS,
+        allowed_galaxies=(2,),
+    )
+    assert paused_fresh["field_count"] == 2
+    assert paused_fresh["known_debris_res"] == 35_000_000
+    assert paused_fresh["paused"] is True
