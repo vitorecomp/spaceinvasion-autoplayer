@@ -137,3 +137,29 @@ def is_research_slot_busy(state: ResearchStateLike | None, *, now_ts: float | No
         not active_research_offers_suppressed(state, now_ts=now_ts)
         and any(bool(o.active) for o in (state.research_offers or ()))
     )
+
+
+def resolve_active_research_remaining_seconds(state: object, *, now_ts: float | None = None) -> float | None:
+    """Return remaining seconds of the active unexpired research queue job, or `None`."""
+    try:
+        queues: object = state.active_queues  # type: ignore[attr-defined]
+    except AttributeError:
+        return None
+    if not isinstance(queues, Sequence):
+        return None
+    st_ts = _read_optional_float_attr(state, "timestamp") if state is not None else None
+    eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else (st_ts if st_ts and st_ts > 0.0 else 0.0)
+    best: float | None = None
+    for job in queues:
+        if not is_research_job_active(job, ref_ts=eff_now):
+            continue
+        fin_ts = _read_optional_float_attr(job, "finish_ts")
+        rem_val = _read_optional_float_attr(job, "remaining_seconds")
+        rem_s: float | None = None
+        if fin_ts is not None and fin_ts > 0.0 and eff_now > 0.0:
+            rem_s = max(0.0, fin_ts - eff_now)
+        elif rem_val is not None and rem_val > 0.0:
+            rem_s = max(0.0, rem_val - ((eff_now - st_ts) if (st_ts and st_ts > 0.0 and eff_now > st_ts) else 0.0))
+        if rem_s is not None and rem_s > 0.0:
+            best = rem_s if best is None else max(best, rem_s)
+    return best

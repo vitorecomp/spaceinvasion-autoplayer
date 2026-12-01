@@ -221,6 +221,7 @@ def _finalize_tick_after_execution(
         probation_active=prob_status.active,
         logger=logger,
         inbox_sweep_tick_state=sweep_st,
+        strategy_cfg=strategy_cfg,
     )
 
 
