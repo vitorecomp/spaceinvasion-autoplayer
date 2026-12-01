@@ -53,17 +53,22 @@ def _normalize_robot_block(raw: object, *, now_ts: float) -> dict[str, object]:
     st_raw = str(raw.get("state") or "unknown").strip().lower()
     eff_state = st_raw if st_raw in _VALID_ROBOT_STATES else "unknown"
     ready_ts = max(0.0, round(coerce_finite_float(raw.get("ready_ts"), 0.0), 3))
+    raw_hours = coerce_int(raw.get("selected_hours"), 0)
+    sel_hours = raw_hours if raw_hours in GIFT_O_MAT_HOURS_TO_OPTION else None
+    last_started_ts = max(0.0, round(coerce_finite_float(raw.get("last_started_ts"), 0.0), 3))
+    if eff_state == "running" and sel_hours in GIFT_O_MAT_DURATION_SECONDS and last_started_ts > 0.0:
+        dur = GIFT_O_MAT_DURATION_SECONDS[sel_hours]
+        if ready_ts > last_started_ts + dur + 300.0:
+            ready_ts = round(last_started_ts + dur + 10.0, 3)
     rem = max(0.0, round(ready_ts - now_ts, 3)) if (eff_state == "running" and ready_ts > 0.0) else 0.0
     if eff_state == "running" and ready_ts <= 0.0:
         rem = max(0.0, round(coerce_finite_float(raw.get("remaining_seconds"), 0.0), 3))
-    raw_hours = coerce_int(raw.get("selected_hours"), 0)
-    sel_hours = raw_hours if raw_hours in GIFT_O_MAT_HOURS_TO_OPTION else None
     return {
         "state": eff_state,
         "ready_ts": ready_ts,
         "remaining_seconds": rem,
         "selected_hours": sel_hours,
-        "last_started_ts": max(0.0, round(coerce_finite_float(raw.get("last_started_ts"), 0.0), 3)),
+        "last_started_ts": last_started_ts,
         "last_collected_ts": max(0.0, round(coerce_finite_float(raw.get("last_collected_ts"), 0.0), 3)),
         "last_reward_text": redact_text(str(raw.get("last_reward_text") or "").strip())[:280],
         "runs_completed": max(0, coerce_int(raw.get("runs_completed"), 0)),

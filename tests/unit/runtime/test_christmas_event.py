@@ -28,6 +28,7 @@ from backend.core.model import (
 )
 from backend.db.config_store import save_strategy_config
 from backend.parsing.christmas_event import (
+    extract_gift_o_mat_reward_text,
     is_confirmed_event_shop_html,
     parse_christmas_event_shop,
     parse_gift_o_mat_card,
@@ -836,3 +837,101 @@ def test_christmas_collect_silent_failure_disabled_submit_a_href_invalid_hours_a
             assert not [n for n in notifs if n.get("category") == "christmas_event"]
     finally:
         br.close()
+
+
+def test_christmas_live_running_robot_cd_self_heal_and_timer_diff_noise(tmp_path: Path) -> None:
+    """Parse live running `#robot` JS/DOM countdown without wall-clock inflation, self-heal DB ready_ts, and skip timer diffs."""
+    live_running_html = (
+        '<html><body><div class="nachricht ecoshadow" id="robot">'
+        '<div style="position:absolute;width:120px;left:0px;"><center>'
+        '<h3><font color="#FF0000">Working<br/>Come back on: '
+        "<script>document.write((new Date(1796103468000)).toLocaleString())</script>"
+        "12/1/2026, 5:37:48 AM</font></h3>"
+        '<div id="robot-cd">01:57:29</div>'
+        '<script>handleSpaceInvasionCounter("robot-cd",7049);</script>'
+        "</center></div></div></body></html>"
+    )
+    gom_js = parse_gift_o_mat_card(live_running_html)
+    assert gom_js.state == "running" and gom_js.remaining_seconds == pytest.approx(7049.0)
+
+    # Without JS call, `#robot-cd` element gives exact countdown and still ignores `5:37:48 AM`.
+    no_js_html = live_running_html.replace('<script>handleSpaceInvasionCounter("robot-cd",7049);</script>', "")
+    gom_cd = parse_gift_o_mat_card(no_js_html)
+    assert gom_cd.state == "running" and gom_cd.remaining_seconds == pytest.approx(7049.0)
+
+    # Fallback without `#robot-cd` strips `Come back on: 12/1/2026, 5:37:48 AM` wall-clock timestamp.
+    fallback_html = '<div id="robot"><h3>Come back on: 12/1/2026, 5:37:48 AM</h3><div>Remaining: 00:45:10</div></div>'
+    gom_fb = parse_gift_o_mat_card(fallback_html)
+    assert gom_fb.state == "running" and gom_fb.remaining_seconds == pytest.approx(2710.0)
+
+    # Inflated `ready_ts` persisted from wall-clock bug self-heals on core normalize & DB load with 0 extra views.
+    healed = normalize_christmas_event_state(
+        {
+            "gift_o_mat": {
+                "state": "running",
+                "selected_hours": 2,
+                "last_started_ts": _BASE_TS,
+                "ready_ts": _BASE_TS + 20_268.0,
+            }
+        },
+        now_ts=_BASE_TS + 120.0,
+    )
+    assert healed["gift_o_mat"]["ready_ts"] == pytest.approx(_BASE_TS + 7210.0)
+
+    cfg_path = tmp_path / "heal.json"
+    save_strategy_config(StrategyConfig(planner_mode="priority", max_planets=3), cfg_path)
+    attach_calls = 0
+
+    def _no_attach(_port: int) -> _FakeChristmasClient:
+        nonlocal attach_calls
+        attach_calls += 1
+        raise AssertionError("Self-heal must not open Chrome")
+
+    br1 = GameApiBridge(
+        debug_port=9222,
+        db_path=str(tmp_path / "heal.db"),
+        log_dir=tmp_path / "heal_logs",
+        config_path=cfg_path,
+        client_factory=_no_attach,
+    )
+    try:
+        assert br1.ctx.db is not None
+        br1.ctx.db.save_meta_json(
+            CHRISTMAS_EVENT_META_KEY,
+            {
+                "gift_o_mat": {
+                    "state": "running",
+                    "selected_hours": 2,
+                    "last_started_ts": _BASE_TS,
+                    "ready_ts": _BASE_TS + 20_268.0,
+                }
+            },
+            ts=_BASE_TS,
+        )
+    finally:
+        br1.close()
+
+    br2 = GameApiBridge(
+        debug_port=9222,
+        db_path=str(tmp_path / "heal.db"),
+        log_dir=tmp_path / "heal_logs",
+        config_path=cfg_path,
+        client_factory=_no_attach,
+    )
+    try:
+        bc = br2.get_bot_control()
+        assert bc["christmas_event"]["gift_o_mat"]["ready_ts"] == pytest.approx(_BASE_TS + 7210.0)
+        assert br2.ctx.db is not None
+        persisted = br2.ctx.db.load_meta_json(CHRISTMAS_EVENT_META_KEY)
+        assert isinstance(persisted, dict)
+        assert persisted["gift_o_mat"]["ready_ts"] == pytest.approx(_BASE_TS + 7210.0)
+        assert attach_calls == 0
+    finally:
+        br2.close()
+
+    # Ticking timers / numbers / wall-clock lines do not leak into Gift-O-Mat diff extraction.
+    rew_empty = extract_gift_o_mat_reward_text(
+        "<html><body><div>00:06:10</div><div>1400</div></body></html>",
+        "<html><body><div>00:06:09</div><div>1d 02:03:04</div><div>12/1/2026, 5:37:48 AM</div><div>1401</div></body></html>",
+    )
+    assert rew_empty == ""

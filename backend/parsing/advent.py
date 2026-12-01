@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup, Tag
 
 from backend.core.coercion import coerce_bounded_int
 from backend.core.redaction import redact_text
-from backend.parsing._common import attr_str, safe_text, tag_text
+from backend.parsing._common import attr_str, is_non_reward_diff_line, safe_text, tag_text
 
 _XMAS_CAL_RE = re.compile(r"xmasCalen(?:de|da)r=(\d{1,2})\b", re.IGNORECASE | re.ASCII)
 _EVENT_SHOP_RE = re.compile(r"action=internalEventShop\b", re.IGNORECASE | re.ASCII)
@@ -196,7 +196,7 @@ def _clean_home_lines(html: str) -> list[str]:
     out: list[str] = []
     for line in raw_txt.splitlines():
         norm = " ".join(line.split())
-        if norm and not norm.isdigit():
+        if not is_non_reward_diff_line(norm):
             out.append(norm)
     return out
 

@@ -50,6 +50,22 @@ _GALAXY_PAREN_CLOCK_NOISE_RE = re.compile(
     r"\b(?:server|time|report|date|datum|timestamp|sent|gesendet|clock|uhr|zeit|timer|countdown|eta|updated|stand|utc|gmt|cet|cest|mez|mesz|am|pm)\b",
     re.IGNORECASE,
 )
+_DIFF_TIMER_LINE_RE = re.compile(r"^(?:\d+[dDwWtT]\s+)?\d{1,2}:\d{2}(?::\d{2})?$", re.ASCII)
+_DIFF_NUMERIC_LINE_RE = re.compile(r"^[\d.,+\-%\s]+$", re.ASCII)
+_DIFF_DATE_OR_AMPM_RE = re.compile(
+    r"(?:\b\d{1,2}\s*(?:AM|PM)\b|\b\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)\b|\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b)",
+    re.IGNORECASE | re.ASCII,
+)
+
+
+def is_non_reward_diff_line(line: str) -> bool:
+    """Return True when a DOM diff line is only a ticking timer, number, or wall-clock date/time."""
+    norm = collapse_ws(line)
+    if not norm:
+        return True
+    if _DIFF_TIMER_LINE_RE.match(norm) or _DIFF_NUMERIC_LINE_RE.match(norm):
+        return True
+    return _DIFF_DATE_OR_AMPM_RE.search(norm) is not None
 
 
 def collapse_ws(text: str) -> str:
