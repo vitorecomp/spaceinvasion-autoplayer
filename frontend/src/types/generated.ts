@@ -784,6 +784,7 @@ export interface StrategyConfigData {
   advent_calendar_auto_open?: boolean;
   christmas_gift_o_mat_auto?: boolean;
   christmas_gift_o_mat_hours?: number;
+  christmas_auto_spend_auto?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
@@ -1726,6 +1727,9 @@ export interface ChristmasEventStatusPayload {
   shop_last_seen_ts?: number;
   last_error?: string;
   last_error_ts?: number;
+  faster_flights_until_ts?: number;
+  inactive_farmer_until_ts?: number;
+  auto_spend_last_ts?: number;
   [key: string]: any;
 }
 
@@ -4414,6 +4418,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "hours"
         },
         {
+          "key": "christmas_auto_spend_auto",
+          "id": "cfg-christmas_auto_spend_auto",
+          "title": "Auto-Spend Christmas Gifts (EV-Optimal)",
+          "boundsLabel": "default: Off",
+          "description": "When On, Commander runs an EV-optimal free-gift policy against cached internalEventShop offers (1 buy_christmas_offer call per >= 5 min cooldown; zero Urplasma, cash, #santa, or Gift-Counter traps): (1) 20% faster flights (24h) before expiry, (2) Inactive Farmer (+50% steal) (24h) when allow_raids is On, (3) active research time cuts (48h/10h/4h) while keeping 12h buff renewal reserves, (4) surplus Int. Transmitter Free-Game (150B/250G) when no research qualifies for a cut, and (5) Multi-Production only when speedup_factor < 10. Yields to pause, gates, probation, quiet hours, and hostiles. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "merchant_auto",
           "id": "cfg-merchant_auto",
           "title": "Auto Merchant Trades",
@@ -4841,6 +4854,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "advent_calendar_auto_open",
     "christmas_gift_o_mat_auto",
     "christmas_gift_o_mat_hours",
+    "christmas_auto_spend_auto",
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
@@ -4915,6 +4929,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "inbox_sweep_delete_personal",
     "advent_calendar_auto_open",
     "christmas_gift_o_mat_auto",
+    "christmas_auto_spend_auto",
     "merchant_auto",
     "merchant_recipe_balance",
     "browser_fresh_login_on_restart",

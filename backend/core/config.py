@@ -148,6 +148,7 @@ class StrategyConfig:
     advent_calendar_auto_open: bool = True
     christmas_gift_o_mat_auto: bool = True
     christmas_gift_o_mat_hours: int = 2
+    christmas_auto_spend_auto: bool = False
     merchant_auto: bool = False
     merchant_pig_floor: int = 500_000
     merchant_min_trade: int = 3_000_000

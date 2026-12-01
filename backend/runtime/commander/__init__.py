@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from backend.runtime.commander._christmas import maybe_auto_spend_christmas_gifts_in_batch
 from backend.runtime.commander._inbox_sweep import run_post_tick_maintenance
 from backend.runtime.commander._types import (
     CAPTCHA_STOP_MARKERS,
@@ -87,6 +88,7 @@ __all__ = [
     "is_captcha_error",
     "is_connection_refused_error",
     "is_galaxy_scan_busy_error",
+    "maybe_auto_spend_christmas_gifts_in_batch",
     "parse_bot_control_snapshot",
     "parse_commander_options",
     "parse_queue_timer_seconds",
