@@ -85,13 +85,13 @@ def _run_modular_api_session(*, timeout: float = 600.0) -> dict[str, object]:
 
 @pytest.mark.usefixtures("pg_dsn")
 def test_modular_bridge_matches_all_94_api_goldens() -> None:
-    """Prove ModularGameApiBridge + create_modular_api_server match 95/95 reference API goldens."""
+    """Prove ModularGameApiBridge + create_modular_api_server match 96/96 reference API goldens."""
     api_ref_dir = REFERENCE_DIR / "api"
     expected_files = sorted(api_ref_dir.glob("*.json"))
-    assert len(expected_files) == 131, f"Expected 131 reference API goldens, found {len(expected_files)}"
+    assert len(expected_files) == 132, f"Expected 132 reference API goldens, found {len(expected_files)}"
 
     captured = _run_modular_api_session()
-    assert len(captured) == 131
+    assert len(captured) == 132
 
     mismatches: list[str] = []
     for ref_path in expected_files:

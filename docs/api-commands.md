@@ -21,6 +21,7 @@ Generated automatically from `CommandRegistry`.
 | `build_ship` | Yes | Yes | `BuildShipParams` | Commission ships in the planet's Weapons Factory. |
 | `building_upgrade` | Yes | Yes | `BuildingUpgradeParams` | Activate a free (+0 Urplasma) Building Upgrade slot on internalEconomy. |
 | `buildings_eta` | No | No | `PlanetViewParams` | Compute building upgrade ETAs and Config Optimizer goals for a planet. |
+| `buy_christmas_offer` | Yes | Yes | `BuyChristmasOfferParams` | Preview or purchase one free-gift Event Shop offer on internalEventShop (dry_run defaults to true; zero Urplasma). |
 | `cancel_research` | Yes | Yes | `CancelResearchParams` | Inspect or safely cancel the currently running research (dry_run defaults to true). |
 | `claim_tutorial` | Yes | Yes | `ClaimTutorialParams` | Claim a completed SpaceInvasion tutorial step reward. |
 | `colonize` | Yes | Yes | `ColonizeParams` | Send a colony ship to settle target coordinates. |
@@ -288,6 +289,18 @@ Compute building upgrade ETAs and Config Optimizer goals for a planet.
 | --- | --- | :---: | --- | --- |
 | `planet_id` | `object` | No | `None` | — |
 | `refresh` | `bool` | No | `False` | — |
+
+## `buy_christmas_offer`
+
+Preview or purchase one free-gift Event Shop offer on internalEventShop (dry_run defaults to true; zero Urplasma).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `tier` | `int` | Yes | — | min=1, max=4 |
+| `idx` | `int` | Yes | — | min=0, max=99 |
+| `amount` | `int` | No | `1` | min=1, max=50 |
+| `dry_run` | `bool` | No | `True` | — |
+| `allow_counter_trap` | `bool` | No | `False` | — |
 
 ## `cancel_research`
 
