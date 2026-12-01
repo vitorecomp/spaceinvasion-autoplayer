@@ -16,6 +16,7 @@ from backend.core.model import (
     extract_in_flight_station_dest_coords,
     is_undersized_fresh_colony,
 )
+from backend.core.open_price import open_price_night_pricing_scope
 from backend.planner._starbase_counts import select_hub_planet
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_int
 from backend.planner.heuristics._end_date import arrives_before_end
@@ -25,6 +26,7 @@ from backend.planner.heuristics._rubble_spread import (
     RUBBLE_SPREAD_COOLDOWN_SECONDS,
     colony_free_slot_hours,
     colony_station_s11_goal,
+    compute_spread_keep_by_pid,
     is_rubble_spread_active,
     own_planet_debris_by_pid,
     resolve_rubble_spread_target_s11,
@@ -32,6 +34,7 @@ from backend.planner.heuristics._rubble_spread import (
 from backend.planner.heuristics._station_rules import (
     STATION_COOLDOWN_SECONDS,
     STATION_TARGET_S11_CAP,
+    build_station_pools,
     has_debris_in_reach,
     has_recycler_work,
     owned_combat_total,
@@ -42,6 +45,7 @@ from backend.planner.heuristics._station_rules import (
     station_received_within,
     station_received_within_6h,
 )
+from backend.planner.heuristics._transport_format import format_station_action
 from backend.planner.heuristics._types import FLEET_BASE, WEAPONS_FACTORY, PlannedAction
 
 
@@ -264,4 +268,132 @@ def resolve_station_spread_context(
     return ready_rubble, eff_ys, own_debris, spread_active, hub_pid, hub, target_wave
 
 
-__all__ = ["pick_station_donor", "resolve_station_spread_context", "select_station_recipients_and_donors"]
+def _dispatch_station_deployments(
+    state: GameState,
+    cfg: StrategyConfig,
+    recipients: Sequence[PlanetState],
+    donors: Sequence[PlanetState],
+    rec_need_by_pid: Mapping[int, int],
+    atk_need_pids: set[int],
+    combat_keys: Sequence[str],
+    *,
+    ready_rubble: Mapping[int, float],
+    spread_keep: Mapping[int, int] | None,
+    rem_end_h: float | None,
+    now_ts: float | None = None,
+) -> list[PlannedAction]:
+    donor_pool, donor_keep_min = build_station_pools(
+        state, donors, combat_keys, ready_rubble_rph=ready_rubble, spread_keep_by_pid=spread_keep
+    )
+    needy_atk_count = len(atk_need_pids)
+    out_stations: list[PlannedAction] = []
+    for dest in recipients:
+        if len(out_stations) >= 3:
+            break
+        norm_dest = normalize_coords(dest.coords)
+        picked = pick_station_donor(
+            state,
+            dest,
+            norm_dest,
+            donors,
+            donor_pool,
+            donor_keep_min,
+            want_rec_need=rec_need_by_pid.get(dest.planet_id, 0),
+            want_atk=dest.planet_id in atk_need_pids,
+            needy_atk_count=needy_atk_count,
+            combat_keys=combat_keys,
+            rem_end_h=rem_end_h,
+        )
+        if picked is None:
+            continue
+        best_donor, best_bundle = picked
+        need_combat = dest.planet_id in atk_need_pids and any(k in best_bundle for k in combat_keys)
+        st_act = format_station_action(
+            state,
+            best_donor,
+            dest,
+            norm_dest,
+            best_bundle,
+            has_combat_need=need_combat,
+            horizon_hours=min(4.0, rem_end_h) if rem_end_h is not None else 4.0,
+            now_ts=now_ts,
+        )
+        if st_act.executable_now:
+            for skey, qty in best_bundle.items():
+                donor_pool[best_donor.planet_id][skey] = max(0, donor_pool[best_donor.planet_id].get(skey, 0) - qty)
+            if any(k in best_bundle for k in combat_keys):
+                needy_atk_count = max(0, needy_atk_count - 1)
+        out_stations.append(st_act)
+    return out_stations
+
+
+def plan_spread_station_deployments(
+    state: GameState,
+    cfg: StrategyConfig,
+    *,
+    existing_plan: Sequence[PlannedAction],
+    now_ts: float | None,
+    spread_active: bool,
+    target_wave: int,
+    own_debris: Mapping[int, int],
+    ready_rubble: Mapping[int, float],
+    eff_ys: SlotYardstickSnapshot | None,
+    hub_pid: int | None,
+    hub: PlanetState | None,
+    gather_pids: set[int],
+    rem_end_h: float | None,
+) -> list[PlannedAction]:
+    """Select free-slot colonies and donor hubs and format spread/combat `STATION` deployments."""
+    combat_keys = station_combat_keys(cfg)
+    recipients, donors, rec_need_by_pid, atk_need_pids = select_station_recipients_and_donors(
+        state,
+        cfg,
+        existing_plan=existing_plan,
+        now_ts=now_ts,
+        spread_active=spread_active,
+        target_wave=target_wave,
+        own_debris_by_pid=own_debris,
+        ready_rubble_by_pid=ready_rubble,
+        yardstick=eff_ys,
+        hub_pid=hub_pid,
+    )
+    donors = [d for d in donors if d.planet_id not in gather_pids]
+    if not recipients or not donors:
+        return []
+    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+        spread_keep = (
+            compute_spread_keep_by_pid(
+                state,
+                donors,
+                cfg,
+                hub=hub,
+                target_wave=target_wave,
+                ready_rubble=ready_rubble,
+                own_debris=own_debris,
+                yardstick=eff_ys,
+                now_ts=now_ts,
+            )
+            if spread_active
+            else None
+        )
+        return _dispatch_station_deployments(
+            state,
+            cfg,
+            recipients,
+            donors,
+            rec_need_by_pid,
+            atk_need_pids,
+            combat_keys,
+            ready_rubble=ready_rubble,
+            spread_keep=spread_keep,
+            rem_end_h=rem_end_h,
+            now_ts=now_ts,
+        )
+
+
+__all__ = [
+    "pick_station_donor",
+    "plan_spread_station_deployments",
+    "resolve_station_spread_context",
+    "select_station_recipients_and_donors",
+]

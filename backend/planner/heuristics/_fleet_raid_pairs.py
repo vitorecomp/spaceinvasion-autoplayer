@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from backend.combat.harvest_floor import ReadyHarvestDemand
@@ -12,6 +11,13 @@ from backend.core.model import GameState, PlanetState
 from backend.core.open_price import open_price_night_pricing_scope
 from backend.planner.heuristics._fleet_context import _AttackEntry, _FleetContext
 from backend.planner.heuristics._fleet_open_price_fast import build_open_price_fast_context
+from backend.planner.heuristics._fleet_raid_cadence import (
+    RaidCadenceContext,
+    apply_cand_cadence_and_net,
+    build_raid_cadence_context,
+    finalize_raid_payloads,
+    origin_has_raid_slot,
+)
 from backend.planner.heuristics._fleet_raid_eval import _RankKey, select_best_open_raid
 from backend.planner.heuristics._fleet_raid_fast import _RaidPlanCache, cached_raid_payloads
 from backend.planner.heuristics._fleet_raid_holds import (
@@ -30,79 +36,32 @@ from backend.planner.heuristics._fleet_raid_prep import (
     build_raid_ship_table,
     hub_can_hold_for_origin,
 )
-from backend.planner.heuristics._fleet_raid_refresh import (
-    materialize_raid_candidate,
-    refresh_open_targets_for_origin,
-)
+from backend.planner.heuristics._fleet_raid_refresh import refresh_open_targets_for_origin
 from backend.planner.heuristics._fleet_raid_rules import _raid_rules
 
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
 
 
-def _rank(cand: _AttackCandidate, target: str, *, tutorial_fight: bool = False) -> _RankKey:
-    if tutorial_fight:
-        return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, cand.planet.planet_id, target)
-    return (-cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
-
-
-def _has_docked(pool: Mapping[str, int], ships: Mapping[str, int]) -> bool:
-    return all(pool.get(key, 0) >= max(0, count) for key, count in ships.items() if count > 0)
-
-
-def _origin_has_raid_slot(
-    origin: PlanetState,
-    cand: _AttackCandidate | None,
-    ctx: _FleetContext,
-    slots: _SlotReservations | None,
-    raids_taken: Mapping[int, int],
-    low_taken: Mapping[int, int],
-) -> bool:
-    if slots is None:
-        return True
-    pid = origin.planet_id
-    used_now = ctx.used_slots_for(origin) + raids_taken.get(pid, 0)
-    max_p = ctx.max_slots_for(origin)
-    save_res = ctx.save_res_for(origin)
-    col_res = slots.col_res_by_planet.get(pid, 0)
-    if used_now >= max_p - save_res - col_res:
-        return False
-    if cand is None or cand.large:
-        return True
-    reserved = save_res + slots.spy_res_for(ctx, origin) + slots.tr_res_by_planet.get(pid, 0) + col_res
-    if used_now >= max_p - reserved:
-        return False
-    rem_low = slots.free_low_slots(ctx, origin, dispatched_low=low_taken.get(pid, 0))
-    if rem_low is not None and rem_low <= 0:
-        if slots.is_low_value_for(origin, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=False):
-            return False
-    return True
-
-
-def _pick_unlaunched_raid_pair(
-    options: Sequence[_AttackCandidate],
+def _rank(
+    cand: _AttackCandidate,
     target: str,
     *,
-    has_fleet: bool,
-    tut_fight_active: bool,
-    docked: Mapping[int, Mapping[str, int]],
-    ctx: _FleetContext,
-    slots: _SlotReservations | None,
-    raids_taken: Mapping[int, int],
-    low_taken: Mapping[int, int],
-) -> _AttackCandidate:
-    # A fleet that is large enough once its hulls are back is shown before one that is too small.
-    best = min(options, key=lambda o: (is_threshold_held(o), _rank(o, target, tutorial_fight=tut_fight_active)))
-    if not (has_fleet and not is_threshold_held(best)):
-        return best
-    if _has_docked(docked[best.planet.planet_id], best.ships):
-        slot_ok = _origin_has_raid_slot(best.planet, best, ctx, slots, raids_taken, low_taken)
-        return replace(best, can_exec=False, hold_slots=not slot_ok, large=False) if not slot_ok else best
-    return replace(best, can_exec=False, hold_ships=True, large=False)
+    tutorial_fight: bool = False,
+    net_per_tx_h: float | None = None,
+) -> _RankKey:
+    if tutorial_fight:
+        return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, 0.0, cand.planet.planet_id, target)
+    primary = cand.priced_rph if net_per_tx_h is None else net_per_tx_h
+    return (-primary, -cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
 
 
 def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
-    return {target: cand for target, cand in scored.items() if not is_threshold_held(cand)}
+    return {
+        target: cand
+        for target, cand in scored.items()
+        if (True if cand.rec is None else cand.rec.combat.safe_to_attack) and not is_threshold_held(cand)
+    }
 
 
 def _get_or_build_raid_cache(
@@ -149,7 +108,8 @@ def _score_origin_targets(
     targets: Iterable[str],
     pool: _DockedPoolMeta,
     *,
-    has_fleet: bool,
+    cadence: RaidCadenceContext,
+    net_txh: dict[tuple[int, str], float],
     slots: _SlotReservations | None,
     harvest_demand: ReadyHarvestDemand | None,
     raids_taken: int,
@@ -170,18 +130,9 @@ def _score_origin_targets(
             hub_can_hold=hub_can_hold,
         )
         if cand is not None:
-            scored[target] = (
-                cand
-                if has_fleet
-                else replace(
-                    cand,
-                    hold_page_cost=0.0,
-                    hold_fuel_cost=0.0,
-                    hold_recycle_floor=0.0,
-                    hold_hub_slot_cost=None,
-                    hold_open_price="",
-                )
-            )
+            eff_cand, net = apply_cand_cadence_and_net(ctx, cadence, cache.targets[target].entry, cand, cache=cache)
+            net_txh[(origin_id, target)] = net
+            scored[target] = eff_cand
     return scored
 
 
@@ -193,6 +144,8 @@ def _run_greedy_raid_pairing(
     pools_by_pid: dict[int, _DockedPoolMeta],
     open_pairs: dict[int, dict[str, _AttackCandidate]],
     *,
+    cadence: RaidCadenceContext,
+    net_txh: dict[tuple[int, str], float],
     slots: _SlotReservations | None,
     harvest_demand: ReadyHarvestDemand | None,
     hub_hold_by_pid: Mapping[int, bool],
@@ -203,7 +156,7 @@ def _run_greedy_raid_pairing(
     tut = ctx.tutorial_fight_pending
     ranked = {
         pid: sorted(
-            ((_rank(c, t, tutorial_fight=tut), t, c) for t, c in sc.items()),
+            ((_rank(c, t, tutorial_fight=tut, net_per_tx_h=net_txh.get((pid, t))), t, c) for t, c in sc.items()),
             key=lambda x: x[0],
         )
         for pid, sc in open_pairs.items()
@@ -227,7 +180,7 @@ def _run_greedy_raid_pairing(
         ):
             low_taken[oid] = low_taken.get(oid, 0) + 1
         rem = [t for t in open_pairs[oid] if t not in chosen_keys]
-        if docked[oid] and rem and _origin_has_raid_slot(planet_of[oid], None, ctx, slots, raids_taken, low_taken):
+        if docked[oid] and rem and origin_has_raid_slot(planet_of[oid], None, ctx, slots, raids_taken, low_taken):
             old_pool = pools_by_pid[oid]
             new_pool = build_docked_pool(docked[oid], cache.tbl)
             pools_by_pid[oid] = new_pool
@@ -244,11 +197,17 @@ def _run_greedy_raid_pairing(
                 raids_taken=raids_taken[oid],
                 low_taken=low_taken.get(oid, 0),
                 hub_can_hold=hub_hold_by_pid[oid],
+                post_score_fn=lambda ent, c: apply_cand_cadence_and_net(ctx, cadence, ent, c, cache=cache),
+                net_txh=net_txh,
             )
             open_pairs[oid] = new_open
             if changed:
                 ranked[oid] = sorted(
-                    ((_rank(c, t, tutorial_fight=tut), t, c) for t, c in new_open.items()), key=lambda x: x[0]
+                    (
+                        (_rank(c, t, tutorial_fight=tut, net_per_tx_h=net_txh.get((oid, t))), t, c)
+                        for t, c in new_open.items()
+                    ),
+                    key=lambda x: x[0],
                 )
                 cursors[oid] = 0
         else:
@@ -257,44 +216,20 @@ def _run_greedy_raid_pairing(
     return chosen
 
 
-def _finalize_raid_payloads(
-    cache: _RaidPlanCache,
-    entry_of: Mapping[str, _AttackEntry],
-    chosen: Mapping[str, _AttackCandidate],
-    with_all_hulls: Mapping[int, Mapping[str, _AttackCandidate]],
-    *,
-    has_fleet: bool,
-    tut_fight_active: bool,
-    docked: Mapping[int, Mapping[str, int]],
+def _normal_res_by_pid(
     ctx: _FleetContext,
+    origins: Mapping[int, object],
     slots: _SlotReservations | None,
-    raids_taken: Mapping[int, int],
-    low_taken: Mapping[int, int],
-) -> list[_AttackWorkPayload]:
-    payloads: list[_AttackWorkPayload] = []
-    for target, entry in entry_of.items():
-        picked = chosen.get(target)
-        if picked is None:
-            options = [scored[target] for scored in with_all_hulls.values() if target in scored]
-            if not options:
-                continue
-            picked = _pick_unlaunched_raid_pair(
-                options,
-                target,
-                has_fleet=has_fleet,
-                tut_fight_active=tut_fight_active,
-                docked=docked,
-                ctx=ctx,
-                slots=slots,
-                raids_taken=raids_taken,
-                low_taken=low_taken,
-            )
-        payloads.append(
-            _AttackWorkPayload(
-                target, entry.tag, entry.target_label, [materialize_raid_candidate(cache, picked, target)]
-            )
-        )
-    return payloads
+) -> dict[int, int]:
+    if slots is None:
+        return dict.fromkeys(origins, 0)
+    return {
+        pid: om.save_res  # type: ignore[attr-defined]
+        + slots.spy_res_for(ctx, om.planet)  # type: ignore[attr-defined]
+        + slots.tr_res_by_planet.get(pid, 0)
+        + slots.col_res_by_planet.get(pid, 0)
+        for pid, om in origins.items()
+    }
 
 
 def plan_raid_pairs(
@@ -310,7 +245,7 @@ def plan_raid_pairs(
     extra_low_taken: Mapping[int, int] | None = None,
     docked_s3_used_by_pid: Mapping[int, int] | None = None,
 ) -> list[_AttackWorkPayload]:
-    """Choose the origin and hulls of every raid by yield, counting docked hulls and slots once."""
+    """Choose the origin and hulls of every raid by net loot per Transmitter-hour and Spacia cadence."""
     if not attack_entries:
         return []
     use_cache = extra_used_slots is None and extra_low_taken is None and docked_s3_used_by_pid is None
@@ -324,19 +259,11 @@ def plan_raid_pairs(
     entry_of = {entry.norm_coords: entry for entry in attack_entries}
     origins_seq = [(planet_of[pid], ships) for pid, ships in docked.items()]
     cache = _get_or_build_raid_cache(state, cfg, ctx, attack_entries, entry_of, origins_seq, resource_weights)
+    cadence = build_raid_cadence_context(state, ctx, cache.rules, has_fleet=has_fleet)
+    net_txh: dict[tuple[int, str], float] = {}
     pools_by_pid = {pid: build_docked_pool(ships, cache.tbl) for pid, ships in docked.items()}
     hub_hold_by_pid = {pid: hub_can_hold_for_origin(ctx, om, slots) for pid, om in cache.origins.items()}
-    normal_res_by_pid = (
-        {
-            pid: om.save_res
-            + slots.spy_res_for(ctx, om.planet)
-            + slots.tr_res_by_planet.get(pid, 0)
-            + slots.col_res_by_planet.get(pid, 0)
-            for pid, om in cache.origins.items()
-        }
-        if slots is not None
-        else dict.fromkeys(cache.origins, 0)
-    )
+    normal_res_by_pid = _normal_res_by_pid(ctx, cache.origins, slots)
     raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
     low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
     eligible_keys = list(cache.targets)
@@ -348,7 +275,8 @@ def plan_raid_pairs(
                 pid,
                 eligible_keys,
                 pools_by_pid[pid],
-                has_fleet=has_fleet,
+                cadence=cadence,
+                net_txh=net_txh,
                 slots=slots,
                 harvest_demand=harvest_demand,
                 raids_taken=raids_taken.get(pid, 0),
@@ -360,7 +288,7 @@ def plan_raid_pairs(
         open_pairs = {
             pid: _launchable_candidates(scored)
             for pid, scored in with_all_hulls.items()
-            if _origin_has_raid_slot(planet_of[pid], None, ctx, slots, raids_taken, low_taken)
+            if origin_has_raid_slot(planet_of[pid], None, ctx, slots, raids_taken, low_taken)
         }
         chosen = (
             _run_greedy_raid_pairing(
@@ -370,6 +298,8 @@ def plan_raid_pairs(
                 docked,
                 pools_by_pid,
                 open_pairs,
+                cadence=cadence,
+                net_txh=net_txh,
                 slots=slots,
                 harvest_demand=harvest_demand,
                 hub_hold_by_pid=hub_hold_by_pid,
@@ -380,8 +310,7 @@ def plan_raid_pairs(
             if has_fleet
             else {}
         )
-    payloads = _finalize_raid_payloads(
-        cache,
+    payloads = finalize_raid_payloads(
         entry_of,
         chosen,
         with_all_hulls,
@@ -392,6 +321,8 @@ def plan_raid_pairs(
         slots=slots,
         raids_taken=raids_taken,
         low_taken=low_taken,
+        net_txh=net_txh,
+        cache=cache,
     )
     if use_cache:
         ctx.raid_plan_cache["last_result"] = (attack_entries, cfg, resource_weights, slots, harvest_demand, payloads)

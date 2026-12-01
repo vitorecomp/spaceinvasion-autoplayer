@@ -22,6 +22,7 @@ from backend.db.queries._furnace_queries import (
 from backend.db.queries._hub_event_inflows import query_hub_event_inflows_hourly
 from backend.db.queries._open_price import query_open_price_economics
 from backend.db.queries._page_cost import query_inactive_refresh_pages_24h
+from backend.db.queries._spacia_refill import query_spacia_refill_rph_by_coords
 from backend.db.queries._spy_hygiene import (
     query_raids_24h_count,
     query_recent_spy_launches,
@@ -190,6 +191,7 @@ __all__ = [
     "query_reconciled_raids_for_bash",
     "query_recycle_debris_candidates",
     "query_ship_ledger",
+    "query_spacia_refill_rph_by_coords",
     "query_spy_budget_24h",
     "query_spy_fleet_opens_since",
     "query_spy_hygiene_state",

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 import re
 
 from backend.combat.cargo import fleet_cargo_capacity
@@ -10,7 +10,7 @@ from backend.combat.flight import DEFAULT_UNKNOWN_DEBRIS_RESOURCES, estimate_fle
 from backend.combat.harvest_floor import debris_known_amount
 from backend.core._inflight import count_in_flight_ships_by_planet
 from backend.core._view_price import evaluate_sweep_view_price_cadence
-from backend.core.coercion import coerce_int
+from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE, normalize_coords
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.model import GameState, normalize_planet_type
@@ -281,6 +281,50 @@ def evaluate_debris_backlog_coverage(
     }
 
 
+def select_stale_spacia_home_systems(
+    *,
+    state: GameState | None,
+    raid_targets: Sequence[object],
+    galaxy: int,
+    scanned_systems: Mapping[str, object],
+    own_battle_debris_systems: Collection[tuple[int, int]],
+    discovery_max_age_hours: int,
+    now_ts: float,
+    require_previously_scanned: bool = False,
+) -> list[int]:
+    """Return stale known-Spacia system numbers in `galaxy` ordered nearest to colonies."""
+    disc_h = max(12, coerce_int(discovery_max_age_hours, 24))
+    cutoff_ts = float(now_ts) - float(disc_h) * 3600.0
+    anchors = colony_systems_for_galaxy(state, galaxy) or (1,)
+    stale_sys: set[int] = set()
+    for row in raid_targets:
+        if not isinstance(row, Mapping) or not bool(row.get("is_spacia")):
+            continue
+        if str(row.get("status_color") or "").strip().lower() == "free":
+            continue
+        match = _GAL_SYS_RE.search(str(row.get("coords") or row.get("target_coords") or ""))
+        if not match:
+            continue
+        gal_i, sys_num = int(match.group(1)), int(match.group(2))
+        if gal_i != galaxy or not (1 <= sys_num <= 400):
+            continue
+        if (galaxy, sys_num) in own_battle_debris_systems:
+            continue
+        prev_ts = coerce_finite_float(
+            scanned_systems.get(f"{galaxy:02d}:{sys_num:03d}", scanned_systems.get(f"{galaxy}:{sys_num}", 0.0)), 0.0
+        )
+        eff_ts = prev_ts if prev_ts > 0.0 else coerce_finite_float(row.get("last_scanned_ts"), 0.0)
+        if eff_ts <= 0.0:
+            if not require_previously_scanned:
+                stale_sys.add(sys_num)
+        elif eff_ts <= cutoff_ts:
+            stale_sys.add(sys_num)
+    return sorted(
+        stale_sys,
+        key=lambda s: (min(ring_system_distance(s, a) for a in anchors), ring_system_distance(s, 1), s),
+    )
+
+
 __all__ = [
     "AUTO_SWEEP_GATE_VIEW_BRAKE",
     "EFFECTIVE_RECYCLE_DUTY_SHARE",
@@ -300,4 +344,5 @@ __all__ = [
     "is_rubblefields_sweep_active",
     "ring_system_distance",
     "select_nearest_stale_systems",
+    "select_stale_spacia_home_systems",
 ]
