@@ -1064,6 +1064,14 @@ def test_page_speed_2_send_fleet_finish_and_step2_form_dialects() -> None:
     assert (
         resolve_interactive_wait_action(
             None,
+            "https://uni.test/fleeterr.es?msg=1",
+            "internalSendFleetFinish",
+        )
+        == "internalSendFleetFinish"
+    )
+    assert (
+        resolve_interactive_wait_action(
+            None,
             "https://uni.test/indexInternal.es?action=internalBuildings&sid=s1",
             "internalSendFleetFinish",
         )

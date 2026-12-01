@@ -159,13 +159,13 @@ def _select_all_from_batch(
         ok, warn = click_with_scroll_retry(driver, lambda: sa_el, label="messages:select_all")
         if not ok:
             return 0, (), warn
+    if not _verify_row_checked(driver, first_row):
+        if sa_fb is not None:
+            ok_fb, warn_fb = click_with_scroll_retry(driver, lambda: sa_fb, label="messages:select_all_fallback")
+            if not ok_fb:
+                return 0, (), warn_fb
         if not _verify_row_checked(driver, first_row):
-            if sa_fb is not None:
-                ok_fb, warn_fb = click_with_scroll_retry(driver, lambda: sa_fb, label="messages:select_all_fallback")
-                if not ok_fb:
-                    return 0, (), warn_fb
-            if not _verify_row_checked(driver, first_row):
-                return 0, (), "messages: select_all did not check row checkboxes"
+            return 0, (), "messages: select_all did not check row checkboxes"
     raw_ids = prep.get("all_row_ids")
     row_ids = tuple(str(x) for x in raw_ids if str(x)) if isinstance(raw_ids, list) else ()
     return row_count, (row_ids or tuple(sorted(clean_ids))), ""
