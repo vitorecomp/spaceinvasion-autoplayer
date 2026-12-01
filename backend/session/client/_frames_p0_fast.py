@@ -20,6 +20,7 @@ from backend.core.coercion import coerce_finite_float
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import current_requested_page
 from backend.core.page_timing import (
+    active_pending_page_kind,
     dom_ipc_scope,
     normalize_page_kind,
     pause_nav_wait_for_dom_read,
@@ -102,10 +103,14 @@ _STEP2_FORM_TOKENS = (
     "internalsendfleet",
     "step=launch",
     'name="mission"',
+    "name='mission'",
     'id="send_fleet_form"',
     'name="todo"',
+    "name='todo'",
     "gofleet(",
     'id="fleet"',
+    'name="fleet"',
+    "name='fleet'",
 )
 _STEP2_BLOCK_TOKENS = ("error-box", "(forbidden)", "(verboten)")
 
@@ -145,13 +150,17 @@ def _resolve_interactive_action(expected_action: str | None, href: str) -> str:
 
 
 def resolve_interactive_wait_action(expected_action: str | None, href: str, page_kind_hint: str = "") -> str | None:
-    """Use `page_kind_hint` when a bare `indexInternal.es` POST has `expected_action=None`."""
+    """Use `page_kind_hint` for bare `indexInternal.es` POSTs or `internalSendFleetFinish` redirects."""
     if expected_action:
         return expected_action
     href_l = str(href or "").lower()
-    if "indexinternal.es" in href_l and "action=" not in href_l and page_kind_hint:
-        if normalize_page_kind(page_kind_hint, fallback="").lower() in _EARLY_OK:
+    hint_act = normalize_page_kind(page_kind_hint, fallback="").lower() if page_kind_hint else ""
+    if hint_act == "internalsendfleetfinish" and ("indexinternal.es" in href_l or "fleeterr." in href_l):
+        href_act = normalize_page_kind(href_l, fallback="").lower()
+        if href_act in ("indexinternal.es", "internalsendfleet", "internalsendfleetfinish", "internalfleet"):
             return page_kind_hint
+    if "indexinternal.es" in href_l and "action=" not in href_l and hint_act in _EARLY_OK:
+        return page_kind_hint
     return expected_action
 
 
@@ -336,7 +345,7 @@ def resolve_wait_page_kind(expected_action: object, href: str, frame_id: str) ->
         return normalize_page_kind(expected_action)
     if href and (by_href := normalize_page_kind(href, fallback="")) and by_href != "indexinternal.es":
         return by_href
-    return normalize_page_kind(current_requested_page() or frame_id)
+    return normalize_page_kind(active_pending_page_kind() or current_requested_page() or frame_id)
 
 
 def timed_client_sleep(seconds: float) -> float:
