@@ -248,6 +248,7 @@ def run_post_tick_maintenance(
     probation_active: bool,
     logger: logging.Logger,
     inbox_sweep_tick_state: InboxSweepTickState | None = None,
+    strategy_cfg: object | None = None,
 ) -> float | None:
     """Run scheduled browser-restart and fallback `inbox_sweep` maintenance hooks after tick actions finish."""
     eff_sleep = finalize_tick_restart_or_sleep(
@@ -266,7 +267,7 @@ def run_post_tick_maintenance(
     if control_stops or _has_scheduled_restart_hold(snapshot):
         return eff_sleep
     from backend.runtime.commander._advent import maybe_trigger_advent_door
-    from backend.runtime.commander._christmas import maybe_trigger_gift_o_mat
+    from backend.runtime.commander._christmas import run_christmas_maintenance_hooks
 
     maybe_trigger_advent_door(
         api,
@@ -278,11 +279,12 @@ def run_post_tick_maintenance(
         probation_active=probation_active,
         logger=logger,
     )
-    maybe_trigger_gift_o_mat(
+    run_christmas_maintenance_hooks(
         api,
         snapshot=snapshot,
         state=state,
         next_action=next_action,
+        strategy_cfg=strategy_cfg,
         control_stops=control_stops,
         effective_live=effective_live,
         probation_active=probation_active,

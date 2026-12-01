@@ -13,6 +13,11 @@ from backend.core.economy_stacking import parse_multi_production_win_text, readi
 from backend.core.redaction import redact_text
 
 CHRISTMAS_EVENT_META_KEY: str = "christmas_event_state"
+CHRISTMAS_BUFF_TIMER_KEYS: tuple[str, ...] = (
+    "faster_flights_until_ts",
+    "inactive_farmer_until_ts",
+    "auto_spend_last_ts",
+)
 GIFT_O_MAT_EVENT_KIND: str = "gift_o_mat_collected"
 GIFT_O_MAT_ERROR_COOLDOWN_SECONDS: float = 300.0
 GIFT_COLORS: tuple[str, ...] = ("green", "blue", "yellow", "red")
@@ -170,6 +175,10 @@ def normalize_christmas_event_state(raw: object, *, now_ts: float | None = None)
     }
     if isinstance(raw.get("cycle_start_gifts"), Mapping):
         out["cycle_start_gifts"] = _normalize_gift_counts(raw.get("cycle_start_gifts"))
+    for timer_key in CHRISTMAS_BUFF_TIMER_KEYS:
+        t_val = round(coerce_finite_float(raw.get(timer_key), 0.0), 3)
+        if t_val > 0.0:
+            out[timer_key] = t_val
     return out
 
 
@@ -353,6 +362,7 @@ def evaluate_buy_christmas_offer_guards(
 
 
 __all__ = [
+    "CHRISTMAS_BUFF_TIMER_KEYS",
     "CHRISTMAS_EVENT_META_KEY",
     "GIFT_COLORS",
     "GIFT_O_MAT_DURATION_SECONDS",

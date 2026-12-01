@@ -91,6 +91,24 @@ INBOX_SWEEP_SPECS: tuple[SettingSpec, ...] = (
             "overnight unattended runs. Accepts 2, 8, or 12."
         ),
     ),
+    SettingSpec(
+        key="christmas_auto_spend_auto",
+        title="Auto-Spend Christmas Gifts (EV-Optimal)",
+        group="runtime",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: Off",
+        summary="Automatically spend free Event Shop gifts on EV-optimal boosts (faster flights, Inactive Farmer, research cuts, Transmitter Free-Game).",
+        mechanics_help=(
+            "When On, Commander runs an EV-optimal free-gift policy against cached internalEventShop offers "
+            "(1 buy_christmas_offer call per >= 5 min cooldown; zero Urplasma, cash, #santa, or Gift-Counter traps): "
+            "(1) 20% faster flights (24h) before expiry, (2) Inactive Farmer (+50% steal) (24h) when allow_raids is On, "
+            "(3) active research time cuts (48h/10h/4h) while keeping 12h buff renewal reserves, "
+            "(4) surplus Int. Transmitter Free-Game (150B/250G) when no research qualifies for a cut, and "
+            "(5) Multi-Production only when speedup_factor < 10. Yields to pause, gates, probation, quiet hours, and hostiles. Boolean toggle."
+        ),
+    ),
 )
 
 __all__ = ["INBOX_SWEEP_SPECS"]
