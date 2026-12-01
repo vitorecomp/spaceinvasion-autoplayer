@@ -31,6 +31,13 @@ from backend.combat.harvest_floor import (
 from backend.combat.raid_fleet import capped_target_cargo_floor
 from backend.combat.scanner import resolve_home_galaxy
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
+from backend.combat.spacia_cadence import (
+    SPACIA_CADENCE_HOLD_TAG,
+    compute_net_loot_per_tx_hour,
+    extract_spacia_refill_map,
+    spacia_multi_attack_supported,
+)
+from backend.combat.specs import plunder_percent_for_specs
 from backend.combat.target_discovery import min_flight_times_seconds
 from backend.core.catalog import (
     BUILDINGS,
@@ -110,17 +117,26 @@ class _OracleAttackWorkPayload:
     candidates: list[object]
 
 
-def _oracle_rank(cand: object, target: str, *, tutorial_fight: bool = False) -> tuple[float, float, float, int, str]:
+def _oracle_rank(
+    cand: object,
+    target: str,
+    *,
+    tutorial_fight: bool = False,
+    net_per_tx_h: float | None = None,
+) -> tuple[float, float, float, float, int, str]:
     planet_id = int(cand.planet.planet_id)  # type: ignore[attr-defined]
     if tutorial_fight:
         return (
             0.0 if cand.undefended else 1.0,  # type: ignore[attr-defined]
             float(cand.flight_s),  # type: ignore[attr-defined]
             -float(cand.rph),  # type: ignore[attr-defined]
+            0.0,
             planet_id,
             target,
         )
+    primary = float(cand.priced_rph) if net_per_tx_h is None else float(net_per_tx_h)  # type: ignore[attr-defined]
     return (
+        -primary,
         -float(cand.priced_rph),  # type: ignore[attr-defined]
         -float(cand.weighted_res),  # type: ignore[attr-defined]
         float(cand.flight_s),  # type: ignore[attr-defined]
@@ -177,7 +193,8 @@ def _oracle_launchable(scored: Mapping[str, object]) -> dict[str, object]:
     return {
         target: cand
         for target, cand in scored.items()
-        if int(cand.hold_cargo_floor) <= 0  # type: ignore[attr-defined]
+        if bool(cand.rec.combat.safe_to_attack)  # type: ignore[attr-defined]
+        and int(cand.hold_cargo_floor) <= 0  # type: ignore[attr-defined]
         and float(cand.hold_page_cost) <= 0.0  # type: ignore[attr-defined]
         and float(cand.hold_recycle_floor) <= 0.0  # type: ignore[attr-defined]
         and cand.hold_hub_slot_cost is None  # type: ignore[attr-defined]
@@ -249,18 +266,24 @@ def _oracle_plan_raid_pairs(
                     docked[pid].pop("s3", None)
     entry_of = {entry.norm_coords: entry for entry in attack_entries}  # type: ignore[attr-defined]
     rules = _oracle_raid_rules(cfg, state, ctx, resource_weights=resource_weights)
+    miner_spec = coerce_int((getattr(state, "specs", None) or {}).get("miner", 0), 0)
+    plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
+    spacia_refill = extract_spacia_refill_map(ctx.stats_sources)  # type: ignore[attr-defined]
+    cadence_reason = SPACIA_CADENCE_HOLD_TAG.removeprefix("[Hold: ").removesuffix("]")
+    net_txh: dict[tuple[int, str], float] = {}
     raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
     low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
 
     def score(origin_id: int, targets: Iterable[str]) -> dict[str, object]:
         scored: dict[str, object] = {}
         for target in targets:
+            entry = entry_of[target]
             cand = score_raid_pair(
                 state,
                 cfg,
                 ctx,  # type: ignore[arg-type]
                 rules,  # type: ignore[arg-type]
-                entry_of[target],  # type: ignore[arg-type]
+                entry,  # type: ignore[arg-type]
                 planet_of[origin_id],
                 docked[origin_id],
                 slots=slots,  # type: ignore[arg-type]
@@ -269,7 +292,7 @@ def _oracle_plan_raid_pairs(
                 low_taken=low_taken.get(origin_id, 0),
             )
             if cand is not None:
-                scored[target] = (
+                eff = (
                     cand
                     if has_fleet
                     else replace(
@@ -281,6 +304,46 @@ def _oracle_plan_raid_pairs(
                         hold_open_price="",
                     )
                 )
+                net = compute_net_loot_per_tx_hour(
+                    float(eff.weighted_res),  # type: ignore[attr-defined]
+                    eff.ships,  # type: ignore[attr-defined]
+                    origin_coords=eff.planet.coords,  # type: ignore[attr-defined]
+                    target_coords=entry.norm_coords,  # type: ignore[attr-defined]
+                    flight_s=float(eff.flight_s),  # type: ignore[attr-defined]
+                    researches=state.researches,
+                    page_cost_res=rules.view_price_res,
+                    miner_spec_level=miner_spec,
+                )
+                if bool(entry.slot.is_spacia) and not bool(ctx.tutorial_fight_pending):  # type: ignore[attr-defined]
+                    atk_24h = ctx.bash_tracker.attacks_last_24h(  # type: ignore[attr-defined]
+                        entry.norm_coords,  # type: ignore[attr-defined]
+                        timestamp=float(ctx.ref_now),  # type: ignore[attr-defined]
+                    )
+                    if not spacia_multi_attack_supported(
+                        is_spacia=True,
+                        attacks_24h=atk_24h,
+                        target_coords=entry.norm_coords,  # type: ignore[attr-defined]
+                        spacia_refill_rph=spacia_refill,
+                        ref_plunder_pct=plunder_pct,
+                        flight_s=float(eff.flight_s),  # type: ignore[attr-defined]
+                        ships=eff.ships,  # type: ignore[attr-defined]
+                        origin_coords=eff.planet.coords,  # type: ignore[attr-defined]
+                        researches=state.researches,
+                        page_cost_res=rules.view_price_res,
+                        rph_floor=max(rules.min_rph, float(eff.hold_recycle_floor)),  # type: ignore[attr-defined]
+                        miner_spec_level=miner_spec,
+                    ):
+                        eff = replace(
+                            eff,  # type: ignore[type-var]
+                            can_exec=False,
+                            hold_tut=False,
+                            rec=replace(
+                                eff.rec,  # type: ignore[attr-defined]
+                                combat=replace(eff.rec.combat, safe_to_attack=False, reason=cadence_reason),  # type: ignore[attr-defined]
+                            ),
+                        )
+                net_txh[(origin_id, target)] = net
+                scored[target] = eff
         return scored
 
     with_all_hulls = {origin_id: score(origin_id, entry_of) for origin_id in docked}
@@ -293,14 +356,17 @@ def _oracle_plan_raid_pairs(
     tut_fight = bool(ctx.tutorial_fight_pending)  # type: ignore[attr-defined]
     while has_fleet:
         ranked = [
-            (_oracle_rank(cand, target, tutorial_fight=tut_fight), origin_id)
+            (
+                _oracle_rank(cand, target, tutorial_fight=tut_fight, net_per_tx_h=net_txh.get((origin_id, target))),
+                origin_id,
+            )
             for origin_id, scored in open_pairs.items()
             for target, cand in scored.items()
             if _oracle_origin_has_raid_slot(planet_of[origin_id], cand, ctx, slots, raids_taken, low_taken)
         ]
         if not ranked:
             break
-        (_r0, _r1, _r2, _r3, target), origin_id = min(ranked)
+        (_r0, _r1, _r2, _r3, _r4, target), origin_id = min(ranked)
         cand = open_pairs[origin_id][target]
         chosen[target] = cand
         docked[origin_id] = {
@@ -335,16 +401,23 @@ def _oracle_plan_raid_pairs(
             best = min(
                 options,
                 key=lambda opt: (
-                    int(opt.hold_cargo_floor) > 0  # type: ignore[attr-defined]
+                    not bool(opt.rec.combat.safe_to_attack)  # type: ignore[attr-defined]
+                    or int(opt.hold_cargo_floor) > 0  # type: ignore[attr-defined]
                     or float(opt.hold_page_cost) > 0.0  # type: ignore[attr-defined]
                     or float(opt.hold_recycle_floor) > 0.0  # type: ignore[attr-defined]
                     or opt.hold_hub_slot_cost is not None  # type: ignore[attr-defined]
                     or bool(opt.hold_open_price),  # type: ignore[attr-defined]
-                    _oracle_rank(opt, target, tutorial_fight=tut_fight),
+                    _oracle_rank(
+                        opt,
+                        target,
+                        tutorial_fight=tut_fight,
+                        net_per_tx_h=net_txh.get((int(opt.planet.planet_id), target)),  # type: ignore[attr-defined]
+                    ),
                 ),
             )
             passes = (
-                int(best.hold_cargo_floor) <= 0  # type: ignore[attr-defined]
+                bool(best.rec.combat.safe_to_attack)  # type: ignore[attr-defined]
+                and int(best.hold_cargo_floor) <= 0  # type: ignore[attr-defined]
                 and float(best.hold_page_cost) <= 0.0  # type: ignore[attr-defined]
                 and float(best.hold_recycle_floor) <= 0.0  # type: ignore[attr-defined]
                 and best.hold_hub_slot_cost is None  # type: ignore[attr-defined]

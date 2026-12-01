@@ -43,6 +43,7 @@ from backend.db.queries._raid_stats_calc import (
 from backend.db.queries._shipyard_ledger import query_shipyard_orders_72h
 from backend.db.queries._slot_saturation import query_slot_saturation_48h
 from backend.db.queries._slot_yardstick import query_slot_yardstick_history_24h
+from backend.db.queries._spacia_refill import query_spacia_refill_rph_by_coords
 from backend.db.queries._spy_hygiene import query_spy_hygiene_state
 from backend.db.queries._telemetry_summary_parts import (
     summarize_actions,
@@ -297,6 +298,7 @@ def _query_raid_stats_detailed_scoped(
         "open_price_economics": query_open_price_economics(
             session, now=active_now, preloaded_battles=norm_battles, preloaded_window_seconds=window_seconds
         ),
+        "spacia_refill_rph_by_coords": query_spacia_refill_rph_by_coords(session, now=active_now),
         "slot_saturation": query_slot_saturation_48h(session, now=active_now),
         "shipyard_orders": query_shipyard_orders_72h(session, now=active_now),
         "spy_budget_24h": query_spy_budget_24h(session, now=active_now),
