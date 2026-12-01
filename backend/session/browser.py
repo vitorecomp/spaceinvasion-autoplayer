@@ -204,17 +204,20 @@ def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subproces
     raise SpaceInvasionAuthError(f"Timed out waiting for Chrome debug port {config.debug_host}:{port}.")
 
 
-def attach_chrome_driver(port: int = DEFAULT_DEBUG_PORT, timeout: float = 25.0, host: str = DEFAULT_DEBUG_HOST) -> Any:
+def attach_chrome_driver(
+    port: int = DEFAULT_DEBUG_PORT,
+    timeout: float = 25.0,
+    host: str = DEFAULT_DEBUG_HOST,
+    *,
+    page_load_strategy: str = "normal",
+) -> Any:
     """Attach Selenium WebDriver to a Chrome instance listening on `host:port`."""
     _require_selenium()
-    resolved_host = _resolve_cdp_host(host, DEFAULT_DEBUG_HOST)
     options = ChromeOptions()
-    options.debugger_address = f"{resolved_host}:{port}"
-    # Explicit `wait_frame_ready` probes inspect DOM readiness without blocking on slow images/banners.
-    options.page_load_strategy = "none"
-    svc = _build_chrome_service()
+    options.debugger_address = f"{_resolve_cdp_host(host, DEFAULT_DEBUG_HOST)}:{port}"
+    options.page_load_strategy = page_load_strategy if page_load_strategy in ("normal", "eager", "none") else "normal"
     msg = f"Failed to attach Selenium to Chrome at {host}:{port}"
-    return start_and_configure_driver(webdriver.Chrome, options, svc, timeout, msg)
+    return start_and_configure_driver(webdriver.Chrome, options, _build_chrome_service(), timeout, msg)
 
 
 def create_chrome_driver(config: BrowserConfig) -> Any:
