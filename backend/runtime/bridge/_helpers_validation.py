@@ -138,6 +138,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "inbox_sweep_delete_personal",
     "advent_calendar_auto_open",
     "christmas_gift_o_mat_auto",
+    "christmas_auto_spend_auto",
     "merchant_auto",
     "merchant_recipe_balance",
     "forbid_planetary_solar",

@@ -92,6 +92,9 @@ class ChristmasEventStatusPayload:
     shop_last_seen_ts: float = field(default=0.0, metadata=OPT)
     last_error: str = field(default="", metadata=OPT)
     last_error_ts: float = field(default=0.0, metadata=OPT)
+    faster_flights_until_ts: float = field(default=0.0, metadata=OPT)
+    inactive_farmer_until_ts: float = field(default=0.0, metadata=OPT)
+    auto_spend_last_ts: float = field(default=0.0, metadata=OPT)
 
 
 __all__ = [
