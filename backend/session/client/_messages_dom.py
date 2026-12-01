@@ -21,7 +21,7 @@ from backend.core.page_timing import (
     pause_nav_wait_for_dom_read,
 )
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
-from backend.session.client._frames_p0_fast import poll_client_bounded
+from backend.session.client._frames_p0_fast import mark_tracked_frame, poll_client_bounded
 from backend.session.client._messages_plan import MessageExpandTask, extract_opened_read_body
 from backend.session.client._page_timing_hooks import make_poll_sleep_tracker, timed_client_sleep
 from backend.session.client._protocols import (
@@ -72,11 +72,9 @@ def first_visible_element(driver: WebDriverLike | WebElementLike, *selectors: st
         except SELENIUM_NAV_ERRORS:
             continue
         for el in els:
-            try:
+            with contextlib.suppress(*SELENIUM_NAV_ERRORS):
                 if el.is_displayed():
                     return el
-            except SELENIUM_NAV_ERRORS:
-                continue
     return None
 
 
@@ -138,15 +136,10 @@ def resolve_main_window_handle(state: ClientSessionState) -> str:
     """Return the session's pinned main game window handle, recording it once on first read."""
     handles = _list_window_handles(state.driver)
     saved = str(state.main_window_handle or "").strip()
-    if saved and (not handles or saved in handles):
-        return saved
-    cur = _current_window_handle(state.driver)
-    if cur and (not handles or cur in handles):
-        state.main_window_handle = cur
-        return cur
-    if handles:
-        state.main_window_handle = handles[0]
-        return handles[0]
+    for cand in (saved, _current_window_handle(state.driver), *(handles[:1])):
+        if cand and (not handles or cand in handles):
+            state.main_window_handle = cand
+            return cand
     return ""
 
 
@@ -154,6 +147,7 @@ def ensure_main_window_focused(state: ClientSessionState) -> str:
     """Switch WebDriver focus back to the pinned main game window when it drifted elsewhere."""
     main_handle = resolve_main_window_handle(state)
     if main_handle and _current_window_handle(state.driver) != main_handle:
+        mark_tracked_frame(state, None)
         with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
             state.driver.switch_to.window(main_handle)
     return main_handle
@@ -161,17 +155,28 @@ def ensure_main_window_focused(state: ClientSessionState) -> str:
 
 def _close_current_if_popup(driver: WebDriverLike, *, popup_handle: str, main_handle: str) -> bool:
     """Close active window ONLY when WebDriver is focused on `popup_handle` and never `main_handle`."""
-    if not popup_handle or not main_handle or popup_handle == main_handle:
-        return False
-    if not isinstance(driver, _SupportsWindowClose):
+    if (
+        not popup_handle
+        or not main_handle
+        or popup_handle == main_handle
+        or not isinstance(driver, _SupportsWindowClose)
+    ):
         return False
     cur = _current_window_handle(driver)
-    if not cur or cur != popup_handle or cur == main_handle:
-        return False
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        driver.close()
-        return True
+    if cur == popup_handle and cur != main_handle:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            driver.close()
+            return True
     return False
+
+
+def _restore_main_frame(state: ClientSessionState, frames: FrameNavigator, main_handle: str) -> None:
+    mark_tracked_frame(state, None)
+    if main_handle:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            state.driver.switch_to.window(main_handle)
+    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+        frames.switch_frame("F_Hauptframe")
 
 
 def close_stray_popup_windows(state: ClientSessionState, frames: FrameNavigator, *, main_handle: str) -> int:
@@ -194,10 +199,7 @@ def close_stray_popup_windows(state: ClientSessionState, frames: FrameNavigator,
             if _close_current_if_popup(driver, popup_handle=handle, main_handle=main_handle):
                 closed += 1
     finally:
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            driver.switch_to.window(main_handle)
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            frames.switch_frame("F_Hauptframe")
+        _restore_main_frame(state, frames, main_handle)
     return closed
 
 
@@ -234,10 +236,10 @@ def read_report_popup(
         with nav_wait_scope("messages_popup", clock_fn=client_monotonic) as nav_st:
 
             def _find_popup() -> tuple[bool, str]:
-                for handle in _list_window_handles(driver):
-                    if handle != main_handle and handle not in before_handles:
-                        return True, handle
-                return False, ""
+                return next(
+                    ((True, h) for h in _list_window_handles(driver) if h != main_handle and h not in before_handles),
+                    (False, ""),
+                )
 
             popup_handle, _ = poll_client_bounded(
                 _find_popup,
@@ -252,6 +254,7 @@ def read_report_popup(
 
             popup_html, popup_warn = "", ""
             try:
+                mark_tracked_frame(state, None)
                 driver.switch_to.window(popup_handle)
 
                 def _read_ready() -> tuple[bool, str]:
@@ -278,18 +281,12 @@ def read_report_popup(
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
                 raise
             except SELENIUM_NAV_ERRORS as exc:
-                popup_html, popup_warn = (
-                    "",
-                    f"messages:{task.kind}:{task.server_msg_id}: popup read failed ({type(exc).__name__})",
-                )
+                popup_html, popup_warn = "", f"messages:{task.kind}:{task.server_msg_id}: popup {type(exc).__name__}"
             finally:
                 with pause_nav_wait_for_dom_read():
+                    mark_tracked_frame(state, None)
                     _close_current_if_popup(driver, popup_handle=popup_handle, main_handle=main_handle)
-                    if main_handle:
-                        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-                            driver.switch_to.window(main_handle)
-                    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-                        frames.switch_frame("F_Hauptframe")
+                    _restore_main_frame(state, frames, main_handle)
         return popup_html, popup_warn
 
 
@@ -361,8 +358,7 @@ def read_battle_hover(
                     if captured:
                         guards.check_page_guards(captured)
                 if not timed_h and captured:
-                    nav_st.poll_sleep_s = slept_box[0]
-                    nav_st.succeeded = True
+                    nav_st.poll_sleep_s, nav_st.succeeded = slept_box[0], True
                     return captured, ""
 
     if task.fallback_selector:

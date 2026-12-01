@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import inspect
 import logging
 
 from backend.core.coercion import fmt_compact_int, safe_key
@@ -19,6 +20,7 @@ from backend.session.browser import (
 )
 from backend.session.client._alien_nav import open_alien_page_impl
 from backend.session.client._compat import ClientCompatMixin
+from backend.session.client._frames_focus import mark_tracked_frame
 from backend.session.client._frames_inspect import MenuRefreshSnapshot, PageFramesSnapshot, refresh_menu_frame_impl
 from backend.session.client._frames_linked import open_internal_fleet_impl
 from backend.session.client._inventory_activate import InventoryActivateResult, activate_bonus_inventory_item_impl
@@ -92,6 +94,7 @@ class GameBrowserClient(ClientCompatMixin):
         self._galaxy = GalaxyNavigator(self._state, self._frames, self._guards)
         self._messages = MessageInboxOps(self._state, self._frames, self._guards)
         self._reader = StateSnapshotReader(self._state, self._frames, self._guards)
+        mark_tracked_frame(self._state, None)
 
     @property
     def driver(self) -> WebDriverLike:
@@ -99,6 +102,7 @@ class GameBrowserClient(ClientCompatMixin):
 
     @driver.setter
     def driver(self, value: WebDriverLike) -> None:
+        mark_tracked_frame(self._state, None)
         self._state.driver = value
         attach_driver_ipc_timing(value)
 
@@ -134,30 +138,6 @@ class GameBrowserClient(ClientCompatMixin):
     def max_limiter_wait(self, value: float | None) -> None:
         self._state.max_limiter_wait = value
 
-    @property
-    def last_galaxy_coords(self) -> tuple[int, int] | None:
-        return self._state.last_galaxy_coords
-
-    @last_galaxy_coords.setter
-    def last_galaxy_coords(self, value: tuple[int, int] | None) -> None:
-        self._state.last_galaxy_coords = value
-
-    @property
-    def last_galaxy_max_galaxies(self) -> int | None:
-        return self._state.last_galaxy_max_galaxies
-
-    @last_galaxy_max_galaxies.setter
-    def last_galaxy_max_galaxies(self, value: int | None) -> None:
-        self._state.last_galaxy_max_galaxies = value
-
-    @property
-    def last_galaxy_max_system(self) -> int | None:
-        return self._state.last_galaxy_max_system
-
-    @last_galaxy_max_system.setter
-    def last_galaxy_max_system(self, value: int | None) -> None:
-        self._state.last_galaxy_max_system = value
-
     @classmethod
     def attach(
         cls,
@@ -172,10 +152,17 @@ class GameBrowserClient(ClientCompatMixin):
         if not is_debug_port_open(port, host):
             port_s = fmt_compact_int(port) if (isinstance(port, int) and not isinstance(port, bool)) else safe_key(port)
             raise SpaceInvasionAuthError(format_chrome_attach_error(port_s, host))
-        driver = attach_chrome_driver(port=port, timeout=timeout, host=host)
-        return cls(
-            driver, detach_on_close=True, timeout=timeout, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
-        )
+        att_kw: dict[str, object] = {"port": port, "timeout": timeout, "host": host}
+        if "page_load_strategy" in inspect.signature(attach_chrome_driver).parameters:
+            att_kw["page_load_strategy"] = "none"
+        driver = attach_chrome_driver(**att_kw)  # type: ignore[arg-type]
+        kw = {
+            "detach_on_close": True,
+            "timeout": timeout,
+            "page_limiter": page_limiter,
+            "max_limiter_wait": max_limiter_wait,
+        }
+        return cls(driver, **kw)  # type: ignore[arg-type]
 
     def __enter__(self) -> GameBrowserClient:
         return self
@@ -190,6 +177,7 @@ class GameBrowserClient(ClientCompatMixin):
                 self._state.driver.switch_to.default_content()
             except SELENIUM_NAV_ERRORS as exc:
                 _LOGGER.debug("switch_to.default_content failed during close: %s", exc)
+        mark_tracked_frame(self._state, None)
         close_or_detach_driver(self._state.driver, keep_running=self._state.detach_on_close)
 
     def close_browser_via_cdp(self) -> bool:
@@ -226,22 +214,23 @@ class GameBrowserClient(ClientCompatMixin):
 
     def open_universe_mission_card(self, card_title: str, before_html: str) -> MissionCardClickResult:
         """Click one verified daily card once and return post-click HTML + alert."""
-        s, g = self._state, self._guards
-        return click_universe_mission_card_impl(
-            s, g, switch_frame_fn=self._switch_frame, card_title=card_title, before_html=before_html
-        )
+        s, g, sf = self._state, self._guards, self._switch_frame
+        fn = click_universe_mission_card_impl
+        return fn(s, g, switch_frame_fn=sf, card_title=card_title, before_html=before_html)
 
     def cleanup_universe_mission_page(
         self, *, preferred_planet_id: int | None = None, menu_action: str = "internalUniverse"
     ) -> MissionPageCleanupResult:
         """Close dialog or reload frame by menu click, then verify planet switching works."""
-        return cleanup_and_verify_mission_page_impl(
-            self._state,
-            self._frames,
-            navigate_menu_fn=self.navigate_menu,
-            preferred_planet_id=preferred_planet_id,
-            menu_action=menu_action,
+        fn, kw = (
+            cleanup_and_verify_mission_page_impl,
+            {
+                "navigate_menu_fn": self.navigate_menu,
+                "preferred_planet_id": preferred_planet_id,
+                "menu_action": menu_action,
+            },
         )
+        return fn(self._state, self._frames, **kw)  # type: ignore[arg-type]
 
     def cleanup_shop_offer_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
         """Close dialog or reload `internalShop` by menu click, then verify planet switching."""
@@ -260,10 +249,9 @@ class GameBrowserClient(ClientCompatMixin):
 
     def activate_bonus_inventory_item(self, *, item: str, dry_run: bool = True) -> InventoryActivateResult:
         """Inspect or safely activate one named item on `internalEconomy` Bonus Inventory."""
-        s, g, f = self._state, self._guards, self._frames
-        return activate_bonus_inventory_item_impl(
-            s, g, f, navigate_menu_fn=self.navigate_menu, item=item, dry_run=dry_run
-        )
+        s, g, f, nav = self._state, self._guards, self._frames, self.navigate_menu
+        fn = activate_bonus_inventory_item_impl
+        return fn(s, g, f, navigate_menu_fn=nav, item=item, dry_run=dry_run)
 
     def claim_free_shop_offer(self, *, item: str, dry_run: bool = True) -> ShopFreeClaimResult:
         """Inspect or claim one strictly free offer on `internalShop` Offers tab."""
@@ -374,17 +362,17 @@ class GameBrowserClient(ClientCompatMixin):
         research_planet_id: int | None = None,
     ) -> GameState:
         with page_purpose("state", rank=RANK_PAGE_KIND):
-            return self._reader.read_full_snapshot(
-                include_buildings=include_buildings,
-                include_research=include_research,
-                include_shipyard=include_shipyard,
-                include_economy=include_economy,
-                include_home=include_home,
-                return_home=return_home,
-                priority=priority,
-                ensure_in_game_fn=self.ensure_in_game,
-                research_planet_id=research_planet_id,
-            )
+            kw = {
+                "include_buildings": include_buildings,
+                "include_research": include_research,
+                "include_shipyard": include_shipyard,
+                "include_economy": include_economy,
+                "include_home": include_home,
+                "return_home": return_home,
+                "priority": priority,
+                "research_planet_id": research_planet_id,
+            }
+            return self._reader.read_full_snapshot(**kw, ensure_in_game_fn=self.ensure_in_game)  # type: ignore[arg-type]
 
     def page_source_safe(self) -> str:
         note_requested_page("current_frame", overwrite=False)

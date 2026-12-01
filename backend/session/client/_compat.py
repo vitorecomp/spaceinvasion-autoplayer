@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from backend.core.page_purpose import RANK_PAGE_KIND, page_purpose
 from backend.core.page_timing import flush_active_page_load
 from backend.session._browser_driver import is_fatal_driver_error
+from backend.session.client._frames_focus import mark_tracked_frame
 from backend.session.client._frames_linked import open_linked_page_impl
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, client_monotonic
 from backend.session.client._state import ClientSessionState
@@ -33,6 +34,30 @@ class ClientCompatMixin:
     @property
     def last_message_ui_warnings(self) -> tuple[str, ...]:
         return self._state.last_message_ui_warnings
+
+    @property
+    def last_galaxy_coords(self) -> tuple[int, int] | None:
+        return self._state.last_galaxy_coords
+
+    @last_galaxy_coords.setter
+    def last_galaxy_coords(self, value: tuple[int, int] | None) -> None:
+        self._state.last_galaxy_coords = value
+
+    @property
+    def last_galaxy_max_galaxies(self) -> int | None:
+        return self._state.last_galaxy_max_galaxies
+
+    @last_galaxy_max_galaxies.setter
+    def last_galaxy_max_galaxies(self, value: int | None) -> None:
+        self._state.last_galaxy_max_galaxies = value
+
+    @property
+    def last_galaxy_max_system(self) -> int | None:
+        return self._state.last_galaxy_max_system
+
+    @last_galaxy_max_system.setter
+    def last_galaxy_max_system(self, value: int | None) -> None:
+        self._state.last_galaxy_max_system = value
 
     @property
     def last_expand_fetch_count(self) -> int:
@@ -352,6 +377,7 @@ class ClientCompatMixin:
     def release_pooled_checkout(self) -> bool:
         """Restore `default_content()` frame focus after a pooled checkout; return False if driver died."""
         flush_active_page_load()
+        mark_tracked_frame(self._state, None)
         reset_needed = bool(self._state.reset_frame_on_close)
         self._state.reset_frame_on_close = True
         if reset_needed:
@@ -360,4 +386,5 @@ class ClientCompatMixin:
             except SELENIUM_NAV_ERRORS as exc:
                 self._state.invalidate_shell_health()
                 return not is_fatal_driver_error(exc, self._state.driver)
+        mark_tracked_frame(self._state, None)
         return True
