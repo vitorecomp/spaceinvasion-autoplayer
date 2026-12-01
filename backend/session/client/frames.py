@@ -89,19 +89,24 @@ class FrameNavigator:
                     was_cached = False
                     continue
                 raise
-            fid = res.get("fid") if (check_fid and attempt == 0 and isinstance(res, dict)) else None
-            if isinstance(fid, str) and fid and fid != frame_id:
-                mark_tracked_frame(self._state, None)
-                self.switch_frame(frame_id)
-                continue
+            if check_fid and attempt == 0:
+                fid = res.get("fid") if isinstance(res, dict) else (res if isinstance(res, str) else None)
+                if isinstance(fid, str) and fid and fid != frame_id:
+                    mark_tracked_frame(self._state, None)
+                    self.switch_frame(frame_id)
+                    continue
             return res
         return None
 
     def mark_frame_navigation(self, frame_id: str) -> str:
         token = secrets.token_hex(6)
+        js = (
+            "window.__siNavToken = arguments[0]; "
+            "return window.frameElement ? String(window.frameElement.id || window.frameElement.name || '') : '__top__';"
+        )
         with dom_ipc_scope():
             try:
-                self._exec_with_frame_retry(frame_id, "window.__siNavToken = arguments[0];", token)
+                self._exec_with_frame_retry(frame_id, js, token, check_fid=True)
             except SELENIUM_NAV_ERRORS as exc:
                 _LOGGER.debug("Setting __siNavToken failed on %s: %s", frame_id, exc)
         return token
@@ -259,14 +264,11 @@ class FrameNavigator:
                     _LOGGER.debug("Base href read failed on %s: %s", frame_id, exc)
             if not base_href:
                 try:
-                    top_url = str(self._state.driver.current_url or "")
-                    if top_url.startswith(("http://", "https://")):
+                    if (top_url := str(self._state.driver.current_url or "")).startswith(("http://", "https://")):
                         base_href = top_url
                 except SELENIUM_NAV_ERRORS as exc:
                     _LOGGER.debug("Top URL fallback read failed: %s", exc)
-        if not base_href:
-            base_href = "https://spaceinvasion.bitmeup.com/indexInternal.es"
-        return urljoin(base_href, f"indexInternal.es?{query}")
+        return urljoin(base_href or "https://spaceinvasion.bitmeup.com/indexInternal.es", f"indexInternal.es?{query}")
 
     def open_frame_url_with_retry(
         self, target_url: str, *, expected_action: str, frame_id: str = "F_Hauptframe"
@@ -278,11 +280,7 @@ class FrameNavigator:
         return self.open_frame_url_with_retry_impl(target_url, expected_action=expected_action, frame_id=frame_id)
 
     def open_frame_url_with_retry_impl(
-        self,
-        target_url: str,
-        *,
-        expected_action: str,
-        frame_id: str = "F_Hauptframe",
+        self, target_url: str, *, expected_action: str, frame_id: str = "F_Hauptframe"
     ) -> str:
         """Navigate `frame_id` to `target_url` via `location.href`, recovering once on renderer timeout."""
         note_requested_page(expected_action or target_url)

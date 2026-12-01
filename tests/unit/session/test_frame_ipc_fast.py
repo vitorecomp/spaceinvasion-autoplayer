@@ -375,6 +375,21 @@ def test_frame_focus_tracking_invalidates_on_external_switches_and_driver_swap()
     mark_tracked_frame(slotted_state, "F_Hauptframe")
     assert get_tracked_frame(slotted_state) is None
 
+    # Garbage-collecting an unhashable state must clean both state and hooked switch_to IDs.
+    import gc
+
+    shared_drv = _SeleniumLikeFakeDriver()
+    temp_state = _UnhashableState(driver=shared_drv, items=[])
+    mark_tracked_frame(temp_state, "F_Hauptframe")
+    assert get_tracked_frame(temp_state) == "F_Hauptframe"
+    live_state = _UnhashableState(driver=shared_drv, items=[])
+    mark_tracked_frame(live_state, "F_planets")
+    del temp_state
+    gc.collect()
+    assert get_tracked_frame(live_state) == "F_planets"
+    shared_drv.switch_to.default_content()
+    assert get_tracked_frame(live_state) is None
+
 
 def test_navigate_menu_self_heals_on_recovery_error_and_fid_mismatch() -> None:
     drv = _SeleniumLikeFakeDriver()
@@ -407,6 +422,26 @@ def test_navigate_menu_self_heals_on_recovery_error_and_fid_mismatch() -> None:
     assert drv.switch_log.count(("frame", "F_Hauptframe")) >= 2
     assert is_frame_switch_recovery_error(StaleElementReferenceException("stale")) is True
     assert is_frame_switch_recovery_error(WebDriverException("cannot find context with specified id")) is True
+
+    # mark_frame_navigation checks returned fid at 0 extra IPC and re-switches if drifted.
+    token_calls = [0]
+    orig_exec = drv.execute_script
+
+    def _drift_token_exec(script: str, *args: object) -> object:
+        if "window.__siNavToken = arguments[0]" in script:
+            token_calls[0] += 1
+            if token_calls[0] == 1:
+                return "__top__"
+            drv.nav_token = str(args[0])
+            return "F_Hauptframe"
+        return orig_exec(script, *args)
+
+    drv.execute_script = _drift_token_exec  # type: ignore[method-assign]
+    drv.switch_log.clear()
+    drv.frames["F_Hauptframe"]["href"] = "https://uni/indexInternal.es?action=internalBuildings"
+    html2 = client.navigate_menu("internalBuildings")
+    assert "buildings-panel" in html2
+    assert token_calls[0] == 2
 
 
 def test_attach_chrome_driver_sets_page_load_strategy_none_and_interactive_dom_rules() -> None:

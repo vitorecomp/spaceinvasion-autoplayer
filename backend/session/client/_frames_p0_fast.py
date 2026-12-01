@@ -43,11 +43,10 @@ FRAME_PROBE_JS: str = (
     f"fid:(window.frameElement?String(window.frameElement.id||window.frameElement.name||''):'__top__'),nav:{_NAV_JS}}};"
 )
 PLANETS_RELOAD_PROBE_JS: str = (
-    "var jc=document.getElementById('json-container'),p=Boolean(window.__siReloadPending),"
+    "var jc=document.getElementById('json-container'),p=Boolean(window.__siReloadPending),f=window.frameElement,"
     "r=String(document.readyState||''),h=Boolean(jc),w=!p&&(r==='complete'||(r==='interactive'&&h)),"
     f"root=document.documentElement||document.body;return {{pending:p,ready:r,has_json:h,nav:w?{_NAV_JS}:null,"
-    "html:(w&&root)?String(root.outerHTML||''):'',"
-    "fid:window.frameElement?String(window.frameElement.id||window.frameElement.name||''):'__top__'};"
+    "html:(w&&root)?String(root.outerHTML||''):'',fid:f?String(f.id||f.name||''):'__top__'};"
 )
 HF_SID_JS: str = (
     "if(window.sid)return String(window.sid);if(window.SI_TPL&&SI_TPL.galaxyMap&&SI_TPL.galaxyMap.sid)return String("
@@ -91,9 +90,12 @@ _FRAME_FOCUS_BY_STATE: dict[int, _FocusSlot] = {}
 _HOOKED_SWITCHES: weakref.WeakKeyDictionary[object, set[int]] = weakref.WeakKeyDictionary()
 
 
-def _drop_focus_slot(state_id: int) -> None:
+def _drop_focus_slot(state_id: int, *, remove_slot: bool = True) -> None:
     with _FOCUS_LOCK:
-        _FRAME_FOCUS_BY_STATE.pop(state_id, None)
+        if remove_slot:
+            _FRAME_FOCUS_BY_STATE.pop(state_id, None)
+        for sids in _HOOKED_SWITCHES.values():
+            sids.discard(state_id)
 
 
 def _wrap_switch_method(orig: Callable[..., object], sw: object) -> Callable[..., object]:
@@ -113,11 +115,9 @@ def _hook_switch_to(driver: object, state_id: int) -> bool:
         return False
     try:
         sw = driver.__getattribute__("switch_to")
-        if (
-            sw is None
-            or type(sw).__module__.startswith("unittest.mock")
-            or driver.__getattribute__("switch_to") is not sw
-        ):
+        if sw is None or type(sw).__module__.startswith("unittest.mock"):
+            return False
+        if driver.__getattribute__("switch_to") is not sw:
             return False
         with _FOCUS_LOCK:
             if (state_ids := _HOOKED_SWITCHES.get(sw)) is not None:
@@ -151,6 +151,7 @@ def _focus_slot(state: object) -> _FocusSlot | None:
             slot = _FRAME_FOCUS_BY_STATE[state_id] = _FocusSlot()
         drv_id = id(drv) if drv is not None else 0
         if slot.drv_id != drv_id or (drv is not None and slot.drv_ref is not None and slot.drv_ref() is not drv):
+            _drop_focus_slot(state_id, remove_slot=False)
             try:
                 slot.drv_ref = weakref.ref(drv) if drv is not None else None
             except TypeError:
@@ -219,8 +220,8 @@ def _interactive_prep(href: str, html: str, *, allow_close: bool) -> str | bool:
     if "fleeterr." in str(href or "").lower():
         return len(html_s) >= 16
     html_l = html_s.lower() if len(html_s) >= 64 else ""
-    closed = bool(html_l) and ("</html>" in html_l or (allow_close and ("</form>" in html_l or "</body>" in html_l)))
-    return html_l if closed else False
+    ok = bool(html_l) and ("</html>" in html_l or (allow_close and ("</form>" in html_l or "</body>" in html_l)))
+    return html_l if ok else False
 
 
 def is_p0_interactive_dom_usable(expected_action: str | None, href: str, html: str) -> bool:

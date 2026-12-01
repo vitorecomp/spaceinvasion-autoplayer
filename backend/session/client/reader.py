@@ -140,7 +140,8 @@ class StateSnapshotReader:
             extracted = extract_json_container_from_html(reloaded_html)
             if extracted:
                 json_text, missing_exc, missing_html = extracted, None, ""
-                self._state.dom_healthy_epoch += 1
+                with self._state.driver_lock:
+                    self._state.dom_healthy_epoch += 1
             else:
                 with self._state.driver_lock, dom_ipc_scope():
                     self._frames.switch_frame("F_planets")

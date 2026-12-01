@@ -97,17 +97,22 @@ def _probe_planets_once(
     with state.driver_lock:
         switch_frame_fn("F_planets")
         if is_real_selenium_driver(state.driver):
-            try:
-                probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
-            except SELENIUM_NAV_ERRORS as exc:
-                if not is_frame_switch_recovery_error(exc):
-                    raise
-                mark_tracked_frame(state, None)
-                return None, False, None
-            if isinstance(probe, Mapping) and isinstance(fid := probe.get("fid"), str) and fid and fid != "F_planets":
-                mark_tracked_frame(state, None)
-                switch_frame_fn("F_planets")
-                probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
+            probe: object = None
+            for attempt in range(2):
+                try:
+                    probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
+                except SELENIUM_NAV_ERRORS as exc:
+                    if not is_frame_switch_recovery_error(exc):
+                        raise
+                    mark_tracked_frame(state, None)
+                    return None, False, None
+                if attempt == 0 and isinstance(probe, Mapping):
+                    fid = probe.get("fid")
+                    if isinstance(fid, str) and fid and fid != "F_planets":
+                        mark_tracked_frame(state, None)
+                        switch_frame_fn("F_planets")
+                        continue
+                break
             if isinstance(probe, Mapping) and "has_json" in probe:
                 pending, ready, has_json = bool(probe.get("pending")), probe.get("ready"), bool(probe.get("has_json"))
                 html_s = raw_h if isinstance(raw_h := probe.get("html"), str) else ""
@@ -120,8 +125,9 @@ def _probe_planets_once(
                             html_s = state.driver.page_source or ""
                     return html_s, has_json, (extract_probe_nav_timing(probe) if has_json else None)
                 return None, False, None
-        pending_old = state.driver.execute_script("return Boolean(window.__siReloadPending);")
-        if not pending_old and state.driver.execute_script("return document.readyState;") == "complete":
+        if not state.driver.execute_script("return Boolean(window.__siReloadPending);") and (
+            state.driver.execute_script("return document.readyState;") == "complete"
+        ):
             with pause_nav_wait_for_dom_read():
                 html_s = state.driver.page_source or ""
                 has_json = bool(
@@ -360,29 +366,25 @@ def run_timed_galaxy_step_wait(
                 busy_seen[0] = True
             elif not_busy_perf[0] is None and (busy_seen[0] or (res_g == expected_galaxy and res_s == expected_system)):
                 not_busy_perf[0] = page_timing_now()
-            matched = not busy and res_g == expected_galaxy and res_s == expected_system
-            wrapped = (
+            if (
                 not busy
-                and max_galaxy is not None
                 and res_s == expected_system
-                and (1 <= res_g <= max_galaxy and expected_galaxy > max_galaxy)
-            )
-            if matched or wrapped:
+                and (
+                    res_g == expected_galaxy or (max_galaxy is not None and 1 <= res_g <= max_galaxy < expected_galaxy)
+                )
+            ):
                 busy_s = max(0.0, float(not_busy_perf[0]) - t0_perf) if not_busy_perf[0] is not None else 0.0
                 _finalize_nav_wait(nav_st, slept_box=slept_box, ajax_busy_elapsed_s=busy_s)
-                return True, (True, (expected_galaxy, expected_system) if matched else (res_g, res_s))
+                return True, (True, (res_g, res_s))
             if bail_if_idle_unchanged and not busy and not animating and (client_monotonic() - started) >= 0.90:
-                unchanged = (
-                    before_coords is not None and (cur_g, cur_s) == before_coords and (res_g, res_s) == before_coords
-                )
+                unchanged = before_coords is not None and (cur_g, cur_s) == before_coords == (res_g, res_s)
                 if unchanged or (res_g > 0 and res_g != expected_galaxy):
                     return True, (False, None)
             return False, (False, None)
 
         wait_s = min(4.0, max(0.4, state.timeout * 0.35))
         out, timed_out = _run_tracked_poll(_step_landed, wait_s, 0.025, "galaxy.step_landed", tracked_sleep, max_t=4.0)
-        typed_out = cast(tuple[bool, tuple[int, int] | None] | None, out)
-        return typed_out if (not timed_out and typed_out is not None) else (False, None)
+        return cast(tuple[bool, tuple[int, int] | None], out) if (not timed_out and out is not None) else (False, None)
 
 
 __all__ = [
