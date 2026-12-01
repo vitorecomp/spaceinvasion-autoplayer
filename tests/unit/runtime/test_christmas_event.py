@@ -33,6 +33,7 @@ from backend.parsing.christmas_event import (
     parse_gift_o_mat_card,
     parse_header_gift_counters,
 )
+from backend.runtime.api import ApiRequestError
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.commander import BotControlSnapshot, run_post_tick_maintenance
 from backend.session.client import GameBrowserClient
@@ -201,8 +202,17 @@ class _FakeEl:
             return "disabled" if self._dyn_disabled() else None
         return self._attrs.get(name)
 
+    def get_dom_attribute(self, name: str) -> str | None:
+        return self.get_attribute(name)
+
     def is_displayed(self) -> bool:
         return self._displayed
+
+    def is_enabled(self) -> bool:
+        return self.get_attribute("disabled") is None
+
+    def is_selected(self) -> bool:
+        return "selected" in self._attrs
 
     def click(self) -> None:
         if callable(self._on_click):
@@ -215,8 +225,8 @@ class _FakeEl:
         return None
 
     def find_elements(self, by: str, value: str) -> list[_FakeEl]:
-        if by == "tag name" and value == "option" and callable(self._on_click):
-            res = self._on_click()
+        if callable(self._on_click):
+            res = self._on_click(by, value)
             return res if isinstance(res, list) else []
         return []
 
@@ -270,7 +280,7 @@ class _FakeEventShopDriver:
         if str(self.dom.get("page", "home")) != "eventshop":
             return []
         st = str(self.dom.get("robot_state", "idle"))
-        if 'option[value="' in css:
+        if 'select[name="htime"] option[value="' in css:
             if st != "idle":
                 return []
             for val in ("1", "2", "3"):
@@ -285,6 +295,27 @@ class _FakeEventShopDriver:
                         attrs["selected"] = "selected"
                     return [_FakeEl(tag="option", attrs=attrs, text=val, on_click=_sel_opt)]
             return []
+
+        if 'select[name="htime"]' in css:
+            if st != "idle":
+                return []
+
+            def _select_opts(_by: str, val_q: str) -> list[_FakeEl]:
+                out: list[_FakeEl] = []
+                for val in ("1", "2", "3"):
+                    if f'"{val}"' in val_q or val_q == "option":
+
+                        def _sel_opt(v: str = val) -> None:
+                            self.dom["selected_opt"] = v
+                            self.dom["btn_enabled"] = True
+
+                        attrs: dict[str, str] = {"value": val}
+                        if self.dom.get("selected_opt") == val:
+                            attrs["selected"] = "selected"
+                        out.append(_FakeEl(tag="option", attrs=attrs, text=val, on_click=_sel_opt))
+                return out
+
+            return [_FakeEl(tag="select", attrs={"name": "htime"}, on_click=_select_opts)]
 
         if "hsendBtn" in css:
             if st != "idle":
@@ -314,6 +345,8 @@ class _FakeEventShopDriver:
                 clicks = self.dom["clicks"]
                 assert isinstance(clicks, list)
                 clicks.append(("collect", None))
+                if self.dom.get("reject_collect_mutation"):
+                    return
                 g, b, y, r = self.dom["gifts"]  # type: ignore[misc]
                 self.dom["gifts"] = (int(g) + 15, int(b), int(y), int(r))
                 self.dom["robot_state"] = "idle"
@@ -321,6 +354,19 @@ class _FakeEventShopDriver:
                 self.dom["btn_enabled"] = False
                 self.dom["banner"] = "Gift-O-Mat: +15 Green gifts"
 
+            if self.dom.get("collect_href_with_disabled_submit"):
+                return [
+                    _FakeEl(
+                        tag="input",
+                        attrs={"type": "submit", "value": "Collect", "disabled": "disabled"},
+                    ),
+                    _FakeEl(
+                        tag="a",
+                        attrs={"href": "indexInternal.es?action=internalEventShop&collect=1"},
+                        text="Collect haul",
+                        on_click=_collect,
+                    ),
+                ]
             return [
                 _FakeEl(
                     tag="input", attrs={"id": "hcollectBtn", "type": "submit", "value": "Collect"}, on_click=_collect
@@ -434,6 +480,26 @@ def test_christmas_parsing_header_gifts_robot_states_catalog_and_traps() -> None
     gom_ready = parse_gift_o_mat_card(es_ready)
     assert gom_ready.state == "ready"
     assert gom_ready.has_collect_button is True
+
+    # Running #robot card containing descriptive <div> words ("collect"/"reward") OR disabled submit remains "running"!
+    running_tricky_html = (
+        '<div id="robot">'
+        "<div>You can collect your reward when the finish timer ends</div>"
+        '<input type="submit" disabled="disabled" value="Collect"/>'
+        "<span>Remaining time: 01:45:12</span>"
+        "</div>"
+    )
+    gom_tricky = parse_gift_o_mat_card(running_tricky_html)
+    assert gom_tricky.state == "running"
+    assert gom_tricky.has_collect_button is False
+    assert gom_tricky.remaining_seconds == pytest.approx(6312.0)
+
+    ready_link_html = (
+        '<div id="robot"><a href="indexInternal.es?action=internalEventShop&amp;collect=1">Collect haul</a></div>'
+    )
+    gom_link = parse_gift_o_mat_card(ready_link_html)
+    assert gom_link.state == "ready"
+    assert gom_link.has_collect_button is True
 
 
 def test_christmas_settings_validation_and_due_helpers() -> None:
@@ -707,5 +773,66 @@ def test_christmas_hostile_fleet_yields(tmp_path: Path) -> None:
             res = br.handle_command({"command": "run_gift_o_mat", "dry_run": False})
             assert res["deferred"] is True and res["reason"] == "hostile_alert"
             assert dom["clicks"] == []
+    finally:
+        br.close()
+
+
+def test_christmas_collect_silent_failure_disabled_submit_a_href_invalid_hours_and_partial_treasure_hunt(
+    tmp_path: Path,
+) -> None:
+    """Verify silent collect failure fail-closes, disabled submit skips to a[href], bad hours->ApiRequestError, and partial nav preserves treasure_hunt."""
+    dom: dict[str, object] = {
+        "page": "eventshop",
+        "gifts": (50, 10, 5, 0),
+        "robot_state": "ready",
+        "reject_collect_mutation": True,
+        "collect_href_with_disabled_submit": True,
+        "clicks": [],
+    }
+    cfg_path = tmp_path / "config.json"
+    save_strategy_config(StrategyConfig(planner_mode="priority", max_planets=3), cfg_path)
+    br = GameApiBridge(
+        debug_port=9222,
+        db_path=str(tmp_path / "silent_fail.db"),
+        log_dir=tmp_path / "logs",
+        config_path=cfg_path,
+        client_factory=lambda _port: _FakeChristmasClient(dom),
+    )
+    try:
+        br.state_cache.record_state(_sample_state(), fetched_home=True)
+        with patch.object(br.ctx, "is_browser_port_open", return_value=True):
+            # 1) Invalid hours raises ApiRequestError (HTTP 400).
+            with pytest.raises(ApiRequestError) as exc_info:
+                br.handle_command({"command": "run_gift_o_mat", "hours": 4})
+            assert exc_info.value.field == "hours"
+
+            # 2) Initial refresh populates weekly treasure_hunt = 0 / 1400.
+            dry = br.handle_command({"command": "run_gift_o_mat", "refresh": True})
+            assert dry["status"]["treasure_hunt"] == {"weekly_count": 0, "weekly_max": 1400}
+
+            # Partial EventShop navigation lacking treasure hunt preserves previous weekly_max=1400!
+            partial_html = '<html><body><div id="robot"><div>Running 00:10:00</div></div></body></html>'
+            with patch.object(
+                _FakeChristmasClient,
+                "navigate_menu",
+                return_value=partial_html,
+            ):
+                nav = br.handle_command({"command": "navigate", "action": "internalEventShop"})
+                assert nav["ok"] is True
+            assert br.get_bot_control()["christmas_event"]["treasure_hunt"] == {
+                "weekly_count": 0,
+                "weekly_max": 1400,
+            }
+
+            # 3) Silent collect failure (skipped disabled submit -> clicked a[href], but #robot remained ready & gifts unchanged) fails closed!
+            fail = br.handle_command({"command": "run_gift_o_mat", "dry_run": False})
+            assert fail["ok"] is False and fail["executed"] is False
+            assert "without increasing gift balances" in str(fail["error"])
+            assert float(fail["status"]["last_error_ts"]) > 0.0
+            assert fail["status"]["gift_o_mat"]["runs_completed"] == 0
+            assert dom["clicks"] == [("collect", None)]
+            assert br.ctx.db is not None
+            notifs = br.ctx.db.get_notifications(limit=10)
+            assert not [n for n in notifs if n.get("category") == "christmas_event"]
     finally:
         br.close()
