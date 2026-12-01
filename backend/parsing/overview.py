@@ -214,11 +214,12 @@ def parse_home_metadata(
     *,
     now_ts: float | None = None,
     origin_coords: str = "",
+    soup: BeautifulSoup | None = None,
 ) -> tuple[int | None, float | None, bool, tuple[QueueJob, ...], tuple[FleetAlert, ...]]:
     """Extract active planet ID, speedup factor, newbie protection, queues, and fleet alerts."""
     norm_origin = normalize_coord_triple(origin_coords, strict_bounds=False) if origin_coords else ""
-    soup = BeautifulSoup(html, "html.parser")
-    text = tag_text(soup)
+    eff_soup = BeautifulSoup(html, "html.parser") if soup is None else soup
+    text = tag_text(eff_soup)
     ref_now = coerce_finite_float(now_ts, time.time(), overflow_cap=None) if now_ts is not None else time.time()
 
     active_planet_id: int | None = None
@@ -236,7 +237,7 @@ def parse_home_metadata(
     newbie = "no attacks can be launched on you" in text.lower()
     queues: list[QueueJob] = []
     for box_id, cat in (("sp-own-building", "building"), ("sp-own-research", "research"), ("sp-own-fleet", "fleet")):
-        job = _parse_home_queue_box(soup, box_id, cat, ref_now=ref_now, norm_origin=norm_origin)
+        job = _parse_home_queue_box(eff_soup, box_id, cat, ref_now=ref_now, norm_origin=norm_origin)
         if job is not None:
             queues.append(job)
 
@@ -244,7 +245,7 @@ def parse_home_metadata(
     if fadata_fleets:
         queues.extend(fadata_fleets)
     elif not any(q.category == "fleet" for q in queues):
-        recall_nodes = soup.select(
+        recall_nodes = eff_soup.select(
             'form[action*="recallFleet"], a[href*="recallFleet"], input[name*="recallFleet"], [onclick*="recallFleet"]'
         )
         for rnode in recall_nodes:
@@ -265,7 +266,7 @@ def parse_home_metadata(
             break
 
     alerts: list[FleetAlert] = parse_home_fadata_alerts(html, ref_now=ref_now)
-    for tag in soup.select('[class*="attack"], [id*="attack"]'):
+    for tag in eff_soup.select('[class*="attack"], [id*="attack"]'):
         msg = tag_text(tag)
         if (
             msg

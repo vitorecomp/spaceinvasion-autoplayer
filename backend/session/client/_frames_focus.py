@@ -10,7 +10,7 @@ import weakref
 
 from backend.core.page_timing import dom_ipc_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._protocols import WebDriverLike, client_monotonic
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, client_monotonic
 
 
 @dataclass(slots=True)
@@ -140,4 +140,52 @@ def navigate_frame_url_checked(
             raise SpaceInvasionAuthError(f"Focused frame mismatch navigating {frame_id}: {res.get('fid')!r}")
 
 
-__all__ = ["get_tracked_frame", "mark_tracked_frame", "navigate_frame_url_checked"]
+_READ_FRAMES_BATCH_JS: str = (
+    "try {"
+    "  var tgt = String(arguments[0] || '');"
+    "  var wantHtml = Boolean(arguments[1]);"
+    "  var els = document.querySelectorAll('iframe, frame');"
+    "  if (!els || !els.length) return null;"
+    "  var out = [];"
+    "  for (var i = 0; i < els.length; i++) {"
+    "    var el = els[i];"
+    "    var rn = String(el.getAttribute('name') || '').trim();"
+    "    var ri = String(el.getAttribute('id') || '').trim();"
+    "    var rs = String(el.getAttribute('src') || '').trim();"
+    "    var nm = rn || ri || ('frame_' + i);"
+    "    var hit = (tgt === nm || tgt === ri || tgt === rn);"
+    "    if (!hit) { out.push({name: nm, url: rs, len: 0, html: null, hit: false}); continue; }"
+    "    var w = el.contentWindow; var d = el.contentDocument || (w && w.document);"
+    "    var loc = ''; try { loc = w ? String(w.location.href || '') : ''; } catch (_e) { return null; }"
+    "    var root = d ? (d.documentElement || d.body) : null;"
+    "    var h = ''; try { h = root ? String(root.outerHTML || '') : ''; } catch (_e2) { return null; }"
+    "    if (!loc && !h) return null;"
+    "    out.push({name: nm, url: loc || rs, len: h.length, html: wantHtml ? h : null, hit: true});"
+    "  }"
+    "  return out;"
+    "} catch (_e) { return null; }"
+)
+
+
+def read_target_frame_snapshot_batch(
+    driver: WebDriverLike,
+    target_frame: str,
+    *,
+    include_html: bool,
+) -> list[dict[str, object]] | None:
+    """Read target iframe metadata/HTML in one top-document `execute_script`, returning `None` if unavailable."""
+    try:
+        rows = driver.execute_script(_READ_FRAMES_BATCH_JS, target_frame, bool(include_html))
+    except SELENIUM_NAV_ERRORS:
+        return None
+    if isinstance(rows, list) and rows:
+        return [row for row in rows if isinstance(row, dict)]
+    return None
+
+
+__all__ = [
+    "get_tracked_frame",
+    "mark_tracked_frame",
+    "navigate_frame_url_checked",
+    "read_target_frame_snapshot_batch",
+]

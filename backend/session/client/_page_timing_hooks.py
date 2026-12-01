@@ -153,10 +153,10 @@ def run_timed_planets_reload(
         with dom_ipc_scope():
             switch_frame_fn("F_planets")
         with page_nav_trigger_scope("F_planets", clock_fn=client_monotonic):
-            js = "window.__siReloadPending = 1; " + (
-                "location.replace(arguments[0]);" if wrong_frame_page else "location.reload();"
+            loc_js = "location.replace(arguments[0]);" if wrong_frame_page else "location.reload();"
+            state.driver.execute_script(
+                f"window.__siReloadPending = 1; {loc_js}", *([frame_src] if wrong_frame_page else [])
             )
-            state.driver.execute_script(js, *([frame_src] if wrong_frame_page else []))
     wait_budget = safe_positive_timeout(state.timeout, 12.0, min_val=0.05, max_val=12.0)
     tracked_sleep, slept_box = make_poll_sleep_tracker(client_sleep)
 
@@ -206,7 +206,6 @@ def run_timed_frame_wait(
         wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
     recovered_timeout, skip_sleep = [False], [False]
     tracked_sleep, slept_box = make_poll_sleep_tracker(eff_sleep)
-
     with nav_wait_scope(resolve_wait_page_kind(expected_action, "", frame_id), clock_fn=eff_clock) as nav_st:
 
         def _step() -> tuple[bool, str | None]:
@@ -224,20 +223,21 @@ def run_timed_frame_wait(
                         html = state.driver.page_source or ""
                     r_msg = "Browser redirected to BitMeUp portal/login while waiting for game frame."
                     check_frame_guards_paused(html, check_guards_fn, check_portal_redirect_fn, r_msg)
-                    usable_kw = {
-                        "recovered_timeout": recovered_timeout[0],
-                        "p0_fast": p0_fast,
-                        "expected_action": eff_act,
-                        "href": href,
-                        "html": html,
-                    }
-                    if frame_html_usable_after_probe(ready, **usable_kw) and frame_matches_fn(  # type: ignore[arg-type]
-                        expected_action, href, html
-                    ):
-                        pk = resolve_wait_page_kind(expected_action, href, frame_id)
+                    ok_use = frame_html_usable_after_probe(
+                        ready,
+                        recovered_timeout=recovered_timeout[0],
+                        p0_fast=p0_fast,
+                        expected_action=eff_act,
+                        href=href,
+                        html=html,
+                    )
+                    if ok_use and frame_matches_fn(expected_action, href, html):
+                        pk = resolve_wait_page_kind(eff_act, href, frame_id)
                         finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_info, page_kind=pk)
-                        dt = max(0.0, page_timing_now() - t0_perf)
-                        log_slow_frame_timing_if_needed(state.driver, pk, ready, allow_ok, nav_info, dt, slept_box[0])
+                        dt = page_timing_now() - t0_perf
+                        log_slow_frame_timing_if_needed(
+                            state.driver, pk, ready, allow_ok, nav_info, max(0.0, dt), slept_box[0]
+                        )
                         return True, html
             except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                 mark_tracked_frame(state, None)
@@ -255,17 +255,14 @@ def run_timed_frame_wait(
                 with pause_nav_wait_for_dom_read():
                     landed = try_landed_fn(frame_id, expected_action, nav_token=nav_token)
                 if landed is not None:
-                    finalize_nav_wait(
-                        nav_st, slept_box=slept_box, page_kind=resolve_wait_page_kind(expected_action, "", frame_id)
-                    )
+                    pk_fb = resolve_wait_page_kind(expected_action, "", frame_id)
+                    finalize_nav_wait(nav_st, slept_box=slept_box, page_kind=pk_fb)
                     return True, landed
                 skip_sleep[0] = True
             return False, None
 
-        lbl, poll_s = f"wait_frame_ready:{frame_id}", resolve_wait_poll_interval()
-        html_out, timed_out = _run_tracked_poll(
-            _step, wait_budget, poll_s, lbl, tracked_sleep, clock_fn=eff_clock, skip_sleep=skip_sleep
-        )
+        poll_args = (_step, wait_budget, resolve_wait_poll_interval(), f"wait_frame_ready:{frame_id}", tracked_sleep)
+        html_out, timed_out = _run_tracked_poll(*poll_args, clock_fn=eff_clock, skip_sleep=skip_sleep)
         if not timed_out and isinstance(html_out, str):
             return html_out
         raise_frame_wait_timeout(frame_id, expected_action, state=state)

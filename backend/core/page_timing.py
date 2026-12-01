@@ -168,6 +168,13 @@ def flush_active_page_load() -> PageLoadTimingSample | None:
     return _emit_pending_if_loaded(sess) if sess is not None else None
 
 
+def active_pending_page_kind() -> str:
+    """Return active unloaded pending `page_kind` when set explicitly, else `""`."""
+    cur = sess.pending if (sess := _ACTIVE_TIMING_SESSION.get()) is not None else None
+    pk = cur.page_kind if (cur is not None and not cur.loaded) else ""
+    return pk if pk not in ("", "unknown", "F_Hauptframe") else ""
+
+
 def record_deliberate_delay(duration_s: float) -> None:
     """Add deliberate delay seconds `(d)` onto the active page load (never re-enters DOM/IPC)."""
     sess = _ACTIVE_TIMING_SESSION.get()
@@ -328,10 +335,12 @@ def nav_wait_scope(
         return
     if not eff_extend and sess.pending is None and default_kind:
         begin_page_load(default_kind)
-    cur = sess.pending
-    if cur is None:
+    if (cur := sess.pending) is None:
         yield handle
         return
+    ph = ("", "unknown", "F_Hauptframe")
+    if handle.page_kind in ph and cur.page_kind not in ph:
+        handle.page_kind = cur.page_kind
     clk_owner = getattr(clock_fn, "__self__", None) if clock_fn is not None else None
     use_clk = clock_fn is not None and clk_owner is not None and cur.nav_trigger_clk_owner is clk_owner
     t0_perf = (
@@ -373,6 +382,7 @@ __all__ = [
     "PAGE_LOAD_PHASES",
     "PageLoadTimingSample",
     "PageTimingSink",
+    "active_pending_page_kind",
     "begin_page_load",
     "dom_ipc_scope",
     "flush_active_page_load",

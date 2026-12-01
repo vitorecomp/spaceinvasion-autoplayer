@@ -7,6 +7,7 @@ from dataclasses import replace
 import time
 from typing import cast
 
+from bs4 import BeautifulSoup
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.common.by import By
 
@@ -265,25 +266,28 @@ class StateSnapshotReader:
         tuple[QueueJob, ...],
         tuple[FleetAlert, ...],
     ]:
-        self._state.last_header_gifts = parse_header_gift_counters(home_html or raw_main_html)
         if home_html:
+            home_soup = BeautifulSoup(home_html, "html.parser")
+            self._state.last_header_gifts = parse_header_gift_counters(home_html, soup=home_soup)
             self._note_urplasma_from_html(home_html, source="home")
-            tutorial = parse_tutorial_from_home(home_html)
+            tutorial = parse_tutorial_from_home(home_html, soup=home_soup)
             orig_c = home_origin_coords(home_html, planets)
             active_pid, speedup, newbie, queues, alerts = parse_home_metadata(
                 home_html,
                 origin_coords=orig_c,
                 now_ts=time.time(),
+                soup=home_soup,
             )
-            speed_bonus = parse_speed_bonus(home_html)
-            daily_info = parse_daily_login_bonus(home_html)
+            speed_bonus = parse_speed_bonus(home_html, soup=home_soup)
+            daily_info = parse_daily_login_bonus(home_html, soup=home_soup)
             self._state.last_home_daily_bonus_present = bool(daily_info.get("present", False))
             self._state.last_home_daily_bonus_info = dict(daily_info)
-            self._state.last_home_advent_status = parse_advent_calendar(home_html)
+            self._state.last_home_advent_status = parse_advent_calendar(home_html, soup=home_soup)
             self._state.last_tutorial_escape_capture = build_tutorial_escape_capture(
-                home_html, tutorial, origin_coords=orig_c
+                home_html, tutorial, origin_coords=orig_c, soup=home_soup
             )
             return tutorial, active_pid, speedup, speed_bonus, newbie, queues, alerts
+        self._state.last_header_gifts = parse_header_gift_counters(raw_main_html)
         self._state.last_home_daily_bonus_present = None
         self._state.last_home_daily_bonus_info = None
         self._state.last_home_advent_status = None

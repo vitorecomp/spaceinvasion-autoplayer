@@ -12,6 +12,7 @@ from selenium.webdriver.common.by import By
 from backend.core.page_purpose import note_requested_page
 from backend.core.page_timing import begin_page_load, dom_ipc_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._frames_focus import read_target_frame_snapshot_batch
 from backend.session.client._page_timing_hooks import run_timed_navi_reload
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -185,6 +186,28 @@ def read_page_frames_impl(
         saved_focus = _capture_frame_focus(driver)
         try:
             driver.switch_to.default_content()
+            if target_frame is not None and is_real_selenium_driver(driver):
+                if batch_rows := read_target_frame_snapshot_batch(
+                    driver, target_frame, include_html=bool(include_html)
+                ):
+                    for row in batch_rows:
+                        raw_len = row.get("len")
+                        rn = str(row.get("name") or "")
+                        ru = str(row.get("url") or "")
+                        rl = int(raw_len) if isinstance(raw_len, (int, float)) else 0
+                        captured.append(CapturedFrame(name=rn, url=ru, html_bytes=rl))
+                        if row.get("hit") and selected_name is None:
+                            selected_name, selected_bytes = rn, rl
+                            if include_html and isinstance(row.get("html"), str):
+                                selected_html = str(row["html"])
+                    if selected_name is not None:
+                        return PageFramesSnapshot(
+                            frames=tuple(captured),
+                            selected_frame=selected_name,
+                            selected_html_bytes=selected_bytes,
+                            selected_html=selected_html,
+                        )
+                    captured.clear()
             elements = list(driver.find_elements(By.CSS_SELECTOR, "iframe, frame"))
             if not elements:
                 try:
@@ -320,6 +343,13 @@ def frame_matches_expected_action(expected_action: str | None, current_href: str
         return True
     href_l = str(current_href or "").lower()
     if exp == "internalsendfleet" and "fleeterr." in href_l:
+        return True
+    if (
+        exp == "internalsendfleet"
+        and "indexinternal.es" in href_l
+        and "action=" not in href_l
+        and ('id="send_fleet_form"' in html or "action=internalSendFleet" in html)
+    ):
         return True
     if (
         exp == "internaltransmitter"

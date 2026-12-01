@@ -198,7 +198,7 @@ def _tag_or_ancestor_hidden(tag: Tag) -> bool:
     return False
 
 
-def parse_daily_login_bonus(html: object) -> JsonObject:
+def parse_daily_login_bonus(html: object, *, soup: BeautifulSoup | None = None) -> JsonObject:
     """Parse the Daily Login Bonus popup shown on Command Central (``action=internalHome``)."""
     raw_html = safe_text(html) if html is not None else ""
     if not raw_html:
@@ -213,13 +213,12 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
             "yield_multiplier": 1,
         }
 
-    soup = BeautifulSoup(raw_html, "html.parser")
+    eff_soup = BeautifulSoup(raw_html, "html.parser") if soup is None else soup
     trigger_el: Tag | None = None
-    for el in soup.find_all(True):
+    for el in eff_soup.select("[onclick], [href]"):
         if not isinstance(el, Tag):
             continue
-        onclick = attr_str(el, "onclick")
-        href = attr_str(el, "href")
+        onclick, href = attr_str(el, "onclick"), attr_str(el, "href")
         if _DAILY_BONUS_HIDE_RE.search(onclick) or _DAILY_BONUS_HIDE_RE.search(href):
             continue
         if (
@@ -230,7 +229,7 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
 
     tpid_options: list[int] = []
     default_tpid: int | None = None
-    tpid_select = soup.find("select", attrs={"id": "tpid"}) or soup.find("select", attrs={"name": "tpid"})
+    tpid_select = eff_soup.find("select", attrs={"id": "tpid"}) or eff_soup.find("select", attrs={"name": "tpid"})
     if isinstance(tpid_select, Tag):
         for opt in tpid_select.find_all("option"):
             if not isinstance(opt, Tag):
@@ -251,15 +250,15 @@ def parse_daily_login_bonus(html: object) -> JsonObject:
         or (trigger_el is not None and "senddailylogin" in attr_str(trigger_el, "onclick").lower())
     )
     present = trigger_el is not None
-    body_text = tag_text(soup)
-    m_day = _DAILY_BONUS_DAY_RE.search(body_text)
+    low_html = raw_html.lower()
+    body_text = tag_text(eff_soup) if (present or "login" in low_html or "bonus" in low_html) else ""
+    m_day = _DAILY_BONUS_DAY_RE.search(body_text) if body_text else None
     consecutive_day = cap_json_int(int(m_day.group(1))) if m_day else None
     low_body = body_text.lower()
-    low_html = raw_html.lower()
     grants_free_transmitter = present and (
         "transmitter" in low_body or "freidreh" in low_body or "payment/transmitter.png" in low_html
     )
-    yield_mult = parse_visible_transmitter_multiplier(soup) if present else 1
+    yield_mult = parse_visible_transmitter_multiplier(eff_soup) if present else 1
     return {
         "present": present,
         "button_label": tag_text(trigger_el)[:120] if trigger_el is not None else "",
