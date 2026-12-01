@@ -229,7 +229,7 @@ class _IntelGatewayMixin(_GatewayCore):
         return rows
 
     def get_galaxy_debris_amounts(self) -> dict[str, dict[str, int]]:
-        """Return `{norm_coords: {pig_iron, metal, kryptonite, spice, total}}` from galaxy debris meta."""
+        """Return `{norm_coords: {pig_iron, metal, kryptonite, spice, total[, updated_ts]}}` from galaxy debris meta."""
         raw = self.load_meta_json("galaxy_debris_amounts")
         if not isinstance(raw, Mapping):
             return {}
@@ -245,13 +245,18 @@ class _IntelGatewayMixin(_GatewayCore):
                 cap_json_int(max(0, _safe_int(v[3], 0))),
             )
             if dp + dm + dk + ds > 0:
-                out[nc] = {
+                entry: dict[str, int] = {
                     "pig_iron": dp,
                     "metal": dm,
                     "kryptonite": dk,
                     "spice": ds,
                     "total": cap_json_int(dp + dm + dk + ds),
                 }
+                if len(v) > 4:
+                    ts_val = _safe_float(v[4], 0.0)
+                    if ts_val > 0.0:
+                        entry["updated_ts"] = cap_json_int(int(round(ts_val)))
+                out[nc] = entry
         return out
 
     def get_galaxy_scans(
