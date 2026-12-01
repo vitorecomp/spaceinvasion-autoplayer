@@ -206,16 +206,18 @@ def _extract_div_tasks(tut_div: Tag) -> list[TutorialTask]:
     return tasks
 
 
-def parse_tutorial_from_home(html: str) -> TutorialStatus | None:
+def parse_tutorial_from_home(html: str, *, soup: BeautifulSoup | None = None) -> TutorialStatus | None:
     """Parse tutorial banner step and task lines from ``internalHome`` or ``internalBuildings``."""
-    soup = BeautifulSoup(html, "html.parser")
-    full_text = tag_text(soup)
+    if not isinstance(html, str) or "tutorial" not in html.lower():
+        return None
+    eff_soup = BeautifulSoup(html, "html.parser") if soup is None else soup
+    full_text = tag_text(eff_soup)
     step_m = re.search(r"Tutorial\s+(\d+)\s*/\s*(\d+)", full_text, re.ASCII)
     if not step_m:
         return None
     step = coerce_bounded_int(step_m.group(1), 0)
     total = coerce_bounded_int(step_m.group(2), 0)
-    tut_div = soup.find(id="tutorial.text")
+    tut_div = eff_soup.find(id="tutorial.text")
     tut_text = tag_text(tut_div) if isinstance(tut_div, Tag) else full_text
 
     tasks = _extract_regex_tasks(full_text)
@@ -232,7 +234,7 @@ def parse_tutorial_from_home(html: str) -> TutorialStatus | None:
 
     reward_m = re.search(r"You receive the following resources:\s*([^\n]+?)(?:$|Active|Pig iron mine)", tut_text)
     reward_text = reward_m.group(1).strip() if reward_m else ""
-    can_complete = soup.select_one('input[name="tutorialComplete"]') is not None
+    can_complete = eff_soup.select_one('input[name="tutorialComplete"]') is not None
     return TutorialStatus(
         step=step,
         total_steps=total,

@@ -92,35 +92,43 @@ def is_confirmed_advent_home_html(html: object) -> bool:
     )
 
 
-def parse_advent_calendar(html: object) -> AdventCalendarStatus:
+def parse_advent_calendar(html: object, *, soup: BeautifulSoup | None = None) -> AdventCalendarStatus:
     """Parse Advent Calendar openable/visible doors and overlays directly from `internalHome` HTML."""
     raw = safe_text(html) if html is not None else ""
     if not raw.strip():
         return AdventCalendarStatus(calendar_present=False)
 
-    soup = BeautifulSoup(raw, "html.parser")
+    eff_soup = BeautifulSoup(raw, "html.parser") if soup is None else soup
     openable: set[int] = set()
-    for el in soup.find_all(True):
+    daily_present = False
+    event_shop_present = False
+    for el in eff_soup.select("[onclick], [href]"):
         if not isinstance(el, Tag):
             continue
-        onclick = attr_str(el, "onclick")
-        href = attr_str(el, "href")
-        combined = f"{onclick} {href}".strip()
+        combined = f"{attr_str(el, 'onclick')} {attr_str(el, 'href')}".strip()
         if not combined:
             continue
-        m = _XMAS_CAL_RE.search(combined)
-        if not m:
-            continue
-        if _tag_or_ancestor_hidden(el):
-            continue
-        txt = tag_text(el)
-        if _FORBIDDEN_DOOR_RE.search(f"{combined} {txt}"):
-            continue
-        door = coerce_bounded_int(m.group(1), 0)
-        if 1 <= door <= 24:
-            openable.add(door)
+        hidden: bool | None = None
+        if (m := _XMAS_CAL_RE.search(combined)) is not None:
+            hidden = _tag_or_ancestor_hidden(el)
+            if not hidden:
+                txt = tag_text(el)
+                if not _FORBIDDEN_DOOR_RE.search(f"{combined} {txt}"):
+                    door = coerce_bounded_int(m.group(1), 0)
+                    if 1 <= door <= 24:
+                        openable.add(door)
+        if not daily_present and not _DAILY_HIDE_RE.search(combined) and _DAILY_LOGIN_RE.search(combined):
+            if hidden is None:
+                hidden = _tag_or_ancestor_hidden(el)
+            if not hidden:
+                daily_present = True
+        if not event_shop_present and _EVENT_SHOP_RE.search(combined):
+            if hidden is None:
+                hidden = _tag_or_ancestor_hidden(el)
+            if not hidden:
+                event_shop_present = True
 
-    xmc_nodes = soup.select(".xmc, .xmasCalendar")
+    xmc_nodes = eff_soup.select(".xmc, .xmasCalendar")
     visible: set[int] = set(openable)
     for xmc in xmc_nodes:
         if not isinstance(xmc, Tag):
@@ -139,26 +147,6 @@ def parse_advent_calendar(html: object) -> AdventCalendarStatus:
     cal_present = bool(
         xmc_nodes or openable or "christmas calendar" in low or "adventskalender" in low or "xmascalendar" in low
     )
-
-    daily_present = False
-    for el in soup.find_all(True):
-        if not isinstance(el, Tag):
-            continue
-        combined = f"{attr_str(el, 'onclick')} {attr_str(el, 'href')}"
-        if _DAILY_HIDE_RE.search(combined):
-            continue
-        if _DAILY_LOGIN_RE.search(combined) and not _tag_or_ancestor_hidden(el):
-            daily_present = True
-            break
-
-    event_shop_present = False
-    for el in soup.find_all(True):
-        if not isinstance(el, Tag):
-            continue
-        combined = f"{attr_str(el, 'onclick')} {attr_str(el, 'href')}"
-        if _EVENT_SHOP_RE.search(combined) and not _tag_or_ancestor_hidden(el):
-            event_shop_present = True
-            break
 
     openable_t = tuple(sorted(openable))
     visible_t = tuple(sorted(visible))

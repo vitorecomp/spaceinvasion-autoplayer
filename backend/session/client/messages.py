@@ -180,32 +180,14 @@ class MessageInboxOps:
 
     def select_messages_page_size(self, page_size: int = 100, *, priority: str = "interactive") -> str | None:
         """Select `page_size` (e.g. 100) in the unnamed inbox page-size `<select>` if present and different."""
-        from selenium.webdriver.common.by import By
         from selenium.webdriver.support.ui import Select
 
+        from backend.session.client._messages_batch_js import find_page_size_select_el
+
         target_str = str(max(10, int(page_size)))
-        skip_names = {"todo", "todo_top", "filter_battle_own", "planet"}
-        std_opts = {"10", "25", "50", "75", "100"}
         with self._state.driver_lock:
             self._frames.switch_frame("F_Hauptframe")
-            target_sel = None
-            for cand in self._state.driver.find_elements(By.CSS_SELECTOR, "select"):
-                try:
-                    nm = str(cand.get_attribute("name") or "").strip().lower()
-                    if nm in skip_names or not cand.is_displayed():
-                        continue
-                    sel_obj = Select(cand)  # type: ignore[arg-type]
-                    vals = [str(o.get_attribute("value") or o.text or "").strip() for o in sel_obj.options]
-                    if target_str in vals and (std_opts & set(vals)):
-                        if any(
-                            o.is_selected() and str(o.get_attribute("value") or o.text or "").strip() == target_str
-                            for o in sel_obj.options
-                        ):
-                            return None
-                        target_sel = cand
-                        break
-                except SELENIUM_NAV_ERRORS:
-                    continue
+            target_sel = find_page_size_select_el(self._state.driver, target_str)
             if target_sel is None:
                 return None
         self._state.pace(priority=priority)
@@ -358,6 +340,8 @@ class MessageInboxOps:
                     captured[task.server_msg_id] = payload
                 if task.target_id and task.target_id not in captured:
                     captured[task.target_id] = payload
+                if task.kind == "read_link":
+                    break
             else:
                 if sid_key:
                     failed_ids.append(sid_key)

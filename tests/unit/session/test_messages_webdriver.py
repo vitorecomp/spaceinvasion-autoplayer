@@ -1154,3 +1154,155 @@ def test_open_messages_clicks_live_next_pager_anchor_before_url_fallback() -> No
         drv.current_href = "https://uni.test/indexInternal.es?action=internalHome&sid=S1"
         cli.open_messages("fleet", start=200)
         assert len(url_opens) == 1 and "type=fleet&start=200&sid=S1" in url_opens[0]
+
+
+def test_batched_messages_ipc_fast_paths_and_read_link_break() -> None:
+    """Verify batched page-size select, batched delete prep/verify/ActionChains, frame snapshot, and read_link stop."""
+    from unittest.mock import patch
+
+    page_html = (
+        '<html><body><form name="messages">'
+        '<input type="checkbox" name="checkTop" class="js-msg-all-top" value="1">'
+        '<input type="checkbox" id="check" name="check" value="1">'
+        '<input type="checkbox" name="check_101" value="1">'
+        '<input type="checkbox" name="check_102" value="1">'
+        '<select name="todo_top"><option value="DELETED">Delete</option></select>'
+        '<input type="submit" name="todoTopGo" value="Proceed">'
+        "</form></body></html>"
+    )
+    cb_top = _FakeWebElement("input", attrs={"type": "checkbox", "name": "checkTop", "class": "js-msg-all-top"})
+    cb_bot = _FakeWebElement("input", attrs={"type": "checkbox", "id": "check", "name": "check"})
+    cb_101 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_101", "value": "1"})
+    cb_102 = _FakeWebElement("input", attrs={"type": "checkbox", "name": "check_102", "value": "1"})
+    cb_top._on_click = lambda _el: (setattr(cb_101, "_selected", True), setattr(cb_102, "_selected", True)) and None
+    sel_top = _FakeWebElement("select", attrs={"name": "todo_top"}, options=[("DELETED", "Delete")])
+    opt_del = _FakeOption("DELETED", "Delete", sel_top)
+
+    class _BatchDrv(_FakeMessageDriver):
+        def __init__(self) -> None:
+            super().__init__(page_html)
+            self.force_top_broken = False
+            self.legacy_finds = 0
+
+        def find_elements(self, by: str, value: str) -> list[_FakeWebElement]:
+            self.legacy_finds += 1
+            return super().find_elements(by, value)
+
+        def execute_script(self, script: str, *args: object) -> object:
+            self.scripts.append(script)
+            if "document.querySelectorAll('iframe, frame')" in script:
+                return [
+                    {"name": "F_Navi", "url": "https://uni.test/navi", "len": 0, "html": None, "hit": False},
+                    {
+                        "name": "F_Hauptframe",
+                        "url": self.current_href,
+                        "len": len(self.page_source),
+                        "html": self.page_source,
+                        "hit": True,
+                    },
+                ]
+            if "var std = {'10': 1" in script:
+                return {"status": "already", "el": None}
+            if "toClickEls" in script:
+                all_p = bool(args[1]) if len(args) > 1 else False
+                return {
+                    "ok": True,
+                    "form_el": form,
+                    "submit_el": btn_sub,
+                    "prefer_top": True,
+                    "selects": [
+                        {"el": sel_top, "opt_el": opt_del, "value": "DELETED", "exact": True, "already": False}
+                    ],
+                    "select_all_el": cb_top,
+                    "select_all_checked": False,
+                    "select_all_fallback_el": cb_bot,
+                    "first_row_el": cb_101,
+                    "row_count": 2,
+                    "all_row_ids": ["101", "102"],
+                    "already_checked_ids": [],
+                    "to_click_els": [] if all_p else [cb_101, cb_102],
+                    "to_click_ids": [] if all_p else ["101", "102"],
+                }
+            if "if (firstEl && firstEl.isConnected" in script:
+                return bool(cb_101.is_selected())
+            return super().execute_script(script, *args)
+
+    drv = _BatchDrv()
+    btn_sub = _FakeWebElement(
+        "input",
+        attrs={"type": "submit", "name": "todoTopGo", "value": "Proceed"},
+        on_click=lambda _el: drv.set_main_html("<html><body><form name='messages'>Empty</form></body></html>"),
+    )
+    form = _FakeWebElement(
+        "form",
+        attrs={"name": "messages"},
+        children=[cb_top, cb_bot, cb_101, cb_102, sel_top, btn_sub],
+    )
+    drv.elements = [form, cb_top, cb_bot, cb_101, cb_102, sel_top, btn_sub]
+    cli = _make_client(drv)
+
+    # 1) read_page_frames batch + select_messages_page_size already selected + all_on_page_persisted batch
+    with (
+        patch("backend.session.client._frames_inspect.is_real_selenium_driver", return_value=True),
+        patch("backend.session.client._messages_batch_js.is_real_selenium_driver", return_value=True),
+        patch("backend.session.client._messages_batch.is_real_selenium_driver", return_value=True),
+    ):
+        snap = cli.read_page_frames(frame="F_Hauptframe", include_html=True)
+        assert snap.selected_frame == "F_Hauptframe" and snap.selected_html == page_html
+        assert cli._messages.select_messages_page_size(100) is None
+        legacy_before = drv.legacy_finds
+        ok_all, _ = cli.delete_messages_on_current_page(["101", "102"], all_on_page_persisted=True)
+        assert ok_all is True
+        assert cb_top.click_count == 1 and btn_sub.click_count == 1
+        assert sel_top.selected_value == "DELETED"
+        assert drv.legacy_finds == legacy_before
+
+        # 2) Partial ActionChains batch clicks both checkboxes in 1 ActionChains chain
+        drv.set_main_html(page_html)
+        cb_101._selected = False
+        cb_102._selected = False
+        opt_del._selected = False
+        sel_top.selected_value = ""
+        clicked_actions: list[_FakeWebElement] = []
+
+        class _FakeAC:
+            def __init__(self, _drv: object, duration: int = 0) -> None:
+                self._items: list[_FakeWebElement] = []
+
+            def click(self, el: _FakeWebElement) -> _FakeAC:
+                self._items.append(el)
+                return self
+
+            def perform(self) -> None:
+                for el in self._items:
+                    el.click()
+                    clicked_actions.append(el)
+
+        with patch("backend.session.client._messages_batch.ActionChains", _FakeAC):
+            ok_part, _ = cli.delete_messages_on_current_page(["101", "102"], all_on_page_persisted=False)
+        assert ok_part is True
+        assert clicked_actions == [cb_101, cb_102]
+        assert cli.last_delete_single_clicks == 2
+
+    # 3) expand_collapsed stops after read_link navigates F_Hauptframe away from the list
+    fleet_two = """
+    <html><body><form name="messages"><table>
+      <tr><td><input type="checkbox" name="check_702" value="1"></td><td>2026-11-25 10:11:00</td>
+          <td>System</td><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=702">Recycling report [02:380:09]</a></td></tr>
+      <tr><td><input type="checkbox" name="check_704" value="1"></td><td>2026-11-25 10:12:00</td>
+          <td>System</td><td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read=704">Recycling report [02:380:10]</a></td></tr>
+    </table></form></body></html>
+    """
+    read_702 = "<html><body><div class='nachricht'>Your 4 recyclers harvested 18.000 Pig iron from [02:380:09].</div></body></html>"
+    drv_r = _FakeMessageDriver(fleet_two)
+    l_702 = _FakeWebElement(
+        "a",
+        attrs={"href": "indexInternal.es?action=internalMessages&type=fleet&read=702"},
+        on_click=lambda _el: drv_r.set_main_html(read_702),
+    )
+    l_704 = _FakeWebElement("a", attrs={"href": "indexInternal.es?action=internalMessages&type=fleet&read=704"})
+    drv_r.elements = [l_702, l_704]
+    cli_r = _make_client(drv_r)
+    merged = cli_r.expand_collapsed_messages_on_page(folder_type="fleet", max_fetches=4)
+    assert merged is not None
+    assert l_702.click_count == 1 and l_704.click_count == 0

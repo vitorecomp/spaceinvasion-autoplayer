@@ -222,7 +222,7 @@ def _parse_info_div(
     )
 
 
-def parse_speed_bonus(html: object) -> SpeedBonusStatus | None:
+def parse_speed_bonus(html: object, *, soup: BeautifulSoup | None = None) -> SpeedBonusStatus | None:
     """Parse the header speed-bonus status row and ``#speedup.info`` tooltip from game HTML.
 
     Returns ``None`` when the speed-bonus block is absent from the page. Missing or
@@ -230,9 +230,9 @@ def parse_speed_bonus(html: object) -> SpeedBonusStatus | None:
     """
     if not isinstance(html, str) or not html.strip():
         return None
-    soup = BeautifulSoup(html, "html.parser")
-    status_tag = _find_status_tag(soup)
-    info_div = soup.find(id="speedup.info")
+    eff_soup = BeautifulSoup(html, "html.parser") if soup is None else soup
+    status_tag = _find_status_tag(eff_soup)
+    info_div = eff_soup.find(id="speedup.info")
     if status_tag is None and not isinstance(info_div, Tag):
         return None
 

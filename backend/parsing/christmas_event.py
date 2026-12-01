@@ -132,13 +132,13 @@ def is_confirmed_event_shop_html(html: object) -> bool:
     )
 
 
-def parse_header_gift_counters(html: object) -> dict[str, int] | None:
+def parse_header_gift_counters(html: object, *, soup: BeautifulSoup | None = None) -> dict[str, int] | None:
     """Extract the 4-color gift balances (`green/blue/yellow/red`) from the page header with 0 extra views."""
     raw = safe_text(html) if html is not None else ""
     if not raw.strip() or "/img/events/gifts/gift_" not in raw.lower():
         return None
-    soup = BeautifulSoup(raw, "html.parser")
-    root: BeautifulSoup | Tag = soup.select_one(".header-wrapper") or soup
+    eff_soup = BeautifulSoup(raw, "html.parser") if soup is None else soup
+    root: BeautifulSoup | Tag = eff_soup.select_one(".header-wrapper") or eff_soup
     counts: dict[str, int] = {}
     for img in root.find_all("img"):
         if not isinstance(img, Tag):
