@@ -10,6 +10,7 @@ from backend.combat.sweep_value import (
     RUBBLE_OFF_MIN_AGE_MINUTES,
     colony_systems_for_galaxy,
     select_nearest_stale_systems,
+    select_stale_spacia_home_systems,
 )
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
@@ -18,6 +19,7 @@ from backend.runtime.bridge._intel_sectors import (
     max_galaxies_for_ctx,
     owned_sweep_galaxies_for_ctx,
 )
+from backend.runtime.bridge._sweep_dry_run import is_system_stale, scanned_ts_for_system
 from backend.runtime.bridge._sweep_format import scaled_sweep_max_age_seconds
 from backend.runtime.bridge._sweep_guards import (
     check_sweep_start_preconditions_impl,
@@ -27,8 +29,13 @@ from backend.runtime.bridge._sweep_guards import (
     home_block_interval_seconds,
     is_post_gate_sweep_hold_active,
 )
+from backend.runtime.bridge._targeted_spacia_guard import (
+    AUTO_SWEEP_MAX_SYSTEMS_PER_TICK,
+    known_spacia_coords_in_galaxy,
+    resolve_strategic_sweep_budget,
+    targeted_spacia_views_remaining,
+)
 
-AUTO_SWEEP_MAX_SYSTEMS_PER_TICK: int = 10
 AUTO_SWEEP_OVERDUE_MULTIPLIER: float = 1.5
 AUTO_SWEEP_FILLER_FLOOR_MULTIPLIER: float = 1.5
 DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES: int = RUBBLE_OFF_MIN_AGE_MINUTES
@@ -43,27 +50,6 @@ def _home_galaxy_for_need(ctx: BridgeContext) -> int:
     max_g = max_galaxies_for_ctx(ctx)
     owned = owned_sweep_galaxies_for_ctx(ctx)
     return resolve_home_galaxy(ctx.last_state, max_galaxies=max_g, default_galaxy=owned[0] if owned else 1)
-
-
-def _scanned_ts_for_system(scanned: Mapping[str, float], galaxy: int, system: int) -> float:
-    ts_v = safe_api_float(scanned.get(f"{galaxy:02d}:{system:03d}"), 0.0)
-    if ts_v <= 0.0:
-        ts_v = safe_api_float(scanned.get(f"{galaxy}:{system}"), 0.0)
-    return ts_v
-
-
-def _is_system_stale(
-    scanned: Mapping[str, float],
-    galaxy: int,
-    system: int,
-    *,
-    cutoff_ts: float,
-    require_previously_scanned: bool = False,
-) -> bool:
-    ts_v = _scanned_ts_for_system(scanned, galaxy, system)
-    if ts_v <= 0.0:
-        return not require_previously_scanned
-    return ts_v <= cutoff_ts
 
 
 def _resolve_own_battle_debris_systems(
@@ -84,6 +70,49 @@ def _resolve_own_battle_debris_systems(
         return set()
 
 
+def _known_stale_spacia_home_systems(
+    ctx: BridgeContext,
+    *,
+    galaxy: int,
+    scanned: Mapping[str, float],
+    own_br_sys: Collection[tuple[int, int]],
+    now_ts: float,
+    require_previously_scanned: bool = False,
+) -> list[int]:
+    raids: list[Mapping[str, object]] = [
+        r
+        for r in (
+            (
+                ctx.last_state.raid_targets
+                if (ctx.last_state is not None and ctx.last_state.raid_targets)
+                else ctx.raid_targets
+            )
+            or ()
+        )
+        if isinstance(r, Mapping)
+    ]
+    known_pairs = known_spacia_coords_in_galaxy(ctx, galaxy)
+    if known_pairs:
+        existing = {
+            (galaxy, safe_api_int(str(r.get("coords") or "").split(":")[1], 0))
+            for r in raids
+            if bool(r.get("is_spacia")) and ":" in str(r.get("coords") or "")
+        }
+        for g_num, s_num in sorted(known_pairs):
+            if g_num == galaxy and (g_num, s_num) not in existing:
+                raids.append({"coords": f"{g_num:02d}:{s_num:03d}:01", "is_spacia": True})
+    return select_stale_spacia_home_systems(
+        state=ctx.last_state,
+        raid_targets=raids,
+        galaxy=galaxy,
+        scanned_systems=scanned,
+        own_battle_debris_systems=own_br_sys,
+        discovery_max_age_hours=safe_api_int(ctx.strategy_config.discovery_max_scan_age_hours, 24),
+        now_ts=now_ts,
+        require_previously_scanned=require_previously_scanned,
+    )
+
+
 def select_stale_home_systems_locked(
     ctx: BridgeContext,
     *,
@@ -96,21 +125,45 @@ def select_stale_home_systems_locked(
     scanned_systems_override: Mapping[str, float] | None = None,
     own_battle_debris_systems: Collection[tuple[int, int]] | None = None,
 ) -> list[tuple[int, int]]:
-    """Select up to `max_count` nearest-to-colonies stale systems in `galaxy`, skipping own-battle-only debris."""
+    """Select up to `max_count` stale systems in `galaxy`, prioritizing stale known Spacia first."""
     _ = start_system
     limit = max(0, min(400, int(max_count)))
     if limit <= 0:
         return []
     scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
     own_br_sys = _resolve_own_battle_debris_systems(ctx, now_ts=now_ts, override=own_battle_debris_systems)
+    rem_targeted = targeted_spacia_views_remaining(ctx, now_ts=now_ts)[0]
+    spacia_limit = min(limit, rem_targeted) if rem_targeted > 0 else 0
+    spacia_picks = (
+        _known_stale_spacia_home_systems(
+            ctx,
+            galaxy=galaxy,
+            scanned=scanned,
+            own_br_sys=own_br_sys,
+            now_ts=now_ts,
+            require_previously_scanned=require_previously_scanned,
+        )[:spacia_limit]
+        if spacia_limit > 0
+        else []
+    )
+    chosen = [(galaxy, s) for s in spacia_picks]
+    if len(chosen) >= limit:
+        return chosen
+    spacia_set = (
+        set(spacia_picks)
+        if rem_targeted > 0
+        else {s for g, s in known_spacia_coords_in_galaxy(ctx, galaxy) if g == galaxy}
+    )
     cutoff_ts = now_ts - (galaxy_block_max_age_seconds(ctx, now_ts=now_ts) * max(1.0, float(age_multiplier)))
     colony_systems = colony_systems_for_galaxy(ctx.last_state, galaxy)
 
     def _eligible(sys_num: int) -> bool:
-        prev_ts = _scanned_ts_for_system(scanned, galaxy, sys_num)
+        if sys_num in spacia_set:
+            return False
+        prev_ts = scanned_ts_for_system(scanned, galaxy, sys_num)
         if prev_ts > 0.0 and (galaxy, sys_num) in own_br_sys:
             return False
-        return _is_system_stale(
+        return is_system_stale(
             scanned,
             galaxy,
             sys_num,
@@ -118,11 +171,35 @@ def select_stale_home_systems_locked(
             require_previously_scanned=require_previously_scanned,
         )
 
-    return select_nearest_stale_systems(
+    rest = select_nearest_stale_systems(
         galaxy=galaxy,
-        max_count=limit,
+        max_count=limit - len(chosen),
         colony_systems=colony_systems,
         is_eligible_fn=_eligible,
+    )
+    return [*chosen, *rest]
+
+
+def has_overdue_home_spacia_systems_locked(
+    ctx: BridgeContext,
+    *,
+    galaxy: int,
+    now_ts: float,
+    scanned_systems_override: Mapping[str, float] | None = None,
+    own_battle_debris_systems: Collection[tuple[int, int]] | None = None,
+) -> bool:
+    """Return True when previously scanned known Spacia systems in `galaxy` exceed discovery freshness."""
+    scanned = scanned_systems_override if scanned_systems_override is not None else get_scanned_systems_for_ctx(ctx)
+    own_br_sys = _resolve_own_battle_debris_systems(ctx, now_ts=now_ts, override=own_battle_debris_systems)
+    return bool(
+        _known_stale_spacia_home_systems(
+            ctx,
+            galaxy=galaxy,
+            scanned=scanned,
+            own_br_sys=own_br_sys,
+            now_ts=now_ts,
+            require_previously_scanned=True,
+        )
     )
 
 
@@ -216,7 +293,11 @@ def check_auto_sweep_blocked_locked(
         has_overdue_fn=lambda ts_v: has_overdue_auto_sweep_locked(
             ctx, now_ts=ts_v, sweep_mode=sweep_mode, sw_state=sw_state
         ),
+        has_overdue_spacia_fn=lambda ts_v: has_overdue_home_spacia_systems_locked(
+            ctx, galaxy=_home_galaxy_for_need(ctx), now_ts=ts_v
+        ),
         default_max_age_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES,
+        sweep_mode=sweep_mode,
     )
 
 
@@ -248,19 +329,6 @@ def resolve_home_sweep_targets_locked(
     return build_home_galaxy_sweep_targets(eff_gal, start_system=eff_start, max_galaxies=max_galaxies_for_ctx(ctx))[
         :take_home
     ]
-
-
-def resolve_strategic_sweep_budget(
-    ctx: BridgeContext,
-    *,
-    pages: int | None,
-    is_manual: bool,
-) -> int | None:
-    """Cap automatic Strategic sweeps to at most 10 systems per block while keeping manual runs intact."""
-    if pages is not None or is_manual:
-        return pages
-    cfg_budget = max(0, min(400, safe_api_int(ctx.strategy_config.strategic_sweep_budget, 50)))
-    return min(AUTO_SWEEP_MAX_SYSTEMS_PER_TICK, cfg_budget)
 
 
 def apply_auto_home_completion_updates(
@@ -320,6 +388,7 @@ __all__ = [
     "classify_ready_sweep_blocker_for_ctx",
     "galaxy_block_max_age_seconds",
     "has_overdue_auto_sweep_locked",
+    "has_overdue_home_spacia_systems_locked",
     "has_overdue_strategic_sweep_locked",
     "has_ready_p0_or_p1_action_for_ctx",
     "has_stale_home_systems_locked",

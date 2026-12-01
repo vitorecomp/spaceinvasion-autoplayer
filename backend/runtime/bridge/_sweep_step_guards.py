@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager, ExitStack, nullcontext
+import random
 import time
 
+from backend.core.coords import ARROW_NAV_MAX_DISTANCE
 from backend.core.hostile_alerts import empire_has_starbases, is_hostile_attack_alert
 from backend.core.model import GameState
 from backend.core.page_purpose import command_context
+from backend.core.page_timing import flush_active_page_load
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
 from backend.runtime.bridge._hostile_watch import apply_home_html_refresh
 from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge._sweep_need import check_auto_sweep_blocked_locked
+from backend.runtime.bridge._targeted_spacia_guard import evaluate_targeted_spacia_blocked_locked
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.session.auth import AntiBotChallengeError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -97,6 +101,7 @@ def check_pre_step_abort_locked(
     is_manual: bool,
     eff_toggle: bool,
     sweep_mode: str,
+    is_targeted_step: bool = False,
     has_p0_escape_fn: Callable[[], tuple[bool, str]],
     has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None,
     on_publish_snapshot: Callable[[], None] | None,
@@ -122,6 +127,10 @@ def check_pre_step_abort_locked(
     )
     if blocked_auto:
         return auto_rsn
+    if is_targeted_step and not is_manual:
+        blocked_tgt, tgt_rsn, _hold_tgt = evaluate_targeted_spacia_blocked_locked(ctx)
+        if blocked_tgt:
+            return tgt_rsn
     if ctx.bot_control.get("captcha_blocked"):
         return str(ctx.bot_control.get("captcha_message") or "CAPTCHA active")
     if ctx.bot_control.get("paused") and priority != "interactive":
@@ -129,3 +138,68 @@ def check_pre_step_abort_locked(
     if eff_toggle and not bool(ctx.strategy_config.allow_galaxy_scan):
         return "Galaxy scans suspended via operator UI."
     return None
+
+
+def wait_sweep_pacing(
+    ctx: BridgeContext,
+    duration_s: float,
+    *,
+    enforce_scan_toggle: bool,
+    priority: str,
+) -> bool:
+    """Sleep for `duration_s` while waking immediately on stop, preemption, pause, or disable."""
+    flush_active_page_load()
+    rem = max(0.0, float(duration_s))
+    if rem <= 0.0:
+        return False
+    if (
+        ctx.sweep_stop_event.is_set()
+        or ctx.sweep_preempt_event.is_set()
+        or bool(ctx.bot_control.get("captcha_blocked"))
+        or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
+        or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
+    ):
+        return True
+    stop_ev = ctx.sweep_stop_event
+    if "wait" in vars(stop_ev):
+        return bool(stop_ev.wait(rem))
+    if ctx.sweep_wake_event.wait(rem):
+        return True
+    return bool(stop_ev.is_set())
+
+
+def wait_for_xhr_budget(
+    ctx: BridgeContext,
+    *,
+    prev_coords: tuple[int, int] | None,
+    cur_gal: int,
+    cur_sys: int,
+    enforce_scan_toggle: bool,
+    priority: str,
+    pure_arrows: bool = False,
+    sweep_views_fn: Callable[[], int],
+) -> None:
+    """Wait until the 60-second page-view + sweep-XHR budget allows the next sector request."""
+    needed_xhr = 1
+    if prev_coords is not None and prev_coords[0] == cur_gal and 1 <= prev_coords[1] <= 400 and 1 <= cur_sys <= 400:
+        delta_est = abs(cur_sys - prev_coords[1])
+        circ_est = min(delta_est, 400 - delta_est)
+        if 1 <= circ_est < ARROW_NAV_MAX_DISTANCE:
+            needed_xhr = circ_est
+    budget_deadline = time.monotonic() + 75.0
+    while not ctx.sweep_stop_event.is_set() and time.monotonic() < budget_deadline:
+        if (
+            ctx.sweep_preempt_event.is_set()
+            or bool(ctx.bot_control.get("captcha_blocked"))
+            or (bool(ctx.bot_control.get("paused")) and priority != "interactive")
+            or (enforce_scan_toggle and not bool(ctx.strategy_config.allow_galaxy_scan))
+        ):
+            break
+        rem_rl = ctx.rate_limit_remaining()
+        total_60s = max(ctx.page_limiter.views_last_60s(), sweep_views_fn())
+        sweep_cap = max(6, int(ctx.page_limiter.max_views_per_minute))
+        if rem_rl <= 0.0 and (pure_arrows or (total_60s + needed_xhr) <= sweep_cap):
+            break
+        sleep_s = max(1.0, min(5.0, rem_rl if rem_rl > 0.0 else random.uniform(1.1, 2.2)))
+        if wait_sweep_pacing(ctx, sleep_s, enforce_scan_toggle=enforce_scan_toggle, priority=priority):
+            break
