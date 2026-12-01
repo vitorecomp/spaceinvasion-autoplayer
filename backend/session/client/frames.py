@@ -16,6 +16,7 @@ from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_requested_page
 from backend.core.page_timing import begin_page_load, dom_ipc_scope, nav_wait_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._frames_focus import navigate_frame_url_checked
 from backend.session.client._frames_inspect import (
     PageFramesSnapshot,
     find_menu_action_link_impl,
@@ -89,19 +90,26 @@ class FrameNavigator:
                     was_cached = False
                     continue
                 raise
-            fid = res.get("fid") if (check_fid and attempt == 0 and isinstance(res, dict)) else None
-            if isinstance(fid, str) and fid and fid != frame_id:
-                mark_tracked_frame(self._state, None)
-                self.switch_frame(frame_id)
-                continue
+            if check_fid:
+                fid = res.get("fid") if isinstance(res, dict) else (res if isinstance(res, str) else None)
+                if isinstance(fid, str) and fid and fid != frame_id:
+                    mark_tracked_frame(self._state, None)
+                    if attempt == 0:
+                        self.switch_frame(frame_id)
+                        continue
             return res
         return None
 
     def mark_frame_navigation(self, frame_id: str) -> str:
         token = secrets.token_hex(6)
+        js = (
+            "var f = window.frameElement; var fid = f ? String(f.id || f.name || '') : '__top__'; "
+            "if (fid !== arguments[1]) { return fid || '__unnamed__'; } "
+            "window.__siNavToken = arguments[0]; return fid;"
+        )
         with dom_ipc_scope():
             try:
-                self._exec_with_frame_retry(frame_id, "window.__siNavToken = arguments[0];", token)
+                self._exec_with_frame_retry(frame_id, js, token, frame_id, check_fid=True)
             except SELENIUM_NAV_ERRORS as exc:
                 _LOGGER.debug("Setting __siNavToken failed on %s: %s", frame_id, exc)
         return token
@@ -259,14 +267,11 @@ class FrameNavigator:
                     _LOGGER.debug("Base href read failed on %s: %s", frame_id, exc)
             if not base_href:
                 try:
-                    top_url = str(self._state.driver.current_url or "")
-                    if top_url.startswith(("http://", "https://")):
+                    if (top_url := str(self._state.driver.current_url or "")).startswith(("http://", "https://")):
                         base_href = top_url
                 except SELENIUM_NAV_ERRORS as exc:
                     _LOGGER.debug("Top URL fallback read failed: %s", exc)
-        if not base_href:
-            base_href = "https://spaceinvasion.bitmeup.com/indexInternal.es"
-        return urljoin(base_href, f"indexInternal.es?{query}")
+        return urljoin(base_href or "https://spaceinvasion.bitmeup.com/indexInternal.es", f"indexInternal.es?{query}")
 
     def open_frame_url_with_retry(
         self, target_url: str, *, expected_action: str, frame_id: str = "F_Hauptframe"
@@ -278,11 +283,7 @@ class FrameNavigator:
         return self.open_frame_url_with_retry_impl(target_url, expected_action=expected_action, frame_id=frame_id)
 
     def open_frame_url_with_retry_impl(
-        self,
-        target_url: str,
-        *,
-        expected_action: str,
-        frame_id: str = "F_Hauptframe",
+        self, target_url: str, *, expected_action: str, frame_id: str = "F_Hauptframe"
     ) -> str:
         """Navigate `frame_id` to `target_url` via `location.href`, recovering once on renderer timeout."""
         note_requested_page(expected_action or target_url)
@@ -293,12 +294,11 @@ class FrameNavigator:
                 nav_token: str | None = None
                 try:
                     nav_token = self.mark_frame_navigation(frame_id)
-                    with dom_ipc_scope():
-                        self.switch_frame(frame_id)
-                    with page_nav_trigger_scope(kind_lbl, clock_fn=client_monotonic):
-                        self._state.driver.execute_script("location.href = arguments[0];", target_url)
+                    args = (self._state, self._state.driver, self.switch_frame, frame_id, target_url, kind_lbl)
+                    navigate_frame_url_checked(*args)
                     return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
+                    mark_tracked_frame(self._state, None)
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
                     mark_tracked_frame(self._state, None)
@@ -349,6 +349,7 @@ class FrameNavigator:
                                 raise
                     return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
+                    mark_tracked_frame(self._state, None)
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
                     mark_tracked_frame(self._state, None)

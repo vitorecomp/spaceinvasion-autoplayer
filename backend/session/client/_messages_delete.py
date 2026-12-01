@@ -18,6 +18,7 @@ from backend.session.auth import (
     TwoFactorRequiredError,
 )
 from backend.session.client import _messages_delete_dom as _del_dom
+from backend.session.client._frames_focus import mark_tracked_frame
 from backend.session.client._messages_dom import click_with_scroll_retry, first_visible_element
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike, client_monotonic
 from backend.session.client._state import ClientSessionState
@@ -49,12 +50,12 @@ def _click_select_all_fast(
         return 0, 0, (), ""
     if not select_all_cb.is_selected():
         ok, warn = click_with_scroll_retry(
-            driver,
-            _del_dom.make_select_all_finder(form, select_all_cb),
-            label="messages:select_all",
+            driver, _del_dom.make_select_all_finder(form, select_all_cb), label="messages:select_all"
         )
         if not ok:
             return 0, 0, (), warn
+    if live_warn := _del_dom.verify_live_select_all_rows(driver, form, html_rows):
+        return 0, 0, (), live_warn
     if html_rows:
         all_ids = tuple(mid for _nm, mid in html_rows if mid) or tuple(sorted(clean_ids))
         return len(html_rows), 0, all_ids, ""
@@ -291,6 +292,7 @@ def _wait_post_delete_html(
 
     with state.driver_lock:
         try:
+            mark_tracked_frame(state, None)
             frames.switch_frame("F_Hauptframe")
             fb_html = str(state.driver.page_source or "")
         except SELENIUM_NAV_ERRORS:
@@ -365,8 +367,8 @@ def delete_messages_webdriver(
     if not state.pace_within_deadline(priority=priority, deadline_mono=deadline_mono, now_fn=now_fn):
         state.last_deleted_server_msg_ids = ()
         return (False, current_html, ())
-    nav_token = frames.mark_frame_navigation("F_Hauptframe")
     with state.driver_lock:
+        nav_token = frames.mark_frame_navigation("F_Hauptframe")
         frames.switch_frame("F_Hauptframe")
         with page_nav_trigger_scope("internalMessages", clock_fn=client_monotonic):
             ok_sub, sub_warn = click_with_scroll_retry(

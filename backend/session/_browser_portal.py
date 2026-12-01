@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import contextlib
 from dataclasses import replace
 from pathlib import Path
 import time
@@ -12,6 +13,7 @@ from bs4 import BeautifulSoup
 
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
 from backend.session._browser_driver import (
+    BROWSER_DOM_ERRORS,
     By,
     Keys,
     _finite_bounded_timeout,
@@ -61,6 +63,14 @@ def _submit_two_factor_if_requested(
     _type_naturally(tfa_input, code, config.typing_delay_range)
     tfa_input.send_keys(Keys.RETURN)
     return True
+
+
+def _reset_default_content(driver: Any) -> None:
+    switch_to = getattr(driver, "switch_to", None)
+    default_fn = getattr(switch_to, "default_content", None)
+    if callable(default_fn):
+        with contextlib.suppress(*BROWSER_DOM_ERRORS):
+            default_fn()
 
 
 def _wait_for_landing_ready(
@@ -250,6 +260,7 @@ def _execute_browser_login_flow(
 
     if was_already_open:
         _select_spaceinvasion_tab(driver, allow_new_tab=True)
+    _reset_default_content(driver)
 
     current_url = (getattr(driver, "current_url", "") or "").lower()
     in_game_now = is_in_game_tab(driver)
@@ -281,6 +292,7 @@ def _execute_browser_login_flow(
                 reused_login_form = True
                 already_logged_in = False
         if not reused_login_form:
+            _reset_default_content(driver)
             driver.get(landing_url)
             already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate)
 

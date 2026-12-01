@@ -3,12 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
-from functools import wraps
 import json
-import threading
+import logging
 from typing import NoReturn, Protocol
-import weakref
 
 from bs4 import BeautifulSoup
 from selenium.common.exceptions import NoSuchFrameException, StaleElementReferenceException, WebDriverException
@@ -19,10 +16,22 @@ from backend.core.bounded_poll import (
     run_bounded_poll,
     was_active_poll_deadline_triggered,
 )
+from backend.core.coercion import coerce_finite_float
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import current_requested_page
-from backend.core.page_timing import dom_ipc_scope, normalize_page_kind, timed_deliberate_sleep
+from backend.core.page_timing import (
+    dom_ipc_scope,
+    normalize_page_kind,
+    pause_nav_wait_for_dom_read,
+    timed_deliberate_sleep,
+)
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._frames_focus import (
+    get_tracked_frame as get_tracked_frame,
+)
+from backend.session.client._frames_focus import (
+    mark_tracked_frame as mark_tracked_frame,
+)
 from backend.session.client._guards_diag import is_renderer_timeout
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -30,6 +39,8 @@ from backend.session.client._protocols import (
     client_sleep,
     is_real_selenium_driver,
 )
+
+_LOGGER = logging.getLogger(__name__)
 
 _NAV_JS: str = (
     "((typeof performance!=='undefined'&&performance.getEntriesByType)?(function(){var e=performance.getEntriesByType("
@@ -43,11 +54,10 @@ FRAME_PROBE_JS: str = (
     f"fid:(window.frameElement?String(window.frameElement.id||window.frameElement.name||''):'__top__'),nav:{_NAV_JS}}};"
 )
 PLANETS_RELOAD_PROBE_JS: str = (
-    "var jc=document.getElementById('json-container'),p=Boolean(window.__siReloadPending),"
+    "var jc=document.getElementById('json-container'),p=Boolean(window.__siReloadPending),f=window.frameElement,"
     "r=String(document.readyState||''),h=Boolean(jc),w=!p&&(r==='complete'||(r==='interactive'&&h)),"
     f"root=document.documentElement||document.body;return {{pending:p,ready:r,has_json:h,nav:w?{_NAV_JS}:null,"
-    "html:(w&&root)?String(root.outerHTML||''):'',"
-    "fid:window.frameElement?String(window.frameElement.id||window.frameElement.name||''):'__top__'};"
+    "html:(w&&root)?String(root.outerHTML||''):'',fid:f?String(f.id||f.name||''):'__top__'};"
 )
 HF_SID_JS: str = (
     "if(window.sid)return String(window.sid);if(window.SI_TPL&&SI_TPL.galaxyMap&&SI_TPL.galaxyMap.sid)return String("
@@ -55,7 +65,19 @@ HF_SID_JS: str = (
     "var oc=document.querySelector('[onclick*=\"sid=\"]');return oc?String(oc.getAttribute('onclick')||''):'';"
 )
 _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
-    "internalsendfleetfinish": ("success", "fleeterr", "internalfleet", "internalsendfleet", "<form", "</table>"),
+    "internalsendfleetfinish": (
+        "success",
+        "fleeterr",
+        "internalfleet",
+        "internalsendfleet",
+        "<form",
+        "</table>",
+        "si_tpl.headerload",
+        "planet-chooser",
+        "sp-own-",
+        "error-box",
+        "info-box",
+    ),
     "internalhome": ("fadata", "si_tpl.headerload", "fleetactions", "planet-chooser", "sp-own-", "active factor"),
     "internalweaponfactory": ("internalbuilditem", "buildship", 'name="ship', "name='ship", "type=ship"),
     "internalbuildings": ("internalbuilditem", "type=building", "buildings-panel", "planet-chooser"),
@@ -63,7 +85,6 @@ _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
     "internaleconomy": ("ecooverview", 'id="ress"', 'name="resource1"', "setting-multi", "planet-chooser"),
     "internaltransmitter": ('id="tm.form"', "id='tm.form'", "si_tpl.idt", "tm.submit", "internaltransmitter"),
     "internalspacepass": ("internalspacepass", "getreward", "spacepass", "space-pass", "planet-chooser"),
-    "internalmessages": ("internalmessages", "showspionagereport", "showbattlereport", 'name="todo', "<table"),
     "internalgalaxy": ('name="galaxy"', "name='galaxy'", "si_tpl.galaxy"),
     "internaldetail": ("<table", "<form", "internaldetail"),
     "internalsynth": ("si_tpl.synth",),
@@ -76,103 +97,17 @@ _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
 }
 _NEEDS_FORM = frozenset({"internalfleet", "internalsendfleet", "internalweaponfactory"})
 _EARLY_OK = frozenset(_INTERACTIVE_ANCHORS) | _NEEDS_FORM
-
-
-@dataclass(slots=True)
-class _FocusSlot:
-    drv_ref: weakref.ref[object] | None = None
-    drv_id: int = 0
-    frame: str | None = None
-    hooked: bool = False
-
-
-_FOCUS_LOCK = threading.RLock()
-_FRAME_FOCUS_BY_STATE: dict[int, _FocusSlot] = {}
-_HOOKED_SWITCHES: weakref.WeakKeyDictionary[object, set[int]] = weakref.WeakKeyDictionary()
-
-
-def _drop_focus_slot(state_id: int) -> None:
-    with _FOCUS_LOCK:
-        _FRAME_FOCUS_BY_STATE.pop(state_id, None)
-
-
-def _wrap_switch_method(orig: Callable[..., object], sw: object) -> Callable[..., object]:
-    @wraps(orig)
-    def _wrap(*args: object, **kw: object) -> object:
-        with _FOCUS_LOCK:
-            for sid in list(_HOOKED_SWITCHES.get(sw) or ()):
-                if (slot := _FRAME_FOCUS_BY_STATE.get(sid)) is not None:
-                    slot.frame = None
-        return orig(*args, **kw)
-
-    return _wrap
-
-
-def _hook_switch_to(driver: object, state_id: int) -> bool:
-    if type(driver).__module__.startswith("unittest.mock"):
-        return False
-    try:
-        sw = driver.__getattribute__("switch_to")
-        if (
-            sw is None
-            or type(sw).__module__.startswith("unittest.mock")
-            or driver.__getattribute__("switch_to") is not sw
-        ):
-            return False
-        with _FOCUS_LOCK:
-            if (state_ids := _HOOKED_SWITCHES.get(sw)) is not None:
-                state_ids.add(state_id)
-                return True
-            bucket, sw_dict, wrapped = {state_id}, vars(sw), False
-            for mname in ("default_content", "frame", "parent_frame", "window", "new_window"):
-                try:
-                    if callable(orig := sw.__getattribute__(mname)):
-                        sw_dict[mname], wrapped = _wrap_switch_method(orig, sw), True
-                except AttributeError:
-                    continue
-            if wrapped:
-                _HOOKED_SWITCHES[sw] = bucket
-            return wrapped
-    except (AttributeError, TypeError):
-        return False
-
-
-def _focus_slot(state: object) -> _FocusSlot | None:
-    try:
-        drv, state_id = state.__getattribute__("driver"), id(state)
-    except AttributeError:
-        return None
-    with _FOCUS_LOCK:
-        if (slot := _FRAME_FOCUS_BY_STATE.get(state_id)) is None:
-            try:
-                weakref.finalize(state, _drop_focus_slot, state_id)
-            except TypeError:
-                return None
-            slot = _FRAME_FOCUS_BY_STATE[state_id] = _FocusSlot()
-        drv_id = id(drv) if drv is not None else 0
-        if slot.drv_id != drv_id or (drv is not None and slot.drv_ref is not None and slot.drv_ref() is not drv):
-            try:
-                slot.drv_ref = weakref.ref(drv) if drv is not None else None
-            except TypeError:
-                slot.drv_ref = None
-            slot.drv_id, slot.frame, slot.hooked = drv_id, None, False
-        if drv is not None and not slot.hooked:
-            slot.hooked = _hook_switch_to(drv, state_id)
-        return slot
-
-
-def get_tracked_frame(state: object) -> str | None:
-    """Return currently focused iframe ID on `state` when hook-verified active."""
-    with _FOCUS_LOCK:
-        slot = _focus_slot(state)
-        return slot.frame if (slot is not None and slot.hooked) else None
-
-
-def mark_tracked_frame(state: object, frame_id: str | None) -> None:
-    """Set or clear active iframe focus (`frame_id` or `None`) on `state`."""
-    with _FOCUS_LOCK:
-        if (slot := _focus_slot(state)) is not None:
-            slot.frame = frame_id if (frame_id and slot.hooked) else None
+_STEP2_LAUNCH_TOKENS = ("submit", 'id="gobutton"', "id='gobutton'", "fleet-start-button", "startfleet(")
+_STEP2_FORM_TOKENS = (
+    "internalsendfleet",
+    "step=launch",
+    'name="mission"',
+    'id="send_fleet_form"',
+    'name="todo"',
+    "gofleet(",
+    'id="fleet"',
+)
+_STEP2_BLOCK_TOKENS = ("error-box", "(forbidden)", "(verboten)")
 
 
 def is_frame_switch_recovery_error(exc: BaseException) -> bool:
@@ -209,6 +144,17 @@ def _resolve_interactive_action(expected_action: str | None, href: str) -> str:
     return "" if (not expected_action and act == "indexinternal.es") else act
 
 
+def resolve_interactive_wait_action(expected_action: str | None, href: str, page_kind_hint: str = "") -> str | None:
+    """Use `page_kind_hint` when a bare `indexInternal.es` POST has `expected_action=None`."""
+    if expected_action:
+        return expected_action
+    href_l = str(href or "").lower()
+    if "indexinternal.es" in href_l and "action=" not in href_l and page_kind_hint:
+        if normalize_page_kind(page_kind_hint, fallback="").lower() in _EARLY_OK:
+            return page_kind_hint
+    return expected_action
+
+
 def can_accept_interactive_early(expected_action: str | None, href: str) -> bool:
     """Return True when `expected_action`/`href` maps to a page with verified `interactive` anchors."""
     return "fleeterr." in str(href or "").lower() or _resolve_interactive_action(expected_action, href) in _EARLY_OK
@@ -219,8 +165,8 @@ def _interactive_prep(href: str, html: str, *, allow_close: bool) -> str | bool:
     if "fleeterr." in str(href or "").lower():
         return len(html_s) >= 16
     html_l = html_s.lower() if len(html_s) >= 64 else ""
-    closed = bool(html_l) and ("</html>" in html_l or (allow_close and ("</form>" in html_l or "</body>" in html_l)))
-    return html_l if closed else False
+    ok = bool(html_l) and ("</html>" in html_l or (allow_close and ("</form>" in html_l or "</body>" in html_l)))
+    return html_l if ok else False
 
 
 def is_p0_interactive_dom_usable(expected_action: str | None, href: str, html: str) -> bool:
@@ -236,6 +182,12 @@ def is_p0_interactive_dom_usable(expected_action: str | None, href: str, html: s
     return ("</html>" in html_l) or ("</table>" in html_l) or ("</body>" in html_l)
 
 
+def _is_step2_interactive_usable(html_l: str) -> bool:
+    if any(b in html_l for b in _STEP2_BLOCK_TOKENS) and ('name="todo"' in html_l or 'id="fleet"' in html_l):
+        return True
+    return any(b in html_l for b in _STEP2_LAUNCH_TOKENS) and any(f in html_l for f in _STEP2_FORM_TOKENS)
+
+
 def is_interactive_dom_usable(expected_action: str | None, href: str, html: str) -> bool:
     """Return True when non-P0 `interactive` frame HTML has closing `</html>` and page anchor."""
     if isinstance(html_l := _interactive_prep(href, html, allow_close=False), bool):
@@ -248,8 +200,7 @@ def is_interactive_dom_usable(expected_action: str | None, href: str, html: str)
     if act == "internalfleet":
         return all(f'name="{k}"' in html_l or f"name='{k}'" in html_l for k in ("gal", "sun", "pla"))
     if act == "internalsendfleet":
-        toks = ("internalsendfleet", "step=launch", 'name="mission"', 'id="send_fleet_form"')
-        return "submit" in html_l and any(t in html_l for t in toks)
+        return _is_step2_interactive_usable(html_l)
     return bool((anchors := _INTERACTIVE_ANCHORS.get(act)) and any(t in html_l for t in anchors))
 
 
@@ -276,6 +227,32 @@ def resolve_wait_poll_interval() -> float:
     return 0.05 if is_p0_escape_fast_active() else 0.2
 
 
+def log_slow_frame_timing_if_needed(
+    driver: object,
+    page_kind: str,
+    ready: object,
+    allow_interactive: bool,
+    nav_timing: Mapping[str, object] | None,
+    wall_s: float,
+    slept_s: float,
+) -> None:
+    """Emit a concise breakdown when a live Chrome frame wait takes >= 1.5s."""
+    if wall_s < 1.5 or not is_real_selenium_driver(driver):
+        return
+    nt = nav_timing if isinstance(nav_timing, Mapping) else {}
+    _LOGGER.info(
+        "frame_wait.slow page=%s ready=%s allow_interactive=%s wall_ms=%d re_ms=%d di_ms=%d dc_ms=%d sleep_ms=%d",
+        page_kind,
+        str(ready or ""),
+        allow_interactive,
+        int(round(wall_s * 1000)),
+        int(round(coerce_finite_float(nt.get("re"), 0.0))),
+        int(round(coerce_finite_float(nt.get("di"), 0.0))),
+        int(round(coerce_finite_float(nt.get("dc"), 0.0))),
+        int(round(slept_s * 1000)),
+    )
+
+
 def _is_sync_low(grace_s: float) -> bool:
     rem = get_active_poll_deadline_remaining()
     return was_active_poll_deadline_triggered() or (rem is not None and rem <= grace_s)
@@ -289,8 +266,10 @@ def raise_if_frame_sync_budget_low(frame_id: str, expected_action: str | None, e
         ) from exc
 
 
-def raise_frame_wait_timeout(frame_id: str, expected_action: str | None) -> NoReturn:
-    """Raise `SyncBudgetTimeoutError` when bounded by sync budget, otherwise `SpaceInvasionAuthError`."""
+def raise_frame_wait_timeout(frame_id: str, expected_action: str | None, *, state: object | None = None) -> NoReturn:
+    """Clear tracked frame focus (when provided) and raise `SyncBudgetTimeoutError` or `SpaceInvasionAuthError`."""
+    if state is not None:
+        mark_tracked_frame(state, None)
     label = f"{frame_id} ({expected_action or 'ready'})"
     if _is_sync_low(0.0):
         raise SyncBudgetTimeoutError(f"Sync budget expired waiting for frame {label}.")
@@ -397,3 +376,15 @@ def poll_client_bounded(
         emit_timeout_event=True,
     )
     return str(out or ""), timed
+
+
+def check_frame_guards_paused(
+    html: str,
+    check_guards_fn: Callable[[str], None],
+    check_portal_redirect_fn: Callable[..., None],
+    redirect_msg: str,
+) -> None:
+    """Verify guards and portal redirect with nav-wait clock paused around DOM read."""
+    with pause_nav_wait_for_dom_read():
+        check_guards_fn(html)
+        check_portal_redirect_fn(html, context_msg=redirect_msg)
