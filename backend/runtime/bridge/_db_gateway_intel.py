@@ -8,11 +8,7 @@ import time
 from backend.combat.debris_targets import DebrisSelectionStats, select_ranked_debris_indices
 from backend.core.catalog import cap_json_int
 from backend.core.coords import normalize_coords
-from backend.db.dto.serializers import (
-    galaxy_slot_to_dict,
-    spy_report_to_dict,
-    spy_target_to_dict,
-)
+from backend.db.dto.serializers import galaxy_slot_to_dict, spy_report_to_dict, spy_target_to_dict
 from backend.db.queries import (
     query_active_debris_candidates,
     query_galaxy_sector_intel_detailed,
@@ -317,7 +313,12 @@ class _IntelGatewayMixin(_GatewayCore):
         append_hist = self._should_append_slot_history(now_ts, slots)
         with self._read_repositories() as repos:
             repos.galaxy.record_system_scan(
-                galaxy, system, _to_galaxy_slot_inputs(slots), append_slot_history=append_hist, ts=now_ts
+                galaxy,
+                system,
+                _to_galaxy_slot_inputs(slots),
+                clear_despawned_spacia=True,
+                append_slot_history=append_hist,
+                ts=now_ts,
             )
             self._record_tx_own_xids(repos)
         self._bump_change()
@@ -354,11 +355,7 @@ class _IntelGatewayMixin(_GatewayCore):
         ref = _safe_float(now_ts, time.time()) if now_ts is not None else time.time()
         with self._store.session() as session:
             return query_inactive_refresh_pages_24h(
-                session,
-                now=ref,
-                purpose=purpose,
-                live_boot_id=live_boot_id,
-                live_by_purpose=live_by_purpose,
+                session, now=ref, purpose=purpose, live_boot_id=live_boot_id, live_by_purpose=live_by_purpose
             )
 
     def rebuild_hot_tables(self, *, ts: float | None = None) -> dict[str, int]:
