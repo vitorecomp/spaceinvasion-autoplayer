@@ -11,6 +11,7 @@ from backend.core.page_purpose import command_context
 from backend.runtime.bridge import _gate_hygiene as _gh
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import GalaxyScanInProgressError
+from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import note_state_read_plan, timed_state_phase
 from backend.runtime.bridge._post_sync_preempt import (
@@ -133,6 +134,7 @@ def _run_phase1_snapshot_locked(
             with (
                 command_context("get_state", overwrite=False),
                 browser_command_marker_scope(ctx, command="get_state"),
+                bind_bridge_bounded_wait_sink(ctx, command="get_state"),
                 _gh.post_gate_sync_scope(permit),
                 defer_post_snapshot_syncs_scope(True),
             ):
@@ -217,6 +219,7 @@ def _run_phase2_post_syncs_locked(
             with (
                 command_context("get_state", overwrite=False),
                 browser_command_marker_scope(ctx, command="get_state"),
+                bind_bridge_bounded_wait_sink(ctx, command="get_state"),
                 _gh.post_gate_sync_scope(permit),
                 tick_sync_budget_scope(budget),
             ):
