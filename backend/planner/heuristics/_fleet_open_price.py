@@ -26,6 +26,8 @@ from backend.planner.heuristics._fleet_context import _FleetContext
 from backend.planner.heuristics._fleet_open_price_fast import (
     _OpenPriceFastContext,
     build_open_price_fast_context,
+    compute_respy_expected_plunder,
+    estimate_regenerated_spacia_stock,
     eval_attack_open_price_hold_fast,
     eval_spy_open_price_fast,
 )
@@ -67,19 +69,31 @@ def resolve_spy_open_price_verdict(
     is_respy: bool,
     spied_res: Resources | None = None,
     res: Resources | None = None,
+    is_spacia: bool | None = None,
+    coords: str = "",
+    spied_ts: float | None = None,
+    spacia_prior: int | None = None,
+    spacia_refill_rph: Mapping[str, float] | None = None,
 ) -> OpenPriceVerdict:
     """Evaluate a prospective `SPY` probe launch against `open_price`."""
     probe_pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
     avg_loot = raw.get("avg_attack_loot")
     exp_plunder: Resources | None = None
     if is_respy and res is not None and spied_res is not None:
-        pct = max(0.0, float(plunder_pct)) / 100.0
-        eff_stock = res if not res.is_zero() else spied_res
-        exp_plunder = Resources(
-            pig_iron=round(max(0, eff_stock.pig_iron) * pct),
-            metal=round(max(0, eff_stock.metal) * pct),
-            kryptonite=round(max(0, eff_stock.kryptonite) * pct),
-            spice=round(max(0, eff_stock.spice) * pct),
+        exp_plunder = compute_respy_expected_plunder(
+            raw,
+            plunder_pct=plunder_pct,
+            spied_res=spied_res,
+            res=res,
+            ref_now=ctx.ref_now,
+            spied_ts=spied_ts,
+            is_spacia=is_spacia,
+            coords=coords,
+            own_raids_by_coords=ctx.own_raids,
+            spacia_refill_rph=spacia_refill_rph,
+            spacia_prior=spacia_prior,
+            raid_targets=ctx.raid_targets,
+            stats_sources=ctx.stats_sources,
         )
     return evaluate_spy_open_price(
         ctx.state,
@@ -90,6 +104,47 @@ def resolve_spy_open_price_verdict(
         is_tutorial=ctx.tutorial_spy_pending,
         now_ts=ctx.ref_now,
         hostile_locked_pids=ctx.hostile_locked_pids,
+    )
+
+
+def resolve_respy_open_price_verdict(
+    raw: Mapping[str, object],
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+    spied_res: Resources,
+    res: Resources,
+    *,
+    is_spacia: bool | None = None,
+    coords: str = "",
+    spied_ts: float | None = None,
+) -> OpenPriceVerdict:
+    """Evaluate stale re-spy `open_price` via fast or slow path using shared Spacia refill estimation."""
+    if meta.open_price_ctx is not None:
+        pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
+        return eval_spy_open_price_fast(
+            meta.open_price_ctx,
+            probe_pid=pid,
+            raw=raw,
+            plunder_pct=meta.plunder_pct,
+            is_respy=True,
+            spied_res=spied_res,
+            res=res,
+            is_spacia=is_spacia,
+            coords=coords,
+            spied_ts=spied_ts,
+        )
+    return resolve_spy_open_price_verdict(
+        raw,
+        ctx,
+        plunder_pct=meta.plunder_pct,
+        is_respy=True,
+        spied_res=spied_res,
+        res=res,
+        is_spacia=is_spacia,
+        coords=coords,
+        spied_ts=spied_ts,
+        spacia_prior=meta.spacia_prior,
+        spacia_refill_rph=meta.spacia_refill_rph,
     )
 
 
@@ -228,11 +283,14 @@ def format_and_gate_hub_loan(
 __all__ = [
     "_OpenPriceFastContext",
     "build_open_price_fast_context",
+    "compute_respy_expected_plunder",
+    "estimate_regenerated_spacia_stock",
     "eval_attack_open_price_hold_fast",
     "eval_spy_open_price_fast",
     "evaluate_discovery_spy_with_ev",
     "format_and_gate_hub_loan",
     "format_discovery_spy_ev_note",
     "resolve_attack_open_price_hold",
+    "resolve_respy_open_price_verdict",
     "resolve_spy_open_price_verdict",
 ]

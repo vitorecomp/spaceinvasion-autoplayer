@@ -6,15 +6,12 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from backend.combat.cargo import fleet_cargo_capacity
-from backend.combat.flight import (
-    MAX_RAID_OUTBOUND_SECONDS,
-    estimate_fleet_flight_seconds,
-    normalize_coords,
-)
+from backend.combat.flight import MAX_RAID_OUTBOUND_SECONDS, estimate_fleet_flight_seconds, normalize_coords
 from backend.combat.harvest_floor import ReadyHarvestDemand
 from backend.combat.raid_fleet import capped_target_cargo_floor
 from backend.combat.scanner import resolve_home_galaxy
 from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
+from backend.combat.spacia_cadence import extract_spacia_refill_map
 from backend.combat.specs import plunder_percent_for_specs
 from backend.combat.target_discovery import (
     apply_discovery_cap_and_quiet,
@@ -28,10 +25,7 @@ from backend.combat.target_discovery import (
 from backend.core.config import StrategyConfig
 from backend.core.model import Resources
 from backend.core.open_price import OpenPriceVerdict, has_open_price_hold_marker
-from backend.core.page_cost import (
-    enforcement_view_price_res,
-    extract_attack_page_cost_params,
-)
+from backend.core.page_cost import enforcement_view_price_res, extract_attack_page_cost_params
 from backend.core.raid_ships import RAID_CARGO_HULL_KEYS
 from backend.core.spy_hygiene import extract_raids_24h, extract_recent_spy_launch_map
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
@@ -45,9 +39,9 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
 from backend.planner.heuristics._fleet_open_price import (
     evaluate_discovery_spy_with_ev,
-    resolve_spy_open_price_verdict,
+    resolve_respy_open_price_verdict,
 )
-from backend.planner.heuristics._fleet_open_price_fast import build_open_price_fast_context, eval_spy_open_price_fast
+from backend.planner.heuristics._fleet_open_price_fast import build_open_price_fast_context
 from backend.planner.heuristics._fleet_respy_fast import build_respy_fast_tables
 from backend.planner.heuristics._fleet_respy_math import (
     extract_discovery_refusal_state as _extract_discovery_refusal_state,
@@ -124,8 +118,14 @@ def _build_spy_context_meta(
         plunder_pct=plunder_pct,
         safety_margin=eff_margin,
     )
+    spacia_refill = extract_spacia_refill_map(ctx.stats_sources)
+    eff_refill = spacia_refill if spacia_refill is not None else {}
     op_ctx = build_open_price_fast_context(
-        ctx.state, ctx, night_pricing=bool(getattr(cfg, "open_price_night_pricing", False))
+        ctx.state,
+        ctx,
+        night_pricing=bool(getattr(cfg, "open_price_night_pricing", False)),
+        spacia_prior=spacia_prior,
+        spacia_refill_rph=eff_refill,
     )
     return _SpyContextMeta(
         plunder_pct=plunder_pct,
@@ -151,6 +151,7 @@ def _build_spy_context_meta(
         fast_tables=fast_tables,
         open_price_ctx=op_ctx,
         recent_spy_launches=extract_recent_spy_launch_map(ctx.stats_sources),
+        spacia_refill_rph=eff_refill,
     )
 
 
@@ -271,21 +272,18 @@ def _merge_spy_actions_with_budget(
 
 
 def _resolve_respy_open_price(
-    raw: Mapping[str, object], ctx: _FleetContext, meta: _SpyContextMeta, spied_res: Resources, res: Resources
+    raw: Mapping[str, object],
+    ctx: _FleetContext,
+    meta: _SpyContextMeta,
+    spied_res: Resources,
+    res: Resources,
+    *,
+    is_spacia: bool | None = None,
+    coords: str = "",
+    spied_ts: float | None = None,
 ) -> OpenPriceVerdict:
-    if meta.open_price_ctx is not None:
-        pid = ctx.pools.probe_planet.planet_id if ctx.pools.probe_planet is not None else 0
-        return eval_spy_open_price_fast(
-            meta.open_price_ctx,
-            probe_pid=pid,
-            raw=raw,
-            plunder_pct=meta.plunder_pct,
-            is_respy=True,
-            spied_res=spied_res,
-            res=res,
-        )
-    return resolve_spy_open_price_verdict(
-        raw, ctx, plunder_pct=meta.plunder_pct, is_respy=True, spied_res=spied_res, res=res
+    return resolve_respy_open_price_verdict(
+        raw, ctx, meta, spied_res, res, is_spacia=is_spacia, coords=coords, spied_ts=spied_ts
     )
 
 
@@ -366,7 +364,9 @@ def _handle_occupied_spy(
             raw, slot, spied_ts, spied_res, res, clean_fleet, clean_defense, cfg, ctx, meta
         )
         if respy_rph is not None:
-            op_verdict = _resolve_respy_open_price(raw, ctx, meta, spied_res, res)
+            op_verdict = _resolve_respy_open_price(
+                raw, ctx, meta, spied_res, res, is_spacia=is_spacia, coords=norm_coords, spied_ts=spied_ts
+            )
             _enqueue_raid_spy_action(
                 coords,
                 norm_coords,
