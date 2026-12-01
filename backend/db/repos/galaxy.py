@@ -14,7 +14,7 @@ from backend.db.dto import (
     GalaxySlotHistoryRecord,
     GalaxySlotRecord,
 )
-from backend.db.models import GalaxyScan, GalaxyScanHistory, GalaxySlot, GalaxySlotHistory
+from backend.db.models import GalaxyScan, GalaxyScanHistory, GalaxySlot, GalaxySlotHistory, SpyTarget
 from backend.db.repos._galaxy_sync import (
     GalaxySlotInput,
     batch_upsert_slots_and_history,
@@ -138,6 +138,7 @@ class GalaxyRepository:
         slots: Sequence[GalaxySlotInput] = (),
         *,
         sync_spy_targets: bool = False,
+        clear_despawned_spacia: bool = False,
         append_slot_history: bool = True,
         only_changed_slot_history: bool = False,
         refresh_hot: bool = True,
@@ -162,6 +163,20 @@ class GalaxyRepository:
         )
         if sync_spy_targets and slots:
             sync_slots_to_spy_targets_and_debris(self._session, slots, now_ts)
+        elif clear_despawned_spacia and slots:
+            non_sp = {normalize_coords(sl.coords) for sl in slots if normalize_coords(sl.coords) and not sl.is_spacia}
+            if non_sp:
+                stale = set(
+                    self._session.execute(
+                        select(SpyTarget.coords).where(
+                            SpyTarget.coords.in_(non_sp), SpyTarget.is_own_planet == 0, SpyTarget.is_spacia == 1
+                        )
+                    ).scalars()
+                )
+                if stale:
+                    sync_slots_to_spy_targets_and_debris(
+                        self._session, [sl for sl in slots if normalize_coords(sl.coords) in stale], now_ts
+                    )
 
         scan_stmt = pg_insert(GalaxyScan).values(
             galaxy=gal_i,

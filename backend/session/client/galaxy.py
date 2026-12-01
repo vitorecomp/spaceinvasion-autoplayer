@@ -9,7 +9,7 @@ from selenium.common.exceptions import ElementClickInterceptedException
 from selenium.webdriver.common.by import By
 
 from backend.core.coercion import cap_json_int, coerce_int
-from backend.core.page_purpose import note_galaxy_views, note_requested_page
+from backend.core.page_purpose import current_page_purpose, note_galaxy_views, note_requested_page
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
@@ -157,6 +157,7 @@ class GalaxyNavigator:
                     system=want_sys,
                     pace=False,
                     priority=priority,
+                    max_arrow_distance=1 if current_page_purpose() == "targeted_spacia" else ARROW_NAV_MAX_DISTANCE,
                     _allow_full_load=False,
                 )
             else:
@@ -234,7 +235,11 @@ class GalaxyNavigator:
         gal_arg = cap_json_int(max(1, min(1000, coerce_int(galaxy, 1))))
         sys_arg = cap_json_int(max(1, min(1000, coerce_int(system, 1))))
         note_requested_page(f"internalGalaxy({gal_arg}:{sys_arg})")
-        eff_arrow_max = max(1, coerce_int(max_arrow_distance, ARROW_NAV_MAX_DISTANCE))
+        eff_arrow_max = (
+            1
+            if current_page_purpose() == "targeted_spacia"
+            else max(1, coerce_int(max_arrow_distance, ARROW_NAV_MAX_DISTANCE))
+        )
         self._state.last_galaxy_nav_method = ""
         self._state.last_galaxy_step_clicks = 0
 
@@ -274,6 +279,7 @@ class GalaxyNavigator:
             )
         if (
             not landed
+            and eff_arrow_max > 1
             and cur_s == sys_arg
             and 1 <= cur_s <= max_sys
             and cur_g > 0

@@ -35,6 +35,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import _mission_scoreboard_fleet as _msfl  # noqa: E402
+from scripts import _mission_scoreboard_targeted as _mst  # noqa: E402
 from scripts import mission_scoreboard_economy as _mse  # noqa: E402
 from scripts import mission_scoreboard_furnace as _msf  # noqa: E402
 from scripts import mission_scoreboard_rank as _msr  # noqa: E402
@@ -425,7 +426,9 @@ def build_scoreboard(conn: _ConnLike, days: Sequence[Period], *, until: float) -
                 "economy_focus": _mse.economy_focus_for_day(cfg_rows, ef_samples, day),
                 "rank_metrics": _msr.rank_metrics_for_day(rank_snaps, furn_samples, series, spend_actions, day),
                 "pages": pg,
-                "galaxy_views": galaxy_views_for_period(galaxy_page_samples, day),
+                "galaxy_views": galaxy_views_for_period(
+                    galaxy_page_samples, day, gates_detected=int(_f(gt.get("detected"), 0.0))
+                ),
                 "fleet_views": _msfl.fleet_views_for_period(
                     fleet_page_samples,
                     day,
@@ -500,6 +503,7 @@ def _format_header(scoreboard: Mapping[str, object]) -> list[str]:
             f"{_num(ge.get('cost_per_page_total'))} res total "
             f"(at median stop: {_num(ge.get('cost_per_page_fleet_median_stop'))} fleet / "
             f"{_num(ge.get('cost_per_page_total_median_stop'))} total)",
+            _mst.format_targeted_header_line(ge, _num),
         ]
     else:
         lines.append("  gate & page economics        -")
@@ -531,13 +535,7 @@ def _format_raids_line(raids: Mapping[str, object]) -> str:
 
 
 def _format_gv_line(gv: Mapping[str, object]) -> str:
-    gv_by_k = _json_obj(gv.get("by_kind"))
-    gv_parts = ", ".join(f"{k} {int(_f(v, 0.0)):,}" for k, v in gv_by_k.items()) or "-"
-    return (
-        f"{_num(gv.get('total'))} (non-sweep {_num(gv.get('non_sweep_total'))}): {gv_parts}"
-        if bool(gv.get("has_galaxy_views_ledger"))
-        else "-"
-    )
+    return _mst.format_galaxy_views_day_line(gv, _num)
 
 
 def _format_day(rec: Mapping[str, object]) -> list[str]:

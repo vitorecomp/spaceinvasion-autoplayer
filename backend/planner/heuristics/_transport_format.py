@@ -155,6 +155,7 @@ def format_station_action(
     bundle: Mapping[str, int],
     *,
     force_hub_surplus: bool = False,
+    station_tag: str = "",
     has_combat_need: bool = False,
     horizon_hours: float = 2.0,
     now_ts: float | None = None,
@@ -192,7 +193,9 @@ def format_station_action(
     )
     rph_note = f" · {catalog.fmt_compact_int(round(station_rph), grouped=True)} res/h" if station_rph > 0.0 else ""
     combat_note = " · combat support" if has_combat_need else ""
-    prefix = f"{HUB_SURPLUS_STATION_TAG} " if is_hub_surplus else ""
+    eff_tag = station_tag.strip()
+    prefix_parts = [p for p in (HUB_SURPLUS_STATION_TAG if is_hub_surplus else "", eff_tag) if p]
+    prefix = f"{' '.join(prefix_parts)} " if prefix_parts else ""
     act = PlannedAction(
         priority="P1" if is_hub_surplus else "P2",
         kind="STATION",
