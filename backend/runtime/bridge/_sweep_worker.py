@@ -81,11 +81,9 @@ def pick_due_worker_sweep_mode_locked(
         or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts)
         or has_open_hostile_alert_for_ctx(ctx, now_ts=now_ts)[0]
         or is_auto_sweep_gate_view_braked(ctx)[0]
-        or bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
-        or check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0]
     ):
         return None
-    if str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
+    if not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
         next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
         if now_ts >= next_s0_due:
             s0_plan = query_stage0_inactive_refresh_plan_for_ctx(ctx, now_ts=now_ts)
@@ -96,6 +94,8 @@ def pick_due_worker_sweep_mode_locked(
     if (
         home_runs_day > 0
         and now_ts >= next_home_due
+        and not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
+        and not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0]
         and has_stale_home_systems_locked(
             ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
         )
@@ -216,6 +216,38 @@ def launch_background_galaxy_sweep(
     )
 
 
+def _choose_worker_sweep_mode_locked(
+    ctx: BridgeContext,
+    sw: Mapping[str, object],
+    *,
+    now_ts: float,
+    manual_home: bool,
+    manual_uni: bool,
+    has_p0_p1_ready_fn: Callable[[], tuple[bool, str]] | None,
+) -> tuple[str | None, bool, bool]:
+    """Select an unblocked worker sweep mode and return `(chosen_mode, is_manual_cycle, should_backoff)`."""
+    is_manual_any = manual_home or manual_uni
+    ready_state = has_p0_p1_ready_fn() if (not is_manual_any and has_p0_p1_ready_fn is not None) else (False, "")
+    ready_fn = (lambda: ready_state) if has_p0_p1_ready_fn is not None else None
+    cand_mode = pick_due_worker_sweep_mode_locked(
+        ctx, sw, now_ts=now_ts, overdue_only=(not is_manual_any) and bool(ready_state[0])
+    )
+    if cand_mode is None:
+        return None, False, True
+    cand_manual = (cand_mode == "home" and manual_home) or (cand_mode == "universe" and manual_uni)
+    auto_blocked, _, _ = check_auto_sweep_blocked_locked(
+        ctx,
+        is_manual=cand_manual,
+        now_ts=now_ts,
+        has_p0_p1_ready_fn=ready_fn,
+        sweep_mode=cand_mode,
+        sw_state=sw,
+    )
+    if auto_blocked:
+        return None, False, False
+    return cand_mode, cand_manual, False
+
+
 def run_galaxy_sweep_worker_loop(
     ctx: BridgeContext,
     *,
@@ -252,19 +284,6 @@ def run_galaxy_sweep_worker_loop(
                 if sv_decision and sv_decision != last_logged_decision and not (manual_home or manual_uni):
                     last_logged_decision = sv_decision
                     _LOGGER.info("sweep-value %s", sv_decision)
-                auto_blocked, _, _ = check_auto_sweep_blocked_locked(
-                    ctx,
-                    is_manual=manual_home or manual_uni,
-                    now_ts=now_ts,
-                    has_p0_p1_ready_fn=has_p0_p1_ready_fn,
-                    sw_state=sw,
-                )
-                p1_overdue_only = (
-                    (not (manual_home or manual_uni))
-                    and (not auto_blocked)
-                    and has_p0_p1_ready_fn is not None
-                    and has_p0_p1_ready_fn()[0]
-                )
                 scan_permitted = (
                     (bool(ctx.strategy_config.allow_galaxy_scan) and not tut_scan_hold) or manual_home or manual_uni
                 )
@@ -277,19 +296,19 @@ def run_galaxy_sweep_worker_loop(
                     and not should_defer_auto_sweep_worker(ctx)
                     and ctx.bot_control.get("mode_override") != "dry-run"
                     and not p0_urg
-                    and not auto_blocked
                     and cmd_idle_ok
                     and ctx.rate_limit_remaining() <= 0.0
                     and ctx.is_browser_port_open()
                 ):
-                    chosen_mode = pick_due_worker_sweep_mode_locked(
-                        ctx, sw, now_ts=now_ts, overdue_only=p1_overdue_only
+                    chosen_mode, is_manual_cycle, should_backoff = _choose_worker_sweep_mode_locked(
+                        ctx,
+                        sw,
+                        now_ts=now_ts,
+                        manual_home=manual_home,
+                        manual_uni=manual_uni,
+                        has_p0_p1_ready_fn=has_p0_p1_ready_fn,
                     )
-                    if chosen_mode is not None:
-                        is_manual_cycle = (chosen_mode == "home" and manual_home) or (
-                            chosen_mode == "universe" and manual_uni
-                        )
-                    else:
+                    if should_backoff:
                         pending_block = manual_home or manual_uni or bool(sw.get("home_pages_done"))
                         next_idle_probe_mono = mono_now + (4.0 if pending_block else 20.0)
         if chosen_mode is not None:

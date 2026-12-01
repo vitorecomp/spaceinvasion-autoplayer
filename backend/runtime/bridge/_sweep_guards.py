@@ -216,7 +216,8 @@ def evaluate_auto_sweep_blocked_locked(
     has_alert, alert_rsn = has_open_hostile_alert_for_ctx(ctx, now_ts=eff_now)
     if has_alert:
         return True, f"Deferred automatic galaxy sweep ({alert_rsn}).", False
-    if str(sweep_mode or "").strip().lower() == "strategic":
+    eff_mode = str(sweep_mode or "").strip().lower()
+    if eff_mode == "strategic":
         t_blk, t_rsn, t_hold = evaluate_targeted_spacia_blocked_locked(ctx, now_ts=eff_now)
         if t_blk:
             return True, t_rsn, t_hold
@@ -227,14 +228,15 @@ def evaluate_auto_sweep_blocked_locked(
             f"Deferred automatic galaxy sweep ({views_since} galaxy hits since last gate >= brake {AUTO_SWEEP_GATE_VIEW_BRAKE}).",
             False,
         )
-    backlog = sweep_debris_backlog_status_for_ctx(ctx)
-    if bool(backlog.get("paused")):
-        return True, str(backlog.get("reason") or "Paused automatic galaxy sweep (debris backlog >= 2.5d)."), False
-    vp_deferred, vp_reason = check_sweep_view_price_deferral(
-        ctx, default_minutes=default_max_age_minutes, now_ts=eff_now
-    )
-    if vp_deferred:
-        return True, vp_reason, False
+    if eff_mode not in ("strategic", "inactive_stage0"):
+        backlog = sweep_debris_backlog_status_for_ctx(ctx)
+        if bool(backlog.get("paused")):
+            return True, str(backlog.get("reason") or "Paused automatic galaxy sweep (debris backlog >= 2.5d)."), False
+        vp_deferred, vp_reason = check_sweep_view_price_deferral(
+            ctx, default_minutes=default_max_age_minutes, now_ts=eff_now
+        )
+        if vp_deferred:
+            return True, vp_reason, False
 
     has_ready_work = False
     if has_p0_p1_ready_fn is not None:
