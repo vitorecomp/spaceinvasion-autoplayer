@@ -12,8 +12,13 @@ from selenium.webdriver.support.ui import Select
 
 from backend.parsing.inbox import is_confirmed_messages_page_html, parse_inbox_messages_html
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
-from backend.session.client._messages_dom import first_visible_element, scroll_into_view
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike
+from backend.session.client._messages_dom import click_with_scroll_retry, first_visible_element, scroll_into_view
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    WebDriverLike,
+    WebElementLike,
+    is_real_selenium_driver,
+)
 from backend.session.limiter import is_server_rate_limit_html
 
 _CHECK_ID_RE = re.compile(r"(?:^check[_-]|(?:del|delete|msg|message|id)\[)(\d{1,20})", re.IGNORECASE | re.ASCII)
@@ -339,6 +344,23 @@ def post_delete_rows_changed(
 def is_frame_wait_timeout_auth_error(exc: SpaceInvasionAuthError) -> bool:
     """Return True when `SpaceInvasionAuthError` was raised solely for a frame-wait timeout."""
     return "timed out waiting for frame" in str(exc).lower()
+
+
+def verify_live_select_all_rows(
+    driver: WebDriverLike,
+    form: WebElementLike,
+    html_rows: Sequence[tuple[str, str]],
+) -> str:
+    """Confirm a live `checkTop`/select-all click checked row boxes, falling back to `#check` if unbound."""
+    if not is_real_selenium_driver(driver) or not html_rows or not (first_nm := html_rows[0][0]):
+        return ""
+    first_row = first_visible_element(form, f'input[type="checkbox"][name="{first_nm}"]')
+    if first_row is None or first_row.is_selected():
+        return ""
+    bot_cb = first_visible_element(form, "input#check", 'input[name="check"]')
+    if bot_cb is not None and not bot_cb.is_selected():
+        click_with_scroll_retry(driver, make_select_all_finder(form, bot_cb), label="messages:check_all")
+    return "" if first_row.is_selected() else "messages: select_all did not check row checkboxes"
 
 
 def verify_post_delete_fallback_html(
