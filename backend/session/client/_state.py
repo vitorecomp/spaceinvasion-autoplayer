@@ -38,6 +38,7 @@ class ClientSessionState:
     last_home_daily_bonus_present: bool | None = None
     last_home_daily_bonus_info: dict[str, object] | None = None
     last_home_advent_status: object | None = None
+    last_header_gifts: dict[str, int] | None = None
     last_observed_urplasma_balance: int | None = None
     last_observed_urplasma_source: str | None = None
     last_tutorial_escape_capture: dict[str, object] | None = None
@@ -145,6 +146,7 @@ class ClientSessionState:
         self.last_snapshot_fetched_shipyard = False
         self.last_economy_stacking_reading = None
         self.last_home_advent_status = None
+        self.last_header_gifts = None
 
     def pace(self, *, priority: str = "normal", cost: int = 1, max_wait: float | None = None) -> float:
         p0_fast = is_p0_escape_fast_active()

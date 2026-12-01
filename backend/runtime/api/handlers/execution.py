@@ -7,6 +7,7 @@ from backend.runtime.api.handlers._exec_advent import register_advent_handlers
 from backend.runtime.api.handlers._exec_alien import register_alien_handlers
 from backend.runtime.api.handlers._exec_alien_attack import register_alien_attack_handlers
 from backend.runtime.api.handlers._exec_build import register_build_handlers
+from backend.runtime.api.handlers._exec_christmas import register_christmas_handlers
 from backend.runtime.api.handlers._exec_economy import register_economy_handlers
 from backend.runtime.api.handlers._exec_fleet import register_fleet_core_handlers
 from backend.runtime.api.handlers._exec_fleet_attack import register_fleet_combat_handlers
@@ -32,6 +33,7 @@ def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
     """Register all browser execution commands onto `registry`."""
     register_nav_handlers(registry)
     register_advent_handlers(registry)
+    register_christmas_handlers(registry)
     register_alien_handlers(registry)
     register_alien_attack_handlers(registry)
     register_synth_handlers(registry)
