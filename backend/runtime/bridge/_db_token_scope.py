@@ -16,6 +16,7 @@ XidSnapshotState = tuple[int, int, frozenset[int]]
 
 NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
     {
+        "advent_calendar_state",
         "bridge_runtime_state",
         "config_hand_set_seed_keys",
         "custom_planet_names",

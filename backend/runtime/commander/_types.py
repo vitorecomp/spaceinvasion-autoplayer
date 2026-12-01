@@ -12,16 +12,9 @@ import requests
 from backend.core.model import GameState, PlannedAction, Resources
 from backend.runtime.commander_client import GameApiError
 
-RATE_LIMIT_MARKERS: tuple[str, ...] = (
-    "rate-limit",
-    "rate limit",
-    "page-view throttle",
-    "page-view budget",
-    "page views",
-    "cooldown",
-    "too many requests",
-    "http 429",
-    "retry after",
+RATE_LIMIT_MARKERS: tuple[str, ...] = tuple(
+    "rate-limit|rate limit|page-view throttle|page-view budget|page views|"
+    "cooldown|too many requests|http 429|retry after".split("|")
 )
 
 CAPTCHA_STOP_MARKERS: tuple[str, ...] = (
@@ -331,6 +324,7 @@ class BotControlSnapshot:
     browser_restart_in_progress: bool = False
     browser_restart: dict[str, object] | None = None
     inbox_sweep: dict[str, object] | None = None
+    advent_calendar: dict[str, object] | None = None
     last_gate_cleared_ts: float | None = None
     seconds_since_gate_cleared: float | None = None
     api_boot_ts: float | None = None

@@ -281,3 +281,27 @@ def try_switch_popup_tab(state: ClientSessionState) -> bool:
             return len(handles) > 1 and client_find_and_switch_game_tab(state.driver)
         except _NAV_OR_ATTR_ERRORS:
             return False
+
+
+PORTAL_HTML_MARKERS: tuple[str, ...] = (
+    "bitmeup-login",
+    "sip-tab-universe",
+    "bitmeup.initportalclient",
+    "si_tpl.startportal",
+    'id="bitmeup.login.email"',
+    "id='bitmeup.login.email'",
+)
+
+
+def is_portal_redirect_url(url: str) -> bool:
+    """Return True when a frame URL left `indexInternal.es` for BitMeUp landing, logout, or portal entry."""
+    url_low = str(url or "").strip().lower()
+    if not url_low or "indexinternal.es" in url_low or "fleeterr." in url_low or "indexgame.es" in url_low:
+        return False
+    if "spaceinvasion.bitmeup.com" in url_low or "bitmeup.com" in url_low:
+        if "action=externallogin" in url_low or "action=logout" in url_low or "/login" in url_low:
+            return True
+        path_part = url_low.split("://", 1)[-1].split("?", 1)[0].split("#", 1)[0]
+        if path_part.rstrip("/").endswith(("spaceinvasion.bitmeup.com", "bitmeup.com", "/index.es", "/index.php")):
+            return True
+    return False

@@ -778,6 +778,7 @@ export interface StrategyConfigData {
   recycle_hit_price_enabled?: boolean;
   open_price_night_pricing?: boolean;
   event_calendar_enabled?: boolean;
+  advent_calendar_auto_open?: boolean;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
@@ -4274,6 +4275,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": false
         },
         {
+          "key": "advent_calendar_auto_open",
+          "id": "cfg-advent_calendar_auto_open",
+          "title": "Auto-Open Daily Advent Calendar Doors",
+          "boundsLabel": "default: On",
+          "description": "Detects clickable Advent Calendar doors (xmasCalender=<N>) during existing internalHome reads without extra page views. When On (default) and no hostile attack alert, gate, or probation is active, Commander opens the next unopened door targeting the empire Hub or another normal planet with warehouse headroom, records the reward, and emits a bell notification (zero Urplasma). Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "merchant_auto",
           "id": "cfg-merchant_auto",
           "title": "Auto Merchant Trades",
@@ -4695,6 +4705,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_auto_claim",
     "inbox_sweep_hour_utc",
     "inbox_sweep_delete_personal",
+    "advent_calendar_auto_open",
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
@@ -4767,6 +4778,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "inbox_sweep_delete_personal",
+    "advent_calendar_auto_open",
     "merchant_auto",
     "merchant_recipe_balance",
     "browser_fresh_login_on_restart",

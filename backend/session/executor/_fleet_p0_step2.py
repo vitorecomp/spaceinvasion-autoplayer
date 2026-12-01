@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import WebDriverException
 
-from backend.core import catalog
 from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction
 from backend.parsing.models import Resources
@@ -15,6 +14,7 @@ from backend.session.client._protocols import WebElementLike
 from backend.session.executor._fleet_errors import pick_send_fleet_form_css
 from backend.session.executor._fleet_p0_fast import (
     BatchedOutcome,
+    extract_clickable_element,
     norm_num_str,
     wait_complete_frame_fallback_once,
 )
@@ -25,6 +25,7 @@ from backend.session.executor._fleet_p0_js import (
     STEP2_BATCH_READBACK_JS as _STEP2_BATCH_READBACK_JS,
 )
 from backend.session.executor._fleet_radio import match_mission_radio
+from backend.session.executor._fleet_step2_cargo import resolve_step2_batch_cargo_spec
 from backend.session.executor._fleet_step2_speed import _parse_option_pct
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult
@@ -122,6 +123,46 @@ def maybe_wait_complete_step2_html(
     return send_html, send_soup
 
 
+def _validate_step2_readback(
+    action: PlannedAction,
+    read_resp: Mapping[str, object],
+    *,
+    speed_spec: Mapping[str, str] | None,
+    cargo_spec: Mapping[str, Mapping[str, str]],
+    require_visible: bool,
+    mission_label: str,
+) -> BatchedOutcome:
+    if require_visible and cargo_spec and not bool(read_resp.get("cargo_visible")):
+        return BatchedOutcome("fallback")
+    if not bool(read_resp.get("radio_checked")):
+        msg = f"Aborted: Step 2 {mission_label} mission radio readback unchecked; refusing to launch."
+        return BatchedOutcome(
+            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
+        )
+    if speed_spec is not None and str(read_resp.get("speed_value") or "").strip() != speed_spec["value"]:
+        msg = (
+            f"Aborted: Step 2 {mission_label} speed readback mismatch "
+            f"(expected={speed_spec['value']!r}, actual={read_resp.get('speed_value')!r}); refusing to launch."
+        )
+        return BatchedOutcome(
+            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
+        )
+
+    raw_cargo_rb: object = read_resp.get("cargo")
+    actual_cargo: Mapping[str, object] = raw_cargo_rb if isinstance(raw_cargo_rb, Mapping) else {}
+    cargo_diffs = {
+        rk: (entry["value"], norm_num_str(actual_cargo.get(rk)))
+        for rk, entry in cargo_spec.items()
+        if norm_num_str(actual_cargo.get(rk)) != entry["value"]
+    }
+    if cargo_diffs:
+        msg = f"Aborted: Step 2 {mission_label} cargo readback mismatch ({cargo_diffs}); refusing to launch."
+        return BatchedOutcome(
+            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
+        )
+    return BatchedOutcome("ok", submit_el=extract_clickable_element(read_resp.get("launch_el")))
+
+
 def try_fast_step2_batch(
     client: BrowserClientLike,
     action: PlannedAction,
@@ -132,8 +173,13 @@ def try_fast_step2_batch(
     cargo_resources: Resources | None,
     speed_pct: int | None,
     available_cargo_inputs: Mapping[str, str],
+    launch_css: str = "",
+    is_p0_fast: bool = True,
+    require_visible: bool = False,
 ) -> BatchedOutcome:
     """Execute batched JS Step 2 fill + single readback check; abort on cargo/mission mismatch."""
+    if mission_kind == "COLONIZE-RK":
+        return BatchedOutcome("fallback")
     radio_tags = (
         send_soup.select(f'{form_css} input[type="radio"]') if form_css else send_soup.select('input[type="radio"]')
     )
@@ -153,24 +199,28 @@ def try_fast_step2_batch(
         if speed_spec is None:
             return BatchedOutcome("fallback")
 
-    cargo_spec: dict[str, dict[str, str]] = {}
-    if cargo_resources is not None and not cargo_resources.is_zero():
-        if not available_cargo_inputs:
-            return BatchedOutcome("fallback")
-        cargo_pairs = (
-            ("pig_iron", cargo_resources.pig_iron),
-            ("metal", cargo_resources.metal),
-            ("kryptonite", cargo_resources.kryptonite),
-            ("spice", cargo_resources.spice),
-        )
-        for rk, raw_val in cargo_pairs:
-            if int(raw_val) > 0 and rk in available_cargo_inputs:
-                cargo_spec[rk] = {
-                    "name": available_cargo_inputs[rk],
-                    "value": str(max(0, catalog.cap_json_int(int(raw_val)))),
-                }
+    eff_cargo = (
+        cargo_resources if mission_kind in ("TRANSPORT", "TELEPORT", "COLONIZE", "COLONIZE-RK", "ESCAPE") else None
+    )
+    cargo_spec = resolve_step2_batch_cargo_spec(
+        send_soup,
+        form_css,
+        eff_cargo,
+        available_cargo_inputs,
+        is_escape=(mission_kind == "ESCAPE"),
+        require_visible=require_visible,
+    )
+    if cargo_spec is None:
+        return BatchedOutcome("fallback")
 
-    spec = {"form_css": form_css, "radio": radio_spec, "speed": speed_spec, "cargo": cargo_spec}
+    spec = {
+        "form_css": form_css,
+        "radio": radio_spec,
+        "speed": speed_spec,
+        "cargo": cargo_spec,
+        "require_visible": bool(require_visible),
+        "launch_css": launch_css,
+    }
     try:
         fill_resp = client.driver.execute_script(_STEP2_BATCH_FILL_JS, spec)
     except WebDriverException:
@@ -185,33 +235,15 @@ def try_fast_step2_batch(
     if not isinstance(read_resp, Mapping) or not read_resp.get("ok"):
         return BatchedOutcome("fallback")
 
-    if not bool(read_resp.get("radio_checked")):
-        msg = "Aborted: Step 2 Escape mission radio readback unchecked; refusing to launch."
-        return BatchedOutcome(
-            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
-        )
-    if speed_spec is not None and str(read_resp.get("speed_value") or "").strip() != speed_spec["value"]:
-        msg = (
-            f"Aborted: Step 2 Escape speed readback mismatch "
-            f"(expected={speed_spec['value']!r}, actual={read_resp.get('speed_value')!r}); refusing to launch."
-        )
-        return BatchedOutcome(
-            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
-        )
-
-    raw_cargo_rb: object = read_resp.get("cargo")
-    actual_cargo: Mapping[str, object] = raw_cargo_rb if isinstance(raw_cargo_rb, Mapping) else {}
-    cargo_diffs = {
-        rk: (entry["value"], norm_num_str(actual_cargo.get(rk)))
-        for rk, entry in cargo_spec.items()
-        if norm_num_str(actual_cargo.get(rk)) != entry["value"]
-    }
-    if cargo_diffs:
-        msg = f"Aborted: Step 2 Escape cargo readback mismatch ({cargo_diffs}); refusing to launch."
-        return BatchedOutcome(
-            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
-        )
-    return BatchedOutcome("ok")
+    mission_label = "Escape" if (is_p0_fast or mission_kind == "ESCAPE") else mission_kind
+    return _validate_step2_readback(
+        action,
+        read_resp,
+        speed_spec=speed_spec,
+        cargo_spec=cargo_spec,
+        require_visible=require_visible,
+        mission_label=mission_label,
+    )
 
 
 def prepare_step2_fast_or_fallback(
@@ -225,8 +257,11 @@ def prepare_step2_fast_or_fallback(
     cargo_resources: Resources | None,
     speed_pct: int | None,
     available_cargo_inputs: Mapping[str, str],
-) -> tuple[str, str | None, ExecutionResult | None]:
-    """Run P0 Step 2 batched JS fill/readback; on failure before launch wait `complete` once."""
+    launch_css: str = "",
+    is_p0_fast: bool = True,
+    require_visible: bool = False,
+) -> tuple[str, str | None, WebElementLike | None, ExecutionResult | None]:
+    """Run Step 2 batched JS fill/readback; on P0 failure before launch wait `complete` once."""
     res = try_fast_step2_batch(
         client,
         action,
@@ -236,12 +271,17 @@ def prepare_step2_fast_or_fallback(
         cargo_resources=cargo_resources,
         speed_pct=speed_pct,
         available_cargo_inputs=available_cargo_inputs,
+        launch_css=launch_css,
+        is_p0_fast=is_p0_fast,
+        require_visible=require_visible,
     )
     if res.status != "fallback":
-        return res.status, None, res.abort_result
+        return res.status, None, res.submit_el, res.abort_result
+    if not is_p0_fast:
+        return "fallback", None, None, None
     ctx.add_fallback_notice("P0 Step 2 fast path unavailable; falling back to standard DOM fill once.")
     html_complete = wait_complete_frame_fallback_once(client, expected_action="internalSendFleet")
-    return "fallback", (html_complete if html_complete.strip() else None), None
+    return "fallback", (html_complete if html_complete.strip() else None), None, None
 
 
 def build_launch_css(form_css: str) -> str:
@@ -268,9 +308,11 @@ def run_step2_fast_phase(
     cargo_resources: Resources | None,
     speed_pct: int | None,
     available_cargo_inputs: Mapping[str, str],
-) -> tuple[bool, str, BeautifulSoup, str, str, ExecutionResult | None]:
-    """Run P0 Step 2 fast batch/readback; on fallback return updated Step 2 DOM/selectors."""
-    st2, re_html2, f_abort2 = prepare_step2_fast_or_fallback(
+    is_p0_fast: bool = True,
+    require_visible: bool = False,
+) -> tuple[bool, str, BeautifulSoup, str, str, WebElementLike | None, ExecutionResult | None]:
+    """Run Step 2 fast batch/readback; on fallback return updated Step 2 DOM/selectors."""
+    st2, re_html2, launch_el, f_abort2 = prepare_step2_fast_or_fallback(
         ctx,
         client,
         action,
@@ -280,17 +322,20 @@ def run_step2_fast_phase(
         cargo_resources=cargo_resources,
         speed_pct=speed_pct,
         available_cargo_inputs=available_cargo_inputs,
+        launch_css=launch_css,
+        is_p0_fast=is_p0_fast,
+        require_visible=require_visible,
     )
     if f_abort2 is not None:
-        return False, send_html, send_soup, form_css, launch_css, f_abort2
+        return False, send_html, send_soup, form_css, launch_css, None, f_abort2
     if st2 == "ok":
-        return True, send_html, send_soup, form_css, launch_css, None
+        return True, send_html, send_soup, form_css, launch_css, launch_el, None
     if re_html2 is not None:
         send_html = re_html2
         send_soup = BeautifulSoup(send_html, "html.parser")
         form_css = pick_send_fleet_form_css(send_soup)
         launch_css = build_launch_css(form_css)
-    return False, send_html, send_soup, form_css, launch_css, None
+    return False, send_html, send_soup, form_css, launch_css, None, None
 
 
 __all__ = [

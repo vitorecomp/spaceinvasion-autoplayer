@@ -25,6 +25,9 @@ from backend.session.client._frames_inspect import (
 from backend.session.client._frames_p0_fast import (
     FRAME_PROBE_JS,
     HF_SID_JS,
+    get_tracked_frame,
+    is_frame_switch_recovery_error,
+    mark_tracked_frame,
     recover_nav_timeout,
 )
 from backend.session.client._frames_p0_fast import (
@@ -44,8 +47,6 @@ from backend.session.limiter import RateLimitError
 _LOGGER = logging.getLogger(__name__)
 _SID_QUERY_RE: re.Pattern[str] = re.compile(r"\bsid=([0-9a-zA-Z_-]+)")
 _SID_CLEAN_RE: re.Pattern[str] = re.compile(r"(?:sid=)?[0-9a-zA-Z_-]+", re.IGNORECASE)
-_FRAME_PROBE_JS = FRAME_PROBE_JS
-_HF_SID_JS = HF_SID_JS
 
 
 class FrameNavigator:
@@ -56,12 +57,16 @@ class FrameNavigator:
         self._guards = guards
 
     def switch_frame_impl(self, frame_id: str) -> None:
+        if get_tracked_frame(self._state) == frame_id:
+            return
         refresh_fn = self._state.hooks.read_planets_overview if self._state.hooks else (lambda **_kw: None)
 
         def _switch() -> None:
+            mark_tracked_frame(self._state, None)
             with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
                 self._state.driver.switch_to.frame(self._state.driver.find_element(By.ID, frame_id))
+            mark_tracked_frame(self._state, frame_id)
 
         self._guards.run_with_cached_shell_frame_recovery(frame_id, _switch, refresh_planets_fn=refresh_fn)
 
@@ -71,12 +76,32 @@ class FrameNavigator:
             return
         self.switch_frame_impl(frame_id)
 
+    def _exec_with_frame_retry(self, frame_id: str, script: str, *args: object, check_fid: bool = False) -> object:
+        was_cached = get_tracked_frame(self._state) == frame_id
+        self.switch_frame(frame_id)
+        for attempt in range(2):
+            try:
+                res = self._state.driver.execute_script(script, *args)
+            except SELENIUM_NAV_ERRORS as exc:
+                if attempt == 0 and was_cached and is_frame_switch_recovery_error(exc):
+                    mark_tracked_frame(self._state, None)
+                    self.switch_frame(frame_id)
+                    was_cached = False
+                    continue
+                raise
+            fid = res.get("fid") if (check_fid and attempt == 0 and isinstance(res, dict)) else None
+            if isinstance(fid, str) and fid and fid != frame_id:
+                mark_tracked_frame(self._state, None)
+                self.switch_frame(frame_id)
+                continue
+            return res
+        return None
+
     def mark_frame_navigation(self, frame_id: str) -> str:
         token = secrets.token_hex(6)
         with dom_ipc_scope():
-            self.switch_frame(frame_id)
             try:
-                self._state.driver.execute_script("window.__siNavToken = arguments[0];", token)
+                self._exec_with_frame_retry(frame_id, "window.__siNavToken = arguments[0];", token)
             except SELENIUM_NAV_ERRORS as exc:
                 _LOGGER.debug("Setting __siNavToken failed on %s: %s", frame_id, exc)
         return token
@@ -91,10 +116,8 @@ class FrameNavigator:
         self.recover_renderer_timeout_impl()
 
     def _probe_frame_state_with_nav(self, frame_id: str) -> tuple[object, str, object, Mapping[str, object] | None]:
-        self.switch_frame(frame_id)
-        probe: object = None
         try:
-            probe = self._state.driver.execute_script(_FRAME_PROBE_JS)
+            probe = self._exec_with_frame_retry(frame_id, FRAME_PROBE_JS, check_fid=True)
         except SELENIUM_NAV_ERRORS as probe_exc:
             if is_renderer_timeout(probe_exc):
                 raise
@@ -163,7 +186,7 @@ class FrameNavigator:
     def _extract_sid_from_hauptframe(self) -> str:
         try:
             self.switch_frame("F_Hauptframe")
-            hf_sid = self._state.driver.execute_script(_HF_SID_JS)
+            hf_sid = self._state.driver.execute_script(HF_SID_JS)
         except SELENIUM_NAV_ERRORS:
             return ""
         if not isinstance(hf_sid, str) or not hf_sid.strip():
@@ -223,7 +246,9 @@ class FrameNavigator:
     def build_internal_url_impl(self, query: str) -> str:
         base_href = ""
         with dom_ipc_scope():
-            for frame_id in ("F_Hauptframe", "F_Navi"):
+            cur = get_tracked_frame(self._state)
+            order = (cur, "F_Hauptframe", "F_Navi") if cur in ("F_Navi", "F_Hauptframe") else ("F_Hauptframe", "F_Navi")
+            for frame_id in dict.fromkeys(order):
                 try:
                     self.switch_frame(frame_id)
                     href = str(self._state.driver.execute_script("return String(location.href || '');") or "")
@@ -276,6 +301,7 @@ class FrameNavigator:
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
+                    mark_tracked_frame(self._state, None)
                     with nav_wait_scope(kind_lbl, clock_fn=client_monotonic) as nav_st:
                         landed = recover_nav_timeout(
                             self, frame_id, expected_action, nav_exc, attempt, nav_token, "loading"
@@ -318,12 +344,14 @@ class FrameNavigator:
                                     self._state.driver.execute_script("arguments[0].click();", link)
                             break
                         except StaleElementReferenceException:
+                            mark_tracked_frame(self._state, None)
                             if click_attempt >= 1:
                                 raise
                     return self.wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_token)
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     raise
                 except SELENIUM_NAV_ERRORS as nav_exc:
+                    mark_tracked_frame(self._state, None)
                     with nav_wait_scope(action, clock_fn=client_monotonic) as nav_st:
                         landed = recover_nav_timeout(
                             self, "F_Hauptframe", action, nav_exc, attempt, nav_token, "navigating to"

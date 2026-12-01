@@ -115,6 +115,14 @@ class ClientCompatMixin:
         self._state.last_home_daily_bonus_info = value
 
     @property
+    def last_home_advent_status(self) -> object | None:
+        return self._state.last_home_advent_status
+
+    @last_home_advent_status.setter
+    def last_home_advent_status(self, value: object | None) -> None:
+        self._state.last_home_advent_status = value
+
+    @property
     def last_observed_urplasma_balance(self) -> int | None:
         return self._state.last_observed_urplasma_balance
 

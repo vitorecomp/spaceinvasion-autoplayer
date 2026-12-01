@@ -17,7 +17,7 @@ from backend.core.page_purpose import note_requested_page
 from backend.core.page_timing import begin_page_load, timed_deliberate_sleep
 from backend.parsing.fleet_page import extract_internal_fleet_planet_coords, parse_internal_fleet_slot_status
 from backend.parsing.models import GameState
-from backend.session.client._protocols import WebElementLike
+from backend.session.client._protocols import WebElementLike, supports_direct_dom_selectors
 from backend.session.executor._dom import mark_frame_nav, safe_click, set_text_input_value, timed_nav_safe_click
 from backend.session.executor._escape_fuel_ops import (
     refresh_step1_live_ships,
@@ -67,12 +67,7 @@ def mismatch_abort_result(
         return build_mismatch_abort_result(ctx, action, mismatch_pid, fleet_origin=True)
     msg = f"Aborted: active planet is {mismatch_pid}, not requested origin {catalog.fmt_compact_int(action.planet_id)}."
     return ExecutionResult(
-        executed=False,
-        dry_run=False,
-        action=action,
-        message=msg,
-        observed_active_planet_id=mismatch_pid,
-        observed_active_planet_confirmed=True,
+        False, False, action, msg, observed_active_planet_id=mismatch_pid, observed_active_planet_confirmed=True
     )
 
 
@@ -156,6 +151,19 @@ def _record_observed_from_fleet_html(ctx: ExecutorContext, state: GameState, fle
     return obs_planet.planet_id
 
 
+def _open_internal_fleet_html(
+    navigate_and_select_fn: NavigateAndSelectFn,
+    client: BrowserClientLike,
+    state: GameState,
+    planet_id: int,
+    *,
+    confirmed: bool,
+) -> str:
+    return normalize_nav_html(
+        navigate_and_select_fn(client, state, "internalFleet", planet_id, active_planet_confirmed=confirmed)
+    )
+
+
 def ensure_fleet_origin_planet(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -167,27 +175,15 @@ def ensure_fleet_origin_planet(
 ) -> tuple[str, bool, ExecutionResult | None]:
     """Navigate to `internalFleet` on `action.planet_id`, reconfirming on multi-planet mismatch."""
     did_force_reconfirm = not active_planet_confirmed
-    fleet_html = normalize_nav_html(
-        navigate_and_select_fn(
-            client,
-            state,
-            "internalFleet",
-            action.planet_id,
-            active_planet_confirmed=active_planet_confirmed,
-        )
+    fleet_html = _open_internal_fleet_html(
+        navigate_and_select_fn, client, state, action.planet_id, confirmed=active_planet_confirmed
     )
     if len(state.planets) > 1 and ctx.last_planet_mismatch_case is None:
         obs_pid = _record_observed_from_fleet_html(ctx, state, fleet_html)
         if obs_pid is not None and obs_pid != action.planet_id and not did_force_reconfirm:
             did_force_reconfirm = True
-            fleet_html = normalize_nav_html(
-                navigate_and_select_fn(
-                    client,
-                    state,
-                    "internalFleet",
-                    action.planet_id,
-                    active_planet_confirmed=False,
-                )
+            fleet_html = _open_internal_fleet_html(
+                navigate_and_select_fn, client, state, action.planet_id, confirmed=False
             )
             _record_observed_from_fleet_html(ctx, state, fleet_html)
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
@@ -210,22 +206,9 @@ def _handle_missing_step1_ships(
     build_updated_state_fn: BuildUpdatedStateFn,
 ) -> tuple[Step1Dom | None, tuple[int, int] | None, bool, ExecutionResult | None]:
     slots_full = slot_status is not None and slot_status[1] >= slot_status[0]
-    if (
-        not slots_full
-        and not did_force_reconfirm
-        and ctx.last_planet_mismatch_case is None
-        and len(state.planets) > 1
-        and attempt == 0
-    ):
-        re_html = normalize_nav_html(
-            navigate_and_select_fn(
-                client,
-                state,
-                "internalFleet",
-                action.planet_id,
-                active_planet_confirmed=False,
-            )
-        )
+    can_retry = not slots_full and not did_force_reconfirm and ctx.last_planet_mismatch_case is None
+    if can_retry and len(state.planets) > 1 and attempt == 0:
+        re_html = _open_internal_fleet_html(navigate_and_select_fn, client, state, action.planet_id, confirmed=False)
         mismatch_retry = confirmed_mismatch_pid(ctx, action.planet_id)
         if mismatch_retry is not None:
             return None, slot_status, True, mismatch_abort_result(action, mismatch_retry, ctx=ctx)
@@ -290,6 +273,30 @@ def _populate_step1_attempt(
     return False, dom, cur_ships, slot_status, did_force_reconfirm, None
 
 
+def _click_step1_continue(
+    ctx: ExecutorContext,
+    client: BrowserClientLike,
+    dom: Step1Dom,
+    fast_submit_el: WebElementLike | None,
+    *,
+    paced1: bool,
+    nav_token1: str | None,
+) -> tuple[str | None, bool]:
+    cont_btn = fast_submit_el or client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
+    if not paced1:
+        note_requested_page("internalSendFleet")
+        nav_token1 = pace_and_mark_nav(ctx, client, page_kind="internalSendFleet")
+        paced1 = True
+    timed_nav_safe_click(
+        client,
+        cont_btn,
+        page_kind="internalSendFleet",
+        clock_fn=ctx.clock,
+        already_scrolled=(fast_submit_el is not None),
+    )
+    return nav_token1, paced1
+
+
 def submit_step1_form(
     ctx: ExecutorContext,
     client: BrowserClientLike,
@@ -315,22 +322,20 @@ def submit_step1_form(
     sync_eff_ships_out(eff_ships_out, cur_ships)
     slot_status = parse_internal_fleet_slot_status(fleet_html)
     if all_docked_on_dispatch and not cur_ships:
-        return (
-            None,
-            slot_status,
-            ExecutionResult(False, False, action, f"Aborted: no stationed mobile ships on [{coords_s}]."),
-        )
+        msg = f"Aborted: no stationed mobile ships on [{coords_s}]."
+        return None, slot_status, ExecutionResult(False, False, action, msg)
     dom = parse_step1_dom(fleet_html)
     client._switch_frame("F_Hauptframe")
     nav_token1: str | None = None
-    paced1, use_fast_p0, did_fallback = False, (is_p0_escape_fast_active() and mission_kind == "ESCAPE"), False
+    is_p0_fast = is_p0_escape_fast_active() and mission_kind == "ESCAPE"
+    paced1, use_batch_js, did_fallback = False, (is_p0_fast or supports_direct_dom_selectors(client.driver)), False
 
     for attempt in range(2):
         try:
             with p0_escape_fast_scope(False) if did_fallback else contextlib.nullcontext():
-                fast_ok = False
-                if use_fast_p0:
-                    fast_ok, dom, cur_ships, f_abort = run_step1_fast_phase(
+                fast_ok, fast_submit_el = False, None
+                if use_batch_js:
+                    fast_ok, dom, cur_ships, fast_submit_el, f_abort = run_step1_fast_phase(
                         ctx,
                         client,
                         action,
@@ -342,11 +347,13 @@ def submit_step1_form(
                         is_asteroid=is_asteroid,
                         all_docked_on_dispatch=all_docked_on_dispatch,
                         eff_ships_out=eff_ships_out,
+                        mission_kind=mission_kind,
+                        is_p0_fast=is_p0_fast,
                     )
                     if f_abort is not None:
                         return None, slot_status, f_abort
                     if not fast_ok:
-                        use_fast_p0, did_fallback = False, True
+                        use_batch_js, did_fallback = False, (did_fallback or is_p0_fast)
                 if not fast_ok:
                     should_retry, dom, cur_ships, slot_status, did_force_reconfirm, step_abort = (
                         _populate_step1_attempt(
@@ -375,12 +382,9 @@ def submit_step1_form(
                         return None, slot_status, step_abort
                     if should_retry:
                         continue
-                cont_btn = client.driver.find_element(By.CSS_SELECTOR, dom.step1_submit_css)
-                if not paced1:
-                    note_requested_page("internalSendFleet")
-                    nav_token1 = pace_and_mark_nav(ctx, client, page_kind="internalSendFleet")
-                    paced1 = True
-                timed_nav_safe_click(client, cont_btn, page_kind="internalSendFleet", clock_fn=ctx.clock)
+                nav_token1, paced1 = _click_step1_continue(
+                    ctx, client, dom, fast_submit_el, paced1=paced1, nav_token1=nav_token1
+                )
                 return nav_token1, slot_status, None
         except WebDriverException as exc:
             err_res = map_step1_submit_exception(client, action, exc, attempt=attempt)

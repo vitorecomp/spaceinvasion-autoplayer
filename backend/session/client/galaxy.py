@@ -255,6 +255,7 @@ class GalaxyNavigator:
 
         eff_gal = ((gal_arg - 1) % max_gal) + 1 if (max_gal > 0 and gal_arg > max_gal) else gal_arg
         if pace:
+            begin_page_load("galaxy_step")
             self._state.pace(priority=priority)
 
         landed = False

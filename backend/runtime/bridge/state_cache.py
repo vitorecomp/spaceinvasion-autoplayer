@@ -8,9 +8,9 @@ import time
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_timing import flush_active_page_load
+from backend.runtime.bridge._advent_state import observe_advent_client_snapshot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
-from backend.runtime.bridge._helpers import GalaxyScanInProgressError
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._hostile_watch import (
@@ -19,20 +19,23 @@ from backend.runtime.bridge._hostile_watch import (
     record_hostile_watch_and_alerts,
     update_home_freshness_after_record,
 )
-from backend.runtime.bridge._lock_hold_meter import browser_lock_context
 from backend.runtime.bridge._lock_timing import (
     note_state_read_end,
-    note_state_read_plan,
     note_state_read_start,
     timed_state_phase,
 )
 from backend.runtime.bridge._p0_deferred_persist import flush_p0_deferred_if_eager, flush_p0_deferred_persist
-from backend.runtime.bridge._restart_priority import raise_if_get_state_uncached_hold, raise_if_restart_priority_hold
-from backend.runtime.bridge._runtime_stats_flush import record_first_browser_call_for_ctx, track_get_state_timing
+from backend.runtime.bridge._post_sync_runner import (
+    is_post_snapshot_syncs_deferred,
+    run_live_state_fetch_locked,
+    run_split_get_state_cycle,
+)
+from backend.runtime.bridge._restart_priority import raise_if_get_state_uncached_hold
+from backend.runtime.bridge._runtime_stats_flush import track_get_state_timing
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge._stacking_check import maybe_record_client_stacking_reading
-from backend.runtime.bridge._state_fast_cache import build_fast_serialized_state, get_state_lock_scopes
-from backend.runtime.bridge._state_freshness import should_fetch_expired_research, should_fetch_home_page
+from backend.runtime.bridge._state_fast_cache import build_fast_serialized_state
+from backend.runtime.bridge._state_freshness import should_fetch_home_page
 from backend.runtime.bridge._state_helpers import (
     build_universe_research_max,
     commit_recorded_state_metadata,
@@ -40,7 +43,6 @@ from backend.runtime.bridge._state_helpers import (
     notify_snapshot_client_hooks,
     refresh_raid_targets_for_ctx,
     resolve_get_state_cache_hit,
-    resolve_state_read_plan,
     run_post_snapshot_syncs,
     sync_observed_active_planet_for_ctx,
 )
@@ -50,12 +52,10 @@ from backend.runtime.bridge._state_offers import (
     merge_cached_offers_into_state,
     refresh_cached_economy_for_ctx,
 )
-from backend.runtime.bridge._tick_sync_budget import run_live_state_fetch_locked
 from backend.runtime.bridge.lifecycle import BridgeLifecycleService
 from backend.runtime.bridge.planet_names import PlanetNameService
-from backend.runtime.bridge.universe_guard import raise_if_automation_blocked, verify_or_stamp_live_universe
+from backend.runtime.bridge.universe_guard import verify_or_stamp_live_universe
 from backend.runtime.bridge.urplasma_status import sync_urplasma_client_balance, sync_urplasma_from_snapshot
-from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient
 
 
@@ -158,10 +158,21 @@ class StateCacheService:
                 on_note_building_upgrades=self._on_note_building_upgrades,
             )
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)
+            observe_advent_client_snapshot(self._ctx, client, state=raw_snap)
             maybe_record_client_stacking_reading(self._ctx, client, state=raw_snap)
             sync_urplasma_client_balance(self._ctx, client)
-        with timed_state_phase("post_syncs_s"):
-            run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
+        if is_post_snapshot_syncs_deferred():
+            from backend.runtime.bridge._intel_messages_ops import record_session_main_window_handle
+
+            try:
+                if (drv := client.driver) is not None and (cur_u := str(drv.current_url or "")):
+                    self._ctx.last_url = cur_u
+            except AttributeError:
+                pass
+            record_session_main_window_handle(self._ctx, client)
+        else:
+            with timed_state_phase("post_syncs_s"):
+                run_post_snapshot_syncs(self._ctx, client, raw_snap, priority=priority)
         flush_active_page_load()
         return raw_snap
 
@@ -189,11 +200,7 @@ class StateCacheService:
         return enrich_raid_target_rows(self._ctx, rows)
 
     def refresh_raid_targets_locked(
-        self,
-        *,
-        limit: int | None = None,
-        debris_limit: int = 200,
-        state_override: GameState | None = None,
+        self, *, limit: int | None = None, debris_limit: int = 200, state_override: GameState | None = None
     ) -> tuple[dict[str, object], ...]:
         """Load, enrich, and rank reachable raid/spy/debris/colony targets."""
         return refresh_raid_targets_for_ctx(
@@ -306,7 +313,7 @@ class StateCacheService:
             )
 
     def get_state(self, *, include_buildings: bool = True) -> dict[str, object]:
-        """Return fresh or cached game state (acquiring browser lock only when a live refresh is needed)."""
+        """Return fresh or cached game state (releasing `ctx.lock` between snapshot read and post-syncs)."""
         ctx = self._ctx
         flush_p0_deferred_persist(ctx)
         raise_if_get_state_uncached_hold(
@@ -315,51 +322,28 @@ class StateCacheService:
         note_state_read_start(ctx.page_limiter, include_buildings=include_buildings)
         with track_get_state_timing(ctx):
             try:
-                with get_state_lock_scopes(ctx), browser_lock_context("get_state"), ctx.tracked_browser_lock:
-                    raise_if_automation_blocked(ctx)
-                    if ctx.bot_control.get("login_blocked"):
-                        fallback = "Log in / join universe in the browser, then Resume."
-                        raise SpaceInvasionAuthError(str(ctx.bot_control.get("login_message") or fallback))
-                    ctx.raise_if_rate_limited()
-                    if self._on_is_galaxy_scan_blocking is not None and self._on_is_galaxy_scan_blocking():
-                        if ctx.last_state is not None:
-                            return self._serialize_enriched_state(
-                                self.refresh_cached_economy(ctx.last_state), sweep_in_progress=True
-                            )
-                        msg_fn = self._on_galaxy_scan_busy_msg
-                        raise GalaxyScanInProgressError(msg_fn() if msg_fn is not None else "Galaxy scan in progress.")
-                    if ctx.last_state is None:
-                        ctx.active_planet_confirmed, ctx.last_home_fetched, ctx.last_home_at = False, False, None
-                    now = time.monotonic()
-                    can_hit, safety_lab_pid = resolve_get_state_cache_hit(
-                        ctx, include_buildings=include_buildings, now=now, home_fresh=self.is_home_fresh(now)
-                    )
-                    if can_hit and ctx.last_state is not None:
-                        return self._serialize_enriched_state(self.refresh_cached_economy(ctx.last_state))
-                    raise_if_restart_priority_hold(ctx, cmd_name="get_state", latch_if_blocked=False)
-                    eff_buildings, eff_home, need_research, need_shipyard, fast_resume, permit = (
-                        resolve_state_read_plan(ctx, include_buildings=include_buildings, now=now)
-                    )
-                    note_state_read_plan(
-                        cache_hit=False,
-                        include_buildings=eff_buildings,
-                        need_research=need_research,
-                        need_shipyard=need_shipyard,
-                        include_home=eff_home,
-                    )
-                    expired_lab_pid = should_fetch_expired_research(ctx, now_mono=now) if need_research else None
-                    eff_research_pid = safety_lab_pid if safety_lab_pid is not None else expired_lab_pid
-                    merged = self._fetch_live_state_locked(
-                        include_buildings=eff_buildings,
-                        include_home=eff_home,
-                        need_research=need_research,
-                        need_shipyard=need_shipyard,
-                        fast_resume=fast_resume,
-                        post_gate_permit=permit,
-                        research_planet_id=eff_research_pid if need_research else None,
-                    )
-                    state_resp = self._serialize_enriched_state(merged)
-                if self._on_maybe_trigger_ai_drift_replan is not None and not has_active_hostile_attack(merged):
+                state_resp, merged = run_split_get_state_cycle(
+                    ctx,
+                    include_buildings=include_buildings,
+                    is_home_fresh_fn=self.is_home_fresh,
+                    refresh_cached_economy_fn=self.refresh_cached_economy,
+                    serialize_enriched_state_fn=self._serialize_enriched_state,
+                    read_snapshot_fn=self.read_snapshot,
+                    sync_spio_fn=self._on_sync_spio_if_unread,
+                    record_state_fn=self.record_state,
+                    persist_runtime_fn=self._lifecycle.persist_runtime_state,
+                    on_antibot_pause=self._lifecycle.record_antibot_pause,
+                    on_publish_snapshot=self._on_publish_snapshot,
+                    on_is_galaxy_scan_blocking=self._on_is_galaxy_scan_blocking,
+                    on_galaxy_scan_busy_msg=self._on_galaxy_scan_busy_msg,
+                    monotonic_fn=time.monotonic,
+                    resolve_cache_hit_fn=resolve_get_state_cache_hit,
+                )
+                if (
+                    merged is not None
+                    and self._on_maybe_trigger_ai_drift_replan is not None
+                    and not has_active_hostile_attack(merged)
+                ):
                     self._on_maybe_trigger_ai_drift_replan()
                 return state_resp
             finally:
@@ -376,7 +360,6 @@ class StateCacheService:
         post_gate_permit: PostGateSyncPermit | None = None,
         research_planet_id: int | None = None,
     ) -> GameState:
-        record_first_browser_call_for_ctx(self._ctx, command_fallback="get_state")
         return run_live_state_fetch_locked(
             self._ctx,
             include_buildings=include_buildings,

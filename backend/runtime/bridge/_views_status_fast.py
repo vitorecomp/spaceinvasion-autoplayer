@@ -13,6 +13,7 @@ from backend.core.config import StrategyConfig
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
 from backend.core.model import GameState
 from backend.planner.starbase_program import summarize_starbases
+from backend.runtime.bridge._advent_state import get_advent_calendar_mem_status, has_advent_mem_status
 from backend.runtime.bridge._alien_status import get_alien_mem_status, has_alien_mem_status
 from backend.runtime.bridge._browser_restart_status import build_browser_restart_status
 from backend.runtime.bridge._context import BridgeContext
@@ -196,6 +197,7 @@ def _fill_missing_published_sections(ctx: BridgeContext, merged: dict[str, objec
             _STARBASES_CACHE[ctx] = (st, cfg, ai_sum, sb)
         merged["starbases"] = sb
     for key, fn in (
+        ("advent_calendar", get_advent_calendar_mem_status),
         ("space_pass_status", get_space_pass_mem_status),
         ("specialization", get_specialization_mem_status),
         ("alien_status", get_alien_mem_status),
@@ -241,6 +243,8 @@ def _build_live_overlay(
         "novnc_url": ctx.novnc_url,
         "status_snapshot_age_seconds": age_s,
     }
+    if has_advent_mem_status(ctx):
+        overlay["advent_calendar"] = get_advent_calendar_mem_status(ctx, sanitize=False)
     if has_alien_mem_status(ctx):
         overlay["alien_status"] = get_alien_mem_status(ctx)
     if has_merchant_mem_status(ctx):
@@ -313,6 +317,7 @@ def assemble_bot_status_fast(
             "transmitter_status": dict(ctx.transmitter_state_mem),
             "building_upgrades": dict(ctx.building_upgrade_state_mem),
             "synth_status": dict(ctx.synth_state_mem),
+            "advent_calendar": get_advent_calendar_mem_status(ctx, sanitize=False),
             "space_pass_status": get_space_pass_mem_status(ctx),
             "specialization": get_specialization_mem_status(ctx),
             "alien_status": get_alien_mem_status(ctx),
