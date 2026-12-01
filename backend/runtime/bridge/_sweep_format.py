@@ -12,6 +12,7 @@ from weakref import WeakKeyDictionary
 from backend.combat.sweep_value import (
     AUTO_SWEEP_GATE_VIEW_BRAKE,
     RUBBLE_OFF_MIN_AGE_MINUTES,
+    SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS,
     evaluate_debris_backlog_coverage,
     evaluate_sweep_age_floor,
 )
@@ -21,6 +22,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int, sanitize_json_dict
+from backend.runtime.bridge._intel_sectors import owned_sweep_galaxies_for_ctx
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
@@ -189,8 +191,10 @@ def sweep_debris_backlog_status_for_ctx(
     *,
     mem_only: bool = False,
     use_cached_inputs: bool = False,
+    now_ts: float | None = None,
 ) -> dict[str, object]:
     """Evaluate empire known unharvested debris coverage vs `2.5` days of Recycler capacity."""
+    eff_now = float(now_ts) if now_ts is not None else time.time()
     deb_map = ctx.galaxy_debris_amounts
     if not deb_map and not mem_only and ctx.db is not None:
         try:
@@ -199,11 +203,14 @@ def sweep_debris_backlog_status_for_ctx(
             deb_map = {}
     state = ctx.last_state
     raids = state.raid_targets if (state is not None and state.raid_targets) else ctx.raid_targets
+    allowed_gals = tuple(owned_sweep_galaxies_for_ctx(ctx))
     cache_key: tuple[object, ...] = (
         id(state),
         float(state.timestamp) if state is not None else 0.0,
         id(raids),
         len(raids),
+        allowed_gals,
+        int(eff_now // 300.0),
     )
     if use_cached_inputs:
         with _BACKLOG_CACHE_LOCK:
@@ -214,6 +221,9 @@ def sweep_debris_backlog_status_for_ctx(
         state,
         galaxy_debris_amounts=deb_map,
         raid_targets=raids,
+        now_ts=eff_now,
+        max_age_seconds=SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS,
+        allowed_galaxies=allowed_gals,
     )
     with _BACKLOG_CACHE_LOCK:
         _SWEEP_BACKLOG_CACHE[ctx] = (cache_key, _copy_debris_map(deb_map), dict(res))
@@ -236,7 +246,9 @@ def sweep_value_decision_for_ctx(
     quiet_active = is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
     views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts, mem_only=mem_only)
     gate_braked = views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
-    backlog = sweep_debris_backlog_status_for_ctx(ctx, mem_only=mem_only, use_cached_inputs=use_cached_inputs)
+    backlog = sweep_debris_backlog_status_for_ctx(
+        ctx, mem_only=mem_only, use_cached_inputs=use_cached_inputs, now_ts=eff_now
+    )
     backlog_paused = bool(backlog.get("paused"))
     backlog_days = float(safe_api_float(backlog.get("backlog_days"), 0.0))
     threshold_days = float(safe_api_float(backlog.get("threshold_days"), 2.5))
