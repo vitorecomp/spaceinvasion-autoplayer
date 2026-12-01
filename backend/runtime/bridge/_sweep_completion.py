@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import random
 
 from backend.core.model import PlannedAction
 from backend.runtime.bridge._context import BridgeContext
@@ -10,6 +11,7 @@ from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import max_galaxies_for_ctx
 from backend.runtime.bridge._sweep_need import apply_auto_home_completion_updates
 from backend.runtime.bridge._sweep_plan import SweepBatchPlan, SweepRunCounters
+from backend.runtime.bridge._sweep_stage0 import resolve_ctx_home_galaxy
 from backend.runtime.bridge.operator_alerts import notify_action_executed
 
 
@@ -157,4 +159,63 @@ def apply_mode_sweep_completion_updates(
             )
 
 
-__all__ = ["apply_mode_sweep_completion_updates", "record_sweep_action_log"]
+def build_sweep_state_updates(
+    ctx: BridgeContext,
+    batch: SweepBatchPlan,
+    counters: SweepRunCounters,
+    cur_prev: Mapping[str, object],
+    *,
+    cur_gal: int,
+    cur_sys: int,
+    sweep_started_ts: float,
+    now_done: float,
+    aborted_reason: str | None,
+) -> dict[str, object]:
+    """Compute persisted sweep cursor, counter, and mode cooldown updates after a live sweep."""
+    cfg = ctx.strategy_config
+    cfg_iv = max(30.0, min(300.0, float(cfg.galaxy_sweep_interval_seconds or 270)))
+    rand_cycle_s = random.uniform(max(60.0, cfg_iv * 0.78), min(296.0, cfg_iv))
+    next_due = min(
+        sweep_started_ts + min(296.0, cfg_iv),
+        max(now_done + random.uniform(8.0, 25.0), sweep_started_ts + rand_cycle_s),
+    )
+    max_g = max_galaxies_for_ctx(ctx)
+    updates: dict[str, object] = {
+        "cursor_galaxy": cur_gal,
+        "cursor_system": cur_sys,
+        "active_sweep_mode": "",
+        "last_sweep_mode": batch.sweep_mode or batch.selection_mode,
+        "home_galaxy": resolve_ctx_home_galaxy(ctx),
+        "universe_total_pages": max_g * 400,
+        "last_sweep_started_ts": sweep_started_ts,
+        "last_sweep_completed_ts": now_done,
+        "next_sweep_due_ts": round(next_due, 3),
+        "last_pages_scanned": counters.pages_scanned,
+        "last_arrow_steps": counters.arrow_steps_used,
+        "last_players_found": counters.players_found,
+        "last_colonies_found": counters.colonies_found,
+        "last_debris_found": counters.debris_found,
+        "total_sweeps": safe_api_int(cur_prev.get("total_sweeps"), 0) + (1 if counters.pages_scanned > 0 else 0),
+        "total_pages_scanned": safe_api_int(cur_prev.get("total_pages_scanned"), 0) + counters.pages_scanned,
+    }
+    apply_mode_sweep_completion_updates(
+        ctx,
+        updates,
+        cur_prev,
+        sweep_mode=batch.sweep_mode,
+        start_sys=batch.cur_sys,
+        planned_count=len(batch.sweep_targets),
+        pages_scanned=counters.pages_scanned,
+        is_chunked_cycle=batch.is_chunked_cycle,
+        is_manual_run=batch.is_manual_run,
+        universe_next_coords=counters.universe_next_coords,
+        universe_pages_done=counters.universe_pages_done,
+        sweep_started_ts=sweep_started_ts,
+        now_done=now_done,
+        aborted_reason=aborted_reason,
+        next_cursor_sys=cur_sys,
+    )
+    return updates
+
+
+__all__ = ["apply_mode_sweep_completion_updates", "build_sweep_state_updates", "record_sweep_action_log"]
