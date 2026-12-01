@@ -132,6 +132,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "space_pass_status_enabled",
     "space_pass_auto_claim",
     "inbox_sweep_delete_personal",
+    "advent_calendar_auto_open",
     "merchant_auto",
     "merchant_recipe_balance",
     "forbid_planetary_solar",

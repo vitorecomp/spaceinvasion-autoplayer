@@ -21,7 +21,9 @@ from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
+from backend.runtime.bridge._advent_state import observe_advent_home_html
 from backend.runtime.bridge._helpers import (
+    ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_MENU_ACTIONS,
     ALLOWED_TOOL_SUBPAGES,
     find_denylisted_menu_term,
@@ -133,7 +135,7 @@ def resolve_navigate_action_source(
             f"Unsupported menu action {action!r}; allowed: {sorted(ALLOWED_MENU_ACTIONS)}",
             field="action",
         )
-    if action in ALLOWED_MENU_ACTIONS:
+    if action in ALLOWED_MENU_ACTIONS or action in ALLOWED_HEADER_BAR_ACTIONS:
         return action, "allowlist"
     denied_action_term = find_denylisted_menu_term(action)
     if denied_action_term is not None:
@@ -247,6 +249,7 @@ def _refresh_home_state_locked(
             tutorial_capture=tut_cap,
         )
     record_tutorial_escape_capture(ctx, tut_cap)
+    observe_advent_home_html(ctx, ret_html)
     home_orig = home_origin_coords(ret_html, ())
     now_wall = time.time()
     home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig, now_ts=now_wall)

@@ -8,6 +8,7 @@ import time
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
 from backend.core.page_timing import flush_active_page_load
+from backend.runtime.bridge._advent_state import observe_advent_client_snapshot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_hygiene import PostGateSyncPermit
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority, supports_kwarg
@@ -157,6 +158,7 @@ class StateCacheService:
                 on_note_building_upgrades=self._on_note_building_upgrades,
             )
             maybe_record_client_tutorial_capture(self._ctx, tut_cap)
+            observe_advent_client_snapshot(self._ctx, client, state=raw_snap)
             maybe_record_client_stacking_reading(self._ctx, client, state=raw_snap)
             sync_urplasma_client_balance(self._ctx, client)
         if is_post_snapshot_syncs_deferred():
@@ -198,11 +200,7 @@ class StateCacheService:
         return enrich_raid_target_rows(self._ctx, rows)
 
     def refresh_raid_targets_locked(
-        self,
-        *,
-        limit: int | None = None,
-        debris_limit: int = 200,
-        state_override: GameState | None = None,
+        self, *, limit: int | None = None, debris_limit: int = 200, state_override: GameState | None = None
     ) -> tuple[dict[str, object], ...]:
         """Load, enrich, and rank reachable raid/spy/debris/colony targets."""
         return refresh_raid_targets_for_ctx(

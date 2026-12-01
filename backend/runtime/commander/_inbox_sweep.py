@@ -265,6 +265,18 @@ def run_post_tick_maintenance(
     )
     if control_stops or _has_scheduled_restart_hold(snapshot):
         return eff_sleep
+    from backend.runtime.commander._advent import maybe_trigger_advent_door
+
+    maybe_trigger_advent_door(
+        api,
+        snapshot=snapshot,
+        state=state,
+        next_action=next_action,
+        control_stops=control_stops,
+        effective_live=effective_live,
+        probation_active=probation_active,
+        logger=logger,
+    )
     if inbox_sweep_tick_state is not None:
         if probation_active:
             inbox_sweep_tick_state.enabled_due = False

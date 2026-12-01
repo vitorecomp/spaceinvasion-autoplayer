@@ -145,6 +145,7 @@ class StrategyConfig:
     space_pass_auto_claim: bool = True
     inbox_sweep_hour_utc: int = 15
     inbox_sweep_delete_personal: bool = False
+    advent_calendar_auto_open: bool = True
     merchant_auto: bool = False
     merchant_pig_floor: int = 500_000
     merchant_min_trade: int = 3_000_000

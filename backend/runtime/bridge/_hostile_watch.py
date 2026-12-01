@@ -18,6 +18,7 @@ from backend.core.hostile_alerts import (
 )
 from backend.core.model import GameState
 from backend.parsing import home_origin_coords, parse_home_metadata, parse_speed_bonus, parse_tutorial_from_home
+from backend.runtime.bridge._advent_state import observe_advent_home_html
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_recall import (
     hydrate_escape_recall_payload,
@@ -206,6 +207,7 @@ def apply_home_html_refresh(
     home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(home_html, origin_coords=home_orig, now_ts=time.time())
     h_sb = parse_speed_bonus(home_html)
     tut_home = parse_tutorial_from_home(home_html)
+    observe_advent_home_html(ctx, home_html)
     p_ids = {p.planet_id for p in base_state.planets}
     updated = replace(
         base_state,
