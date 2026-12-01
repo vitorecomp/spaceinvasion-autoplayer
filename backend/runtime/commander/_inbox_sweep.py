@@ -266,8 +266,19 @@ def run_post_tick_maintenance(
     if control_stops or _has_scheduled_restart_hold(snapshot):
         return eff_sleep
     from backend.runtime.commander._advent import maybe_trigger_advent_door
+    from backend.runtime.commander._christmas import maybe_trigger_gift_o_mat
 
     maybe_trigger_advent_door(
+        api,
+        snapshot=snapshot,
+        state=state,
+        next_action=next_action,
+        control_stops=control_stops,
+        effective_live=effective_live,
+        probation_active=probation_active,
+        logger=logger,
+    )
+    maybe_trigger_gift_o_mat(
         api,
         snapshot=snapshot,
         state=state,

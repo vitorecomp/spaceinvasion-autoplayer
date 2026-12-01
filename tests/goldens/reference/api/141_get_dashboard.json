@@ -40,6 +40,8 @@
     "browser_fresh_login_on_restart": false,
     "browser_restart_in_quiet_hours": true,
     "browser_restart_interval_hours": 8,
+    "christmas_gift_o_mat_auto": true,
+    "christmas_gift_o_mat_hours": 2,
     "colony_escape_reserve_max_per_planet": 25,
     "colony_escape_reserved_slots": 1,
     "combat_safety_margin": 1.4,
@@ -458,6 +460,8 @@
     "browser_fresh_login_on_restart": false,
     "browser_restart_in_quiet_hours": true,
     "browser_restart_interval_hours": 8,
+    "christmas_gift_o_mat_auto": true,
+    "christmas_gift_o_mat_hours": 2,
     "colony_escape_reserve_max_per_planet": 25,
     "colony_escape_reserved_slots": 1,
     "combat_safety_margin": 1.4,
@@ -5469,6 +5473,49 @@
     }
    ]
   },
+  "christmas_event": {
+   "configured_hours": 2,
+   "due": false,
+   "enabled": true,
+   "gift_o_mat": {
+    "last_collected_ts": 0.0,
+    "last_reward_text": "",
+    "last_started_ts": 0.0,
+    "ready_ts": 0.0,
+    "remaining_seconds": 0.0,
+    "runs_completed": 0,
+    "selected_hours": null,
+    "state": "unknown"
+   },
+   "gifts": {
+    "blue": 0,
+    "green": 0,
+    "red": 0,
+    "yellow": 0
+   },
+   "gifts_seen_ts": 0.0,
+   "gifts_summary": "G:0 B:0 Y:0 R:0",
+   "global_collect": {
+    "already_collected": 0,
+    "max_amount": 0,
+    "selectable": {
+     "blue": [],
+     "green": [],
+     "red": [],
+     "yellow": []
+    },
+    "target_name": ""
+   },
+   "last_error": "",
+   "last_error_ts": 0.0,
+   "offers": [],
+   "offers_count": 0,
+   "shop_last_seen_ts": 0.0,
+   "treasure_hunt": {
+    "weekly_count": 0,
+    "weekly_max": 0
+   }
+  },
   "code_version": "<volatile>",
   "combat": {
    "attack_zone": {
@@ -6430,6 +6477,8 @@
    "browser_fresh_login_on_restart": false,
    "browser_restart_in_quiet_hours": true,
    "browser_restart_interval_hours": 8,
+   "christmas_gift_o_mat_auto": true,
+   "christmas_gift_o_mat_hours": 2,
    "colony_escape_reserve_max_per_planet": 25,
    "colony_escape_reserved_slots": 1,
    "combat_safety_margin": 1.4,

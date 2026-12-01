@@ -72,6 +72,7 @@ _CONFIG_INT_SPECS: dict[str, tuple[int | None, int | None, bool]] = {
     "rubble_event_max_concurrent_slots": (0, 100, False),
     "recycler_transport_reserve": (0, 10_000, False),
     "inbox_sweep_hour_utc": (-1, 23, False),
+    "christmas_gift_o_mat_hours": (2, 12, False),
 }
 
 _CONFIG_FLOAT_SPECS: dict[str, tuple[float | None, float | None]] = {
@@ -133,6 +134,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "space_pass_auto_claim",
     "inbox_sweep_delete_personal",
     "advent_calendar_auto_open",
+    "christmas_gift_o_mat_auto",
     "merchant_auto",
     "merchant_recipe_balance",
     "forbid_planetary_solar",
@@ -268,7 +270,12 @@ def validate_config_patch(raw_cfg: Mapping[str, object], *, strict_bools: bool =
                     raise ApiRequestError(str(redact_api_payload(exc)), field=date_key) from exc
     for key, (lo, hi, allow_none) in _CONFIG_INT_SPECS.items():
         if key in raw_cfg:
-            validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)
+            parsed_i = validate_strict_int(key, raw_cfg[key], min_val=lo, max_val=hi, allow_none=allow_none)
+            if key == "christmas_gift_o_mat_hours" and parsed_i not in (2, 8, 12):
+                raise ApiRequestError(
+                    "Config field 'christmas_gift_o_mat_hours' must be 2, 8, or 12.",
+                    field=key,
+                )
     for pid_key in ("spy_dispatch_planet_id", "solar_cells_trial_planet_id"):
         if pid_key in raw_cfg and raw_cfg[pid_key] not in (None, ""):
             validate_strict_int(

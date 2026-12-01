@@ -56,6 +56,41 @@ INBOX_SWEEP_SPECS: tuple[SettingSpec, ...] = (
             "warehouse headroom, records the reward, and emits a bell notification (zero Urplasma). Boolean toggle."
         ),
     ),
+    SettingSpec(
+        key="christmas_gift_o_mat_auto",
+        title="Auto-Run Christmas Gift-O-Mat (Free)",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: On",
+        summary="Automatically start and collect free Gift-O-Mat gift hauls on internalEventShop (zero Urplasma).",
+        mechanics_help=(
+            "Runs the 100% free Gift-O-Mat cycle in internalEventShop (2h/8h/12h), collecting finished hauls "
+            "and restarting based on christmas_gift_o_mat_hours. Rate-limited by ready ETA in PostgreSQL meta "
+            "(never polls internalEventShop every tick), yields to hostile/P0/P1/probation/login-bonus gates, "
+            "and never touches buy_pack or Urplasma links. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
+        key="christmas_gift_o_mat_hours",
+        title="Gift-O-Mat Cycle Duration (Hours)",
+        group="runtime",
+        kind="int",
+        default=2,
+        min_value=2,
+        max_value=12,
+        step=2,
+        unit="hours",
+        control="number",
+        bounds_label="default: 2 · valid: 2, 8, or 12 hours",
+        summary="Cycle duration (2, 8, or 12 hours) selected in Gift-O-Mat htime dropdown.",
+        mechanics_help=(
+            "Selects the Gift-O-Mat run length on internalEventShop (2h -> value '1', 8h -> value '2', "
+            "12h -> value '3'). Shorter 2h cycles maximize free gift output during active hours; 8h/12h suit "
+            "overnight unattended runs. Accepts 2, 8, or 12."
+        ),
+    ),
 )
 
 __all__ = ["INBOX_SWEEP_SPECS"]

@@ -43,6 +43,14 @@ from backend.runtime.api.payloads.alien import (
     AlienWavePageData,
     AlienWaveSetupResponse,
 )
+from backend.runtime.api.payloads.christmas import (
+    ChristmasEventStatusPayload,
+    ChristmasGiftCountsData,
+    EventShopOfferData,
+    GiftOMatStatusData,
+    GlobalCollectCatalogData,
+    TreasureHuntProgressData,
+)
 from backend.runtime.api.payloads.dashboard import (
     BotControlPayload,
     CommanderFlowData,
@@ -289,6 +297,12 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     BrowserRestartScheduleSlotPayload,
     BrowserRestartStatusData,
     GateProbationData,
+    ChristmasGiftCountsData,
+    GiftOMatStatusData,
+    TreasureHuntProgressData,
+    GlobalCollectCatalogData,
+    EventShopOfferData,
+    ChristmasEventStatusPayload,
     BotControlPayload,
     FleetAlertItem,
     TutorialTaskItem,

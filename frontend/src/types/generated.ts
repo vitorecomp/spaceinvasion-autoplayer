@@ -779,6 +779,8 @@ export interface StrategyConfigData {
   open_price_night_pricing?: boolean;
   event_calendar_enabled?: boolean;
   advent_calendar_auto_open?: boolean;
+  christmas_gift_o_mat_auto?: boolean;
+  christmas_gift_o_mat_hours?: number;
   rubble_event_enabled?: boolean;
   rubble_event_bypass_low_cap?: boolean;
   rubble_event_max_concurrent_slots?: number;
@@ -1662,6 +1664,68 @@ export interface GateProbationData {
   [key: string]: any;
 }
 
+export interface ChristmasGiftCountsData {
+  green?: number;
+  blue?: number;
+  yellow?: number;
+  red?: number;
+  [key: string]: any;
+}
+
+export interface GiftOMatStatusData {
+  state?: string;
+  ready_ts?: number;
+  remaining_seconds?: number;
+  selected_hours?: number | null;
+  last_started_ts?: number;
+  last_collected_ts?: number;
+  last_reward_text?: string;
+  runs_completed?: number;
+  [key: string]: any;
+}
+
+export interface TreasureHuntProgressData {
+  weekly_count?: number;
+  weekly_max?: number;
+  [key: string]: any;
+}
+
+export interface GlobalCollectCatalogData {
+  target_name?: string;
+  max_amount?: number;
+  already_collected?: number;
+  selectable?: Record<string, number[]>;
+  [key: string]: any;
+}
+
+export interface EventShopOfferData {
+  tier?: number;
+  tier_color?: string;
+  name?: string;
+  cost?: number;
+  idx?: number;
+  input_id?: string;
+  [key: string]: any;
+}
+
+export interface ChristmasEventStatusPayload {
+  enabled?: boolean;
+  configured_hours?: number;
+  due?: boolean;
+  gifts?: ChristmasGiftCountsData;
+  gifts_summary?: string;
+  gifts_seen_ts?: number;
+  gift_o_mat?: GiftOMatStatusData;
+  treasure_hunt?: TreasureHuntProgressData;
+  global_collect?: GlobalCollectCatalogData;
+  offers?: EventShopOfferData[];
+  offers_count?: number;
+  shop_last_seen_ts?: number;
+  last_error?: string;
+  last_error_ts?: number;
+  [key: string]: any;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1678,6 +1742,7 @@ export interface BotControlPayload {
   gate_probation?: GateProbationData | null;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
+  christmas_event?: ChristmasEventStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
   teleporter?: TeleporterStatusData | null;
@@ -2367,6 +2432,7 @@ export interface DashboardPayload {
   pad_reserve?: PadReserveData | null;
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
+  christmas_event?: ChristmasEventStatusPayload | null;
   teleporter?: TeleporterStatusData;
   operator_alerts?: OperatorAlertsStatusData | null;
   browser_restart?: BrowserRestartStatusData | null;
@@ -4284,6 +4350,28 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": true
         },
         {
+          "key": "christmas_gift_o_mat_auto",
+          "id": "cfg-christmas_gift_o_mat_auto",
+          "title": "Auto-Run Christmas Gift-O-Mat (Free)",
+          "boundsLabel": "default: On",
+          "description": "Runs the 100% free Gift-O-Mat cycle in internalEventShop (2h/8h/12h), collecting finished hauls and restarting based on christmas_gift_o_mat_hours. Rate-limited by ready ETA in PostgreSQL meta (never polls internalEventShop every tick), yields to hostile/P0/P1/probation/login-bonus gates, and never touches buy_pack or Urplasma links. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
+          "key": "christmas_gift_o_mat_hours",
+          "id": "cfg-christmas_gift_o_mat_hours",
+          "title": "Gift-O-Mat Cycle Duration (Hours)",
+          "boundsLabel": "default: 2 · valid: 2, 8, or 12 hours",
+          "description": "Selects the Gift-O-Mat run length on internalEventShop (2h -> value '1', 8h -> value '2', 12h -> value '3'). Shorter 2h cycles maximize free gift output during active hours; 8h/12h suit overnight unattended runs. Accepts 2, 8, or 12.",
+          "control": "number",
+          "defaultValue": 2,
+          "min": 2,
+          "max": 12,
+          "step": 2,
+          "unit": "hours"
+        },
+        {
           "key": "merchant_auto",
           "id": "cfg-merchant_auto",
           "title": "Auto Merchant Trades",
@@ -4706,6 +4794,8 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "inbox_sweep_hour_utc",
     "inbox_sweep_delete_personal",
     "advent_calendar_auto_open",
+    "christmas_gift_o_mat_auto",
+    "christmas_gift_o_mat_hours",
     "merchant_auto",
     "merchant_pig_floor",
     "merchant_min_trade",
@@ -4779,6 +4869,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "space_pass_auto_claim",
     "inbox_sweep_delete_personal",
     "advent_calendar_auto_open",
+    "christmas_gift_o_mat_auto",
     "merchant_auto",
     "merchant_recipe_balance",
     "browser_fresh_login_on_restart",
@@ -4851,6 +4942,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "quiet_hours_galaxy_hit_budget": 300,
     "gate_probation_minutes": 45,
     "inbox_sweep_hour_utc": 15,
+    "christmas_gift_o_mat_hours": 2,
     "merchant_pig_floor": 500000,
     "merchant_min_trade": 3000000,
     "merchant_spice_reserve": 2000000,

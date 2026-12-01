@@ -16,6 +16,7 @@ from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._advent_state import get_advent_calendar_mem_status, has_advent_mem_status
 from backend.runtime.bridge._alien_status import get_alien_mem_status, has_alien_mem_status
 from backend.runtime.bridge._browser_restart_status import build_browser_restart_status
+from backend.runtime.bridge._christmas_state import get_christmas_event_mem_status, has_christmas_mem_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_fuel_runtime import plan_hostile_escape_preview
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
@@ -198,6 +199,7 @@ def _fill_missing_published_sections(ctx: BridgeContext, merged: dict[str, objec
         merged["starbases"] = sb
     for key, fn in (
         ("advent_calendar", get_advent_calendar_mem_status),
+        ("christmas_event", get_christmas_event_mem_status),
         ("space_pass_status", get_space_pass_mem_status),
         ("specialization", get_specialization_mem_status),
         ("alien_status", get_alien_mem_status),
@@ -245,6 +247,8 @@ def _build_live_overlay(
     }
     if has_advent_mem_status(ctx):
         overlay["advent_calendar"] = get_advent_calendar_mem_status(ctx, sanitize=False)
+    if has_christmas_mem_status(ctx):
+        overlay["christmas_event"] = get_christmas_event_mem_status(ctx, sanitize=False)
     if has_alien_mem_status(ctx):
         overlay["alien_status"] = get_alien_mem_status(ctx)
     if has_merchant_mem_status(ctx):
@@ -318,6 +322,7 @@ def assemble_bot_status_fast(
             "building_upgrades": dict(ctx.building_upgrade_state_mem),
             "synth_status": dict(ctx.synth_state_mem),
             "advent_calendar": get_advent_calendar_mem_status(ctx, sanitize=False),
+            "christmas_event": get_christmas_event_mem_status(ctx, sanitize=False),
             "space_pass_status": get_space_pass_mem_status(ctx),
             "specialization": get_specialization_mem_status(ctx),
             "alien_status": get_alien_mem_status(ctx),
