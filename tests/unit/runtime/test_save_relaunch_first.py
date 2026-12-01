@@ -225,7 +225,7 @@ def _cfg(*, quiet_hours_utc: str = "") -> StrategyConfig:
 def test_arrival_wakeup_waits_eta_plus_buffer_and_reads_one_page_then_flush_and_save_first() -> None:
     t0 = _utc_ts(22, 50, 0)
     eta = t0 + 40.0
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     srv = _build_arrival_server(clock, docked_s16=0, returning_eta=eta, returning_s16=105)
     cfg = _cfg(quiet_hours_utc="23:00-07:00")
     with E2ETestHarness(server=srv, config=cfg, clock=clock) as h:
@@ -294,7 +294,7 @@ def test_arrival_wakeup_waits_eta_plus_buffer_and_reads_one_page_then_flush_and_
 def test_mid_batch_arrival_triggers_one_page_hub_read_and_preempts_queued_transports() -> None:
     t0 = _utc_ts(6, 4, 0, day=30)
     eta = t0 + 15.0
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     srv = _build_arrival_server(clock, docked_s16=0, returning_eta=eta, returning_s16=105)
     # Give ColRich a build + Hub idle until arrival so Action #1 runs on colony, advancing clock past ETA + 4s!
     cfg = _cfg(quiet_hours_utc="06:10-08:00")
@@ -336,7 +336,7 @@ def test_mid_batch_arrival_triggers_one_page_hub_read_and_preempts_queued_transp
 
 def test_failed_s16_flush_releases_hold_and_launches_standing_save_same_tick() -> None:
     t0 = _utc_ts(22, 55, 0)
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     srv = _build_arrival_server(clock, docked_s16=109, reject_s16_flush=True)
     cfg = _cfg(quiet_hours_utc="23:00-07:00")
     with E2ETestHarness(server=srv, config=cfg, clock=clock) as h:
@@ -358,7 +358,7 @@ def test_failed_s16_flush_releases_hold_and_launches_standing_save_same_tick() -
 def test_clock_skew_preserves_unlanded_queue_then_prunes_when_docked() -> None:
     t0 = _utc_ts(6, 5, 0, day=30)
     eta = t0 + 10.0
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     # At ETA + 5s server F_planets STILL shows 0 docked s16 (server clock skew), then docks on second check!
     srv = _build_arrival_server(clock, docked_s16=0, returning_eta=eta, returning_s16=105)
     cfg = _cfg()
@@ -394,7 +394,7 @@ def test_clock_skew_preserves_unlanded_queue_then_prunes_when_docked() -> None:
 
 def test_ai_planner_hybrid_mode_orders_flush_then_standing_save_first() -> None:
     t0 = _utc_ts(22, 55, 0)
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     srv = _build_arrival_server(clock, docked_s16=109)
     cfg = replace(_cfg(quiet_hours_utc="23:00-07:00"), planner_mode="ai_planner", planner_valuation="starbase")
     with E2ETestHarness(server=srv, config=cfg, clock=clock) as h:
@@ -430,7 +430,7 @@ def test_ai_planner_hybrid_mode_orders_flush_then_standing_save_first() -> None:
 def test_hub_arrival_read_calls_ensure_in_game_and_pauses_on_turnstile_without_planets_reload() -> None:
     t0 = _utc_ts(6, 5, 0, day=30)
     eta = t0 + 10.0
-    clock = FakeClock(initial=t0)
+    clock = FakeClock(initial=t0, realtime=False)
     srv = _build_arrival_server(clock, docked_s16=0, returning_eta=eta, returning_s16=105)
     cfg = _cfg()
     with E2ETestHarness(server=srv, config=cfg, clock=clock) as h:

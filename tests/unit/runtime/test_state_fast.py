@@ -17,6 +17,7 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from backend.core.bounded_poll import (
+    EVENT_BOUNDED_WAIT_TIMEOUT,
     SyncBudgetTimeoutError,
     bind_bounded_wait_sink,
     bind_poll_deadline,
@@ -29,7 +30,7 @@ from backend.core.model import FleetAlert, GameState
 from backend.parsing.models import GalaxySlot, SpyReport
 from backend.parsing.models import Resources as ParsedResources
 from backend.runtime.bridge.bridge import ModularGameApiBridge
-from backend.session.client import GameBrowserClient
+from backend.session.client import GameBrowserClient, SpaceInvasionAuthError
 from backend.session.limiter import PageViewLimiter
 from tests.e2e.harness import E2ETestHarness, FakeClock
 from tests.goldens.api_scenario import HOME_ID, build_config, build_planets, build_server
@@ -897,3 +898,44 @@ def test_post_snapshot_budget_enforces_single_folder_or_panel_and_18s_min_remain
             )
         assert panel_calls_2 == ["space_pass"]
         assert budget_panel.panels_run == 1
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_get_state_phase1_emits_bounded_wait_timeout_on_frame_poll_timeout() -> None:
+    """`GET /state` Phase 1 binds `bind_bridge_bounded_wait_sink(command='get_state')` so timeouts persist in PG."""
+    with _open_state_harness() as (h, clock, _srv):
+        bridge = h.bridge
+        assert bridge.ctx.db is not None
+        orig_factory = bridge.ctx.client_factory
+
+        def _timeout_state_factory(port: int):
+            inner = orig_factory(port)
+
+            def _timed_out_read(**_kw: object) -> GameState:
+                tick = [0.0]
+                _val, timed = run_bounded_poll(
+                    lambda: (False, None),
+                    timeout_s=0.05,
+                    poll_s=0.02,
+                    wait_label="wait_frame_ready:F_Hauptframe",
+                    clock_fn=lambda: tick[0],
+                    sleep_fn=lambda dt: tick.__setitem__(0, tick[0] + max(0.0, float(dt))),
+                    emit_timeout_event=True,
+                )
+                assert timed is True
+                raise SpaceInvasionAuthError("Timed out waiting for frame F_Hauptframe (internalWeaponFactory).")
+
+            inner.read_full_snapshot = _timed_out_read  # type: ignore[method-assign]
+            return inner
+
+        bridge.ctx.client_factory = _timeout_state_factory  # type: ignore[assignment]
+        bridge.ctx.last_state = None
+        clock.advance(5.0)
+        with pytest.raises(SpaceInvasionAuthError, match=r"Timed out waiting for frame F_Hauptframe"):
+            bridge.get_state(include_buildings=False)
+
+        bwt = bridge.ctx.db.get_latest_runtime_event(kinds=(EVENT_BOUNDED_WAIT_TIMEOUT,))
+        assert bwt is not None
+        assert bwt["source"] == "bridge"
+        assert bwt["details"]["command"] == "get_state"
+        assert bwt["details"]["wait_for"] == "wait_frame_ready:F_Hauptframe"
