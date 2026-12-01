@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import math
+from typing import Protocol
 
+from backend.combat.flight import normalize_coords
+from backend.combat.spacia_cadence import extract_spacia_refill_map
+from backend.combat.target_discovery import compute_unspied_loot_priors
 from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.model import GameState, Resources
 from backend.core.open_price import (
@@ -43,6 +47,110 @@ class _OpenPriceFastContext:
     overall_avg_wtd: float
     overall_avg_raw: float
     exempt_verdict: OpenPriceVerdict
+    ref_now: float = 0.0
+    spacia_prior: int | None = None
+    spacia_refill_rph: Mapping[str, float] | None = None
+    own_raids_by_coords: Mapping[str, Sequence[_LaunchedRaidProto]] | None = None
+    raid_targets: Sequence[object] = ()
+    stats_sources: Sequence[Mapping[str, object]] = ()
+
+
+class _LaunchedRaidProto(Protocol):
+    @property
+    def launched_ts(self) -> float: ...
+
+
+def estimate_regenerated_spacia_stock(
+    *,
+    is_spacia: bool,
+    coords: str,
+    cur_res: Resources,
+    spied_res: Resources,
+    spied_ts: float,
+    ref_now: float,
+    own_raids: Sequence[_LaunchedRaidProto] = (),
+    spacia_refill_rph: Mapping[str, float] | None = None,
+    spacia_prior: int = 0,
+    plunder_pct: int = 50,
+) -> Resources:
+    """Estimate current regenerated Spacia stock from measured refill or prior when stale."""
+    if not is_spacia:
+        return cur_res
+    latest_own_ts = max((r.launched_ts for r in own_raids), default=0.0)
+    stale_h = max(4.0, (float(ref_now) - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
+    cur_tot = max(0, cur_res.pig_iron) + max(0, cur_res.metal) + max(0, cur_res.kryptonite) + max(0, cur_res.spice)
+    sp_tot = float(
+        max(0, spied_res.pig_iron) + max(0, spied_res.metal) + max(0, spied_res.kryptonite) + max(0, spied_res.spice)
+    )
+    norm = normalize_coords(coords) or coords
+    refill_rate = float(spacia_refill_rph.get(norm, 0.0)) if spacia_refill_rph else 0.0
+    plunder_ratio = max(0.01, float(plunder_pct) / 100.0)
+    if refill_rate > 0.0:
+        grown_tot = refill_rate * min(24.0, stale_h)
+    elif spacia_prior > 0:
+        grown_tot = (float(spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
+    else:
+        grown_tot = sp_tot * min(1.0, stale_h / 24.0) if cur_res.is_zero() else 0.0
+    if grown_tot <= float(cur_tot):
+        return cur_res
+    each = max(1, int(round(grown_tot / 4.0)))
+    return Resources(pig_iron=each, metal=each, kryptonite=each, spice=each)
+
+
+def compute_respy_expected_plunder(
+    raw: Mapping[str, object],
+    *,
+    plunder_pct: int,
+    spied_res: Resources,
+    res: Resources,
+    ref_now: float = 0.0,
+    spied_ts: float | None = None,
+    is_spacia: bool | None = None,
+    coords: str = "",
+    own_raids_by_coords: Mapping[str, Sequence[_LaunchedRaidProto]] | None = None,
+    spacia_refill_rph: Mapping[str, float] | None = None,
+    spacia_prior: int | None = None,
+    raid_targets: Sequence[object] = (),
+    stats_sources: Sequence[Mapping[str, object]] = (),
+) -> Resources:
+    """Compute expected re-spy plunder (`Resources`), applying regenerated stock for stale Spacia targets."""
+    eff_spacia = bool(raw.get("is_spacia", False)) if is_spacia is None else bool(is_spacia)
+    eff_coords = coords or str(raw.get("coords") or "")
+    eff_norm = normalize_coords(eff_coords) or eff_coords
+    if spied_ts is None:
+        raw_ts = raw.get("last_spied_ts") if raw.get("last_spied_ts") is not None else raw.get("spied_ts")
+        eff_ts = coerce_finite_float(raw_ts, 0.0)
+    else:
+        eff_ts = float(spied_ts)
+    eff_res = res
+    if eff_spacia and ref_now > 0.0:
+        eff_refill = spacia_refill_rph if spacia_refill_rph is not None else extract_spacia_refill_map(stats_sources)
+        eff_prior = (
+            int(spacia_prior)
+            if spacia_prior is not None
+            else compute_unspied_loot_priors(raid_targets, plunder_percent=plunder_pct)[0]
+        )
+        own_raids = own_raids_by_coords.get(eff_norm, ()) if own_raids_by_coords is not None else ()
+        eff_res = estimate_regenerated_spacia_stock(
+            is_spacia=True,
+            coords=eff_norm,
+            cur_res=res,
+            spied_res=spied_res,
+            spied_ts=eff_ts,
+            ref_now=ref_now,
+            own_raids=own_raids,
+            spacia_refill_rph=eff_refill,
+            spacia_prior=eff_prior,
+            plunder_pct=plunder_pct,
+        )
+    eff_stock = eff_res if not eff_res.is_zero() else spied_res
+    pct = max(0.0, float(plunder_pct)) / 100.0
+    return Resources(
+        pig_iron=round(max(0, eff_stock.pig_iron) * pct),
+        metal=round(max(0, eff_stock.metal) * pct),
+        kryptonite=round(max(0, eff_stock.kryptonite) * pct),
+        spice=round(max(0, eff_stock.spice) * pct),
+    )
 
 
 def _weighted_4_fast(p: int, m: int, k: int, s: int, op_ctx: _OpenPriceFastContext) -> float:
@@ -56,6 +164,8 @@ def build_open_price_fast_context(
     ctx: _FleetContext,
     *,
     night_pricing: bool | None = None,
+    spacia_prior: int | None = None,
+    spacia_refill_rph: Mapping[str, float] | None = None,
 ) -> _OpenPriceFastContext:
     """Precompute `open_price` weights, thresholds, conversion rates, and exemptions once per plan."""
     eff_now = float(ctx.ref_now)
@@ -105,6 +215,12 @@ def build_open_price_fast_context(
             value_wtd=0.0,
             value_raw=0.0,
         ),
+        ref_now=eff_now,
+        spacia_prior=spacia_prior,
+        spacia_refill_rph=spacia_refill_rph,
+        own_raids_by_coords=ctx.own_raids,
+        raid_targets=ctx.raid_targets if spacia_prior is None else (),
+        stats_sources=ctx.stats_sources if spacia_refill_rph is None else (),
     )
 
 
@@ -161,6 +277,9 @@ def eval_spy_open_price_fast(
     is_respy: bool,
     spied_res: Resources | None = None,
     res: Resources | None = None,
+    is_spacia: bool | None = None,
+    coords: str = "",
+    spied_ts: float | None = None,
 ) -> OpenPriceVerdict:
     """Fast exact-parity equivalent of `resolve_spy_open_price_verdict` using precomputed `_OpenPriceFastContext`."""
     if op_ctx.global_exempt_spy or probe_pid in op_ctx.hostile_locked_pids:
@@ -170,12 +289,22 @@ def eval_spy_open_price_fast(
     base_raw = 0.0
     found_base = False
     if is_respy and res is not None and spied_res is not None:
-        pct = max(0.0, float(plunder_pct)) / 100.0
-        eff_stock = res if not res.is_zero() else spied_res
-        p = round(max(0, eff_stock.pig_iron) * pct)
-        m = round(max(0, eff_stock.metal) * pct)
-        k = round(max(0, eff_stock.kryptonite) * pct)
-        s = round(max(0, eff_stock.spice) * pct)
+        exp_plunder = compute_respy_expected_plunder(
+            raw,
+            plunder_pct=plunder_pct,
+            spied_res=spied_res,
+            res=res,
+            ref_now=op_ctx.ref_now,
+            spied_ts=spied_ts,
+            is_spacia=is_spacia,
+            coords=coords,
+            own_raids_by_coords=op_ctx.own_raids_by_coords,
+            spacia_refill_rph=op_ctx.spacia_refill_rph,
+            spacia_prior=op_ctx.spacia_prior,
+            raid_targets=op_ctx.raid_targets,
+            stats_sources=op_ctx.stats_sources,
+        )
+        p, m, k, s = exp_plunder.pig_iron, exp_plunder.metal, exp_plunder.kryptonite, exp_plunder.spice
         p_raw = float(max(0, p) + max(0, m) + max(0, k) + max(0, s))
         if p_raw > 0.0:
             base_wtd = _weighted_4_fast(max(0, p), max(0, m), max(0, k), max(0, s), op_ctx)
@@ -219,6 +348,8 @@ def eval_spy_open_price_fast(
 __all__ = [
     "_OpenPriceFastContext",
     "build_open_price_fast_context",
+    "compute_respy_expected_plunder",
+    "estimate_regenerated_spacia_stock",
     "eval_attack_open_price_hold_fast",
     "eval_spy_open_price_fast",
 ]
