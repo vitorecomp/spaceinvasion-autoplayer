@@ -606,3 +606,80 @@ def test_strategic_spacia_bypasses_debris_backlog_and_view_price_but_keeps_all_s
     finally:
         PAGE_LEDGER.reset()
         bridge.close()
+
+
+def test_backlog_preserves_updated_ts_and_scopes_sweep_value_to_fresh_home_galaxy(
+    tmp_path: Path,
+    pg_dsn: str,
+) -> None:
+    """`get_galaxy_debris_amounts` keeps `updated_ts` and `sweep_value` ignores >72h ghost & non-home debris."""
+    day_ts = parse_utc("2026-11-28T15:00:00Z")
+    fresh_g2_ts = day_ts - 6.0 * 3600.0
+    ghost_g2_ts = day_ts - 100.0 * 3600.0
+    fresh_g3_ts = day_ts - 3.0 * 3600.0
+    fresh_heavy_g2_ts = day_ts - 2.0 * 3600.0
+
+    bridge = _make_bridge(tmp_path, client_factory=lambda _port: None, pg_dsn=pg_dsn)
+    try:
+        assert bridge.ctx.db is not None
+        ctx = bridge.ctx
+        ctx.boot_completed_ts = day_ts - 3600.0
+        set_last_gate_cleared_ts(ctx, day_ts - 3600.0)
+        ctx.last_state = _make_state(day_ts, s11_docked=80)
+
+        ctx.db.save_meta_json(
+            "galaxy_debris_amounts",
+            {
+                "02:010:04": [2_000_000, 2_000_000, 0, 0, fresh_g2_ts],
+                "02:020:04": [25_000_000, 25_000_000, 0, 0, ghost_g2_ts],
+                "03:010:04": [25_000_000, 25_000_000, 0, 0, fresh_g3_ts],
+                "04:010:04": [1_000, 2_000, 3_000, 4_000],
+            },
+            ts=day_ts,
+        )
+        deb_loaded = ctx.db.get_galaxy_debris_amounts()
+        assert deb_loaded["02:010:04"]["updated_ts"] == int(round(fresh_g2_ts))
+        assert deb_loaded["02:020:04"]["updated_ts"] == int(round(ghost_g2_ts))
+        assert "updated_ts" not in deb_loaded["04:010:04"]
+
+        # 1) DB-backed guard path (empty in-memory map -> loads updated_ts from DB cleanly)
+        ctx.galaxy_debris_amounts.clear()
+        with patch("backend.runtime.bridge._sweep_format.time.time", return_value=day_ts):
+            blk_unblocked, _, _ = evaluate_auto_sweep_blocked_locked(
+                ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode="home"
+            )
+            assert blk_unblocked is False
+
+            # 2) Hydrated in-memory map + /bot_status fast view (`mem_only=True`)
+            ctx.galaxy_debris_amounts = deb_loaded
+            sv_unblocked = cast(dict[str, object], bridge.get_bot_control()["sweep_value"])
+        assert sv_unblocked["field_count"] == 1
+        assert sv_unblocked["known_debris_res"] == 4_000_000
+        assert sv_unblocked["backlog_paused"] is False
+        assert sv_unblocked["paused"] is False
+
+        # Adding fresh home-galaxy debris above 2.5d threshold still triggers `backlog_paused=True`.
+        ctx.db.save_meta_json(
+            "galaxy_debris_amounts",
+            {
+                "02:010:04": [2_000_000, 2_000_000, 0, 0, fresh_g2_ts],
+                "02:020:04": [25_000_000, 25_000_000, 0, 0, ghost_g2_ts],
+                "02:030:04": [12_500_000, 12_500_000, 0, 0, fresh_heavy_g2_ts],
+                "03:010:04": [25_000_000, 25_000_000, 0, 0, fresh_g3_ts],
+            },
+            ts=day_ts + 1.0,
+        )
+        ctx.galaxy_debris_amounts.clear()
+        with patch("backend.runtime.bridge._sweep_format.time.time", return_value=day_ts):
+            blk_paused, rsn_paused, _ = evaluate_auto_sweep_blocked_locked(
+                ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode="home"
+            )
+            assert blk_paused is True and "backlog covers" in rsn_paused.lower()
+            ctx.galaxy_debris_amounts = ctx.db.get_galaxy_debris_amounts()
+            sv_paused = cast(dict[str, object], bridge.get_bot_control()["sweep_value"])
+        assert sv_paused["field_count"] == 2
+        assert sv_paused["known_debris_res"] == 29_000_000
+        assert sv_paused["backlog_paused"] is True
+        assert sv_paused["paused"] is True
+    finally:
+        bridge.close()

@@ -19,6 +19,7 @@ RUBBLE_OFF_MIN_AGE_MINUTES: int = 4320
 RUBBLE_ON_MIN_AGE_MINUTES: int = 720
 SWEEP_OVERDUE_MULTIPLIER: float = 1.5
 SWEEP_DEBRIS_BACKLOG_DAYS: float = 2.5
+SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS: float = 72.0 * 3600.0
 AUTO_SWEEP_GATE_VIEW_BRAKE: int = 300
 EFFECTIVE_RECYCLE_DUTY_SHARE: float = 0.55
 MIN_RECYCLE_TRIPS_PER_DAY: float = 2.0
@@ -196,13 +197,35 @@ def estimate_empire_recycler_daily_capacity(state: GameState | None) -> tuple[in
     return total_s11, per_rec_cap, round(daily_cap, 3)
 
 
+def _debris_row_in_scope(
+    nc: str,
+    *,
+    own_coords: Collection[str],
+    gal_filter: set[int] | None,
+    cutoff_ts: float | None,
+    row_ts: float,
+) -> bool:
+    if not nc or nc in own_coords:
+        return False
+    if gal_filter is not None:
+        match = _GAL_SYS_RE.match(nc)
+        if match is None or int(match.group(1)) not in gal_filter:
+            return False
+    if cutoff_ts is not None and row_ts > 0.0 and row_ts < cutoff_ts:
+        return False
+    return True
+
+
 def compute_known_unharvested_debris(
     state: GameState | None,
     *,
     galaxy_debris_amounts: Mapping[str, Mapping[str, object]] | None = None,
     raid_targets: Sequence[Mapping[str, object]] | None = None,
+    now_ts: float | None = None,
+    max_age_seconds: float | None = None,
+    allowed_galaxies: Collection[int] | None = None,
 ) -> tuple[int, int]:
-    """Sum known unharvested debris resources excluding own-planet wreck fields."""
+    """Sum known unharvested debris resources excluding own-planet wreck fields and stale/out-of-scope entries."""
     own_coords: set[str] = set()
     if state is not None:
         for planet in getattr(state, "planets", ()) or ():
@@ -210,11 +233,23 @@ def compute_known_unharvested_debris(
             if nc:
                 own_coords.add(nc)
 
+    gal_filter = {int(g) for g in allowed_galaxies} if allowed_galaxies else None
+    cutoff_ts = (
+        float(now_ts) - float(max_age_seconds)
+        if (now_ts is not None and max_age_seconds is not None and float(max_age_seconds) > 0.0)
+        else None
+    )
+
     by_coords: dict[str, int] = {}
     if isinstance(galaxy_debris_amounts, Mapping):
         for raw_c, row in galaxy_debris_amounts.items():
             nc = normalize_coords(str(raw_c or ""))
-            if not nc or nc in own_coords or not isinstance(row, Mapping):
+            if not isinstance(row, Mapping):
+                continue
+            row_ts = coerce_finite_float(row.get("updated_ts"), 0.0)
+            if not _debris_row_in_scope(
+                nc, own_coords=own_coords, gal_filter=gal_filter, cutoff_ts=cutoff_ts, row_ts=row_ts
+            ):
                 continue
             amt = max(
                 coerce_int(row.get("total"), 0),
@@ -232,7 +267,10 @@ def compute_known_unharvested_debris(
         if not isinstance(target_row, Mapping) or not bool(target_row.get("has_debris")):
             continue
         nc = normalize_coords(str(target_row.get("coords") or target_row.get("target_coords") or ""))
-        if not nc or nc in own_coords:
+        row_ts = coerce_finite_float(target_row.get("last_scanned_ts"), 0.0)
+        if not _debris_row_in_scope(
+            nc, own_coords=own_coords, gal_filter=gal_filter, cutoff_ts=cutoff_ts, row_ts=row_ts
+        ):
             continue
         amt = debris_known_amount(target_row)
         if amt <= 0 and nc not in by_coords:
@@ -249,12 +287,18 @@ def evaluate_debris_backlog_coverage(
     galaxy_debris_amounts: Mapping[str, Mapping[str, object]] | None = None,
     raid_targets: Sequence[Mapping[str, object]] | None = None,
     backlog_days_cap: float = SWEEP_DEBRIS_BACKLOG_DAYS,
+    now_ts: float | None = None,
+    max_age_seconds: float | None = None,
+    allowed_galaxies: Collection[int] | None = None,
 ) -> dict[str, object]:
     """Pause automatic sweeps once known unharvested debris covers >= `2.5` days of Recycler capacity."""
     field_count, known_res = compute_known_unharvested_debris(
         state,
         galaxy_debris_amounts=galaxy_debris_amounts,
         raid_targets=raid_targets,
+        now_ts=now_ts,
+        max_age_seconds=max_age_seconds,
+        allowed_galaxies=allowed_galaxies,
     )
     total_s11, per_rec_cap, daily_cap_res = estimate_empire_recycler_daily_capacity(state)
     cap_days = max(0.0, float(backlog_days_cap))
@@ -333,6 +377,7 @@ __all__ = [
     "RUBBLE_OFF_MIN_AGE_MINUTES",
     "RUBBLE_ON_MIN_AGE_MINUTES",
     "SWEEP_DEBRIS_BACKLOG_DAYS",
+    "SWEEP_DEBRIS_BACKLOG_MAX_AGE_SECONDS",
     "SWEEP_OVERDUE_MULTIPLIER",
     "SWEEP_REFERENCE_ORIGIN",
     "SWEEP_REFERENCE_TARGET",
