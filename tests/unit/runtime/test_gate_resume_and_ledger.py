@@ -247,8 +247,9 @@ def test_post_gate_fast_resume_skips_slow_auxiliary_syncs_once_and_recovers_on_e
                 pass
             assert is_post_gate_fast_resume(bridge.ctx) is True
 
-            # First successful state read uses fast resume: skips research/shipyard & aux syncs
-            # and stays armed until the first executed action (so dashboard/state reads don't burn it)
+            # First successful state read uses fast resume: skips research/shipyard & aux syncs,
+            # clears UI `resuming_from_gate` immediately (no 5-min modal/banner trap during probation),
+            # while keeping `is_post_gate_fast_resume` armed until the first executed action or 120s cap.
             bridge.get_state(include_buildings=True)
             assert calls[-1] == (True, False, False)
             assert m_uni.call_count == 0
@@ -256,6 +257,7 @@ def test_post_gate_fast_resume_skips_slow_auxiliary_syncs_once_and_recovers_on_e
             assert m_merch.call_count == 0
             assert m_sp.call_count == 0
             assert spio_mock.call_count == 0
+            assert "resuming_from_gate" not in bridge.get_bot_control()
             assert is_post_gate_fast_resume(bridge.ctx) is True
 
             # First executed action clears fast-resume; following ticks drain the 4 deferred syncs 1 per tick
@@ -462,3 +464,52 @@ def test_http_end_to_end_gate_ledger_and_resume_clear_on_executed_build() -> Non
         dash_after = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0).json()
         assert "resuming_from_gate" not in dash_after["bot_control"]
         assert dash_after["latest_gate"]["command_kind"] == "plan"
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_first_fresh_live_get_state_clears_resuming_from_gate_without_mutating_action() -> None:
+    """First fresh live GET /state after Resume clears `resuming_from_gate` even when probation skips actions."""
+    with ExitStack() as stack:
+        clock = FrozenClock(GOLDEN_EPOCH)
+        server = build_server(clock)
+        http = requests.Session()
+        http.trust_env = False
+        stack.callback(http.close)
+        h = stack.enter_context(E2ETestHarness(server=server, clock=clock, config=build_config()))
+
+        # Prime a fresh cached state, then simulate CAPTCHA pause + operator Resume within SNAPSHOT_CACHE_TTL_S (6s).
+        assert http.get(f"{h.base_url}/state", timeout=15.0).status_code == 200
+        snap_before = h.bridge.ctx.last_snapshot_at
+        clock.advance(1.0)
+        h.bridge.record_antibot_pause(AntiBotChallengeError("Turnstile active"))
+        clock.advance(1.0)
+        resumed = http.post(
+            f"{h.base_url}/command",
+            json={"command": "bot_control", "paused": False, "captcha_solved": True},
+            timeout=10.0,
+        )
+        assert resumed.status_code == 200
+        assert resumed.json()["bot_control"]["resuming_from_gate"] is True
+
+        # 1) Cached GET /state hit (within 6s TTL, no browser read) must NOT clear `resuming_from_gate`.
+        r_cached = http.get(f"{h.base_url}/state?include_buildings=0", timeout=15.0)
+        assert r_cached.status_code == 200
+        assert h.bridge.ctx.last_snapshot_at == snap_before
+        assert http.get(f"{h.base_url}/bot_status", timeout=10.0).json().get("resuming_from_gate") is True
+
+        # 2) Expire snapshot cache so GET /state performs a real live browser read -> clears `resuming_from_gate`
+        # immediately (0 mutating actions executed) while keeping `is_post_gate_fast_resume` armed for that tick.
+        clock.advance(10.0)
+        r_live = http.get(f"{h.base_url}/state?include_buildings=0", timeout=15.0)
+        assert r_live.status_code == 200
+        assert h.bridge.ctx.last_snapshot_at > snap_before
+        assert server.action_log == []
+        bot_st = http.get(f"{h.base_url}/bot_status", timeout=10.0).json()
+        assert "resuming_from_gate" not in bot_st
+        assert is_post_gate_fast_resume(h.bridge.ctx, now_ts=clock.time()) is True
+        h.bridge.wait_for_snapshot_rebuild(timeout_s=10.0)
+        dash_after = http.get(f"{h.base_url}/dashboard?refresh=0", timeout=10.0).json()
+        assert "resuming_from_gate" not in dash_after["bot_control"]
+        assert h.bridge.ctx.db is not None
+        persisted_bc = cast(dict[str, object], h.bridge.ctx.db.load_runtime_state().get("bot_control") or {})
+        assert "resuming_from_gate" not in persisted_bc
