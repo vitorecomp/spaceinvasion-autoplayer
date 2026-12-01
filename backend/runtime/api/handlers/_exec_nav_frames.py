@@ -22,6 +22,7 @@ from backend.runtime.api.handlers._browser_session import BrowserCommandSession,
 from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._advent_state import observe_advent_home_html
+from backend.runtime.bridge._christmas_state import observe_christmas_header_html
 from backend.runtime.bridge._helpers import (
     ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_MENU_ACTIONS,
@@ -250,6 +251,7 @@ def _refresh_home_state_locked(
         )
     record_tutorial_escape_capture(ctx, tut_cap)
     observe_advent_home_html(ctx, ret_html)
+    observe_christmas_header_html(ctx, ret_html)
     home_orig = home_origin_coords(ret_html, ())
     now_wall = time.time()
     home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig, now_ts=now_wall)

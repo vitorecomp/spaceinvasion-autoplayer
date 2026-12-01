@@ -213,7 +213,13 @@ def _validate_single_setting(spec: SettingSpec, raw: object, *, strict_bools: bo
     if spec.kind == "int":
         min_i = int(spec.min_value) if spec.min_value is not None else None
         max_i = int(spec.max_value) if spec.max_value is not None else None
-        return _parse_strict_int_value(spec.key, raw, min_val=min_i, max_val=max_i)
+        parsed_i = _parse_strict_int_value(spec.key, raw, min_val=min_i, max_val=max_i)
+        if spec.key == "christmas_gift_o_mat_hours" and parsed_i not in (2, 8, 12):
+            raise SettingsValidationError(
+                spec.key,
+                "Config field 'christmas_gift_o_mat_hours' must be 2, 8, or 12.",
+            )
+        return parsed_i
     if spec.kind == "planet_id":
         if raw in (None, ""):
             return 0

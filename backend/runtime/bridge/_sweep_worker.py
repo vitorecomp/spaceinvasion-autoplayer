@@ -188,6 +188,7 @@ def run_galaxy_sweep_worker_loop(
                     scan_permitted
                     and not bool(ctx.bot_control.get("paused"))
                     and not bool(ctx.bot_control.get("captcha_blocked"))
+                    and not bool(ctx.bot_control.get("login_blocked"))
                     and not is_planet_switch_hold_active(ctx)
                     and not should_defer_auto_sweep_worker(ctx)
                     and ctx.bot_control.get("mode_override") != "dry-run"

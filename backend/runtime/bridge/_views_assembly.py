@@ -13,6 +13,7 @@ from backend.planner._save_cargo import summarize_hub_pad_reserve
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._alien_status import get_alien_status
 from backend.runtime.bridge._boost_prep import get_boost_prep_dashboard_summary
+from backend.runtime.bridge._christmas_state import get_christmas_event_status
 from backend.runtime.bridge._commander_flow import get_commander_flow_summary
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
@@ -54,11 +55,11 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
         "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
         "building_upgrades synth_status universe_status urplasma game_statistics starbases pad_reserve "
-        "space_pass_status specialization merchant_status teleporter operator_alerts latest_gate galaxy_sweep "
-        "hostile_attack_history "
-        "universe_research_max current_hourly_production loot_recycle_summary optimizer_summary "
-        "config_optimizer_goals buildings_eta planet_economies furnace_toggles_24h commander_flow combat "
-        "ranking db_summary planner_status custom_planet_names browser_restart boost_prep"
+        "space_pass_status specialization christmas_event merchant_status teleporter operator_alerts latest_gate "
+        "galaxy_sweep hostile_attack_history universe_research_max current_hourly_production "
+        "loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta planet_economies "
+        "furnace_toggles_24h commander_flow combat ranking db_summary planner_status custom_planet_names "
+        "browser_restart boost_prep"
     ).split()
 )
 
@@ -71,9 +72,7 @@ def _resolve_hook_or_mem(
 ) -> dict[str, object] | None:
     if hook is not None:
         return hook()
-    if isinstance(mem, Mapping):
-        return dict(mem)
-    return None if allow_none else {}
+    return dict(mem) if isinstance(mem, Mapping) else (None if allow_none else {})
 
 
 def _assemble_dashboard_envelope(
@@ -131,6 +130,7 @@ def _assemble_dashboard_envelope(
         "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
         "space_pass_status": sp_status,
         "specialization": get_specialization_dashboard_status(ctx),
+        "christmas_event": get_christmas_event_status(ctx),
         "teleporter": get_teleporter_status(ctx),
         "operator_alerts": get_operator_alerts_status(ctx),
         "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked()), latch_if_blocked=False),

@@ -18,6 +18,7 @@ NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
     {
         "advent_calendar_state",
         "bridge_runtime_state",
+        "christmas_event_state",
         "config_hand_set_seed_keys",
         "custom_planet_names",
         "economy_focus_loan_waits",
