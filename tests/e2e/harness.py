@@ -111,16 +111,18 @@ def _get_clock_patch_modules() -> tuple[Any, ...]:
 class FakeClock:
     """Thread-safe virtual clock that never corrupts stdlib `selectors` timeouts."""
 
-    def __init__(self, initial: float = 1_700_000_000.0) -> None:
+    def __init__(self, initial: float = 1_700_000_000.0, *, realtime: bool = True) -> None:
         self._lock = threading.RLock()
         self._base = float(initial)
+        self._realtime = bool(realtime)
         self._start_real = _real_time.monotonic()
         self._virtual_offset = 0.0
         self.sleep_calls: list[float] = []
 
     def monotonic(self) -> float:
         with self._lock:
-            return self._base + (_real_time.monotonic() - self._start_real) + self._virtual_offset
+            real_dt = (_real_time.monotonic() - self._start_real) if self._realtime else 0.0
+            return self._base + real_dt + self._virtual_offset
 
     def time(self) -> float:
         return self.monotonic()
