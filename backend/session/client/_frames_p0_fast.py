@@ -27,6 +27,7 @@ from backend.core.page_timing import (
     timed_deliberate_sleep,
 )
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._frame_wait_diag import build_frame_wait_timeout_error
 from backend.session.client._frames_focus import get_tracked_frame as get_tracked_frame
 from backend.session.client._frames_focus import mark_tracked_frame as mark_tracked_frame
 from backend.session.client._guards_diag import is_renderer_timeout
@@ -273,14 +274,13 @@ def raise_if_frame_sync_budget_low(frame_id: str, expected_action: str | None, e
         ) from exc
 
 
-def raise_frame_wait_timeout(frame_id: str, expected_action: str | None, *, state: object | None = None) -> NoReturn:
-    """Clear tracked frame focus (when provided) and raise `SyncBudgetTimeoutError` or `SpaceInvasionAuthError`."""
+def raise_frame_wait_timeout(
+    frame_id: str, expected_action: str | None, *, state: object | None = None, diag: object = None
+) -> NoReturn:
+    """Clear tracked frame focus (when provided), record diagnostics, and raise timeout error."""
     if state is not None:
         mark_tracked_frame(state, None)
-    label = f"{frame_id} ({expected_action or 'ready'})"
-    if _is_sync_low(0.0):
-        raise SyncBudgetTimeoutError(f"Sync budget expired waiting for frame {label}.")
-    raise SpaceInvasionAuthError(f"Timed out waiting for frame {label}.")
+    raise build_frame_wait_timeout_error(frame_id, expected_action, sync_low=_is_sync_low(0.0), diag=diag)
 
 
 def normalize_sid_query(raw_sid: str) -> str:

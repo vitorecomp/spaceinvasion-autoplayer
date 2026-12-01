@@ -40,8 +40,11 @@ export const HelpAlertModal: React.FC = () => {
   const bc = dashboard?.bot_control;
   const gateBlockedNow = Boolean(bc?.captcha_blocked || bc?.login_blocked);
   const isResumingAfterGate = Boolean(gateResume.isResuming && !gateBlockedNow);
-  const sev = isResumingAfterGate ? "RESUME" : String(n?.severity || "ALERT").toUpperCase();
-  const title = isResumingAfterGate
+  const isResumingModal = Boolean(
+    n && gateResume.modalNotif && n === gateResume.modalNotif && isResumingAfterGate
+  );
+  const sev = isResumingModal ? "RESUME" : String(n?.severity || "ALERT").toUpperCase();
+  const title = isResumingModal
     ? "Resuming Bot Automation"
     : String(n?.title || "Action Validation Needs Attention");
   const cnt = Math.max(1, Math.round(safeFiniteNumber(n?.occurrence_count, 1) ?? 1));
@@ -49,18 +52,26 @@ export const HelpAlertModal: React.FC = () => {
   if (n?.planet_coords) metaParts.push(`[${n.planet_coords}]`);
   if (n?.action_kind) metaParts.push(String(n.action_kind));
   if (cnt > 1) metaParts.push(`x${cnt}`);
-  if (isResumingAfterGate) metaParts.push("RESUMING");
+  if (isResumingModal) metaParts.push("RESUMING");
   else if (n) metaParts.push(formatNotifAge(n.updated_ts));
   const metaTxt = n ? metaParts.join(" · ") : "SYSTEM";
 
+  const isGateCategory = Boolean(
+    n && (isCaptchaGateCategory(n.category) || isLoginGateCategory(n.category))
+  );
   const isCaptchaGate = Boolean(
     n && (isCaptchaGateCategory(n.category) || bc?.captcha_blocked)
   );
   const isLoginGate = Boolean(
     n && (isLoginGateCategory(n.category) || bc?.login_blocked)
   );
-  const isGateAlert = isCaptchaGate || isLoginGate || isResumingAfterGate;
-  const shouldShowModal = Boolean(n && (isGateAlert || needsOperatorAction(n)));
+  const isGateAlert = Boolean(n && (isCaptchaGate || isLoginGate || isResumingModal));
+  const suppressStaleGateNotif = Boolean(
+    isGateCategory && !gateBlockedNow && isResumingAfterGate && !isResumingModal
+  );
+  const shouldShowModal = Boolean(
+    n && !suppressStaleGateNotif && (isGateAlert || needsOperatorAction(n))
+  );
 
   const onCaptchaResume = () => {
     void resumeFromGate({ isCaptchaGate, notifSnapshot: n });
@@ -100,7 +111,7 @@ export const HelpAlertModal: React.FC = () => {
             {String(n?.message || "")}
           </p>
           <p className="notif-prompt-copy" id="notif-help-prompt">
-            {isResumingAfterGate
+            {isResumingModal
               ? RESUMING_FROM_GATE_MESSAGE
               : n
                 ? String(
@@ -140,7 +151,7 @@ export const HelpAlertModal: React.FC = () => {
               className="btn btn-secondary btn-sm"
               id="btn-notif-help-dismiss"
               onClick={() =>
-                isResumingAfterGate
+                isResumingModal
                   ? clearGateResumeModal()
                   : isGateAlert
                     ? closeHelpPopupOnly()
@@ -149,15 +160,15 @@ export const HelpAlertModal: React.FC = () => {
             >
               {isGateAlert ? "Hide Popup" : "Dismiss"}
             </button>
-            {isGateAlert ? (
+            {isGateAlert && shouldShowModal ? (
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
                 id="btn-captcha-resume"
-                disabled={isResumingAfterGate}
+                disabled={isResumingModal}
                 onClick={onCaptchaResume}
               >
-                {isResumingAfterGate
+                {isResumingModal
                   ? "Resuming Bot..."
                   : isCaptchaGate
                     ? "Solved in Chrome — Resume Bot"
