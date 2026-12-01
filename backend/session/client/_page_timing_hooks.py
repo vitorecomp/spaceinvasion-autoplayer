@@ -18,6 +18,7 @@ from backend.core.page_timing import (
     pause_nav_wait_for_dom_read,
 )
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client import _frame_wait_diag as _fwd
 from backend.session.client._frames_p0_fast import (
     PLANETS_RELOAD_PROBE_JS,
     can_accept_interactive_early,
@@ -204,7 +205,7 @@ def run_timed_frame_wait(
     wait_budget = safe_positive_timeout(state.timeout, 20.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
     if max_wait_seconds is not None:
         wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
-    recovered_timeout, skip_sleep = [False], [False]
+    recovered_timeout, skip_sleep, wait_diag = [False], [False], _fwd.init_frame_wait_diag()
     tracked_sleep, slept_box = make_poll_sleep_tracker(eff_sleep)
     with nav_wait_scope(resolve_wait_page_kind(expected_action, "", frame_id), clock_fn=eff_clock) as nav_st:
 
@@ -218,7 +219,7 @@ def run_timed_frame_wait(
                 is_ready = frame_ready_for_wait(
                     ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast, allow_interactive=allow_ok
                 )
-                if is_ready and (nav_token is None or cur_token != nav_token):
+                if _fwd.probe_frame_wait_ready(wait_diag, nav_token, cur_token, ready, href, allow_ok, is_ready):
                     with pause_nav_wait_for_dom_read():
                         html = state.driver.page_source or ""
                     r_msg = "Browser redirected to BitMeUp portal/login while waiting for game frame."
@@ -234,16 +235,16 @@ def run_timed_frame_wait(
                     if ok_use and frame_matches_fn(expected_action, href, html):
                         pk = resolve_wait_page_kind(eff_act, href, frame_id)
                         finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_info, page_kind=pk)
-                        dt = page_timing_now() - t0_perf
-                        log_slow_frame_timing_if_needed(
-                            state.driver, pk, ready, allow_ok, nav_info, max(0.0, dt), slept_box[0]
-                        )
+                        dt = max(0.0, page_timing_now() - t0_perf)
+                        log_slow_frame_timing_if_needed(state.driver, pk, ready, allow_ok, nav_info, dt, slept_box[0])
                         return True, html
+                    _fwd.note_frame_wait_html_rejected(wait_diag, ok_use, html)
             except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                 mark_tracked_frame(state, None)
                 raise
             except SELENIUM_NAV_ERRORS as wait_exc:
                 mark_tracked_frame(state, None)
+                _fwd.note_frame_wait_nav_error(wait_diag, wait_exc)
                 if not is_renderer_timeout(wait_exc):
                     raise
                 raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
@@ -251,6 +252,7 @@ def run_timed_frame_wait(
                     msg = f"Renderer timed out waiting for frame {frame_id} ({expected_action or 'ready'})."
                     raise SpaceInvasionAuthError(msg) from wait_exc
                 recovered_timeout[0] = True
+                wait_diag["recovered_timeout"] = True
                 recover_timeout_fn()
                 with pause_nav_wait_for_dom_read():
                     landed = try_landed_fn(frame_id, expected_action, nav_token=nav_token)
@@ -265,7 +267,7 @@ def run_timed_frame_wait(
         html_out, timed_out = _run_tracked_poll(*poll_args, clock_fn=eff_clock, skip_sleep=skip_sleep)
         if not timed_out and isinstance(html_out, str):
             return html_out
-        raise_frame_wait_timeout(frame_id, expected_action, state=state)
+        raise_frame_wait_timeout(frame_id, expected_action, state=state, diag=wait_diag)
 
 
 def run_timed_navi_reload(
