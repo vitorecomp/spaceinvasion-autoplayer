@@ -18,7 +18,10 @@ from backend.core.model import Resources
 from backend.core.page_cost import should_hold_attack_candidate
 from backend.planner.heuristics._common import _parse_gal_sys_pos, _safe_strategy_int
 from backend.planner.heuristics._fleet_context import _FleetContext, _TargetSlot
-from backend.planner.heuristics._fleet_open_price_fast import _OpenPriceFastContext
+from backend.planner.heuristics._fleet_open_price_fast import (
+    _OpenPriceFastContext,
+    estimate_regenerated_spacia_stock,
+)
 from backend.planner.heuristics._fleet_raid_rules import is_stage0_enabled, is_stage0_yellow_target
 from backend.planner.heuristics._fleet_respy_fast import _RespyFastTables, best_respy_rph_fast
 from backend.planner.heuristics._fleet_spy_hygiene import (
@@ -60,6 +63,7 @@ class _SpyContextMeta:
     fast_tables: _RespyFastTables | None = None
     open_price_ctx: _OpenPriceFastContext | None = None
     recent_spy_launches: Mapping[str, float] | None = None
+    spacia_refill_rph: Mapping[str, float] | None = None
 
 
 def _respy_competes_with_harvest(
@@ -104,21 +108,22 @@ def _respy_eval_report(
     """Estimate current regenerated Spacia stock when evaluating stale Spacia re-spy value."""
     if not slot.is_spacia:
         return report
-    latest_own_ts = max((r.launched_ts for r in ctx.own_raids.get(slot.coords, ())), default=0.0)
-    stale_h = max(4.0, (ctx.ref_now - max(float(spied_ts), float(latest_own_ts))) / 3600.0)
-    r_cur, r_sp = report.resources, spied_res
-    cur_tot = max(0, r_cur.pig_iron) + max(0, r_cur.metal) + max(0, r_cur.kryptonite) + max(0, r_cur.spice)
-    sp_tot = float(max(0, r_sp.pig_iron) + max(0, r_sp.metal) + max(0, r_sp.kryptonite) + max(0, r_sp.spice))
-    plunder_ratio = max(0.01, float(meta.plunder_pct) / 100.0)
-    grown_tot = (
-        (float(meta.spacia_prior) / plunder_ratio) * min(1.0, stale_h / 24.0)
-        if meta.spacia_prior > 0
-        else (sp_tot * min(1.0, stale_h / 24.0) if report.resources.is_zero() else 0.0)
+    eff_refill = (
+        meta.spacia_refill_rph if meta.spacia_refill_rph is not None else extract_spacia_refill_map(ctx.stats_sources)
     )
-    if grown_tot <= float(cur_tot):
-        return report
-    each = max(1, int(round(grown_tot / 4.0)))
-    return replace(report, resources=Resources(pig_iron=each, metal=each, kryptonite=each, spice=each))
+    regen = estimate_regenerated_spacia_stock(
+        is_spacia=True,
+        coords=slot.coords,
+        cur_res=report.resources,
+        spied_res=spied_res,
+        spied_ts=spied_ts,
+        ref_now=ctx.ref_now,
+        own_raids=ctx.own_raids.get(slot.coords, ()),
+        spacia_refill_rph=eff_refill,
+        spacia_prior=meta.spacia_prior,
+        plunder_pct=meta.plunder_pct,
+    )
+    return report if regen == report.resources else replace(report, resources=regen)
 
 
 def _respy_cand_passes_floors(
