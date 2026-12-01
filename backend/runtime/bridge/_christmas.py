@@ -29,6 +29,7 @@ from backend.runtime.bridge._christmas_state import (
     get_christmas_event_status,
     load_christmas_event_meta,
     observe_event_shop_html,
+    observe_event_shop_with_auto_credit,
     save_christmas_event_meta,
 )
 from backend.runtime.bridge._context import BridgeContext
@@ -156,6 +157,18 @@ def _check_gift_o_mat_guards(
     return None
 
 
+def _record_auto_credit_telemetry(ctx: BridgeContext, *, reward_txt: str, eff_now: float) -> bool:
+    notif_ok = _emit_haul_notification(ctx, reward_text=reward_txt, ts=eff_now)
+    record_runtime_event(
+        ctx,
+        GIFT_O_MAT_EVENT_KIND,
+        message=f"Gift-O-Mat auto-credited: {reward_txt}"[:240],
+        details={"reward_text": reward_txt, "auto_credit": True},
+        ts=eff_now,
+    )
+    return notif_ok
+
+
 def _record_gift_o_mat_collected(
     ctx: BridgeContext,
     eff_state: GameState | None,
@@ -240,6 +253,11 @@ def _execute_live_gift_o_mat(
         )
 
     if outcome == "started":
+        _, auto_reward_txt = observe_event_shop_with_auto_credit(ctx, before_html, state=eff_state, now_ts=eff_now)
+        auto_notif_ok = False
+        if auto_reward_txt is not None:
+            auto_notif_ok = _record_auto_credit_telemetry(ctx, reward_txt=auto_reward_txt, eff_now=eff_now)
+            meta = load_christmas_event_meta(ctx, now_ts=eff_now)
         post_gom = parse_gift_o_mat_card(check_html)
         if post_gom.state == "idle":
             return _fail_closed_gift_o_mat(
@@ -255,21 +273,26 @@ def _execute_live_gift_o_mat(
             details={"hours": eff_hours, "state": post_gom.state},
             ts=eff_now,
         )
-        return sanitize_json_dict(
-            {
-                "ok": True,
-                "command": "run_gift_o_mat",
-                "dry_run": False,
-                "executed": True,
-                "outcome": "started",
-                "collected": False,
-                "started": True,
-                "hours": eff_hours,
-                "status": get_christmas_event_status(ctx, now_ts=eff_now),
-            }
-        )
+        out: dict[str, object] = {
+            "ok": True,
+            "command": "run_gift_o_mat",
+            "dry_run": False,
+            "executed": True,
+            "outcome": "started",
+            "collected": False,
+            "started": True,
+            "hours": eff_hours,
+            "auto_collected": auto_reward_txt is not None,
+            "status": get_christmas_event_status(ctx, now_ts=eff_now),
+        }
+        if auto_reward_txt is not None:
+            out["auto_reward_text"] = auto_reward_txt
+            out["notification_emitted"] = auto_notif_ok
+        return sanitize_json_dict(out)
 
-    observe_event_shop_html(ctx, check_html, state=eff_state, now_ts=eff_now)
+    _, auto_reward_txt = observe_event_shop_with_auto_credit(ctx, check_html, state=eff_state, now_ts=eff_now)
+    if auto_reward_txt is not None:
+        _record_auto_credit_telemetry(ctx, reward_txt=auto_reward_txt, eff_now=eff_now)
     return sanitize_json_dict(
         {
             "ok": True,
@@ -317,7 +340,9 @@ def run_gift_o_mat_locked(
                         b_html, _, _, _ = execute_gift_o_mat_on_event_shop_impl(
                             ctx.live_executor._ctx, eff_cli, hours=eff_hours, inspect_only=True
                         )
-                        observe_event_shop_html(ctx, b_html, state=eff_state, now_ts=eff_now)
+                        _, auto_txt = observe_event_shop_with_auto_credit(ctx, b_html, state=eff_state, now_ts=eff_now)
+                        if auto_txt is not None:
+                            _record_auto_credit_telemetry(ctx, reward_txt=auto_txt, eff_now=eff_now)
                     except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
                         raise
                     except (LookupError, RuntimeError, AttributeError, WebDriverException) as exc:
