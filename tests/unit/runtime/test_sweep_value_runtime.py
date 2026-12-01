@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
+import time
 from typing import cast
 from unittest.mock import patch
 
@@ -14,11 +16,15 @@ from backend.combat.sweep_value import (
     evaluate_sweep_age_floor,
 )
 from backend.core.config import StrategyConfig
-from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
-from backend.core.page_purpose import PAGE_LEDGER, note_galaxy_views
+from backend.core.model import EnergyBalance, FleetAlert, GameState, PlanetState, QueueJob, Resources
+from backend.core.page_purpose import PAGE_LEDGER, note_galaxy_views, seed_targeted_spacia_views
 from backend.db.config_store import save_strategy_config
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._lifecycle_gates import set_last_gate_cleared_ts
+from backend.runtime.bridge._sweep_guards import evaluate_auto_sweep_blocked_locked
+from backend.runtime.bridge._sweep_step_guards import check_pre_step_abort_locked
+from backend.runtime.bridge._sweep_worker import pick_due_worker_sweep_mode_locked, run_galaxy_sweep_worker_loop
 from backend.session.auth import AntiBotChallengeError
 from scripts._mission_scoreboard_metrics import parse_utc
 
@@ -190,7 +196,8 @@ def test_sweep_value_300_gate_brake_2_5d_backlog_pause_and_rubble_floor(tmp_path
                 198 <= int(row["system"]) <= 212 for row in cast(list[dict[str, object]], dry_home["sample_targets"])
             )
 
-            # 2) External unharvested debris >= 2.5 days of capacity (including in-flight s11) pauses auto home & strategic!
+            # 2) External unharvested debris >= 2.5 days of capacity (including in-flight s11) pauses auto home,
+            # while targeted strategic Spacia refresh bypasses the home-debris backlog pause.
             bridge.ctx.last_state = _make_state(
                 day_ts,
                 s11_docked=80,
@@ -215,11 +222,15 @@ def test_sweep_value_300_gate_brake_2_5d_backlog_pause_and_rubble_floor(tmp_path
             assert paused_home["executed"] is False
             assert "2.5" in str(paused_home["message"]) or "backlog" in str(paused_home["message"]).lower()
 
-            paused_strat = bridge.galaxy_sweep.run_galaxy_sweep(
-                mode="strategic", dry_run=False, automatic=True, manual=False, delay_range=(0.0, 0.0)
-            )
-            assert paused_strat["executed"] is False
-            assert "backlog" in str(paused_strat["message"]).lower() or "2.5" in str(paused_strat["message"])
+            with patch.object(bridge.plan_assembly, "plan_with_summary", return_value=([], None)):
+                strat_ok = bridge.galaxy_sweep.run_galaxy_sweep(
+                    mode="strategic", dry_run=False, automatic=True, manual=False, delay_range=(0.0, 0.0)
+                )
+            assert strat_ok["executed"] is True
+            assert len(scanned) >= 1 and all(g == 3 for g, _ in scanned)
+            scanned.clear()
+            PAGE_LEDGER.reset()
+            bridge.ctx.db.save_galaxy_sweep_state({"last_strategic_sweep_ts": 0.0, "next_strategic_sweep_due_ts": 0.0})
 
             # /bot_status exposes live sweep_value decision & backlog readout
             with patch("backend.runtime.bridge._sweep_format.time.time", return_value=day_ts):
@@ -355,6 +366,243 @@ def test_sweep_value_300_gate_brake_2_5d_backlog_pause_and_rubble_floor(tmp_path
                 mode="home", dry_run=False, automatic=True, manual=False, delay_range=(0.0, 0.0)
             )
             assert q_blk["executed"] is False and "quiet hours" in str(q_blk["message"]).lower()
+    finally:
+        PAGE_LEDGER.reset()
+        bridge.close()
+
+
+def _run_worker_once(bridge: GameApiBridge, *, now_ts: float) -> list[str]:
+    calls: list[str] = []
+    bridge.ctx.sweep_stop_event.clear()
+    bridge.ctx.last_live_command_mono = time.monotonic() - 10.0
+    step = {"n": 0}
+
+    def _fake_wait(timeout: float | None = None) -> bool:
+        _ = timeout
+        step["n"] += 1
+        if step["n"] == 1:
+            return False
+        bridge.ctx.sweep_stop_event.set()
+        return True
+
+    with (
+        patch.object(bridge.ctx, "is_browser_port_open", return_value=True),
+        patch.object(bridge.ctx.sweep_stop_event, "wait", side_effect=_fake_wait),
+        patch("backend.runtime.bridge._sweep_worker.time.time", return_value=now_ts),
+        patch("backend.runtime.bridge._sweep_guards.time.time", return_value=now_ts),
+        patch("backend.runtime.bridge._sweep_need.time.time", return_value=now_ts),
+        patch("backend.runtime.bridge._sweep_format.time.time", return_value=now_ts),
+        patch("backend.runtime.bridge._gate_hygiene.time.time", return_value=now_ts),
+        patch("backend.runtime.bridge._targeted_spacia_guard.time.time", return_value=now_ts),
+        patch.object(bridge.plan_assembly, "plan_with_summary", return_value=([], None)),
+    ):
+        run_galaxy_sweep_worker_loop(
+            bridge.ctx,
+            get_state_fn=bridge.galaxy_sweep.get_galaxy_sweep_state_locked,
+            has_p0_escape_fn=bridge.galaxy_sweep.has_urgent_p0_escape_flight_locked,
+            has_p0_p1_ready_fn=bridge.galaxy_sweep.has_ready_p0_or_p1_action_locked,
+            run_sweep_fn=lambda **kw: calls.append(str(kw.get("mode") or "")) or {"ok": True},
+        )
+    bridge.ctx.sweep_stop_event.clear()
+    return calls
+
+
+def test_strategic_spacia_bypasses_debris_backlog_and_view_price_but_keeps_all_safety_guards(
+    tmp_path: Path, pg_dsn: str
+) -> None:
+    """`strategic` / `inactive_stage0` bypass home-only debris backlog & view_price deferral while keeping all safety guards."""
+    PAGE_LEDGER.reset()
+    cfg = StrategyConfig(
+        planner_mode="priority",
+        allow_galaxy_scan=True,
+        home_galaxy_sweeps_per_day=2,
+        home_galaxy_block_size=10,
+        home_galaxy_block_interval_minutes=0.0,
+        home_galaxy_min_page_delay_seconds=0.0,
+        strategic_sweep_budget=10,
+        strategic_sweep_min_interval_minutes=60,
+        strategic_sweep_min_spacia=1,
+        targeted_spacia_sweep_max_views_per_hour=2,
+        targeted_spacia_sweep_max_views_per_day=3,
+        gate_probation_minutes=0,
+        operator_quiet_hours_utc="03:00-07:00",
+    )
+
+    @contextmanager
+    def _unused_factory(_port: int) -> Iterator[object]:
+        yield object()
+
+    bridge = _make_bridge(tmp_path, client_factory=_unused_factory, pg_dsn=pg_dsn, cfg=cfg)
+    try:
+        ctx = bridge.ctx
+        assert ctx.db is not None
+        day_ts = parse_utc("2026-11-28T15:00:00Z")
+        ctx.last_state = _make_state(day_ts, s11_docked=80)
+        # Seed BOTH stale home systems (G2) and stale strategic Spacia systems (G3).
+        for sys_i in range(200, 210):
+            ctx.db.record_galaxy_scan(2, sys_i, [], ts=day_ts - 90.0 * 3600.0)
+        for sys_i in (11, 12, 13):
+            slot = GalaxySlot(
+                coords=f"03:{sys_i:03d}:05",
+                position=5,
+                name="Spacia",
+                owner="Spacia",
+                status_color="yellow",
+                is_spacia=True,
+            )
+            ctx.db.record_galaxy_scan(3, sys_i, [slot], ts=day_ts - 90.0 * 3600.0)
+            ctx.db.record_galaxy_slots([slot], ts=day_ts - 90.0 * 3600.0)
+        set_last_gate_cleared_ts(ctx, day_ts - 3600.0)
+        ctx.boot_completed_ts = day_ts - 3600.0
+
+        def _pre_step_strat(ts_now: float) -> str | None:
+            with (
+                patch("backend.runtime.bridge._sweep_need.time.time", return_value=ts_now),
+                patch("backend.runtime.bridge._sweep_guards.time.time", return_value=ts_now),
+                patch("backend.runtime.bridge._sweep_format.time.time", return_value=ts_now),
+                patch("backend.runtime.bridge._gate_hygiene.time.time", return_value=ts_now),
+                patch("backend.runtime.bridge._targeted_spacia_guard.time.time", return_value=ts_now),
+            ):
+                return check_pre_step_abort_locked(
+                    ctx,
+                    bridge.lifecycle,
+                    client_holder=None,
+                    record_state_fn=None,
+                    priority="normal",
+                    is_manual=False,
+                    eff_toggle=True,
+                    sweep_mode="strategic",
+                    is_targeted_step=True,
+                    has_p0_escape_fn=lambda: (False, ""),
+                    has_p0_p1_ready_fn=lambda: (False, ""),
+                    on_publish_snapshot=None,
+                )
+
+        # (a1) Debris backlog >= 2.5d blocks `home` & `None`, but `strategic` & `inactive_stage0` proceed.
+        ctx.galaxy_debris_amounts["02:379:04"] = {
+            "pig_iron": 20_000_000,
+            "metal": 20_000_000,
+            "kryptonite": 0,
+            "spice": 0,
+        }
+        blk_home, rsn_home, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode="home"
+        )
+        blk_none, _, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode=None
+        )
+        blk_strat, _, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode="strategic"
+        )
+        blk_s0, _, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=day_ts, has_overdue_fn=lambda _: False, sweep_mode="inactive_stage0"
+        )
+        assert blk_home is True and ("backlog" in rsn_home.lower() or "2.5" in rsn_home)
+        assert blk_none is True
+        assert blk_strat is False and blk_s0 is False
+        assert pick_due_worker_sweep_mode_locked(ctx, {}, now_ts=day_ts) == "strategic"
+        assert _pre_step_strat(day_ts) is None
+        assert _run_worker_once(bridge, now_ts=day_ts) == ["strategic"]
+
+        # (a2) High view_price deferral blocks `home`, but `strategic` & `inactive_stage0` still proceed.
+        ctx.galaxy_debris_amounts.clear()
+        night_ts = parse_utc("2026-11-28T05:00:00Z")
+        ctx.strategy_config = replace(cfg, operator_quiet_hours_utc="")
+        econ = {
+            "gates_used": 4,
+            "fleet_res_per_run_hour": 2_000_000.0,
+            "views_per_check": 500.0,
+            "day_stop_hours": 0.75,
+            "night_stop_hours": 37.5,
+            "day_view_price_res": 3_000,
+            "night_view_price_res": 150_000,
+            "using_default_view_price": False,
+            "quiet_bucket_window_utc": "00:00-08:00",
+            "gate_stops": [{"hour_utc": 5, "minute_utc": 300, "stop_hours": 37.5}],
+        }
+        ctx.raid_stats_cache = {"page_cost_economics": econ}
+        ctx.last_state = _make_state(night_ts, s11_docked=80, raid_stats=ctx.raid_stats_cache)
+        set_last_gate_cleared_ts(ctx, night_ts - 3600.0)
+        ctx.boot_completed_ts = night_ts - 3600.0
+        blk_vp_home, rsn_vp_home, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=night_ts, has_overdue_fn=lambda _: False, sweep_mode="home"
+        )
+        blk_vp_strat, _, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=night_ts, has_overdue_fn=lambda _: False, sweep_mode="strategic"
+        )
+        blk_vp_s0, _, _ = evaluate_auto_sweep_blocked_locked(
+            ctx, is_manual=False, now_ts=night_ts, has_overdue_fn=lambda _: False, sweep_mode="inactive_stage0"
+        )
+        assert blk_vp_home is True and "view_price" in rsn_vp_home
+        assert blk_vp_strat is False and blk_vp_s0 is False
+        assert pick_due_worker_sweep_mode_locked(ctx, {}, now_ts=night_ts) == "strategic"
+        assert _pre_step_strat(night_ts) is None
+        assert _run_worker_once(bridge, now_ts=night_ts) == ["strategic"]
+
+        # (b) Safety & anti-bot guards STILL block `strategic` even while `home` is backlog-paused.
+        ctx.raid_stats_cache = {}
+        ctx.galaxy_debris_amounts["02:379:04"] = {
+            "pig_iron": 20_000_000,
+            "metal": 20_000_000,
+            "kryptonite": 0,
+            "spice": 0,
+        }
+        ctx.last_state = _make_state(day_ts, s11_docked=80)
+        ctx.strategy_config = cfg
+        set_last_gate_cleared_ts(ctx, day_ts - 3600.0)
+        ctx.boot_completed_ts = day_ts - 3600.0
+
+        def _assert_strategic_blocked(ts_chk: float, token: str) -> None:
+            assert pick_due_worker_sweep_mode_locked(ctx, {}, now_ts=ts_chk) is None
+            blk, rsn, _ = evaluate_auto_sweep_blocked_locked(
+                ctx, is_manual=False, now_ts=ts_chk, has_overdue_fn=lambda _: False, sweep_mode="strategic"
+            )
+            assert blk is True and token in rsn.lower()
+            pre = _pre_step_strat(ts_chk)
+            assert pre is not None and token in pre.lower()
+
+        # 1. Quiet hours
+        _assert_strategic_blocked(parse_utc("2026-11-28T05:00:00Z"), "quiet")
+        # 2. Post-gate probation (45m window, past 10m hold)
+        ctx.strategy_config = replace(cfg, gate_probation_minutes=45)
+        set_last_gate_cleared_ts(ctx, day_ts - 900.0)
+        _assert_strategic_blocked(day_ts, "probation")
+        # 3. 10-minute post-gate sweep hold (with probation=0)
+        ctx.strategy_config = cfg
+        set_last_gate_cleared_ts(ctx, day_ts - 120.0)
+        _assert_strategic_blocked(day_ts, "10-minute")
+        set_last_gate_cleared_ts(ctx, day_ts - 3600.0)
+        # 4. Open hostile alert
+        ctx.last_state = GameState(
+            timestamp=day_ts,
+            universe_id=31,
+            user_id=7,
+            nickname="SweepTester",
+            active_planet_id=801,
+            planets=ctx.last_state.planets,
+            fleet_alerts=(
+                FleetAlert(
+                    mission="ATTACK",
+                    hostile=True,
+                    summary="Incoming attack",
+                    target_coords="02:380:12",
+                    remaining_seconds=600,
+                    arrival_ts=day_ts + 600.0,
+                ),
+            ),
+        )
+        _assert_strategic_blocked(day_ts, "hostile")
+        ctx.last_state = _make_state(day_ts, s11_docked=80)
+        # 5. 300-hit gate view brake
+        note_galaxy_views(300)
+        _assert_strategic_blocked(day_ts, "brake")
+        PAGE_LEDGER.reset()
+        # 6. Hourly (2/h) and daily (3/d) targeted_spacia caps
+        seed_targeted_spacia_views([day_ts - 120.0, day_ts - 60.0], now_ts=day_ts)
+        _assert_strategic_blocked(day_ts, "hourly cap")
+        later_ts = day_ts + 7200.0
+        seed_targeted_spacia_views([later_ts - 30.0], now_ts=later_ts)
+        _assert_strategic_blocked(later_ts, "daily cap")
     finally:
         PAGE_LEDGER.reset()
         bridge.close()
