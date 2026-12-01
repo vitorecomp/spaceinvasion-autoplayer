@@ -325,6 +325,7 @@ class BotControlSnapshot:
     browser_restart: dict[str, object] | None = None
     inbox_sweep: dict[str, object] | None = None
     advent_calendar: dict[str, object] | None = None
+    christmas_event: dict[str, object] | None = None
     last_gate_cleared_ts: float | None = None
     seconds_since_gate_cleared: float | None = None
     api_boot_ts: float | None = None

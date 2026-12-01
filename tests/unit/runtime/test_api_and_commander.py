@@ -1353,6 +1353,7 @@ class TestApiAndCommander(unittest.TestCase):
 
     def test_escape_flight_command_payload_and_fleet_slot_busy_cooldown(self) -> None:
         from pathlib import Path
+        import time
         from unittest.mock import MagicMock, patch
         import commander
         from backend.runtime.api.validation import ApiRequestError
@@ -1483,7 +1484,8 @@ class TestApiAndCommander(unittest.TestCase):
 
                 # Enable allow_fleetsave=true; simulate fleet-slot busy failure ("no ship input fields found on internalFleet")
                 bridge.handle_command({"command": "update_config", "config": {"allow_fleetsave": True}})
-                mono_now = [5000.0]
+                mono_base = time.monotonic()
+                mono_now = [mono_base]
                 with (
                     patch("backend.runtime.bridge._exec_postprocess.time.monotonic", side_effect=lambda: mono_now[0]),
                     patch("backend.runtime.bridge._views_health.time.monotonic", side_effect=lambda: mono_now[0]),
@@ -1495,8 +1497,8 @@ class TestApiAndCommander(unittest.TestCase):
                     ),
                     patch("backend.session.browser.is_debug_port_open", return_value=True),
                 ):
-                    bridge.ctx.last_snapshot_at = 5000.0
-                    bridge.ctx.last_home_at = 5000.0
+                    bridge.ctx.last_snapshot_at = mono_base
+                    bridge.ctx.last_home_at = mono_base
                     with patch.object(
                         bridge._live_executor,
                         "execute_action",
@@ -1519,7 +1521,7 @@ class TestApiAndCommander(unittest.TestCase):
                     self.assertEqual(res_busy["action"]["target_name"], "Save -> 02:380:05")
 
                     # `/bot_status` exposes 180s `fleet_slot_cooldowns`
-                    mono_now[0] = 5010.0
+                    mono_now[0] = mono_base + 10.0
                     bot_st = bridge.get_bot_control()
                     self.assertAlmostEqual(bot_st["fleet_slot_cooldowns"]["12476"], 170.0, places=1)
 
@@ -1568,7 +1570,7 @@ class TestApiAndCommander(unittest.TestCase):
                     self.assertEqual(cmd_api.send_command.call_args[0][0]["command"], "escape_flight")
 
                     # After 180s cooldown expires, non-P0 fleets unlock and `escape_flight` returns home & parses tutorialComplete
-                    mono_now[0] = 5185.0
+                    mono_now[0] = mono_base + 185.0
                     self.assertEqual(bridge.get_bot_control()["fleet_slot_cooldowns"], {})
                     non_p0_unlocked = bridge.ledgers.apply_fleet_slot_cooldowns([esc_act])
                     self.assertTrue(non_p0_unlocked[0].executable_now)
@@ -3086,7 +3088,8 @@ class TestApiAndCommander(unittest.TestCase):
         )
 
         now_ts = _time.time()
-        fixed_state_clock = SimpleNamespace(monotonic=lambda: 10_000.0, time=_time.time, sleep=_time.sleep)
+        fixed_mono = _time.monotonic()
+        fixed_state_clock = SimpleNamespace(monotonic=lambda: fixed_mono, time=_time.time, sleep=_time.sleep)
         no_browser_calls = MagicMock(side_effect=AssertionError("unexpected browser snapshot fetch during cached test"))
         with (
             patch("backend.runtime.bridge.state_cache.time", fixed_state_clock),

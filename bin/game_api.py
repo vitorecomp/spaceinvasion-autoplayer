@@ -200,8 +200,8 @@ def main(argv: list[str] | None = None) -> int:
     t_boot0 = time.monotonic()
     sessions_dir = _resolve_sessions_dir()
     is_reload_child = get_env(RELOAD_CHILD_ENV) == "1"
-    fresh_mode = fresh_login_flag_path(sessions_dir, args.account).exists()
-    if is_reload_child and not fresh_mode and is_debug_port_open(args.debug_port, args.debug_host):
+    skipped_browser_prepare = is_reload_child and is_debug_port_open(args.debug_port, args.debug_host)
+    if skipped_browser_prepare:
         ok_ready, startup_auth_exc = True, None
     else:
         ok_ready, startup_auth_exc = _prepare_browser_or_defer(args)
@@ -228,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
             bridge.record_antibot_pause(startup_auth_exc)
         else:
             bridge.record_login_pause(startup_auth_exc)
-    else:
+    elif not skipped_browser_prepare:
         record_startup_browser_login(bridge.ctx, bridge.lifecycle)
     bridge_boot_s = time.monotonic() - t_bridge0
 

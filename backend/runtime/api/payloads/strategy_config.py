@@ -144,6 +144,8 @@ class StrategyConfigData:
     open_price_night_pricing: bool = field(default=False, metadata=OPT)
     event_calendar_enabled: bool = field(default=True, metadata=OPT)
     advent_calendar_auto_open: bool = field(default=True, metadata=OPT)
+    christmas_gift_o_mat_auto: bool = field(default=True, metadata=OPT)
+    christmas_gift_o_mat_hours: int = field(default=2, metadata=OPT)
     rubble_event_enabled: bool = field(default=True, metadata=OPT)
     rubble_event_bypass_low_cap: bool = field(default=True, metadata=OPT)
     rubble_event_max_concurrent_slots: int = field(default=0, metadata=OPT)

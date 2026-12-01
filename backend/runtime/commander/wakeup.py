@@ -175,6 +175,7 @@ def parse_bot_control_snapshot(
         browser_restart=browser_restart,
         inbox_sweep=_opt_dict(bot_ctrl, "inbox_sweep"),
         advent_calendar=_opt_dict(bot_ctrl, "advent_calendar"),
+        christmas_event=_opt_dict(bot_ctrl, "christmas_event"),
         last_gate_cleared_ts=cleared_ts,
         seconds_since_gate_cleared=sec_since_clear,
         api_boot_ts=api_boot_ts,
