@@ -306,19 +306,26 @@ def test_slow_light_get_state_runs_bounded_fleet_catchup_respects_buildings_and_
 
     with E2ETestHarness(server=srv, clock=clock, config=cfg) as h:
         h.clock.advance(601.0)
-        # Initial fast read opens both `spio` (urgent) and `fleet` (stalest non-urgent at cold start 0.0).
+        # Strict 1-folder cap per GET /state: Tick 1 opens urgent `spio`, Tick 2 opens stalest non-urgent `fleet`.
+        h.api.get_state(include_buildings=True)
+        assert any("type=spio" in u for u in _msg_urls(visited))
+        assert not any("type=fleet" in u for u in _msg_urls(visited))
+
+        clock.advance(601.0)
+        visited.clear()
         h.api.get_state(include_buildings=True)
         assert any("type=fleet" in u for u in _msg_urls(visited))
 
-        # Enable 22s slow home renders (`> 20s` TickSyncBudget) and advance 65m so `fleet` is overdue.
+        # Enable 22s slow home renders (Phase 1 = 22s) and advance 65m so `spio` & `fleet` are both due.
         slow_home["enabled"] = True
         clock.advance(3900.0)
         srv.unread_messages = {"total": 252, "spio": 2, "fleet": 250}
 
-        # 1) `include_buildings=True` exceeding 20s stays throttled (preserves `escape-fast`).
+        # 1) `include_buildings=True` runs fresh 35s Phase-2 for urgent `spio` ONLY (leaving `fleet` deferred).
         visited.clear()
         h.api.get_state(include_buildings=True)
-        assert _msg_urls(visited) == []
+        assert any("type=spio" in u for u in _msg_urls(visited))
+        assert not any("type=fleet" in u for u in _msg_urls(visited))
 
         # 2) `include_buildings=False` with active hostile attack skips `fleet` catchup completely.
         srv.enemy_fadata_rows = [

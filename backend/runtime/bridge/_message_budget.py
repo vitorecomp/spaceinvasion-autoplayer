@@ -67,20 +67,22 @@ def order_due_message_folders(
     battle_priority: bool = False,
     last_read_at_fn: Callable[[str], float],
 ) -> list[str]:
-    """Keep urgent `spio`/`battle` and unread `battle` ahead of `fleet`, else sort stalest-read-first."""
+    """Order `spio` (urgent/unread) > `battle` (urgent/priority) ahead of stalest-read rotation."""
     out = list(chosen)
     if len(out) <= 1:
         return out
     order_idx = {str(ft): idx for idx, ft in enumerate(all_folders)}
-    out.sort(
-        key=lambda ft: (
-            0
-            if ((ft == "spio" and spio_urgent) or (ft == "battle" and battle_urgent))
-            else (1 if (ft == "battle" and battle_priority) else 2),
-            float(last_read_at_fn(ft)),
-            order_idx.get(ft, len(order_idx)),
-        )
-    )
+
+    def _tier(ft: str) -> int:
+        if ft == "spio" and spio_urgent:
+            return 0
+        if ft == "battle" and battle_urgent:
+            return 1
+        if ft == "battle" and battle_priority:
+            return 2
+        return 3
+
+    out.sort(key=lambda ft: (_tier(ft), float(last_read_at_fn(ft)), order_idx.get(ft, len(order_idx))))
     return out
 
 
@@ -119,6 +121,10 @@ class MessageSyncBudget:
     deadline_mono: float | None = None
     clock_fn: Callable[[], float] | None = None
     non_urgent_opened: int = 0
+    max_total_folders: int | None = None
+    total_folders_opened: int = 0
+    min_remaining_seconds: float = 0.0
+    on_folder_opened: Callable[[str], None] | None = None
 
     def remaining_expands_for(self, folder: str) -> int:
         """Return remaining expand allowance for `folder` (`battle` has dedicated reserve)."""
@@ -134,6 +140,13 @@ class MessageSyncBudget:
         else:
             self.remaining_expands = max(0, self.remaining_expands - cnt)
 
+    def remaining_seconds(self) -> float | None:
+        """Return remaining wall/monotonic seconds until `deadline_mono`, or None if unbounded."""
+        if self.deadline_mono is None:
+            return None
+        now_fn = time.monotonic if self.clock_fn is None else self.clock_fn
+        return max(0.0, self.deadline_mono - float(now_fn()))
+
     def time_expired(self) -> bool:
         """Return True once the per-tick elapsed wall/monotonic budget has been reached."""
         if self.deadline_mono is None:
@@ -142,8 +155,13 @@ class MessageSyncBudget:
         return float(now_fn()) >= self.deadline_mono
 
     def try_open_folder(self, folder: str) -> bool:
-        """Consume a non-urgent folder slot when due, rejecting folders past budget or deadline."""
+        """Consume a folder slot when due, rejecting folders past cap, min-remaining guard, or deadline."""
         if self.time_expired():
+            return False
+        rem = self.remaining_seconds()
+        if self.min_remaining_seconds > 0.0 and rem is not None and rem < self.min_remaining_seconds:
+            return False
+        if self.max_total_folders is not None and self.total_folders_opened >= self.max_total_folders:
             return False
         key = normalize_folder_key_simple(folder)
         urgent = (key == "spio" and self.spio_urgent) or (key == "battle" and self.battle_urgent)
@@ -151,6 +169,9 @@ class MessageSyncBudget:
             if self.non_urgent_opened >= self.max_non_urgent_folders:
                 return False
             self.non_urgent_opened += 1
+        self.total_folders_opened += 1
+        if self.on_folder_opened is not None:
+            self.on_folder_opened(key)
         return True
 
 
@@ -161,6 +182,9 @@ def create_message_sync_budget(
     battle_urgent: bool = False,
     max_seconds: float | None = None,
     clock_fn: Callable[[], float] | None = None,
+    max_total_folders: int | None = None,
+    min_remaining_seconds: float = 0.0,
+    on_folder_opened: Callable[[str], None] | None = None,
 ) -> MessageSyncBudget | None:
     """Build the default 1-non-urgent / 4-expand / 20-click / 18s tick budget (or None when forced)."""
     if force:
@@ -172,6 +196,9 @@ def create_message_sync_budget(
         battle_urgent=battle_urgent,
         deadline_mono=float(now_fn()) + cap_seconds,
         clock_fn=now_fn,
+        max_total_folders=max_total_folders,
+        min_remaining_seconds=max(0.0, float(min_remaining_seconds)),
+        on_folder_opened=on_folder_opened,
     )
 
 
@@ -193,6 +220,44 @@ def create_interactive_message_sync_budget(
     )
 
 
+def build_message_sync_budget_for_tick(
+    *,
+    tick_budget: object | None,
+    force: bool,
+    spio_urgent: bool,
+    battle_urgent: bool,
+    catchup_fleet: bool,
+    rem_tick: float | None,
+    clock_fn: Callable[[], float],
+) -> MessageSyncBudget | None:
+    """Resolve `MessageSyncBudget` capped to any active `TickSyncBudget` or standalone 18s ceiling."""
+    if force:
+        return None
+    if catchup_fleet:
+        return create_message_sync_budget(
+            spio_urgent=spio_urgent,
+            battle_urgent=battle_urgent,
+            max_seconds=OVERDUE_FLEET_CATCHUP_MAX_SECONDS,
+            clock_fn=clock_fn,
+        )
+    if tick_budget is not None:
+        tb_rem = tick_budget.remaining_seconds()  # type: ignore[attr-defined]
+        eff_rem = tb_rem if rem_tick is None else min(float(rem_tick), float(tb_rem))
+        return create_message_sync_budget(
+            spio_urgent=spio_urgent,
+            battle_urgent=battle_urgent,
+            max_seconds=max(0.0, float(eff_rem)),
+            clock_fn=clock_fn,
+            max_total_folders=tick_budget.max_message_folders,  # type: ignore[attr-defined]
+            min_remaining_seconds=tick_budget.resolved_min_folder_remaining_seconds(),  # type: ignore[attr-defined]
+            on_folder_opened=lambda _ft: tick_budget.note_folder_opened(),  # type: ignore[attr-defined]
+        )
+    cap_s = min(MESSAGE_SYNC_MAX_SECONDS, max(0.0, float(rem_tick))) if rem_tick is not None else None
+    return create_message_sync_budget(
+        spio_urgent=spio_urgent, battle_urgent=battle_urgent, max_seconds=cap_s, clock_fn=clock_fn
+    )
+
+
 __all__ = [
     "BATTLE_EXPAND_MAX_FETCHES",
     "MESSAGE_DELETE_MAX_CLICKS",
@@ -207,6 +272,7 @@ __all__ = [
     "SYNC_MESSAGES_HOME_OBS_YIELD_SECONDS",
     "SYNC_MESSAGES_MAX_PAGES_CAP",
     "SYNC_MESSAGES_MAX_SECONDS_CAP",
+    "build_message_sync_budget_for_tick",
     "create_interactive_message_sync_budget",
     "create_message_sync_budget",
     "has_active_recycle_fleet",

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from bs4 import BeautifulSoup
+from collections.abc import Mapping
+
+from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import NoSuchElementException, WebDriverException
 from selenium.webdriver.common.by import By
 
@@ -200,3 +202,89 @@ def fill_transport_cargo_inputs(
 def collect_cargo_input_names(eff_soup: BeautifulSoup, eff_form_css: str) -> dict[str, str]:
     """Return `{resource_key: input_name}` for matching cargo inputs present in `eff_form_css`."""
     return collect_cargo_input_names_for_candidates(eff_soup, eff_form_css, TRANSPORT_INPUT_CANDIDATES)
+
+
+def has_text_cargo_inputs_in_soup(send_soup: BeautifulSoup | None, form_css: str) -> bool:
+    """Return True when at least one non-hidden text/number cargo input is already present in `send_soup`."""
+    if send_soup is None:
+        return False
+    specs, _seen = resolve_cargo_inputs_from_soup(send_soup, form_css, TRANSPORT_INPUT_CANDIDATES)
+    return bool(specs)
+
+
+_NON_TEXT_INPUT_TYPES: frozenset[str] = frozenset(
+    {"hidden", "submit", "button", "reset", "radio", "checkbox", "image", "file"}
+)
+
+
+def _tag_inline_hidden(tag: Tag) -> bool:
+    st = str(tag.get("style") or "").replace(" ", "").lower()
+    return "display:none" in st or "visibility:hidden" in st
+
+
+def _pick_batch_cargo_input(
+    root: Tag | BeautifulSoup,
+    candidates: tuple[str, ...],
+    preferred_name: str,
+    *,
+    require_visible: bool,
+) -> tuple[str, str] | None:
+    ordered = (preferred_name, *(c for c in candidates if c != preferred_name)) if preferred_name else candidates
+    for cand in ordered:
+        for tag in root.find_all("input", attrs={"name": cand}):
+            if not isinstance(tag, Tag):
+                continue
+            itype = str(tag.get("type") or "").strip().lower()
+            if itype in _NON_TEXT_INPUT_TYPES:
+                continue
+            if require_visible and _tag_inline_hidden(tag):
+                continue
+            return cand, str(tag.get("value") or "").strip()
+    return None
+
+
+def resolve_step2_batch_cargo_spec(
+    send_soup: BeautifulSoup,
+    form_css: str,
+    cargo_resources: Resources | None,
+    available_cargo_inputs: Mapping[str, str],
+    *,
+    is_escape: bool,
+    require_visible: bool,
+) -> dict[str, dict[str, str]] | None:
+    """Resolve batched JS Step 2 cargo spec `{rk: {name, value}}`, or `None` to fall back natively."""
+    if cargo_resources is None or cargo_resources.is_zero():
+        return {}
+    if is_escape and not available_cargo_inputs:
+        return None
+    root: Tag | BeautifulSoup = (send_soup.select_one(form_css) if form_css else None) or send_soup
+    desired = (
+        ("pig_iron", max(0, int(cargo_resources.pig_iron))),
+        ("metal", max(0, int(cargo_resources.metal))),
+        ("kryptonite", max(0, int(cargo_resources.kryptonite))),
+        ("spice", max(0, int(cargo_resources.spice))),
+    )
+    cargo_spec: dict[str, dict[str, str]] = {}
+    for rk, val in desired:
+        pref = str(available_cargo_inputs.get(rk) or "")
+        picked = _pick_batch_cargo_input(root, TRANSPORT_INPUT_CANDIDATES[rk], pref, require_visible=require_visible)
+        if picked is None:
+            if val > 0 and not is_escape:
+                return None
+            continue
+        inp_name, pre_val = picked
+        if val > 0:
+            cargo_spec[rk] = {"name": inp_name, "value": str(max(0, catalog.cap_json_int(val)))}
+        elif not is_escape and pre_val not in ("", "0"):
+            cargo_spec[rk] = {"name": inp_name, "value": "0"}
+    return cargo_spec
+
+
+__all__ = [
+    "TRANSPORT_INPUT_CANDIDATES",
+    "collect_cargo_input_names",
+    "fill_cargo_inputs_with_readback",
+    "fill_transport_cargo_inputs",
+    "has_text_cargo_inputs_in_soup",
+    "resolve_step2_batch_cargo_spec",
+]

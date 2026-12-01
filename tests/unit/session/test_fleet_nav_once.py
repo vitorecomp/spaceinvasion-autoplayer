@@ -267,14 +267,12 @@ def test_b6_step2_radio_speed_and_cargo_read_from_html_avoid_per_element_scans()
     assert launched["cargo"] == {"pig_iron": 10_000, "metal": 0, "kryptonite": 5_000, "spice": 0}
     # Step 2 mission radio fetched directly by resolved selector, not broad radio scan
     assert not any(str(v).endswith('input[type="radio"]') for _, v in find_calls)
-    # Cargo inputs fetched directly (no broad Step 2 text-input scan; metall/spice 0-pre-filled skipped)
+    # Batched JS fills both cargo inputs in one execute_script (0 per-element find_element IPCs, 0 broad scans).
     assert not any('input[type="text"]' in str(v) and "roheisen" not in str(v) for _, v in find_calls)
     cargo_single = [
         str(v) for _, v in find_single_calls if any(k in str(v) for k in ("roheisen", "metall", "kryptonit", "spice"))
     ]
-    assert len(cargo_single) == 2
-    assert any("roheisen" in s for s in cargo_single)
-    assert any("kryptonit" in s for s in cargo_single)
+    assert len(cargo_single) == 0
 
     # Speed `<select>` 60% via ESCAPE_FLIGHT -> 0 TAG_NAME=option scans via Selenium
     find_calls.clear()

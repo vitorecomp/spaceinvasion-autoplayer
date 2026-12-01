@@ -11,17 +11,16 @@ import time
 from backend.core.bounded_poll import SyncBudgetTimeoutError, run_with_poll_deadline
 from backend.core.hostile_fast import has_active_hostile_attack
 from backend.core.model import GameState
-from backend.core.page_purpose import command_context
 from backend.runtime.api.validation import ApiRequestError
 from backend.runtime.bridge import _gate_hygiene as _gh
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, GalaxyScanInProgressError
-from backend.runtime.bridge._lock_timing import timed_state_phase
+from backend.runtime.bridge._hostile_lifecycle import (
+    is_enemy_spy_watch_active,
+    resolve_seconds_since_last_valid_home_observation,
+)
 from backend.runtime.bridge._message_budget import overdue_fleet_catchup_scope
-from backend.runtime.bridge._runtime_persist_scope import is_sync_state_snapshot_forced, live_state_persist_scope
-from backend.runtime.bridge._session_loss_breadcrumb import auth_url_capture_scope, handle_live_state_auth_loss
-from backend.runtime.bridge._shutdown import browser_command_marker_scope
-from backend.runtime.bridge._standing_save_hub_read import fetch_hub_or_full_snapshot_locked
+from backend.runtime.bridge._session_loss_breadcrumb import handle_live_state_auth_loss
 from backend.runtime.logs import append_crash_debug_log
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
@@ -54,34 +53,69 @@ def handle_live_state_fetch_error(
         append_crash_debug_log(component="api_server.get_state", event=log_event, error=exc)
 
 
-SYNC_BUDGET_MAX_SECONDS_PER_TICK: float = 20.0
+SYNC_BUDGET_MAX_SECONDS_PER_TICK: float = 35.0
+SYNC_FOLDER_MIN_REMAINING_SECONDS: float = 18.0
+ENEMY_SPY_WATCH_SYNC_CEILING_SECONDS: float = 50.0
 SYNC_DEFER_PANEL_AFTER_SECONDS: float = 8.0
 SYNC_MAX_BACKGROUND_PANELS_PER_TICK: int = 1
 
 
 @dataclass
 class TickSyncBudget:
-    """Bounds background panel and message sync work within a single locked tick."""
+    """Bounds background panel and message sync work within a single locked pass."""
 
     started_mono: float
     max_seconds: float = SYNC_BUDGET_MAX_SECONDS_PER_TICK
     max_panels: int = SYNC_MAX_BACKGROUND_PANELS_PER_TICK
+    max_message_folders: int = 1
+    min_folder_remaining_seconds: float | None = None
+    enforce_single_panel_per_tick: bool = True
+    clock_fn: Callable[[], float] | None = None
     panels_run: int = 0
+    folders_opened: int = 0
     message_sync_ran: bool = False
     hostile_abort: bool = False
 
+    def _now(self, now_mono: float | None = None) -> float:
+        if now_mono is not None:
+            return float(now_mono)
+        return float(time.monotonic() if self.clock_fn is None else self.clock_fn())
+
     def elapsed_seconds(self, now_mono: float | None = None) -> float:
         """Return non-negative elapsed seconds since this tick budget started."""
-        cur = time.monotonic() if now_mono is None else float(now_mono)
-        return max(0.0, cur - self.started_mono)
+        return max(0.0, self._now(now_mono) - self.started_mono)
 
     def remaining_seconds(self, now_mono: float | None = None) -> float:
         """Return remaining seconds inside this tick's background-sync budget."""
         return max(0.0, self.max_seconds - self.elapsed_seconds(now_mono))
 
+    def resolved_min_folder_remaining_seconds(self) -> float:
+        """Return minimum remaining seconds required to open a message folder."""
+        val = (
+            SYNC_FOLDER_MIN_REMAINING_SECONDS
+            if self.min_folder_remaining_seconds is None
+            else self.min_folder_remaining_seconds
+        )
+        return max(0.0, float(val))
+
+    def note_folder_opened(self) -> None:
+        """Record that a message folder was opened in this pass."""
+        self.folders_opened += 1
+        self.message_sync_ran = True
+
     def mark_hostile(self) -> None:
         """Latch hostile abort so no further optional syncs run in this tick."""
         self.hostile_abort = True
+
+    def can_open_message_folder(self, state: GameState | None = None, *, now_mono: float | None = None) -> bool:
+        """Return True when unread message folder sync may start under cap and min-remaining guards."""
+        if self.hostile_abort or has_active_hostile_attack(state):
+            self.hostile_abort = True
+            return False
+        if self.panels_run > 0 or self.message_sync_ran or self.folders_opened >= self.max_message_folders:
+            return False
+        rem = self.remaining_seconds(now_mono)
+        return rem > 0.0 and rem >= self.resolved_min_folder_remaining_seconds()
 
     def can_run_panel(
         self,
@@ -90,23 +124,26 @@ class TickSyncBudget:
         now_mono: float | None = None,
         counts_toward_panel_cap: bool = True,
     ) -> bool:
-        """Return True when another optional panel sync may run on this tick."""
+        """Return True when another optional panel sync may run on this pass."""
         if self.hostile_abort or has_active_hostile_attack(state):
             self.hostile_abort = True
             return False
-        cur = time.monotonic() if now_mono is None else float(now_mono)
+        if self.message_sync_ran or self.folders_opened > 0:
+            return False
+        cur = self._now(now_mono)
         if self.remaining_seconds(cur) <= 0.0:
             return False
-        if not counts_toward_panel_cap or self.panels_run < self.max_panels:
-            return True
-        return (not self.message_sync_ran) and self.elapsed_seconds(cur) < SYNC_DEFER_PANEL_AFTER_SECONDS
+        if counts_toward_panel_cap or self.enforce_single_panel_per_tick:
+            if self.panels_run < self.max_panels:
+                return True
+            if not self.enforce_single_panel_per_tick and self.elapsed_seconds(cur) < SYNC_DEFER_PANEL_AFTER_SECONDS:
+                return True
+            return False
+        return True
 
     def can_run_messages(self, state: GameState | None = None, *, now_mono: float | None = None) -> bool:
-        """Return True when unread message sync may run on this tick."""
-        if self.hostile_abort or has_active_hostile_attack(state):
-            self.hostile_abort = True
-            return False
-        return (not self.message_sync_ran) and self.remaining_seconds(now_mono) > 0.0
+        """Return True when unread message sync may run on this pass."""
+        return self.can_open_message_folder(state, now_mono=now_mono)
 
     def run_panel(
         self,
@@ -122,9 +159,15 @@ class TickSyncBudget:
         if self.max_seconds >= 2.0 and self.remaining_seconds() < 0.75:
             return False
         views_before = _safe_total_views(ctx)
-        res = run_with_poll_deadline(self.started_mono + self.max_seconds, sync_fn, default=False, label="panel_sync")
+        res = run_with_poll_deadline(
+            self.started_mono + self.max_seconds,
+            sync_fn,
+            default=False,
+            clock_fn=self.clock_fn,
+            label="panel_sync",
+        )
         ran = (res is True) or (_safe_total_views(ctx) > views_before)
-        if ran and counts_toward_panel_cap:
+        if ran and (counts_toward_panel_cap or self.enforce_single_panel_per_tick):
             self.panels_run += 1
         return ran
 
@@ -134,10 +177,44 @@ class TickSyncBudget:
             return 0
         views_before = _safe_total_views(ctx)
         dl = self.started_mono + self.max_seconds
-        ingested = int(run_with_poll_deadline(dl, sync_fn, default=0, label="tick_messages") or 0)
+        ingested = int(
+            run_with_poll_deadline(dl, sync_fn, default=0, clock_fn=self.clock_fn, label="tick_messages") or 0
+        )
         if ingested > 0 or _safe_total_views(ctx) > views_before:
             self.message_sync_ran = True
+            if self.folders_opened == 0:
+                self.folders_opened = 1
         return ingested
+
+
+def resolve_post_sync_budget_seconds(ctx: BridgeContext, state: GameState | None) -> float:
+    """Return Phase-2 budget seconds (`35s`, clamped to 50s `enemy_spy_watch_active` ceiling)."""
+    cap = max(0.0, float(SYNC_BUDGET_MAX_SECONDS_PER_TICK))
+    if is_enemy_spy_watch_active(ctx, state):
+        obs_age = resolve_seconds_since_last_valid_home_observation(ctx)
+        if obs_age is None:
+            return 0.0
+        cap = min(cap, max(0.0, float(ENEMY_SPY_WATCH_SYNC_CEILING_SECONDS) - float(obs_age)))
+    return cap
+
+
+def create_post_snapshot_tick_budget(
+    ctx: BridgeContext,
+    state: GameState | None,
+    *,
+    clock_fn: Callable[[], float] | None = None,
+) -> TickSyncBudget:
+    """Create a fresh post-snapshot `TickSyncBudget` sized after `read_full_snapshot`."""
+    now_val = float(time.monotonic() if clock_fn is None else clock_fn())
+    return TickSyncBudget(
+        started_mono=now_val,
+        max_seconds=resolve_post_sync_budget_seconds(ctx, state),
+        max_panels=SYNC_MAX_BACKGROUND_PANELS_PER_TICK,
+        max_message_folders=1,
+        min_folder_remaining_seconds=None,
+        enforce_single_panel_per_tick=True,
+        clock_fn=clock_fn,
+    )
 
 
 def _safe_total_views(ctx: BridgeContext) -> int:
@@ -158,12 +235,13 @@ def run_post_state_record_syncs(
     need_shipyard: bool,
     fetched_home: bool = False,
     consume_fast_resume_flag: bool = False,
+    include_panel_syncs: bool = False,
     sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
     record_state_fn: Callable[..., GameState],
     post_gate_permit: _gh.PostGateSyncPermit | None = None,
     persist_runtime_fn: Callable[[], None] | None = None,
 ) -> GameState:
-    """Run unread-spio & space-pass syncs within tick lock budget, skipping completely during hostile attacks."""
+    """Run prioritized unread message/panel syncs (`spio > battle > fleet > panels`) under budget."""
     from backend.runtime.bridge._resume_safe import apply_post_record_home_resume
 
     apply_post_record_home_resume(
@@ -184,6 +262,7 @@ def run_post_state_record_syncs(
     from backend.runtime.bridge._planet_switch_hold import is_planet_switch_hold_active
     from backend.runtime.bridge._space_pass import sync_space_pass_if_due
     from backend.runtime.bridge._stacking_check import sync_stacking_check_if_due
+    from backend.runtime.bridge._state_helpers import run_post_snapshot_syncs
     from backend.runtime.bridge.specialization import sync_specialization_if_due
 
     if is_planet_switch_hold_active(ctx):
@@ -202,9 +281,13 @@ def run_post_state_record_syncs(
             merged = record_state_fn(merged, **spio_rec_kw)
         elif (
             not budget.message_sync_ran
+            and budget.folders_opened == 0
+            and budget.panels_run == 0
             and not budget.hostile_abort
             and not include_buildings
             and not has_active_hostile_attack(merged)
+            and not is_enemy_spy_watch_active(ctx, merged)
+            and budget.remaining_seconds() >= budget.resolved_min_folder_remaining_seconds()
             and ctx.rate_limit_remaining() <= 0.0
             and is_overdue_fleet_sync_due(ctx, merged)
         ):
@@ -215,81 +298,31 @@ def run_post_state_record_syncs(
                 except SyncBudgetTimeoutError:
                     catchup_ingested = 0
             if catchup_ingested > 0 or _safe_total_views(ctx) > views_before:
-                budget.message_sync_ran = True
+                budget.note_folder_opened()
             if catchup_ingested > 0:
                 merged = record_state_fn(merged, **spio_rec_kw)
 
-    if _gh.is_post_gate_sync_allowed("space_pass"):
+    if not budget.message_sync_ran and budget.folders_opened == 0 and not budget.hostile_abort:
+        if _gh.is_post_gate_sync_allowed("space_pass"):
+            budget.run_panel(
+                ctx,
+                merged,
+                lambda: sync_space_pass_if_due(ctx, client, priority="normal"),
+                counts_toward_panel_cap=is_boot_probation_active(ctx),
+            )
+        budget.run_panel(ctx, merged, lambda: sync_specialization_if_due(ctx, client, merged, priority="normal"))
         budget.run_panel(
-            ctx,
-            merged,
-            lambda: sync_space_pass_if_due(ctx, client, priority="normal"),
-            counts_toward_panel_cap=is_boot_probation_active(ctx),
+            ctx, merged, lambda: sync_stacking_check_if_due(ctx, client, merged), counts_toward_panel_cap=False
         )
-    budget.run_panel(ctx, merged, lambda: sync_specialization_if_due(ctx, client, merged, priority="normal"))
-    budget.run_panel(
-        ctx, merged, lambda: sync_stacking_check_if_due(ctx, client, merged), counts_toward_panel_cap=False
-    )
-    if post_gate_permit is not None and post_gate_permit.active:
-        _gh.consume_post_gate_tick_sync(ctx, post_gate_permit)
-        if persist_runtime_fn is not None:
-            persist_runtime_fn()
+        if include_panel_syncs and budget.can_run_panel(merged):
+            run_post_snapshot_syncs(ctx, client, merged, priority="normal")
+    if post_gate_permit is not None and post_gate_permit.active and not budget.hostile_abort:
+        panel_permitted = not (budget.message_sync_ran or budget.folders_opened > 0)
+        if post_gate_permit.allowed_sync in (None, "research", "shipyard") or panel_permitted:
+            _gh.consume_post_gate_tick_sync(ctx, post_gate_permit)
+            if persist_runtime_fn is not None:
+                persist_runtime_fn()
     return merged
-
-
-def record_live_snapshot_and_post_syncs(
-    ctx: BridgeContext,
-    client: GameBrowserClient,
-    raw_snap: GameState,
-    *,
-    requested_buildings: bool,
-    requested_research: bool,
-    requested_shipyard: bool,
-    include_home: bool,
-    fast_resume: bool,
-    permit: _gh.PostGateSyncPermit | None,
-    sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
-    record_state_fn: Callable[..., GameState],
-    persist_runtime_fn: Callable[[], None] | None,
-) -> GameState:
-    """Record live snapshot using actual fetch flags and run budgeted post-record syncs."""
-    from backend.runtime.bridge._hostile_watch import read_client_snapshot_fetch_flags, read_client_snapshot_flags
-    from backend.runtime.bridge._resume_safe import should_consume_post_gate_fast_resume
-
-    obs_active, obs_home = read_client_snapshot_flags(client)
-    act_b, act_r, act_s = read_client_snapshot_fetch_flags(
-        client,
-        requested_buildings=requested_buildings,
-        requested_research=requested_research,
-        requested_shipyard=requested_shipyard,
-    )
-    fetched_home = bool(include_home and obs_home)
-    consume_fast = should_consume_post_gate_fast_resume(ctx, fetched_home=fetched_home, fast_resume=fast_resume)
-    with timed_state_phase("record_state_s"):
-        merged = record_state_fn(
-            raw_snap,
-            fetched_buildings=act_b,
-            fetched_research=act_r,
-            fetched_shipyard=act_s,
-            fetched_home=fetched_home,
-            observed_active_planet=obs_active,
-        )
-    with timed_state_phase("post_syncs_s"):
-        return run_post_state_record_syncs(
-            ctx,
-            client,
-            merged,
-            fast_resume=fast_resume,
-            include_buildings=act_b,
-            need_research=act_r,
-            need_shipyard=act_s,
-            fetched_home=fetched_home,
-            consume_fast_resume_flag=consume_fast,
-            sync_spio_fn=sync_spio_fn,
-            record_state_fn=record_state_fn,
-            post_gate_permit=permit,
-            persist_runtime_fn=persist_runtime_fn,
-        )
 
 
 _ACTIVE_TICK_BUDGET: ContextVar[TickSyncBudget | None] = ContextVar("tick_sync_budget", default=None)
@@ -321,7 +354,13 @@ def tick_sync_budget_scope(
         return
     eff_s = SYNC_BUDGET_MAX_SECONDS_PER_TICK if max_seconds is None else float(max_seconds)
     eff_p = SYNC_MAX_BACKGROUND_PANELS_PER_TICK if max_panels is None else int(max_panels)
-    eff = budget or TickSyncBudget(started_mono=time.monotonic(), max_seconds=eff_s, max_panels=eff_p)
+    eff = budget or TickSyncBudget(
+        started_mono=time.monotonic(),
+        max_seconds=eff_s,
+        max_panels=eff_p,
+        min_folder_remaining_seconds=0.0,
+        enforce_single_panel_per_tick=False,
+    )
     tok = _ACTIVE_TICK_BUDGET.set(eff)
     try:
         yield eff
@@ -329,72 +368,19 @@ def tick_sync_budget_scope(
         _ACTIVE_TICK_BUDGET.reset(tok)
 
 
-def run_live_state_fetch_locked(
-    ctx: BridgeContext,
-    *,
-    include_buildings: bool,
-    include_home: bool,
-    need_research: bool,
-    need_shipyard: bool,
-    fast_resume: bool,
-    post_gate_permit: _gh.PostGateSyncPermit | None,
-    research_planet_id: int | None,
-    read_snapshot_fn: Callable[..., GameState],
-    sync_spio_fn: Callable[[GameBrowserClient, GameState, str], int] | None,
-    record_state_fn: Callable[..., GameState],
-    persist_runtime_fn: Callable[[], None] | None,
-    on_antibot_pause: Callable[[AntiBotChallengeError], None],
-    on_publish_snapshot: Callable[[], None] | None,
-) -> GameState:
-    """Execute live browser state read + budgeted post-syncs with standardized error handling."""
-    permit = post_gate_permit or _gh.PostGateSyncPermit()
-    defer_live_persist = (not is_sync_state_snapshot_forced()) and bool(ctx.rank_samples)
-    with (
-        command_context("get_state", overwrite=False),
-        browser_command_marker_scope(ctx, command="get_state"),
-        _gh.post_gate_sync_scope(permit),
-        tick_sync_budget_scope(),
-        live_state_persist_scope(ctx, flush_fn=persist_runtime_fn, enabled=defer_live_persist),
-    ):
-        try:
-            with (
-                ctx.client_factory(ctx.debug_port) as client,
-                auth_url_capture_scope(ctx, client, clear_on_success=True),
-            ):
-                return fetch_hub_or_full_snapshot_locked(
-                    ctx,
-                    client,
-                    include_home=include_home,
-                    include_buildings=include_buildings,
-                    need_research=need_research,
-                    need_shipyard=need_shipyard,
-                    fast_resume=fast_resume,
-                    research_planet_id=research_planet_id,
-                    permit=permit,
-                    read_snapshot_fn=read_snapshot_fn,
-                    sync_spio_fn=sync_spio_fn,
-                    record_state_fn=record_state_fn,
-                    persist_runtime_fn=persist_runtime_fn,
-                    record_full_fn=record_live_snapshot_and_post_syncs,
-                )
-        except STATE_FETCH_ERRORS as exc:
-            handle_live_state_fetch_error(
-                ctx, exc, on_antibot_pause=on_antibot_pause, on_publish_snapshot=on_publish_snapshot
-            )
-            raise
-
-
 __all__ = [
+    "ENEMY_SPY_WATCH_SYNC_CEILING_SECONDS",
     "STATE_FETCH_ERRORS",
     "SYNC_BUDGET_MAX_SECONDS_PER_TICK",
     "SYNC_DEFER_PANEL_AFTER_SECONDS",
+    "SYNC_FOLDER_MIN_REMAINING_SECONDS",
     "SYNC_MAX_BACKGROUND_PANELS_PER_TICK",
     "TickSyncBudget",
     "active_or_new_tick_sync_budget",
+    "create_post_snapshot_tick_budget",
     "current_tick_sync_budget",
     "handle_live_state_fetch_error",
-    "record_live_snapshot_and_post_syncs",
-    "run_live_state_fetch_locked",
+    "resolve_post_sync_budget_seconds",
     "run_post_state_record_syncs",
     "tick_sync_budget_scope",
 ]

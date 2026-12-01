@@ -36,6 +36,9 @@ from backend.session.executor._fleet_step2_cargo import (
 from backend.session.executor._fleet_step2_cargo import (
     fill_transport_cargo_inputs as fill_transport_cargo_inputs,
 )
+from backend.session.executor._fleet_step2_cargo import (
+    has_text_cargo_inputs_in_soup,
+)
 from backend.session.executor._fleet_step2_checks import build_missing_radio_result, map_step2_submit_exception
 from backend.session.executor._fleet_step2_escape import fill_escape_step2_cargo
 from backend.session.executor._fleet_step2_speed import select_step2_speed_pct
@@ -55,10 +58,17 @@ def _fill_step2_cargo_or_abort(
     require_visible: bool = False,
     send_soup: BeautifulSoup | None = None,
 ) -> ExecutionResult | None:
-    timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
+    inputs_in_dom = has_text_cargo_inputs_in_soup(send_soup, form_css)
+    if not inputs_in_dom:
+        timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
     cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
         client, form_css, cargo_resources, require_visible=require_visible, send_soup=send_soup
     )
+    if not cargo_ok and inputs_in_dom and supports_direct_dom_selectors(client.driver):
+        timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
+        cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
+            client, form_css, cargo_resources, require_visible=require_visible, send_soup=None
+        )
     if cargo_ok:
         return None
     log_fleet_diag(
@@ -201,30 +211,37 @@ def submit_step2_launch(
     launch_css = build_launch_css(form_css)
     nav_token2: str | None = None
     paced2, mission_radio = False, None
-    use_fast_p0, did_fallback = (is_p0_escape_fast_active() and mission_kind == "ESCAPE"), False
+    is_p0_fast = is_p0_escape_fast_active() and mission_kind == "ESCAPE"
+    req_vis = mission_kind in ("COLONIZE", "COLONIZE-RK")
+    use_batch_js = (mission_kind != "COLONIZE-RK") and (is_p0_fast or supports_direct_dom_selectors(client.driver))
+    did_fallback = False
 
     for attempt in range(2):
         try:
             with p0_escape_fast_scope(False) if did_fallback else contextlib.nullcontext():
-                fast_ok = False
-                if use_fast_p0:
-                    fast_ok, send_html, send_soup, form_css, launch_css, f_abort2 = run_step2_fast_phase(
-                        ctx,
-                        client,
-                        action,
-                        send_html=send_html,
-                        send_soup=send_soup,
-                        form_css=form_css,
-                        launch_css=launch_css,
-                        mission_kind=mission_kind,
-                        cargo_resources=cargo_resources,
-                        speed_pct=speed_pct,
-                        available_cargo_inputs=collect_cargo_input_names(send_soup, form_css),
+                fast_ok, fast_launch_el = False, None
+                if use_batch_js:
+                    fast_ok, send_html, send_soup, form_css, launch_css, fast_launch_el, f_abort2 = (
+                        run_step2_fast_phase(
+                            ctx,
+                            client,
+                            action,
+                            send_html=send_html,
+                            send_soup=send_soup,
+                            form_css=form_css,
+                            launch_css=launch_css,
+                            mission_kind=mission_kind,
+                            cargo_resources=cargo_resources,
+                            speed_pct=speed_pct,
+                            available_cargo_inputs=collect_cargo_input_names(send_soup, form_css),
+                            is_p0_fast=is_p0_fast,
+                            require_visible=req_vis,
+                        )
                     )
                     if f_abort2 is not None:
                         return None, f_abort2
                     if not fast_ok:
-                        use_fast_p0, did_fallback = False, True
+                        use_batch_js, did_fallback = False, (did_fallback or is_p0_fast)
                 if not fast_ok:
                     mission_radio, step2_err = _select_native_step2_controls(
                         ctx,
@@ -240,12 +257,22 @@ def submit_step2_launch(
                     )
                     if step2_err is not None:
                         return None, step2_err
-                launch_btn = client.driver.find_element(By.CSS_SELECTOR, launch_css)
+                launch_btn = (
+                    fast_launch_el
+                    if fast_launch_el is not None
+                    else client.driver.find_element(By.CSS_SELECTOR, launch_css)
+                )
                 if not paced2:
                     note_requested_page("internalSendFleetFinish")
                     nav_token2 = pace_and_mark_nav(ctx, client, page_kind="internalSendFleetFinish")
                     paced2 = True
-                timed_nav_safe_click(client, launch_btn, page_kind="internalSendFleetFinish", clock_fn=ctx.clock)
+                timed_nav_safe_click(
+                    client,
+                    launch_btn,
+                    page_kind="internalSendFleetFinish",
+                    clock_fn=ctx.clock,
+                    already_scrolled=(fast_launch_el is not None),
+                )
                 note_client_hauptframe_action(client, "internalSendFleetFinish")
                 return nav_token2, None
         except WebDriverException as exc:

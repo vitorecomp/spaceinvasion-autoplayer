@@ -218,6 +218,7 @@ def test_hung_frame_inside_spio_sync_aborts_at_tick_budget_without_session_loss(
         t0 = time.monotonic()
         with (
             mock.patch("backend.runtime.bridge._tick_sync_budget.SYNC_BUDGET_MAX_SECONDS_PER_TICK", 0.25),
+            mock.patch("backend.runtime.bridge._tick_sync_budget.SYNC_FOLDER_MIN_REMAINING_SECONDS", 0.0),
             mock.patch("backend.session.client.GameBrowserClient.open_messages", side_effect=_hung_open_messages),
         ):
             r_post = requests.get(f"{h.base_url}/state?include_buildings=0", timeout=10.0)
@@ -589,3 +590,310 @@ def test_record_state_snapshot_rollback_leaves_own_coords_and_tokens_unchanged()
         db.record_state_snapshot(next_state, planet_min_interval_seconds=0.0, rank_min_interval_seconds=0.0)
         assert db.telemetry_change_token() != tel_0
         assert db.raid_targets_change_token() != raid_0
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_phase1_releases_lock_so_queued_p0_escape_runs_before_post_syncs() -> None:
+    """Queued P0 `escape_flight` preempts Phase-2 post-syncs immediately when Phase-1 releases `ctx.lock`."""
+    from backend.runtime.bridge._context_locks import has_pending_p0_browser_waiter
+    from backend.session.executor import ExecutionResult
+
+    with _open_state_harness(cfg_overrides={"gate_probation_minutes": 0.0}) as (h, clock, srv):
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        assert requests.get(f"{h.base_url}/state?refresh=1", timeout=30.0).status_code == 200
+
+        srv.unread_messages = {"total": 1, "spio": 1}  # type: ignore[attr-defined]
+        bridge.ctx.last_spio_sync_at = 0.0
+        bridge.ctx.last_synced_unread_total = 0
+        clock.advance(650.0)
+        bridge.ctx.last_snapshot_at = 1.0
+
+        events: list[str] = []
+        phase1_entered = threading.Event()
+        release_phase1 = threading.Event()
+        orig_read_snapshot = bridge.state_cache.read_snapshot
+
+        def _blocking_read_snapshot(client: GameBrowserClient, **kwargs: object) -> GameState:
+            snap = orig_read_snapshot(client, **kwargs)
+            events.append("phase1_snapshot_done")
+            phase1_entered.set()
+            release_phase1.wait(timeout=4.0)
+            return snap
+
+        def _spy_escape(*_a: object, **_kw: object) -> ExecutionResult:
+            events.append("p0_escape")
+            from backend.core.model import PlannedAction
+
+            act = PlannedAction(
+                priority="P0",
+                kind="ESCAPE_FLIGHT",
+                planet_id=HOME_ID,
+                planet_coords="02:380:12",
+                target_name="Escape",
+                reason="P0 test",
+            )
+            return ExecutionResult(executed=True, dry_run=False, action=act, message="escaped")
+
+        state_resp_box: list[int] = []
+        p0_resp_box: list[int] = []
+
+        def _call_get_state() -> None:
+            r = requests.get(f"{h.base_url}/state?include_buildings=0", timeout=15.0)
+            state_resp_box.append(r.status_code)
+
+        def _call_p0_escape() -> None:
+            r = requests.post(
+                f"{h.base_url}/command",
+                json={
+                    "command": "escape_flight",
+                    "planet_id": HOME_ID,
+                    "dry_run": False,
+                    "reason": "P0 hostile incoming",
+                },
+                timeout=15.0,
+            )
+            p0_resp_box.append(r.status_code)
+
+        with (
+            mock.patch.object(bridge.state_cache, "read_snapshot", side_effect=_blocking_read_snapshot),
+            mock.patch(
+                "backend.session.client.GameBrowserClient.open_messages",
+                side_effect=lambda *_a, **_kw: (events.append("post_sync_messages"), "<html></html>")[1],
+            ),
+            mock.patch(
+                "backend.session.executor.missions.MissionRunner.execute_escape_flight", side_effect=_spy_escape
+            ),
+        ):
+            t_state = threading.Thread(target=_call_get_state, daemon=True)
+            t_state.start()
+            assert phase1_entered.wait(timeout=4.0)
+
+            t_p0 = threading.Thread(target=_call_p0_escape, daemon=True)
+            t_p0.start()
+            deadline = time.monotonic() + 4.0
+            while not has_pending_p0_browser_waiter(bridge.ctx) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert has_pending_p0_browser_waiter(bridge.ctx)
+            release_phase1.set()
+            t_p0.join(timeout=5.0)
+            t_state.join(timeout=5.0)
+
+        assert state_resp_box == [200]
+        assert p0_resp_box == [200]
+        assert events[:2] == ["phase1_snapshot_done", "p0_escape"]
+        assert "post_sync_messages" not in events
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_post_sync_preempt_checks_paused_gated_and_restart_priority() -> None:
+    """Paused, gated, hostile, shutting-down, or restart-priority holds suppress Phase-2 re-acquisition."""
+    from backend.runtime.bridge._post_sync_runner import resolve_post_sync_preempt_reason
+
+    with _open_state_harness(cfg_overrides={"gate_probation_minutes": 0.0}) as (h, clock, srv):
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        assert requests.get(f"{h.base_url}/state?refresh=1", timeout=30.0).status_code == 200
+        base = bridge.ctx.last_state
+        assert isinstance(base, GameState)
+
+        assert resolve_post_sync_preempt_reason(bridge.ctx, base) is None
+
+        bridge.ctx.bot_control["paused"] = True
+        assert resolve_post_sync_preempt_reason(bridge.ctx, base) == "paused_or_gated"
+
+        # When paused, explicit `/state?refresh=1` still fetches the snapshot while skipping Phase-2 post-syncs.
+        srv.unread_messages = {"total": 1, "spio": 1}  # type: ignore[attr-defined]
+        bridge.ctx.last_spio_sync_at = 0.0
+        bridge.ctx.last_synced_unread_total = 0
+        clock.advance(650.0)
+        msg_calls = 0
+        with mock.patch(
+            "backend.session.client.GameBrowserClient.open_messages",
+            side_effect=lambda *_a, **_kw: (_ for _ in ()).throw(AssertionError("paused must skip post-syncs")),
+        ):
+            r = requests.get(f"{h.base_url}/state?refresh=1", timeout=15.0)
+            assert r.status_code == 200
+        assert msg_calls == 0
+
+        bridge.ctx.bot_control["paused"] = False
+        bridge.ctx.bot_control["captcha_blocked"] = True
+        assert resolve_post_sync_preempt_reason(bridge.ctx, base) == "paused_or_gated"
+        bridge.ctx.bot_control["captcha_blocked"] = False
+
+        bridge.ctx.browser_restart.in_progress = True
+        assert resolve_post_sync_preempt_reason(bridge.ctx, base) == "browser_restart"
+        bridge.ctx.browser_restart.in_progress = False
+
+        with mock.patch(
+            "backend.runtime.bridge._post_sync_preempt.should_defer_browser_admission",
+            return_value=(True, "scheduled restart imminent", {}),
+        ):
+            assert resolve_post_sync_preempt_reason(bridge.ctx, base) == "restart_priority"
+
+        hostile_alert = FleetAlert(
+            mission="ATTACK",
+            hostile=True,
+            summary="Enemy Attack -> [02:380:12]",
+            target_coords="02:380:12",
+            remaining_seconds=300.0,
+        )
+        assert (
+            resolve_post_sync_preempt_reason(bridge.ctx, replace(base, fleet_alerts=(hostile_alert,)))
+            == "hostile_attack"
+        )
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_enemy_spy_watch_50s_ceiling_caps_post_sync_budget_via_home_obs() -> None:
+    """`enemy_spy_watch_active` clamps post-sync budget to `50s - obs_age` and refuses folders below 18s."""
+    from backend.runtime.bridge._tick_sync_budget import (
+        create_post_snapshot_tick_budget,
+        resolve_post_sync_budget_seconds,
+    )
+
+    with _open_state_harness(cfg_overrides={"gate_probation_minutes": 0.0}) as (h, clock, _srv):
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        assert requests.get(f"{h.base_url}/state?refresh=1", timeout=30.0).status_code == 200
+        base = bridge.ctx.last_state
+        assert isinstance(base, GameState)
+
+        spy_alert = FleetAlert(
+            mission="SPY", hostile=False, summary="Enemy Spy -> [02:380:12]", remaining_seconds=120.0
+        )
+        spy_state = replace(base, fleet_alerts=(spy_alert,))
+
+        # No valid home observation age -> zero budget under active enemy spy watch.
+        bridge.ctx.last_home_check_ts = None
+        assert resolve_post_sync_budget_seconds(bridge.ctx, spy_state) == 0.0
+
+        # Fresh obs (age=10s) -> capped at min(35, 50-10) = 35s; folder allowed (35 >= 18).
+        now_w = clock.time()
+        bridge.ctx.last_home_check_ts = now_w - 10.0
+        assert resolve_post_sync_budget_seconds(bridge.ctx, spy_state) == pytest.approx(35.0, abs=0.2)
+        b_fresh = create_post_snapshot_tick_budget(bridge.ctx, spy_state)
+        assert b_fresh.can_open_message_folder(spy_state) is True
+
+        # Older obs (age=34s) -> 50-34 = 16s (< 18s min remaining) -> refuses folder!
+        bridge.ctx.last_home_check_ts = now_w - 34.0
+        rem_cap = resolve_post_sync_budget_seconds(bridge.ctx, spy_state)
+        assert 15.0 <= rem_cap <= 17.0
+        b_low = create_post_snapshot_tick_budget(bridge.ctx, spy_state)
+        assert b_low.can_open_message_folder(spy_state) is False
+
+        # Expired beyond 50s ceiling (age=52s) -> 0s budget.
+        bridge.ctx.last_home_check_ts = now_w - 52.0
+        assert resolve_post_sync_budget_seconds(bridge.ctx, spy_state) == 0.0
+
+
+@pytest.mark.usefixtures("pg_dsn")
+def test_post_snapshot_budget_enforces_single_folder_or_panel_and_18s_min_remaining() -> None:
+    """Enforce `spio > battle > fleet`, `<18s` folder guard, and `max 1 folder OR 1 panel` mutual exclusion."""
+    from backend.runtime.bridge._message_budget import order_due_message_folders
+    from backend.runtime.bridge._tick_sync_budget import (
+        create_post_snapshot_tick_budget,
+        run_post_state_record_syncs,
+        tick_sync_budget_scope,
+    )
+
+    # Order priority check: urgent spio > urgent battle > due spio > due battle > fleet
+    ordered = order_due_message_folders(
+        ["fleet", "battle", "spio", "inbox"],
+        all_folders=("spio", "battle", "fleet", "inbox"),
+        last_read_at_fn=lambda _f: 0.0,
+        spio_urgent=True,
+        battle_urgent=True,
+    )
+    assert ordered == ["spio", "battle", "fleet", "inbox"]
+
+    with _open_state_harness(cfg_overrides={"gate_probation_minutes": 0.0}) as (h, _clock, _srv):
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        assert requests.get(f"{h.base_url}/state?refresh=1", timeout=30.0).status_code == 200
+        base = bridge.ctx.last_state
+        assert isinstance(base, GameState)
+
+        now_holder = [100.0]
+        budget = create_post_snapshot_tick_budget(bridge.ctx, base, clock_fn=lambda: now_holder[0])
+        assert budget.max_seconds == 35.0
+        assert budget.can_open_message_folder(base) is True
+        now_holder[0] = 116.5  # 18.5s remaining >= 18s -> allowed
+        assert budget.can_open_message_folder(base) is True
+        now_holder[0] = 117.5  # 17.5s remaining < 18s -> refused!
+        assert budget.can_open_message_folder(base) is False
+
+        # Mutual exclusion #1: 1 message folder opened -> zero panels run in same pass.
+        now_holder[0] = 100.0
+        budget_msg = create_post_snapshot_tick_budget(bridge.ctx, base, clock_fn=lambda: now_holder[0])
+        panel_calls: list[str] = []
+        with (
+            mock.patch(
+                "backend.runtime.bridge._space_pass.sync_space_pass_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls.append("space_pass"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge.specialization.sync_specialization_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls.append("specialization"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge._stacking_check.sync_stacking_check_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls.append("stacking_check"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge._state_helpers.run_post_snapshot_syncs",
+                side_effect=lambda *_a, **_kw: panel_calls.append("post_snapshot"),
+            ),
+            tick_sync_budget_scope(budget_msg),
+        ):
+            run_post_state_record_syncs(
+                bridge.ctx,
+                mock.MagicMock(),
+                replace(base, unread_messages={"total": 1, "spio": 1}),
+                fast_resume=False,
+                include_buildings=True,
+                need_research=False,
+                need_shipyard=False,
+                include_panel_syncs=True,
+                sync_spio_fn=lambda _c, _s, _p: 1,
+                record_state_fn=lambda s, **_kw: s,
+            )
+        assert panel_calls == []
+        assert budget_msg.folders_opened == 1
+
+        # Mutual exclusion #2: 0 message folders opened -> max 1 background panel runs (space_pass first).
+        budget_panel = create_post_snapshot_tick_budget(bridge.ctx, base, clock_fn=lambda: now_holder[0])
+        panel_calls_2: list[str] = []
+        with (
+            mock.patch(
+                "backend.runtime.bridge._space_pass.sync_space_pass_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls_2.append("space_pass"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge.specialization.sync_specialization_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls_2.append("specialization"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge._stacking_check.sync_stacking_check_if_due",
+                side_effect=lambda *_a, **_kw: (panel_calls_2.append("stacking_check"), True)[1],
+            ),
+            mock.patch(
+                "backend.runtime.bridge._state_helpers.run_post_snapshot_syncs",
+                side_effect=lambda *_a, **_kw: panel_calls_2.append("post_snapshot"),
+            ),
+            tick_sync_budget_scope(budget_panel),
+        ):
+            run_post_state_record_syncs(
+                bridge.ctx,
+                mock.MagicMock(),
+                base,
+                fast_resume=False,
+                include_buildings=True,
+                need_research=False,
+                need_shipyard=False,
+                include_panel_syncs=True,
+                sync_spio_fn=lambda _c, _s, _p: 0,
+                record_state_fn=lambda s, **_kw: s,
+            )
+        assert panel_calls_2 == ["space_pass"]
+        assert budget_panel.panels_run == 1
