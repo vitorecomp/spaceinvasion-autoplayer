@@ -8,6 +8,7 @@ import time
 
 from selenium.common.exceptions import NoAlertPresentException, UnexpectedAlertPresentException
 from selenium.webdriver.common.by import By
+from selenium.webdriver.support.ui import Select
 
 from backend.core.christmas_event import GIFT_O_MAT_HOURS_TO_OPTION, normalize_gift_o_mat_hours
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
@@ -68,7 +69,7 @@ def _is_safe_robot_control(el: WebElementLike) -> bool:
 
 
 def _find_collect_button_in_robot(driver: WebDriverLike) -> WebElementLike | None:
-    css = '#robot input[type="submit"], #robot button, #robot [onclick]'
+    css = '#robot input[type="submit"], #robot input[type="button"], #robot button, #robot a[href], #robot [onclick]'
     try:
         cands = list(driver.find_elements(By.CSS_SELECTOR, css) or ())
     except _LOOKUP_ERRORS:
@@ -77,13 +78,18 @@ def _find_collect_button_in_robot(driver: WebDriverLike) -> WebElementLike | Non
         try:
             if str(cand.get_attribute("name") or "") == "hsendBtn":
                 continue
+            if (
+                cand.get_attribute("disabled") is not None
+                or str(cand.get_attribute("aria-disabled") or "").lower() == "true"
+            ):
+                continue
             if not _is_safe_robot_control(cand):
                 continue
             typ = str(cand.get_attribute("type") or "").lower()
             lbl = " ".join(
                 (str(cand.get_attribute("value") or ""), str(cand.text or ""), str(cand.get_attribute("onclick") or ""))
             )
-            if typ == "submit" or _COLLECT_TEXT_RE.search(lbl):
+            if typ in ("submit", "button") or _COLLECT_TEXT_RE.search(lbl):
                 return cand
         except _LOOKUP_ERRORS:
             continue
@@ -124,6 +130,18 @@ def _start_hrobot_cycle(
 ) -> tuple[str, str]:
     eff_hours = normalize_gift_o_mat_hours(hours)
     opt_val = GIFT_O_MAT_HOURS_TO_OPTION[eff_hours]
+    sel_el = next(
+        (
+            el
+            for el in (
+                driver.find_elements(
+                    By.CSS_SELECTOR, '#robot select[name="htime"], form[name="hrobot"] select[name="htime"]'
+                )
+                or ()
+            )
+        ),
+        None,
+    )
     opt_css = f'#robot select[name="htime"] option[value="{opt_val}"], form[name="hrobot"] select[name="htime"] option[value="{opt_val}"]'
     opt_el = next((el for el in (driver.find_elements(By.CSS_SELECTOR, opt_css) or ())), None)
     btn_el = next(
@@ -140,11 +158,12 @@ def _start_hrobot_cycle(
         ),
         None,
     )
-    if opt_el is None or btn_el is None or not _is_safe_robot_control(btn_el):
+    if (sel_el is None and opt_el is None) or btn_el is None or not _is_safe_robot_control(btn_el):
         raise LookupError("Gift-O-Mat idle form controls (htime / hsendBtn) not found or unsafe.")
-    with contextlib.suppress(*_LOOKUP_ERRORS):
-        if opt_el.get_attribute("selected") is None:
-            opt_el.click()
+    if sel_el is not None:
+        Select(sel_el).select_by_value(opt_val)  # type: ignore[arg-type]
+    elif opt_el is not None and opt_el.get_attribute("selected") is None:
+        opt_el.click()
     deadline = time.monotonic() + 0.4
     while btn_el.get_attribute("disabled") is not None and time.monotonic() < deadline:
         time.sleep(0.05)

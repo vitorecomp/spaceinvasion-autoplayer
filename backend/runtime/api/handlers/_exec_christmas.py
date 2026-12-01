@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from backend.runtime.api.handlers._browser_proto import BrowserBridgeFacade
 from backend.runtime.api.handlers._browser_session import BrowserCommandSession, run_browser_command
 from backend.runtime.api.registry import CommandRegistry
-from backend.runtime.api.validation import FieldBounds
+from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._christmas import run_gift_o_mat_locked
 from backend.runtime.bridge._helpers import parse_command_int
 
@@ -34,7 +34,7 @@ class RunGiftOMatParams:
 def _cmd_run_gift_o_mat(bridge: BrowserBridgeFacade, params: RunGiftOMatParams) -> dict[str, object]:
     raw_hours = parse_command_int("hours", params.hours, allow_none=True, min_val=2, max_val=12)
     if raw_hours is not None and raw_hours not in {2, 8, 12}:
-        raise ValueError("Invalid parameter 'hours': allowed values are 2, 8, or 12.")
+        raise ApiRequestError("Invalid parameter 'hours': allowed values are 2, 8, or 12.", field="hours")
 
     def _run(session: BrowserCommandSession) -> dict[str, object]:
         state = session.cached_or_fetch(
