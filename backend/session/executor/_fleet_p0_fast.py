@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 import re
-from typing import Protocol, cast
+from typing import Protocol, cast, runtime_checkable
 
 from selenium.common.exceptions import WebDriverException
 
@@ -15,7 +15,7 @@ from backend.core.model import PlannedAction
 from backend.core.page_timing import ready_wait_extension_scope
 from backend.parsing.models import GameState
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, invalidate_client_shell_cache
+from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebElementLike, invalidate_client_shell_cache
 from backend.session.executor._escape_fuel_ops import refresh_step1_live_ships
 from backend.session.executor._fleet_p0_js import (
     STEP1_BATCH_FILL_JS as _STEP1_BATCH_FILL_JS,
@@ -31,12 +31,28 @@ from backend.session.executor._types import ExecutionResult, call_with_interacti
 _DIGITS_WS_RE = re.compile(r"\s+")
 
 
+_RUBBLE_CHECKBOX_NAMES: tuple[str, ...] = ("rubblefield", "rubble", "debris", "tf")
+
+
 @dataclass(frozen=True)
 class BatchedOutcome:
     """Outcome of a batched JS DOM fill + single readback check."""
 
     status: str  # "ok", "fallback", "abort"
     abort_result: ExecutionResult | None = None
+    submit_el: WebElementLike | None = None
+
+
+@runtime_checkable
+class _ClickableElement(Protocol):
+    def click(self) -> None: ...
+
+
+def extract_clickable_element(raw: object) -> WebElementLike | None:
+    """Return `raw` as `WebElementLike` when Selenium returned a clickable DOM element."""
+    if isinstance(raw, _ClickableElement):
+        return cast(WebElementLike, raw)
+    return None
 
 
 def norm_num_str(raw: object) -> str:
@@ -122,6 +138,47 @@ def navigate_fleet_p0_warm(
         )
 
 
+def _validate_step1_readback(
+    action: PlannedAction,
+    read_resp: Mapping[str, object],
+    *,
+    expected_ships: Mapping[str, str],
+    expected_targets: Mapping[str, str],
+    want_astro: bool,
+    rubble_name: str,
+    mission_label: str,
+) -> BatchedOutcome:
+    if rubble_name and "rubble_is_checkbox" not in read_resp:
+        return BatchedOutcome("fallback")
+    raw_ships_rb: object = read_resp.get("ships")
+    actual_ships: Mapping[str, object] = raw_ships_rb if isinstance(raw_ships_rb, Mapping) else {}
+    ship_diffs = {
+        k: (exp_v, norm_num_str(actual_ships.get(k)))
+        for k, exp_v in expected_ships.items()
+        if norm_num_str(actual_ships.get(k)) != exp_v
+    }
+    if ship_diffs:
+        msg = f"Aborted: Step 1 {mission_label} ship readback mismatch ({ship_diffs}); refusing to continue."
+        return BatchedOutcome(
+            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
+        )
+
+    raw_targets_rb: object = read_resp.get("targets")
+    actual_targets: Mapping[str, object] = raw_targets_rb if isinstance(raw_targets_rb, Mapping) else {}
+    tgt_diffs = {
+        k: (exp_v, norm_num_str(actual_targets.get(k)))
+        for k, exp_v in expected_targets.items()
+        if norm_num_str(actual_targets.get(k)) != exp_v
+    }
+    rubble_unchecked = bool(rubble_name and read_resp.get("rubble_is_checkbox") and not read_resp.get("rubble"))
+    if tgt_diffs or (want_astro and not bool(read_resp.get("astro"))) or rubble_unchecked:
+        msg = f"Aborted: Step 1 {mission_label} target readback mismatch (targets={tgt_diffs}); refusing to continue."
+        return BatchedOutcome(
+            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
+        )
+    return BatchedOutcome("ok", submit_el=extract_clickable_element(read_resp.get("submit_el")))
+
+
 def try_fast_step1_batch(
     client: BrowserClientLike,
     action: PlannedAction,
@@ -133,6 +190,9 @@ def try_fast_step1_batch(
     t_sys: int,
     t_pos: int,
     is_asteroid: bool,
+    mission_kind: str = "ESCAPE",
+    step1_submit_css: str = "",
+    is_p0_fast: bool = True,
 ) -> BatchedOutcome:
     """Execute batched JS Step 1 fill + single readback check; abort on ship/target mismatch."""
     ship_specs: list[dict[str, object]] = []
@@ -149,10 +209,20 @@ def try_fast_step1_batch(
 
     expected_targets = {"gal": str(t_gal), "sun": str(t_sys), "pla": str(t_pos)}
     want_astro = bool(is_asteroid and "astro" in soup_input_names)
+    rubble_name = (
+        next((rb for rb in _RUBBLE_CHECKBOX_NAMES if rb in soup_input_names), "") if mission_kind == "RECYCLE" else ""
+    )
+    mission_label = "Escape" if (is_p0_fast or mission_kind == "ESCAPE") else mission_kind
     try:
         fill_resp = client.driver.execute_script(
             _STEP1_BATCH_FILL_JS,
-            {"form_css": step1_form_css, "ships": ship_specs, "targets": expected_targets, "want_astro": want_astro},
+            {
+                "form_css": step1_form_css,
+                "ships": ship_specs,
+                "targets": expected_targets,
+                "want_astro": want_astro,
+                "rubble_name": rubble_name,
+            },
         )
     except WebDriverException:
         return BatchedOutcome("fallback")
@@ -161,10 +231,10 @@ def try_fast_step1_batch(
     raw_names = fill_resp.get("filled_names")
     ship_names = dict(raw_names) if isinstance(raw_names, Mapping) else {}
     if set(ship_names.keys()) != set(expected_ships.keys()):
-        if not ship_names:
+        if not ship_names or not is_p0_fast:
             return BatchedOutcome("fallback")
         msg = (
-            f"Aborted: Step 1 Escape ship inputs incomplete "
+            f"Aborted: Step 1 {mission_label} ship inputs incomplete "
             f"(expected={sorted(expected_ships)}, filled={sorted(ship_names)})."
         )
         return BatchedOutcome(
@@ -174,39 +244,28 @@ def try_fast_step1_batch(
     try:
         read_resp = client.driver.execute_script(
             _STEP1_BATCH_READBACK_JS,
-            {"form_css": step1_form_css, "ship_names": ship_names, "want_astro": want_astro},
+            {
+                "form_css": step1_form_css,
+                "ship_names": ship_names,
+                "want_astro": want_astro,
+                "rubble_name": rubble_name,
+                "submit_css": step1_submit_css,
+            },
         )
     except WebDriverException:
         return BatchedOutcome("fallback")
     if not isinstance(read_resp, Mapping) or not read_resp.get("ok"):
         return BatchedOutcome("fallback")
 
-    raw_ships_rb: object = read_resp.get("ships")
-    actual_ships: Mapping[str, object] = raw_ships_rb if isinstance(raw_ships_rb, Mapping) else {}
-    ship_diffs = {
-        k: (exp_v, norm_num_str(actual_ships.get(k)))
-        for k, exp_v in expected_ships.items()
-        if norm_num_str(actual_ships.get(k)) != exp_v
-    }
-    if ship_diffs:
-        msg = f"Aborted: Step 1 Escape ship readback mismatch ({ship_diffs}); refusing to continue."
-        return BatchedOutcome(
-            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
-        )
-
-    raw_targets_rb: object = read_resp.get("targets")
-    actual_targets: Mapping[str, object] = raw_targets_rb if isinstance(raw_targets_rb, Mapping) else {}
-    tgt_diffs = {
-        k: (exp_v, norm_num_str(actual_targets.get(k)))
-        for k, exp_v in expected_targets.items()
-        if norm_num_str(actual_targets.get(k)) != exp_v
-    }
-    if tgt_diffs or (want_astro and not bool(read_resp.get("astro"))):
-        msg = f"Aborted: Step 1 Escape target readback mismatch (targets={tgt_diffs}); refusing to continue."
-        return BatchedOutcome(
-            "abort", ExecutionResult(False, False, action, msg, validated=False, validation_error=msg)
-        )
-    return BatchedOutcome("ok")
+    return _validate_step1_readback(
+        action,
+        read_resp,
+        expected_ships=expected_ships,
+        expected_targets=expected_targets,
+        want_astro=want_astro,
+        rubble_name=rubble_name,
+        mission_label=mission_label,
+    )
 
 
 def prepare_step1_fast_or_fallback(
@@ -221,8 +280,11 @@ def prepare_step1_fast_or_fallback(
     t_sys: int,
     t_pos: int,
     is_asteroid: bool,
-) -> tuple[str, str | None, ExecutionResult | None]:
-    """Run P0 Step 1 batched JS fill/readback; on failure before submit wait `complete` once."""
+    mission_kind: str = "ESCAPE",
+    step1_submit_css: str = "",
+    is_p0_fast: bool = True,
+) -> tuple[str, str | None, WebElementLike | None, ExecutionResult | None]:
+    """Run Step 1 batched JS fill/readback; on P0 failure before submit wait `complete` once."""
     if all(k in soup_input_names for k in ("gal", "sun", "pla")):
         res = try_fast_step1_batch(
             client,
@@ -234,12 +296,17 @@ def prepare_step1_fast_or_fallback(
             t_sys=t_sys,
             t_pos=t_pos,
             is_asteroid=is_asteroid,
+            mission_kind=mission_kind,
+            step1_submit_css=step1_submit_css,
+            is_p0_fast=is_p0_fast,
         )
         if res.status != "fallback":
-            return res.status, None, res.abort_result
+            return res.status, None, res.submit_el, res.abort_result
+    if not is_p0_fast:
+        return "fallback", None, None, None
     ctx.add_fallback_notice("P0 Step 1 fast path unavailable; falling back to standard DOM fill once.")
     html_complete = wait_complete_frame_fallback_once(client, expected_action="internalFleet")
-    return "fallback", (html_complete if html_complete.strip() else None), None
+    return "fallback", (html_complete if html_complete.strip() else None), None, None
 
 
 def run_step1_fast_phase(
@@ -255,10 +322,12 @@ def run_step1_fast_phase(
     is_asteroid: bool,
     all_docked_on_dispatch: bool,
     eff_ships_out: dict[str, int] | None,
-) -> tuple[bool, Step1Dom, dict[str, int], ExecutionResult | None]:
-    """Run P0 Step 1 fast batch/readback; on recoverable failure return refreshed DOM/ships for fallback."""
+    mission_kind: str = "ESCAPE",
+    is_p0_fast: bool = True,
+) -> tuple[bool, Step1Dom, dict[str, int], WebElementLike | None, ExecutionResult | None]:
+    """Run Step 1 fast batch/readback; on recoverable failure return refreshed DOM/ships for fallback."""
     cur_map = dict(cur_ships)
-    st_fast, re_html, f_abort = prepare_step1_fast_or_fallback(
+    st_fast, re_html, submit_el, f_abort = prepare_step1_fast_or_fallback(
         ctx,
         client,
         action,
@@ -269,11 +338,14 @@ def run_step1_fast_phase(
         t_sys=t_sys,
         t_pos=t_pos,
         is_asteroid=is_asteroid,
+        mission_kind=mission_kind,
+        step1_submit_css=dom.step1_submit_css,
+        is_p0_fast=is_p0_fast,
     )
     if f_abort is not None:
-        return False, dom, cur_map, f_abort
+        return False, dom, cur_map, None, f_abort
     if st_fast == "ok":
-        return True, dom, cur_map, None
+        return True, dom, cur_map, submit_el, None
     if re_html is not None:
         dom = parse_step1_dom(re_html)
         cur_map = refresh_step1_live_ships(
@@ -282,11 +354,12 @@ def run_step1_fast_phase(
             all_docked_on_dispatch=all_docked_on_dispatch,
             eff_ships_out=eff_ships_out,
         )
-    return False, dom, cur_map, None
+    return False, dom, cur_map, None, None
 
 
 __all__ = [
     "BatchedOutcome",
+    "extract_clickable_element",
     "is_p0_client_dom_warm",
     "navigate_fleet_p0_warm",
     "norm_num_str",

@@ -47,9 +47,10 @@ def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe", *,
     return tok if isinstance(tok, str) else None
 
 
-def safe_click(client: BrowserClientLike, el: WebElementLike) -> None:
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        client.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
+def safe_click(client: BrowserClientLike, el: WebElementLike, *, already_scrolled: bool = False) -> None:
+    if not already_scrolled:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            client.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
     try:
         el.click()
     except ElementClickInterceptedException:
@@ -62,10 +63,11 @@ def timed_nav_safe_click(
     *,
     page_kind: str = "",
     clock_fn: Callable[[], float] | None = None,
+    already_scrolled: bool = False,
 ) -> None:
     """Click `el` inside `page_nav_trigger_scope` so submit/link latency lands in `(a)`+`(b)`."""
     with page_nav_trigger_scope(page_kind, clock_fn=clock_fn):
-        safe_click(client, el)
+        safe_click(client, el, already_scrolled=already_scrolled)
 
 
 def click_visible_element(client: BrowserClientLike, el: WebElementLike) -> None:

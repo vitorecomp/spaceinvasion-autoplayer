@@ -331,9 +331,12 @@ def read_battle_hover(
             prev_overlay = _read_visible_battle_overlay(driver)
             if prev_overlay:
                 _move_pointer_off_bsum(driver)
-                timed_client_sleep(0.1)
+        if prev_overlay:
+            timed_client_sleep(0.1)
+            with dom_ipc_scope():
                 if not _read_visible_battle_overlay(driver):
                     prev_overlay = ""
+        with dom_ipc_scope():
             cell = first_visible_element(driver, task.selector)
         if cell is not None:
             scroll_into_view(driver, cell)

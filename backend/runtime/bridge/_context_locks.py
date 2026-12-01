@@ -7,8 +7,10 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 import threading
 from typing import Protocol
+from weakref import WeakKeyDictionary
 
 from backend.core.config import StrategyConfig
+from backend.runtime._lock_hold_context import resolve_current_lock_meta
 from backend.runtime.bridge._driver_pool import ReusableAttachedClientPool
 from backend.runtime.bridge._helpers import ensure_debug_browser_ready, is_expect_login_form_scope, safe_api_int
 from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
@@ -17,6 +19,17 @@ from backend.runtime.bridge._shutdown_state import raise_if_shutting_down
 from backend.session.client import GameBrowserClient, PageViewLimiter
 
 ClientFactory = Callable[[int], AbstractContextManager[GameBrowserClient]]
+_P0_WAITERS_LOCK = threading.Lock()
+_P0_WAITERS_BY_TARGET: WeakKeyDictionary[object, int] = WeakKeyDictionary()
+
+
+def has_pending_p0_browser_waiter(target: object) -> bool:
+    """Return True while at least one P0 caller is queued on `TrackedBrowserLock` for `target`."""
+    with _P0_WAITERS_LOCK:
+        try:
+            return int(_P0_WAITERS_BY_TARGET.get(target, 0)) > 0
+        except TypeError:
+            return False
 
 
 class _WaiterLockTarget(Protocol):
@@ -33,18 +46,40 @@ class TrackedBrowserLock:
     def __init__(self, target: _WaiterLockTarget) -> None:
         self._target = target
 
+    def _adjust_p0_waiter(self, delta: int) -> None:
+        with _P0_WAITERS_LOCK:
+            try:
+                cur = int(_P0_WAITERS_BY_TARGET.get(self._target, 0))
+            except TypeError:
+                return
+            nxt = max(0, cur + delta)
+            if nxt > 0:
+                _P0_WAITERS_BY_TARGET[self._target] = nxt
+            else:
+                _P0_WAITERS_BY_TARGET.pop(self._target, None)
+
     def __enter__(self) -> None:
         raise_if_shutting_down(self._target)
+        is_p0 = resolve_current_lock_meta()[1] == "P0"
         with timed_lock(self._target.state_lock, name="state_lock", caller="TrackedBrowserLock.enter"):
             self._target.inflight_browser_waiters += 1
+        p0_pending = False
+        if is_p0:
+            self._adjust_p0_waiter(1)
+            p0_pending = True
         acquired = False
         completed = False
         try:
             acquire_timed_lock(self._target.lock, name="browser_lock", caller="TrackedBrowserLock.enter")
             acquired = True
+            if p0_pending:
+                self._adjust_p0_waiter(-1)
+                p0_pending = False
             raise_if_shutting_down(self._target)
             completed = True
         finally:
+            if p0_pending:
+                self._adjust_p0_waiter(-1)
             if not completed:
                 if acquired:
                     self._target.lock.release()
@@ -160,4 +195,5 @@ __all__ = [
     "build_default_browser_factories",
     "build_default_browser_factories_with_pool",
     "configure_page_limiter_from_config",
+    "has_pending_p0_browser_waiter",
 ]
