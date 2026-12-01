@@ -181,6 +181,29 @@ def _robot_container(soup: BeautifulSoup) -> Tag | None:
     return None
 
 
+def _is_enabled_collect_control(el: Tag) -> bool:
+    if el.has_attr("disabled") or attr_str(el, "aria-disabled").lower() == "true":
+        return False
+    if attr_str(el, "name") == "hsendBtn":
+        return False
+    el_type = attr_str(el, "type").lower()
+    if el.name == "input":
+        if el_type not in ("submit", "button"):
+            return False
+    elif el.name == "a":
+        if not (el.has_attr("href") or el.has_attr("onclick")):
+            return False
+    elif el.name == "div":
+        if not el.has_attr("onclick"):
+            return False
+    elif el.name != "button":
+        return False
+    label = collapse_ws(f"{attr_str(el, 'value')} {tag_text(el)} {attr_str(el, 'onclick')} {attr_str(el, 'href')}")
+    if not label or _FORBIDDEN_ROBOT_RE.search(label):
+        return False
+    return (el.name == "input" and el_type == "submit") or bool(_COLLECT_LABEL_RE.search(label))
+
+
 def parse_gift_o_mat_card(html: object) -> GiftOMatStatus:
     """Parse Gift-O-Mat (`#robot` / `form[name='hrobot']`) state cleanly without touching shop/Urplasma forms."""
     raw = safe_text(html) if html is not None else ""
@@ -192,46 +215,25 @@ def parse_gift_o_mat_card(html: object) -> GiftOMatStatus:
         return GiftOMatStatus(state="unavailable")
 
     hrobot = card.find("form", attrs={"name": "hrobot"}) or soup.find("form", attrs={"name": "hrobot"})
-    if isinstance(hrobot, Tag) and hrobot.find("select", attrs={"name": "htime"}) is not None:
-        sel = hrobot.find("select", attrs={"name": "htime"})
-        opts: list[str] = []
-        if isinstance(sel, Tag):
-            for opt in sel.find_all("option"):
-                if isinstance(opt, Tag):
-                    val = attr_str(opt, "value").strip()
-                    if val in ("1", "2", "3") and val not in opts:
-                        opts.append(val)
-        return GiftOMatStatus(state="idle", remaining_seconds=0.0, available_options=tuple(opts))
+    if isinstance(hrobot, Tag) and (sel := hrobot.find("select", attrs={"name": "htime"})) is not None:
+        opts = [
+            v
+            for opt in sel.find_all("option")
+            if isinstance(opt, Tag) and (v := attr_str(opt, "value").strip()) in ("1", "2", "3")
+        ]
+        return GiftOMatStatus(state="idle", remaining_seconds=0.0, available_options=tuple(dict.fromkeys(opts)))
 
-    # Check for safe collect control inside `#robot` only.
-    for el in card.find_all(["input", "button", "a", "div"]):
-        if not isinstance(el, Tag):
-            continue
-        el_type = attr_str(el, "type").lower()
-        if el.name == "input" and el_type not in ("submit", "button"):
-            continue
-        label = collapse_ws(f"{attr_str(el, 'value')} {tag_text(el)} {attr_str(el, 'onclick')} {attr_str(el, 'href')}")
-        if not label or _FORBIDDEN_ROBOT_RE.search(label):
-            continue
-        if el.name == "input" and el_type == "submit":
-            return GiftOMatStatus(state="ready", has_collect_button=True)
-        if _COLLECT_LABEL_RE.search(label):
-            return GiftOMatStatus(state="ready", has_collect_button=True)
+    if any(
+        _is_enabled_collect_control(el) for el in card.find_all(["input", "button", "a", "div"]) if isinstance(el, Tag)
+    ):
+        return GiftOMatStatus(state="ready", has_collect_button=True)
 
-    card_txt = tag_text(card)
-    card_html = str(card)
-    sec = _hms_to_seconds(card_txt)
-    if sec is None:
-        m_js = _JS_SECONDS_RE.search(card_html)
-        if m_js is not None:
-            sec = float(int(m_js.group(1)))
+    sec = _hms_to_seconds(tag_text(card))
+    if sec is None and (m_js := _JS_SECONDS_RE.search(str(card))) is not None:
+        sec = float(int(m_js.group(1)))
     if sec is not None:
-        if sec <= 0.0:
-            return GiftOMatStatus(state="ready", remaining_seconds=0.0)
-        return GiftOMatStatus(state="running", remaining_seconds=sec)
-    if isinstance(card, Tag):
-        return GiftOMatStatus(state="running", remaining_seconds=0.0)
-    return GiftOMatStatus(state="unavailable")
+        return GiftOMatStatus(state="ready" if sec <= 0.0 else "running", remaining_seconds=0.0 if sec <= 0.0 else sec)
+    return GiftOMatStatus(state="running", remaining_seconds=0.0)
 
 
 def parse_treasure_hunt_counter(html: object) -> tuple[int, int] | None:

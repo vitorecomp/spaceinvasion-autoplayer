@@ -210,7 +210,11 @@ def observe_event_shop_html(
         if parsed.gifts is not None
         else safe_api_float(prev.get("gifts_seen_ts"), 0.0),
         "gift_o_mat": gom_block,
-        "treasure_hunt": {"weekly_count": parsed.treasure_hunt_count, "weekly_max": parsed.treasure_hunt_max},
+        "treasure_hunt": (
+            {"weekly_count": parsed.treasure_hunt_count, "weekly_max": parsed.treasure_hunt_max}
+            if parsed.treasure_hunt_max > 0
+            else prev.get("treasure_hunt", {"weekly_count": 0, "weekly_max": 0})
+        ),
         "global_collect": gc_payload,
         "offers": offers_payload if offers_payload else prev.get("offers", []),
         "shop_last_seen_ts": round(eff_now, 3),

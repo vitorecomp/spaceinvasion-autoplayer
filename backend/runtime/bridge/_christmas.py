@@ -224,6 +224,17 @@ def _execute_live_gift_o_mat(
         )
 
     if outcome == "collected":
+        post_gom = parse_gift_o_mat_card(check_html)
+        before_gifts = parse_header_gift_counters(before_html) or {}
+        after_gifts = parse_header_gift_counters(check_html) or {}
+        gifts_increased = any(int(after_gifts.get(c, 0)) > int(before_gifts.get(c, 0)) for c in GIFT_COLORS)
+        if post_gom.state == "ready" and not gifts_increased:
+            return _fail_closed_gift_o_mat(
+                ctx,
+                meta,
+                "Gift-O-Mat collect click left #robot ready without increasing gift balances.",
+                eff_now=eff_now,
+            )
         return _record_gift_o_mat_collected(
             ctx, eff_state, before_html=before_html, check_html=check_html, alert_txt=alert_txt, eff_now=eff_now
         )
