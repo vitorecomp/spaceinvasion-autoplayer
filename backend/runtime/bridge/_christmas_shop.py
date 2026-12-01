@@ -24,6 +24,7 @@ from backend.runtime.bridge._christmas_shop_log import (
     blocked_buy_response,
     deferred_buy_response,
     emit_buy_purchase_telemetry,
+    record_christmas_offer_buff_timers,
 )
 from backend.runtime.bridge._christmas_state import (
     get_christmas_event_status,
@@ -89,6 +90,7 @@ def _finalize_live_purchase(
         )
 
     cls_info = classify_event_shop_offer(res.before_offer.name)
+    record_christmas_offer_buff_timers(ctx, offer_name=res.before_offer.name, amount=amount, eff_now=eff_now)
     if bool(cls_info["is_multi_prod"]):
         fac = cls_info.get("factor")
         hrs = cls_info.get("duration_hours")
