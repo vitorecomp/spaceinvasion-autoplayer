@@ -17,6 +17,7 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float
 from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client import clear_last_frame_wait_timeout_diag, consume_last_frame_wait_timeout_diag
 
 _T = TypeVar("_T")
 _PENDING_BREADCRUMB_MAX_AGE_SECONDS: float = 300.0
@@ -158,7 +159,7 @@ def build_session_loss_breadcrumb(
     except AttributeError:
         prev_login = 0.0
     session_age_s = round(max(0.0, now - prev_login), 3) if prev_login > 0.0 and now >= prev_login else None
-    return {
+    out: dict[str, object] = {
         "command_kind": cmd_kind,
         "requested_page": req_page,
         "pre_recovery_url": pre_url,
@@ -166,6 +167,11 @@ def build_session_loss_breadcrumb(
         "session_age_seconds": session_age_s,
         "idle_since_last_page_seconds": _idle_since_last_page_seconds(ctx),
     }
+    if exc is not None and "waiting for frame" in str(exc):
+        ft_diag = consume_last_frame_wait_timeout_diag()
+        if ft_diag is not None:
+            out["frame_timeout_diag"] = ft_diag
+    return out
 
 
 def record_session_lost_breadcrumb(
@@ -238,6 +244,7 @@ def consume_pending_session_loss_breadcrumb(
 
 def clear_session_loss_breadcrumb_state(ctx: BridgeContext) -> None:
     """Reset transient URL, pending breadcrumb, and per-episode `session_lost` dedup latch."""
+    clear_last_frame_wait_timeout_diag()
     rt = _rt(ctx)
     if rt is None:
         return
@@ -261,6 +268,9 @@ def apply_session_loss_breadcrumb_details(
     details["trigger_error"] = breadcrumb.get("error")
     details["trigger_session_age_seconds"] = breadcrumb.get("session_age_seconds")
     details["idle_since_last_page_seconds"] = breadcrumb.get("idle_since_last_page_seconds")
+    frame_diag = breadcrumb.get("frame_timeout_diag")
+    if isinstance(frame_diag, Mapping):
+        details["frame_timeout_diag"] = dict(frame_diag)
     return details
 
 

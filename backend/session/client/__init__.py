@@ -6,6 +6,10 @@ import time
 
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.browser import find_and_switch_game_tab
+from backend.session.client._frame_wait_diag import (
+    clear_last_frame_wait_timeout_diag,
+    consume_last_frame_wait_timeout_diag,
+)
 from backend.session.client._frames_inspect import CapturedFrame, MenuRefreshSnapshot, PageFramesSnapshot
 from backend.session.client.client import GameBrowserClient
 from backend.session.client.frames import FrameNavigator
@@ -79,6 +83,8 @@ __all__ = [
     "_safe_clamp_cooldown",
     "_safe_clamped_int",
     "append_crash_debug_log",
+    "clear_last_frame_wait_timeout_diag",
+    "consume_last_frame_wait_timeout_diag",
     "extract_selected_planet_id",
     "find_and_switch_game_tab",
     "is_p0_limiter_priority",
