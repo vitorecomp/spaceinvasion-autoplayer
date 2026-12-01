@@ -17,6 +17,7 @@ import psycopg
 import pytest
 import requests
 
+from backend.core.browser_restart import fresh_login_flag_path
 from backend.core.model import (
     BuildingOffer,
     EnergyBalance,
@@ -32,7 +33,8 @@ from backend.runtime.cli_support import (
     resolve_api_reload_grace_seconds,
 )
 from backend.runtime.reloader import watch_and_run
-from backend.session.client import PageViewLimiter
+from backend.session import auth as session_auth
+from backend.session.client import GameBrowserClient, PageViewLimiter
 from backend.session.executor import ExecutionResult
 
 
@@ -683,3 +685,199 @@ def test_game_api_reload_child_skips_redundant_browser_attach_and_defers_snapsho
     assert bridge_kwargs[0].get("defer_initial_snapshot") is True
     assert scheduled_bg == [True]
     assert "Shutdown complete" in out_buf.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("gate_mode", "flag_key", "msg_key", "expected_msg"),
+    [
+        ("login", "login_blocked", "login_message", "Manual BitMeUp login required in Chrome"),
+        ("captcha", "captcha_blocked", "captcha_message", "Turnstile CAPTCHA verification required"),
+    ],
+)
+def test_game_api_reload_child_with_fresh_login_flag_preserves_gate_and_zero_browser_calls(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    gate_mode: str,
+    flag_key: str,
+    msg_key: str,
+    expected_msg: str,
+) -> None:
+    """Hot-reload child with persistent fresh-login flag & active gate must make 0 browser calls and keep gate state."""
+    import bin.game_api as game_api_cli
+
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = tmp_path / "cfg.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "planner_mode": "priority",
+                "browser_fresh_login_on_restart": True,
+                "allow_galaxy_scan": True,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # Seed PG with persisted state, fresh_login_flag_path on disk, and paused + login/captcha gate active.
+    state = _sample_state()
+    with GameApiBridge(
+        db_path=pg_dsn,
+        config_path=cfg_path,
+        log_dir=None,
+        sessions_dir=sessions_dir,
+        ensure_session_fn=lambda: None,
+        page_limiter=PageViewLimiter(max_views_per_minute=600, min_delay_range=(0.0, 0.0)),
+    ) as seed_bridge:
+        seed_bridge.state_cache.record_state(state, fetched_buildings=True, fetched_home=True)
+        if gate_mode == "login":
+            seed_bridge.record_login_pause(session_auth.SpaceInvasionAuthError(expected_msg))
+        else:
+            seed_bridge.record_antibot_pause(session_auth.AntiBotChallengeError(expected_msg))
+
+    flag_file = fresh_login_flag_path(sessions_dir, "default")
+    assert flag_file.exists(), "persistent fresh_login_flag_path must exist when browser_fresh_login_on_restart=True"
+
+    prepare_calls: list[str] = []
+    attach_calls: list[str] = []
+    login_calls: list[str] = []
+    observed: dict[str, object] = {}
+
+    def _forbid_attach(*_a: object, **_kw: object) -> object:
+        attach_calls.append("attach")
+        raise AssertionError("GameBrowserClient.attach must not be called during gated hot-reload")
+
+    def _forbid_login(*_a: object, **_kw: object) -> object:
+        login_calls.append("login")
+        raise AssertionError("login_with_browser must not be called during gated hot-reload")
+
+    real_bridge_cls = GameApiBridge
+
+    def _spy_bridge(*args: object, **kwargs: object) -> GameApiBridge:
+        kwargs["db_path"] = pg_dsn
+        kwargs["db_backend"] = None
+        kwargs["db_url"] = None
+        kwargs["log_dir"] = None
+        return real_bridge_cls(*args, **kwargs)  # type: ignore[arg-type]
+
+    class _CheckingServer:
+        def __init__(self, bridge: GameApiBridge) -> None:
+            self._bridge = bridge
+
+        def serve_forever(self) -> None:
+            # Let deferred snapshot rebuild AND sweep worker loop spin briefly while gated.
+            observed["snapshot_settled"] = self._bridge.wait_for_snapshot_rebuild(timeout_s=10.0)
+            time.sleep(0.15)
+            observed["bot_status"] = self._bridge.get_bot_control()
+            observed["health"] = self._bridge.health()
+            observed["dashboard"] = self._bridge.dashboard(refresh=False)
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    monkeypatch.setenv("SPACEINVASION_RELOAD_CHILD", "1")
+    monkeypatch.setenv("SPACEINVASION_SESSIONS_DIR", str(sessions_dir))
+    monkeypatch.setattr(game_api_cli, "is_debug_port_open", lambda *_a, **_kw: True)
+    monkeypatch.setattr("backend.session.browser.is_debug_port_open", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        game_api_cli,
+        "_prepare_browser_or_defer",
+        lambda _a: (prepare_calls.append("prepare") or True, None),
+    )
+    monkeypatch.setattr(GameBrowserClient, "attach", classmethod(lambda cls, *a, **kw: _forbid_attach(*a, **kw)))
+    monkeypatch.setattr("backend.session.browser.login_with_browser", _forbid_login)
+    monkeypatch.setattr(game_api_cli, "ensure_debug_browser_ready", _forbid_login)
+    monkeypatch.setattr("backend.runtime.bridge._sweep_worker.random.uniform", lambda _a, _b: 0.02)
+    monkeypatch.setattr(game_api_cli, "GameApiBridge", _spy_bridge)
+    monkeypatch.setattr(
+        game_api_cli,
+        "create_api_server",
+        lambda bridge, **_kw: _CheckingServer(bridge),
+    )
+
+    out_buf = io.StringIO()
+    with patch("sys.stdout", out_buf):
+        rc = game_api_cli.main(["--host", "127.0.0.1", "--port", "0", "--config", str(cfg_path)])
+
+    assert rc == 0
+    assert prepare_calls == [], "hot-reload child must skip _prepare_browser_or_defer even with fresh_login flag"
+    assert attach_calls == [], "hot-reload child must never attach Selenium to Chrome while gated"
+    assert login_calls == [], "hot-reload child must never invoke login_with_browser while gated"
+    assert observed.get("snapshot_settled") is True
+
+    bot_status = observed["bot_status"]
+    assert isinstance(bot_status, dict)
+    assert bot_status.get("paused") is True
+    assert bot_status.get(flag_key) is True
+    assert expected_msg in str(bot_status.get(msg_key) or "")
+
+    health = observed["health"]
+    assert isinstance(health, dict)
+    assert health.get("in_game") is False
+    h_bc = health["bot_control"]
+    assert isinstance(h_bc, dict)
+    assert h_bc.get("paused") is True
+    assert h_bc.get(flag_key) is True
+    assert expected_msg in str(h_bc.get(msg_key) or "")
+
+    dash = observed["dashboard"]
+    assert isinstance(dash, dict)
+    d_bc = dash["bot_control"]
+    assert isinstance(d_bc, dict)
+    assert d_bc.get("paused") is True
+    assert d_bc.get(flag_key) is True
+    assert expected_msg in str(d_bc.get(msg_key) or "")
+
+
+def test_game_api_cold_start_with_fresh_login_flag_still_prepares_browser(
+    pg_dsn: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Genuine cold start (RELOAD_CHILD unset) still calls `_prepare_browser_or_defer` when fresh flag exists."""
+    import bin.game_api as game_api_cli
+
+    sessions_dir = tmp_path / "sessions"
+    sessions_dir.mkdir(parents=True, exist_ok=True)
+    flag_file = fresh_login_flag_path(sessions_dir, "default")
+    flag_file.write_text("1\n", encoding="utf-8")
+    cfg_path = tmp_path / "cfg.json"
+    cfg_path.write_text('{"planner_mode": "priority", "browser_fresh_login_on_restart": true}', encoding="utf-8")
+
+    prepare_calls: list[str] = []
+
+    class _InstantServer:
+        def serve_forever(self) -> None:
+            raise KeyboardInterrupt
+
+        def server_close(self) -> None:
+            return None
+
+    real_bridge_cls = GameApiBridge
+
+    def _spy_bridge(*args: object, **kwargs: object) -> GameApiBridge:
+        kwargs["db_path"] = pg_dsn
+        kwargs["db_backend"] = None
+        kwargs["db_url"] = None
+        kwargs["log_dir"] = None
+        return real_bridge_cls(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.delenv("SPACEINVASION_RELOAD_CHILD", raising=False)
+    monkeypatch.setenv("SPACEINVASION_SESSIONS_DIR", str(sessions_dir))
+    monkeypatch.setattr(game_api_cli, "is_debug_port_open", lambda *_a, **_kw: True)
+    monkeypatch.setattr(
+        game_api_cli,
+        "_prepare_browser_or_defer",
+        lambda _a: (prepare_calls.append("prepare") or True, None),
+    )
+    monkeypatch.setattr(game_api_cli, "GameApiBridge", _spy_bridge)
+    monkeypatch.setattr(game_api_cli, "create_api_server", lambda *_a, **_kw: _InstantServer())
+
+    out_buf = io.StringIO()
+    with patch("sys.stdout", out_buf):
+        rc = game_api_cli.main(["--host", "127.0.0.1", "--port", "0", "--config", str(cfg_path)])
+
+    assert rc == 0
+    assert prepare_calls == ["prepare"]
