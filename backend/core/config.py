@@ -146,6 +146,8 @@ class StrategyConfig:
     inbox_sweep_hour_utc: int = 15
     inbox_sweep_delete_personal: bool = False
     advent_calendar_auto_open: bool = True
+    christmas_gift_o_mat_auto: bool = True
+    christmas_gift_o_mat_hours: int = 2
     merchant_auto: bool = False
     merchant_pig_floor: int = 500_000
     merchant_min_trade: int = 3_000_000
@@ -361,6 +363,8 @@ def _coerce_setting_from_spec(spec: SettingSpec, raw_val: object) -> object:
             val_i = max(int(spec.min_value), val_i)
         if spec.max_value is not None:
             val_i = min(int(spec.max_value), val_i)
+        if spec.key == "christmas_gift_o_mat_hours" and val_i not in (2, 8, 12):
+            return default_i
         return val_i
     default_f = float(spec.default) if isinstance(spec.default, (int, float)) else 0.0
     val_f = _safe_cfg_float(raw_val, default_f)

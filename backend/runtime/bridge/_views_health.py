@@ -16,6 +16,7 @@ from backend.core.page_purpose import command_context
 from backend.planner.starbase_program import summarize_starbases
 from backend.runtime.bridge._advent_state import get_advent_calendar_status
 from backend.runtime.bridge._alien_status import get_alien_status
+from backend.runtime.bridge._christmas_state import get_christmas_event_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._driver_pool import run_with_pooled_driver_retry
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
@@ -322,6 +323,7 @@ def build_bot_control_payload_locked(
                 "browser_restart": build_browser_restart_status(ctx, latch_if_blocked=latch_if_blocked),
                 "inbox_sweep": get_inbox_sweep_status(ctx),
                 "advent_calendar": get_advent_calendar_status(ctx),
+                "christmas_event": get_christmas_event_status(ctx),
                 "p0_escape_flight_ready": bool(p0_ready),
                 "enemy_spy_watch_active": bool(is_enemy_spy_watch_active(ctx)),
                 "seconds_since_last_valid_home_observation": resolve_seconds_since_last_valid_home_observation(ctx),

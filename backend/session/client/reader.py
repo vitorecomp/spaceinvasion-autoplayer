@@ -21,6 +21,7 @@ from backend.core.page_timing import (
 from backend.parsing._header import parse_header_unread_counts, parse_header_urplasma_balance
 from backend.parsing.account_pages import parse_daily_login_bonus
 from backend.parsing.advent import parse_advent_calendar
+from backend.parsing.christmas_event import parse_header_gift_counters
 from backend.parsing.models import FleetAlert, GameState, PlanetState, QueueJob, SpeedBonusStatus, TutorialStatus
 from backend.parsing.overview import (
     build_tutorial_escape_capture,
@@ -263,6 +264,7 @@ class StateSnapshotReader:
         tuple[QueueJob, ...],
         tuple[FleetAlert, ...],
     ]:
+        self._state.last_header_gifts = parse_header_gift_counters(home_html or raw_main_html)
         if home_html:
             self._note_urplasma_from_html(home_html, source="home")
             tutorial = parse_tutorial_from_home(home_html)

@@ -45,8 +45,9 @@ def check_advent_preconditions(
     dry_run: bool,
     auto: bool,
     eff_now: float,
+    feature_enabled: bool | None = None,
 ) -> str | None:
-    """Return deferral reason when Advent door check/click must yield to safety/probation/hostiles."""
+    """Return deferral reason when Advent/Event check/click must yield to safety/probation/hostiles."""
     if is_universe_mismatch_blocked(ctx):
         return "universe_mismatch"
     if bool(ctx.bot_control.get("captcha_blocked")):
@@ -62,7 +63,10 @@ def check_advent_preconditions(
     if (hostile := has_open_hostile_alert_or_escape_target(ctx, eff_state, now_ts=eff_now)) is not None:
         return hostile
     if auto:
-        if not bool(ctx.strategy_config.advent_calendar_auto_open):
+        eff_enabled = (
+            bool(ctx.strategy_config.advent_calendar_auto_open) if feature_enabled is None else bool(feature_enabled)
+        )
+        if not eff_enabled:
             return "disabled"
         prob = get_ctx_gate_probation_status(ctx, state=eff_state, now_ts=eff_now)
         if prob.active:

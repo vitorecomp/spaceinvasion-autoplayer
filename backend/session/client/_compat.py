@@ -123,6 +123,14 @@ class ClientCompatMixin:
         self._state.last_home_advent_status = value
 
     @property
+    def last_header_gifts(self) -> dict[str, int] | None:
+        return self._state.last_header_gifts
+
+    @last_header_gifts.setter
+    def last_header_gifts(self, value: dict[str, int] | None) -> None:
+        self._state.last_header_gifts = value
+
+    @property
     def last_observed_urplasma_balance(self) -> int | None:
         return self._state.last_observed_urplasma_balance
 
