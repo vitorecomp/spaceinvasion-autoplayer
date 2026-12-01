@@ -22,23 +22,10 @@ from backend.runtime.bridge._gate_hygiene import (
     compute_pages_last_hour,
     compute_pages_since_previous_gate,
 )
-from backend.runtime.bridge._gate_hygiene import (
-    format_gate_ledger_entry as _format_gate_ledger_entry,
-)
-from backend.runtime.bridge._gate_hygiene import (
-    normalize_recent_action_kinds as _normalize_recent_action_kinds,
-)
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    bounded_api_str,
-    safe_api_float,
-    safe_api_int,
-)
-from backend.runtime.bridge._ledgers_plan_eval import (
-    EVENT_GATE_CLEARED,
-    EVENT_GATE_DETECTED,
-    record_runtime_event,
-)
+from backend.runtime.bridge._gate_hygiene import format_gate_ledger_entry as _format_gate_ledger_entry
+from backend.runtime.bridge._gate_hygiene import normalize_recent_action_kinds as _normalize_recent_action_kinds
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
+from backend.runtime.bridge._ledgers_plan_eval import EVENT_GATE_CLEARED, EVENT_GATE_DETECTED, record_runtime_event
 from backend.runtime.bridge._planet_switch_hold import reset_planet_switch_hold_baseline
 from backend.runtime.bridge._snapshot_rebuilder import mark_snapshot_dirty_for
 from backend.runtime.bridge.operator_alerts import evaluate_operator_alerts
@@ -54,6 +41,7 @@ GATE_RESUMING_MESSAGE: str = "Resuming — the bot first reads the game again; t
 @dataclass
 class _GateResumeRuntime:
     post_gate_fast_resume: bool = False
+    fast_resume_started_ts: float = 0.0
     last_gate_cleared_ts: float = 0.0
     recent_action_kinds: deque[str] = field(default_factory=lambda: deque(maxlen=5))
     latest_gate_cache: dict[str, object] | None = None
@@ -97,8 +85,13 @@ def set_last_gate_cleared_ts(ctx: BridgeContext, ts_val: float) -> None:
         rt.last_gate_cleared_ts = cleaned
 
 
+def _is_paused_or_gated(ctx: BridgeContext) -> bool:
+    bc = ctx.bot_control
+    return bool(bc.get("paused") or bc.get("captcha_blocked") or bc.get("login_blocked"))
+
+
 def mark_gate_resuming(ctx: BridgeContext, *, now_ts: float | None = None) -> None:
-    """Enter the post-gate resuming window until first executed action or 300s timeout."""
+    """Enter the post-gate resuming window until first fresh live state, executed action, or 300s timeout."""
     started = round(max(0.0, time.time() if now_ts is None else float(now_ts)), 3)
     until = round(started + GATE_RESUMING_TIMEOUT_SECONDS, 3)
     ctx.bot_control.update({"resuming_from_gate": True, "resuming_started_ts": started, "resuming_until_ts": until})
@@ -106,6 +99,7 @@ def mark_gate_resuming(ctx: BridgeContext, *, now_ts: float | None = None) -> No
     rt = _gate_rt(ctx)
     with _GATE_RT_LOCK:
         rt.post_gate_fast_resume = True
+        rt.fast_resume_started_ts = started
         rt.last_gate_cleared_ts = started
     arm_post_gate_hygiene(ctx, cleared_ts=started)
     reset_planet_switch_hold_baseline(ctx, clear_blocked_hold=True)
@@ -125,6 +119,7 @@ def clear_gate_resuming(
         rt = _gate_rt(ctx)
         with _GATE_RT_LOCK:
             rt.post_gate_fast_resume = False
+            rt.fast_resume_started_ts = 0.0
     if clear_deferred_syncs:
         clear_post_gate_deferred_syncs(ctx)
     if was:
@@ -135,7 +130,7 @@ def clear_gate_resuming(
 
 def sync_gate_resuming_state(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:
     """Expire or clear `resuming_from_gate` if paused, gated, or past its 5-minute deadline."""
-    if ctx.bot_control.get("paused") or ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked"):
+    if _is_paused_or_gated(ctx):
         return clear_gate_resuming(ctx, clear_fast_resume=True)
     if not ctx.bot_control.get("resuming_from_gate"):
         return False
@@ -146,11 +141,19 @@ def sync_gate_resuming_state(ctx: BridgeContext, *, now_ts: float | None = None)
     return False
 
 
+def note_live_state_for_gate_resume(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:
+    """Clear `resuming_from_gate` on first fresh live browser state after `resuming_started_ts`."""
+    if not ctx.bot_control.get("resuming_from_gate") or _is_paused_or_gated(ctx):
+        return False
+    now = time.time() if now_ts is None else float(now_ts)
+    started = safe_api_float(ctx.bot_control.get("resuming_started_ts"), 0.0)
+    if started > 0.0 and now < started:
+        return False
+    return clear_gate_resuming(ctx, clear_fast_resume=False)
+
+
 def hydrate_gate_resume_state(
-    ctx: BridgeContext,
-    rt_data: Mapping[str, object],
-    *,
-    now_ts: float | None = None,
+    ctx: BridgeContext, rt_data: Mapping[str, object], *, now_ts: float | None = None
 ) -> None:
     """Restore gate-clear timestamp and unexpired `resuming_from_gate` window from DB state."""
     cleared_ts = safe_api_float(rt_data.get("last_gate_cleared_ts"), 0.0)
@@ -161,12 +164,7 @@ def hydrate_gate_resume_state(
         started = safe_api_float(bc.get("resuming_started_ts"), 0.0)
         until = safe_api_float(bc.get("resuming_until_ts"), 0.0)
         now = time.time() if now_ts is None else float(now_ts)
-        if (
-            not ctx.bot_control.get("paused")
-            and not ctx.bot_control.get("captcha_blocked")
-            and not ctx.bot_control.get("login_blocked")
-            and until > now
-        ):
+        if not _is_paused_or_gated(ctx) and until > now:
             ctx.bot_control["resuming_from_gate"] = True
             if started > 0.0:
                 ctx.bot_control["resuming_started_ts"] = round(started, 3)
@@ -177,6 +175,7 @@ def hydrate_gate_resume_state(
             rt = _gate_rt(ctx)
             with _GATE_RT_LOCK:
                 rt.post_gate_fast_resume = not fast_done
+                rt.fast_resume_started_ts = round(started, 3) if (not fast_done and started > 0.0) else 0.0
             return
     clear_gate_resuming(ctx, clear_fast_resume=True)
 
@@ -201,9 +200,10 @@ def is_post_gate_fast_resume(ctx: BridgeContext, *, now_ts: float | None = None)
     with _GATE_RT_LOCK:
         if not rt.post_gate_fast_resume:
             return False
-        started = safe_api_float(ctx.bot_control.get("resuming_started_ts"), 0.0)
+        started = safe_api_float(ctx.bot_control.get("resuming_started_ts"), 0.0) or rt.fast_resume_started_ts
         if started > 0.0 and (now - started) >= POST_GATE_FAST_RESUME_MAX_SECONDS:
             rt.post_gate_fast_resume = False
+            rt.fast_resume_started_ts = 0.0
             if ctx.bot_control.get("resuming_from_gate"):
                 ctx.bot_control["post_gate_fast_resume_done"] = True
             return False
@@ -218,6 +218,7 @@ def consume_post_gate_fast_resume(ctx: BridgeContext) -> bool:
     with _GATE_RT_LOCK:
         was = bool(rt.post_gate_fast_resume)
         rt.post_gate_fast_resume = False
+        rt.fast_resume_started_ts = 0.0
         return was
 
 
