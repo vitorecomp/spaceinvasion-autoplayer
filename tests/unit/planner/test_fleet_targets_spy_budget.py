@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, Resources
 from backend.planner.heuristics import plan_actions
@@ -267,3 +269,113 @@ def test_discovery_view_cap_and_system_clustering_and_quiet_hours() -> None:
     cfg_quiet = SimpleNamespace(**{**vars(cfg_cap), "operator_quiet_hours_utc": "00:00-23:59"})
     acts_quiet = [a for a in plan_actions(st, config=cfg_quiet, now_ts=T0) if a.kind == "SPY"]  # type: ignore[arg-type]
     assert all(not a.executable_now and "Quiet hours" in a.reason for a in acts_quiet)
+
+
+def test_spacia_stale_respy_clears_open_price_with_refill_and_prior_fast_slow_parity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Drained stale Spacia uses measured refill or prior for `open_price` on both fast and slow paths; non-Spacia stays held."""
+    stale_60h = T0 - 60.0 * 3600.0
+    spacia_low = {
+        "coords": "02:008:06",
+        "owner": "Spacia",
+        "status_color": "yellow",
+        "is_spacia": True,
+        "last_scanned_ts": T0 - 600.0,
+        "last_spied_ts": stale_60h,
+        "resources": {"pig_iron": 1170, "metal": 1170, "kryptonite": 1170, "spice": 1170},
+        "avg_attack_loot": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+        "fleet": {},
+        "defense": {},
+    }
+    yellow_low = {
+        "coords": "02:009:06",
+        "owner": "YellowLow",
+        "status_color": "yellow",
+        "is_spacia": False,
+        "last_scanned_ts": T0 - 600.0,
+        "last_spied_ts": stale_60h,
+        "resources": {"pig_iron": 5000, "metal": 5000, "kryptonite": 5000, "spice": 5000},
+        "avg_attack_loot": {"pig_iron": 0, "metal": 0, "kryptonite": 0, "spice": 0},
+        "fleet": {},
+        "defense": {},
+    }
+    peer_spacias = tuple(
+        {
+            "coords": f"02:020:0{i}",
+            "owner": f"SpaciaPeer{i}",
+            "status_color": "yellow",
+            "is_spacia": True,
+            "last_scanned_ts": T0 - 600.0,
+            "last_spied_ts": T0 - 300.0,
+            "resources": {"pig_iron": 750_000, "metal": 750_000, "kryptonite": 750_000, "spice": 750_000},
+            "fleet": {},
+            "defense": {},
+        }
+        for i in (1, 2, 3, 4, 5)
+    )
+
+    def _econ(spy_price: float) -> dict[str, object]:
+        return {
+            "using_default_open_price": False,
+            "gates_used": 10,
+            "stop_hour_rate_wtd": 5_000_000.0,
+            "open_price_wtd": {"day_spy": spy_price, "night_spy": spy_price, "day_ordinary": 500_000.0},
+            "spy_conversion": {"unspied": 0.5, "respy": 0.9},
+        }
+
+    def _run_both_paths(st: GameState) -> list[tuple[str, bool, str]]:
+        fast_spies = [
+            (a.target_name, a.executable_now, a.reason)
+            for a in plan_actions(st, config=_cfg(), now_ts=T0)
+            if a.kind == "SPY"
+        ]
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                "backend.planner.heuristics._fleet_spy_policy.build_open_price_fast_context", lambda *_a, **_kw: None
+            )
+            slow_spies = [
+                (a.target_name, a.executable_now, a.reason)
+                for a in plan_actions(st, config=_cfg(), now_ts=T0)
+                if a.kind == "SPY"
+            ]
+        assert fast_spies == slow_spies
+        return fast_spies
+
+    # (a1) Measured `spacia_refill_rph_by_coords` clears high open_price (0.20M) even when peers are absent/low,
+    # while non-Spacia low-stock target (20k) remains held by `open_price`.
+    low_peers = tuple(
+        {**p, "resources": {"pig_iron": 50_000, "metal": 50_000, "kryptonite": 50_000, "spice": 50_000}}
+        for p in peer_spacias
+    )
+    st_refill = _base_state(
+        (spacia_low, yellow_low, *low_peers),
+        raid_stats={
+            "open_price_economics": _econ(200_000.0),
+            "spacia_refill_rph_by_coords": {"02:008:06": 198_700.0},
+        },
+    )
+    spies_refill = {name: (exec_ok, rsn) for name, exec_ok, rsn in _run_both_paths(st_refill)}
+    assert spies_refill["02:008:06 (Spacia)"][0] is True
+    assert "open price" not in spies_refill["02:008:06 (Spacia)"][1].lower()
+    assert spies_refill["02:009:06 (YellowLow)"][0] is False
+    assert "open price" in spies_refill["02:009:06 (YellowLow)"][1].lower()
+
+    # Without measured `spacia_refill_rph`, `spacia_prior` from low peers stays below 0.20M open_price (proving refill took effect above),
+    # whereas against normal 0.05M open_price & empirical `spacia_prior` (a2) the drained Spacia clears on both paths while YellowLow stays held.
+    st_no_refill_hi = _base_state(
+        (spacia_low, yellow_low, *low_peers), raid_stats={"open_price_economics": _econ(200_000.0)}
+    )
+    spies_no_refill_hi = {name: (exec_ok, rsn) for name, exec_ok, rsn in _run_both_paths(st_no_refill_hi)}
+    assert spies_no_refill_hi["02:008:06 (Spacia)"][0] is False
+    assert "open price" in spies_no_refill_hi["02:008:06 (Spacia)"][1].lower()
+
+    st_prior = _base_state(
+        (spacia_low, yellow_low),
+        raid_stats={"open_price_economics": _econ(50_000.0)},
+    )
+    spies_prior = {name: (exec_ok, rsn) for name, exec_ok, rsn in _run_both_paths(st_prior)}
+    assert spies_prior["02:008:06 (Spacia)"][0] is True
+    assert "open price" not in spies_prior["02:008:06 (Spacia)"][1].lower()
+    assert spies_prior["02:009:06 (YellowLow)"][0] is False
+    assert "open price" in spies_prior["02:009:06 (YellowLow)"][1].lower()
