@@ -60,7 +60,7 @@ def resolve_sector_config(
     saved_home_blk_iv = round(max(0.0, min(1440.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0))), 3)
     saved_strat_budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
     saved_strat_iv = max(5, min(1440, safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)))
-    saved_strat_spacia = max(1, min(16, safe_api_int(cfg.strategic_sweep_min_spacia, 2)))
+    saved_strat_spacia = max(1, min(16, safe_api_int(cfg.strategic_sweep_min_spacia, 1)))
     refresh_cfg = preview_refresh_pct if preview_refresh_pct is not None else saved_refresh
     return SectorConfigSnapshot(
         sweep_pages=preview_sweep_pages if preview_sweep_pages is not None else saved_pages,

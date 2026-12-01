@@ -12,6 +12,7 @@ from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_stati
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
 from backend.core.hub_drain import (
+    is_hub_raid_s3_station,
     is_hub_surplus_recycler_station,
     is_hub_surplus_station_ready,
 )
@@ -157,6 +158,7 @@ def action_value_tier(
         kind in _BUILDER_UNBLOCK_P1_KINDS
         or is_p1_colony_escape_reserve_station(act)
         or is_hub_surplus_recycler_station(act)
+        or is_hub_raid_s3_station(act)
     ):
         return 1
     if kind == "ATTACK":
@@ -304,6 +306,8 @@ def ai_tick_rank_key(
         if kind == "MERCHANT_TRADE":
             return (1, is_manual, 2, 0.0, 0)
         if is_hub_surplus_station_ready(act, state):
+            if is_hub_raid_s3_station(act):
+                return (1, is_manual, 5, 0.0, 1)
             return (1, is_manual, 4, 0.0, 0)
         if kind == "TRANSPORT" or is_p1_colony_escape_reserve_station(act):
             return (1, is_manual, 5, 0.0, 0)

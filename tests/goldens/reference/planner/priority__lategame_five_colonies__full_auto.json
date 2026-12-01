@@ -791,10 +791,10 @@
     "pig_iron": 0,
     "spice": 0
    },
-   "planet_coords": "03:120:07",
-   "planet_id": 20001,
+   "planet_coords": "03:121:04",
+   "planet_id": 20003,
    "priority": "P2",
-   "reason": "Inactive raid ~865,000 res (1h 53m RT \u00b7 460,984 res/h) (ratio 104.86170068027211x) [Safe >=1.4x] [Fleet: 220x s4, 90x s5, 40x s6, 18x s7, 60x s1, 45x s2] [Large raid]",
+   "reason": "Inactive raid ~228,000 res (1h 06m RT \u00b7 206,563 res/h) (ratio 2.0783945578231293x) [Safe >=1.4x] [Fleet: 8x s1, 6x s2] [Large raid]",
    "target_id": null,
    "target_level": null,
    "target_name": "03:121:12 (DormantOne)",
@@ -1203,9 +1203,9 @@
    "WAIT_RESOURCES": 8
   },
   "by_planet_id": {
-   "20001": 16,
+   "20001": 15,
    "20002": 8,
-   "20003": 5,
+   "20003": 6,
    "20004": 5
   },
   "by_priority": {

@@ -6,7 +6,12 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict
 import math
 
-from backend.core.page_purpose import export_spy_fleet_opens, seed_spy_fleet_opens
+from backend.core.page_purpose import (
+    export_spy_fleet_opens,
+    export_targeted_spacia_views,
+    seed_spy_fleet_opens,
+    seed_targeted_spacia_views,
+)
 from backend.parsing.models import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import bounded_api_str, safe_api_float, safe_api_int
@@ -155,6 +160,7 @@ def serialize_aux_and_sync_fields(
         "runtime_saved_at_wall": round(float(now_wall), 3),
         "page_view_limiter": ctx.page_limiter.export_runtime_state(now_wall=now_wall),
         "spy_fleet_opens_wall": export_spy_fleet_opens(now_ts=now_wall),
+        "targeted_spacia_views_wall": export_targeted_spacia_views(now_ts=now_wall),
         "snapshot_at_wall": round(max(0.0, snap_wall), 3) if snap_wall > 0.0 else 0.0,
         "home_sync_at_wall": round(max(0.0, home_wall), 3) if home_wall > 0.0 else 0.0,
         "research_sync_at_wall": round(max(0.0, res_wall), 3) if res_wall > 0.0 else 0.0,
@@ -173,6 +179,9 @@ def hydrate_aux_caches(ctx: BridgeContext, rt_data: Mapping[str, object], *, now
     raw_spy = rt_data.get("spy_fleet_opens_wall")
     if isinstance(raw_spy, Sequence) and not isinstance(raw_spy, (str, bytes)):
         seed_spy_fleet_opens(raw_spy, now_ts=now_wall)
+    raw_tsp = rt_data.get("targeted_spacia_views_wall")
+    if isinstance(raw_tsp, Sequence) and not isinstance(raw_tsp, (str, bytes)):
+        seed_targeted_spacia_views(raw_tsp, now_ts=now_wall)
     raw_tb = rt_data.get("target_blocks")
     if isinstance(raw_tb, Mapping):
         for coords, pair in raw_tb.items():

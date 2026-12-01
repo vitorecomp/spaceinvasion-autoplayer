@@ -336,7 +336,7 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
     expect(Number(blockSizeInp.value)).toBe(50);
     expect(Number(budgetInp.value)).toBe(50);
     expect(Number(intervalInp.value)).toBe(60);
-    expect(Number(minSpaciaInp.value)).toBe(2);
+    expect(Number(minSpaciaInp.value)).toBe(1);
 
     fireEvent.change(blockSizeInp, { target: { value: "25" } });
     fireEvent.change(budgetInp, { target: { value: "80" } });
