@@ -16,6 +16,7 @@ from backend.combat.flight import (
 )
 from backend.combat.raid_fleet import _RATE_CEILING
 from backend.combat.simulator import CombatReport, unit_combat_score
+from backend.combat.spacia_cadence import extract_spacia_refill_map, spacia_multi_attack_supported
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_parts, flight_time_factor_parts
 from backend.core.flight_math import FLIGHT_SECONDS_SCALE
@@ -64,10 +65,12 @@ class _RespyFastTables:
     ref_raid_sqrt_speed: float
     probe_origin_parts: tuple[int, int, int] | None
     s10_sqrt_speed: float
+    miner_spec: int = 0
 
 
 @dataclass(frozen=True)
 class _RespyTargetPrep:
+    norm_coords: str
     stage0_yellow: bool
     is_spacia: bool
     status_color: str
@@ -82,6 +85,8 @@ class _RespyTargetPrep:
     slot_parts: tuple[int, int, int] | None
     dest_norm_parts: tuple[int, int, int] | None
     dest_norm_ok: bool
+    needs_post_battle_probe: bool = False
+    spacia_refill: Mapping[str, float] | None = None
 
 
 def build_respy_fast_tables(
@@ -122,6 +127,7 @@ def build_respy_fast_tables(
         ref_raid_sqrt_speed=math.sqrt(ref_spd if ref_spd > 0.0 else 3000.0),
         probe_origin_parts=extract_coords_parts(probe_coords) if probe_coords else None,
         s10_sqrt_speed=tbl.sqrt_speed["s10"],
+        miner_spec=_safe_strategy_int((getattr(state, "specs", None) or {}).get("miner", 0), 0),
     )
 
 
@@ -164,6 +170,8 @@ def _prep_respy_target(
     ctx: _FleetContext,
     meta: _SpyContextMeta,
     tbl: _RaidShipTable,
+    *,
+    spied_ts: float = 0.0,
 ) -> _RespyTargetPrep | None:
     nc, is_sp, col = slot.coords, slot.is_spacia, slot.status_color
     s0_on = is_stage0_enabled(cfg) and not ctx.tutorial_fight_pending
@@ -204,8 +212,15 @@ def _prep_respy_target(
     ):
         return None
     capped = is_sp or (col != "yellow")
+    atk_24h = ctx.bash_tracker.attacks_last_24h(nc, timestamp=ctx.ref_now) if capped else 0
+    spacia_refill = extract_spacia_refill_map(ctx.stats_sources) if is_sp else None
+    latest_atk_ts = max((r.launched_ts for r in ctx.own_raids.get(nc, ())), default=0.0) if is_sp else 0.0
+    needs_probe = bool(
+        is_sp and atk_24h == 1 and latest_atk_ts > spied_ts and (spacia_refill is None or nc not in spacia_refill)
+    )
     dn = normalize_coords(nc)
     return _RespyTargetPrep(
+        norm_coords=nc,
         stage0_yellow=s0_y,
         is_spacia=is_sp,
         status_color=col,
@@ -214,13 +229,35 @@ def _prep_respy_target(
         def_ship=unit_combat_score("ships", report.fleet)[0] if report.fleet else 0.0,
         def_turret=0.0 if (report.dug_in or not report.defense) else unit_combat_score("defense", report.defense)[0],
         capped=capped,
-        attacks_24h=ctx.bash_tracker.attacks_last_24h(nc, timestamp=ctx.ref_now) if capped else 0,
+        attacks_24h=atk_24h,
         capped_need=min(loot, max(0, meta.capped_floor)),
         eff_threshold=eff_th,
         slot_parts=extract_coords_parts(nc),
         dest_norm_parts=extract_coords_parts(dn) if dn else None,
         dest_norm_ok=bool(dn),
+        needs_post_battle_probe=needs_probe,
+        spacia_refill=spacia_refill,
     )
+
+
+def _pick_respy_ships(
+    om: _RespyOriginMeta, prep: _RespyTargetPrep, factor: float, tbl: _RaidShipTable, using_all: bool, hulls_def: float
+) -> tuple[dict[str, int], float, int, float, float] | None:
+    """Select hull mix and combat/speed/cargo totals for a fast respy origin."""
+    if prep.stage0_yellow:
+        s3_cap = tbl.cargo["s3"]
+        qty = om.s3_cnt if prep.loot <= 0 else (min(om.s3_cnt, -(-prep.loot // s3_cap)) if s3_cap > 0 else 0)
+        if qty <= 0:
+            return None
+        return {"s3": qty}, qty * tbl.power["s3"], qty * s3_cap, tbl.sqrt_speed["s3"], 0.0
+    if using_all:
+        p0 = om.pool
+        return p0.hulls, p0.hulls_atk_power, p0.hulls_cap, p0.hulls_sqrt_speed, hulls_def
+    ships = _select_cargo_fleet_unweighted(om.pool, prep.loot, factor, tbl)
+    if not ships:
+        return None
+    atk_p, stl_p, cap, slow_sqrt = fleet_stats_local(ships, tbl)
+    return ships, atk_p, cap, slow_sqrt, prep.def_ship + max(0.0, prep.def_turret - stl_p * 0.5)
 
 
 def _eval_respy_origin(
@@ -231,6 +268,7 @@ def _eval_respy_origin(
     tbl: _RaidShipTable,
     ctx: _FleetContext,
     meta: _SpyContextMeta,
+    miner_spec: int,
     respy_competes_fn: Callable[[_FleetContext, _SpyContextMeta, str, Mapping[str, int], float], bool],
 ) -> float | None:
     s3_cap, s3_sqrt = tbl.cargo["s3"], tbl.sqrt_speed["s3"]
@@ -252,34 +290,10 @@ def _eval_respy_origin(
     )
     if (meta.min_rph > 0.0 and max_rph < meta.min_rph - 1e-6) or (best_rph is not None and max_rph <= best_rph):
         return None
-    if prep.stage0_yellow:
-        qty = om.s3_cnt if prep.loot <= 0 else (min(om.s3_cnt, -(-prep.loot // s3_cap)) if s3_cap > 0 else 0)
-        if qty <= 0:
-            return None
-        ships: dict[str, int] = {"s3": qty}
-        atk_p, stl_p, cap, slow_sqrt, def_p = (
-            qty * tbl.power["s3"],
-            qty * tbl.stealth["s3"],
-            qty * s3_cap,
-            s3_sqrt,
-            0.0,
-        )
-    elif using_all:
-        p0 = om.pool
-        ships, atk_p, stl_p, cap, slow_sqrt, def_p = (
-            p0.hulls,
-            p0.hulls_atk_power,
-            p0.hulls_stealth,
-            p0.hulls_cap,
-            p0.hulls_sqrt_speed,
-            hulls_def,
-        )
-    else:
-        ships = _select_cargo_fleet_unweighted(om.pool, prep.loot, factor, tbl)
-        if not ships:
-            return None
-        atk_p, stl_p, cap, slow_sqrt = fleet_stats_local(ships, tbl)
-        def_p = prep.def_ship + max(0.0, prep.def_turret - stl_p * 0.5)
+    picked = _pick_respy_ships(om, prep, factor, tbl, using_all, hulls_def)
+    if picked is None:
+        return None
+    ships, atk_p, cap, slow_sqrt, def_p = picked
     if round(max(1.0, FLIGHT_SECONDS_SCALE * factor / slow_sqrt), 2) > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
         return None
     ratio = (atk_p / def_p) if def_p > 0.0 else (999.0 if atk_p > 0.0 else 0.0)
@@ -302,7 +316,27 @@ def _eval_respy_origin(
         > 0.0
     ):
         return None
-    rph = estimate_resource_per_hour(total_res, round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2))
+    rt_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2)
+    if (
+        prep.is_spacia
+        and not prep.needs_post_battle_probe
+        and not spacia_multi_attack_supported(
+            is_spacia=True,
+            attacks_24h=prep.attacks_24h,
+            target_coords=prep.norm_coords,
+            spacia_refill_rph=prep.spacia_refill,
+            ref_plunder_pct=tbl.plunder_pct,
+            flight_s=rt_s,
+            ships=ships,
+            origin_coords=om.coords,
+            researches=ctx.state.researches,
+            page_cost_res=meta.view_price_res,
+            rph_floor=meta.min_rph,
+            miner_spec_level=miner_spec,
+        )
+    ):
+        return None
+    rph = estimate_resource_per_hour(total_res, rt_s)
     if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
         return None
     if (
@@ -324,10 +358,11 @@ def best_respy_rph_fast(
     fast_tables: _RespyFastTables,
     *,
     respy_competes_fn: Callable[[_FleetContext, _SpyContextMeta, str, Mapping[str, int], float], bool],
+    spied_ts: float = 0.0,
 ) -> float | None:
     """Exact-parity fast evaluator for `_best_respy_rph_for_report` using precomputed tables & RPH bounds."""
     tbl = fast_tables.ship_table
-    prep = _prep_respy_target(slot, report, cfg, ctx, meta, tbl)
+    prep = _prep_respy_target(slot, report, cfg, ctx, meta, tbl, spied_ts=spied_ts)
     if prep is None:
         return None
     scored_origins = sorted(
@@ -336,7 +371,7 @@ def best_respy_rph_fast(
     )
     best_rph: float | None = None
     for factor, om in scored_origins:
-        rph = _eval_respy_origin(om, factor, prep, best_rph, tbl, ctx, meta, respy_competes_fn)
+        rph = _eval_respy_origin(om, factor, prep, best_rph, tbl, ctx, meta, fast_tables.miner_spec, respy_competes_fn)
         if rph is not None:
             best_rph = rph if best_rph is None else max(best_rph, rph)
     return best_rph

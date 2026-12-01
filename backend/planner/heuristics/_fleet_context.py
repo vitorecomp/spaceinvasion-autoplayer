@@ -22,9 +22,15 @@ from backend.core.standing_save_slots import compute_standing_save_relaunch_rese
 from backend.planner.heuristics import _fleet_bash as _bash
 from backend.planner.heuristics import _tutorial_tasks as _tt
 from backend.planner.heuristics._common import _norm_planet_type, _safe_strategy_float, _safe_strategy_int
-from backend.planner.heuristics._fleet_slot_limits import cached_slot_count, default_fleet_slot_limit, fleet_slot_limits
+from backend.planner.heuristics._fleet_slot_limits import (
+    _iter_eligible_planets,
+    _planet_attack_ships,
+    cached_slot_count,
+    default_fleet_slot_limit,
+    fleet_slot_limits,
+    select_probe_planet,
+)
 from backend.planner.heuristics._fleet_target_stock import _OwnRaid, own_raids_by_target
-from backend.planner.heuristics._types import _COMBAT_AND_RAID_SHIP_KEYS
 
 
 @dataclass(frozen=True)
@@ -177,53 +183,6 @@ class _FleetContext:
         return max(0, int(self.save_res_by_pid.get(p_obj.planet_id, 0)))
 
 
-def _planet_attack_ships(planet: PlanetState, *, allow_starbases: bool = False, reserved_s3: int = 0) -> dict[str, int]:
-    resv = max(0, reserved_s3)
-    return {
-        k: v
-        for k in _COMBAT_AND_RAID_SHIP_KEYS
-        if (allow_starbases or k != "s16")
-        and (v := max(0, _safe_strategy_int(planet.ships.get(k, 0), 0)) - (resv if k == "s3" else 0)) > 0
-    }
-
-
-def _select_probe_planet(
-    state: GameState,
-    active: PlanetState,
-    cfg: StrategyConfig,
-    *,
-    locked_pids: frozenset[int] = frozenset(),
-) -> tuple[PlanetState | None, PlanetState | None, bool, bool]:
-    req_spy_pid = max(0, _safe_strategy_int(getattr(cfg, "spy_dispatch_planet_id", 0), 0))
-    designated = (
-        next((p for p in state.planets if p.planet_id == req_spy_pid and _norm_planet_type(p) != "raid"), None)
-        if req_spy_pid > 0
-        else None
-    )
-    if designated is not None:
-        if designated.planet_id in locked_pids:
-            return designated, None, False, False
-        has_probes = _safe_strategy_int(designated.ships.get("s10", 0), 0) > 0
-        return designated, designated, has_probes, not has_probes
-    cands = [p for p in (active, *state.planets) if _norm_planet_type(p) != "raid" and p.planet_id not in locked_pids]
-    probe_planet = next((p for p in cands if _safe_strategy_int(p.ships.get("s10", 0), 0) > 0), None)
-    return None, probe_planet, probe_planet is not None, False
-
-
-def _iter_eligible_planets(
-    state: GameState, active: PlanetState, undersized_pids: set[int], locked_pids: frozenset[int] = frozenset()
-) -> list[PlanetState]:
-    seen: set[int] = set()
-    eligible: list[PlanetState] = []
-    for candidate in (active, *state.planets):
-        pid = candidate.planet_id
-        if pid in seen or pid in locked_pids or (pid in undersized_pids and pid != active.planet_id):
-            continue
-        seen.add(pid)
-        eligible.append(candidate)
-    return eligible
-
-
 def _collect_ship_pools(
     state: GameState,
     active: PlanetState,
@@ -231,7 +190,10 @@ def _collect_ship_pools(
     undersized_pids: set[int],
     *,
     now_ts: float | None = None,
-) -> _ShipPools:
+    slot_limits: Mapping[int, int] | None = None,
+    save_res_by_pid: Mapping[int, int] | None = None,
+    colony_reserved_slots: int | None = None,
+) -> tuple[_ShipPools, dict[int, int], dict[int, int]]:
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=now_ts)
     attack_eligible = _iter_eligible_planets(state, active, undersized_pids, locked_pids)
     non_raid_eligible = [c for c in attack_eligible if _norm_planet_type(c) != "raid"]
@@ -247,8 +209,18 @@ def _collect_ship_pools(
         (non_raid_eligible[0], {}) if non_raid_eligible else (attack_planets[0] if attack_planets else (active, {}))
     )
     origin, attack_ships = non_raid_atk if non_raid_atk is not None else fallback
-    designated_spy_planet, probe_planet, has_probes, designated_missing_probes = _select_probe_planet(
-        state, active, cfg, locked_pids=locked_pids
+    used_slots_by_pid: dict[int, int] = {}
+    used_spy_slots_by_pid: dict[int, int] = {}
+    designated_spy_planet, probe_planet, has_probes, designated_missing_probes = select_probe_planet(
+        state,
+        active,
+        cfg,
+        locked_pids=locked_pids,
+        slot_limits=slot_limits,
+        used_map=used_slots_by_pid,
+        spy_map=used_spy_slots_by_pid,
+        save_res_by_pid=save_res_by_pid,
+        colony_reserved_slots=colony_reserved_slots,
     )
     recycler_planets = [c for c in non_raid_eligible if _safe_strategy_int(c.ships.get("s11", 0), 0) > 0]
     s8_cands = [
@@ -271,7 +243,7 @@ def _collect_ship_pools(
     des_model = q_models.get(designated_spy_planet.planet_id) if designated_spy_planet is not None else None
     des_queued_s10 = bool(des_model is not None and des_model.unfinished_by_ship.get(10, 0) > 0)
     in_flight_s10 = any(_m.is_in_flight_spy_job(q) for q in (state.active_queues or ()))
-    return _ShipPools(
+    pools_obj = _ShipPools(
         attack_planets=attack_planets,
         origin=origin,
         attack_ships=attack_ships,
@@ -293,6 +265,34 @@ def _collect_ship_pools(
         in_flight_s10=in_flight_s10,
         designated_queued_s10=des_queued_s10,
     )
+    return pools_obj, used_slots_by_pid, used_spy_slots_by_pid
+
+
+def _resolve_ctx_slot_pools(
+    state: GameState,
+    active: PlanetState,
+    cfg: StrategyConfig,
+    undersized_pids: set[int],
+    *,
+    ref_now: float,
+    raid_stats: Mapping[str, object] | None,
+) -> tuple[dict[int, int], int, dict[int, int], _ShipPools, dict[int, int], dict[int, int]]:
+    slot_limits = fleet_slot_limits(state, raid_stats)
+    col_res = max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1))
+    save_res_map = compute_standing_save_relaunch_reserves(
+        state, cfg, now_ts=ref_now, slot_limits=slot_limits, colony_reserved=col_res
+    )
+    pools, used_by_pid, spy_by_pid = _collect_ship_pools(
+        state,
+        active,
+        cfg,
+        undersized_pids,
+        now_ts=ref_now,
+        slot_limits=slot_limits,
+        save_res_by_pid=save_res_map,
+        colony_reserved_slots=col_res,
+    )
+    return slot_limits, col_res, save_res_map, pools, used_by_pid, spy_by_pid
 
 
 def _build_fleet_context(
@@ -306,12 +306,8 @@ def _build_fleet_context(
 ) -> _FleetContext | None:
     """Assemble fleet inventory, colony counts, and Bash state; return `None` if nothing can run."""
     ref_now = _safe_strategy_float(now_ts, time.time()) if now_ts is not None else time.time()
-    tut_fight, tut_spy, tut_recycle, tut_colonize = (
-        _tt._tutorial_fight_task(state),
-        _tt._tutorial_spy_task(state),
-        _tt._tutorial_recycle_task(state),
-        _tt._tutorial_colonize_task(state),
-    )
+    tut_fight, tut_spy = _tt._tutorial_fight_task(state), _tt._tutorial_spy_task(state)
+    tut_recycle, tut_colonize = _tt._tutorial_recycle_task(state), _tt._tutorial_colonize_task(state)
 
     max_planets_cap = _bash._resolve_ctx_max_planets(cfg, state.raid_stats)
     min_colony_fields = max(50, _safe_strategy_int(getattr(cfg, "min_colony_fields", 300), 300))
@@ -323,7 +319,9 @@ def _build_fleet_context(
     needed_colonies = max(0, max_planets_cap - allocated_normal)
     open_colony_slots = max(0, needed_colonies - len(in_flight_col_coords))
 
-    pools = _collect_ship_pools(state, active, cfg, undersized_pids, now_ts=ref_now)
+    slot_limits, col_res, save_res_map, pools, used_slots_by_pid, used_spy_slots_by_pid = _resolve_ctx_slot_pools(
+        state, active, cfg, undersized_pids, ref_now=ref_now, raid_stats=raid_stats
+    )
     raid_targets = getattr(state, "raid_targets", ()) or ()
     own_coords = {normalize_coords(p.coords) for p in state.planets}
     qualified_count = _bash._count_qualified_colony_coords(raid_targets, own_coords, min_colony_fields)
@@ -333,7 +331,6 @@ def _build_fleet_context(
         and qualified_count < needed_colonies
     )
     want_colonize = bool((cfg.allow_colonize or tut_colonize is not None) and open_colony_slots > 0)
-
     if not (
         raid_targets
         or any(x is not None for x in (tut_fight, tut_spy, tut_recycle))
@@ -349,11 +346,6 @@ def _build_fleet_context(
         return None
 
     bash_tracker, latest_battle_by_sys, stats_sources = _bash._hydrate_bash_tracker(state, raid_stats, ref_now)
-    slot_limits = fleet_slot_limits(state, raid_stats)
-    col_res = max(0, _safe_strategy_int(getattr(cfg, "colony_escape_reserved_slots", 1), 1))
-    save_res_map = compute_standing_save_relaunch_reserves(
-        state, cfg, now_ts=ref_now, slot_limits=slot_limits, colony_reserved=col_res
-    )
     return _FleetContext(
         state=state,
         ref_now=ref_now,
@@ -382,8 +374,8 @@ def _build_fleet_context(
         stats_sources=stats_sources,
         own_coords=own_coords,
         planet_by_id={p.planet_id: p for p in state.planets},
-        used_slots_by_pid={},
-        used_spy_slots_by_pid={},
+        used_slots_by_pid=used_slots_by_pid,
+        used_spy_slots_by_pid=used_spy_slots_by_pid,
         own_fleet_in_flight=any(_m.is_in_flight_fleet_job(q) for q in (state.active_queues or ())),
         slot_limit_by_pid=slot_limits,
         own_raids=own_raids_by_target(stats_sources),

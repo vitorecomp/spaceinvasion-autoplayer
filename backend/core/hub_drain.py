@@ -13,6 +13,8 @@ from backend.core.flight_math import estimate_fleet_flight_seconds
 _PlanetT = TypeVar("_PlanetT")
 
 HUB_SURPLUS_STATION_TAG: str = "[Hub surplus]"
+PROBE_STATION_TAG: str = "[Probe seed]"
+HUB_RAID_S3_STATION_TAG: str = "[Raid s3 seed]"
 HUB_SURPLUS_DRAIN_MIN_S11: int = 100
 HUB_SPARE_RAID_S3_KEEP: int = 100
 HUB_RAID_S3_SEED_MAX_COLONIES: int = 4
@@ -25,12 +27,23 @@ _DEBRIS_KEYS: tuple[str, ...] = ("debris_pig_iron", "debris_metal", "debris_kryp
 _RECYCLE_JOB_RE = re.compile(r"\b(\d{1,9})\s*x?\s*(?:recyclers?|s11)\b", re.IGNORECASE | re.ASCII)
 
 
-def is_hub_surplus_recycler_station(act: object) -> bool:
-    """Return True when `act` is a `P1` Hub-surplus `s11` one-way `STATION` deployment."""
+def _is_p1_hub_surplus_station(act: object) -> tuple[bool, str]:
     kind = str(getattr(act, "kind", "") or "").strip().upper()
     prio = str(getattr(act, "priority", "") or "").strip().upper()
     rsn = str(getattr(act, "reason", "") or "")
-    return kind == "STATION" and prio == "P1" and HUB_SURPLUS_STATION_TAG in rsn
+    return (kind == "STATION" and prio == "P1" and HUB_SURPLUS_STATION_TAG in rsn), rsn
+
+
+def is_hub_raid_s3_station(act: object) -> bool:
+    """Return True when `act` is a `P1` Hub-surplus raid-`s3` colony seeding `STATION`."""
+    ok, rsn = _is_p1_hub_surplus_station(act)
+    return ok and HUB_RAID_S3_STATION_TAG in rsn
+
+
+def is_hub_surplus_recycler_station(act: object) -> bool:
+    """Return True when `act` is a `P1` Hub-surplus `s11` one-way `STATION` deployment."""
+    ok, rsn = _is_p1_hub_surplus_station(act)
+    return ok and HUB_RAID_S3_STATION_TAG not in rsn
 
 
 def _building_level(planet: object, bid: int) -> int:
@@ -60,36 +73,32 @@ def resolve_hub_planet(state: object) -> object | None:
     return best if _building_level(best, 8) >= 1 else None
 
 
+def _hub_docked_ship(state: object | None, ship_key: str) -> int:
+    hub = resolve_hub_planet(state) if state is not None else None
+    ships = getattr(hub, "ships", None) if hub is not None else None
+    return max(0, coerce_int((ships or {}).get(ship_key, 0), 0))
+
+
 def hub_docked_s11(state: object | None) -> int:
     """Return docked `s11` Recycler count on the empire's hub planet, or `0` when absent."""
-    if state is None:
-        return 0
-    hub = resolve_hub_planet(state)
-    if hub is None:
-        return 0
-    ships = getattr(hub, "ships", None) or {}
-    return max(0, coerce_int(ships.get("s11", 0), 0))
+    return _hub_docked_ship(state, "s11")
 
 
 def hub_docked_s3(state: object | None) -> int:
     """Return docked `s3` Transmitter count on the empire's hub planet, or `0` when absent."""
-    if state is None:
-        return 0
-    hub = resolve_hub_planet(state)
-    if hub is None:
-        return 0
-    ships = getattr(hub, "ships", None) or {}
-    return max(0, coerce_int(ships.get("s3", 0), 0))
+    return _hub_docked_ship(state, "s3")
 
 
 def is_hub_surplus_station_ready(act: object, state: object | None = None) -> bool:
     """Return True for `P1 [Hub surplus] STATION` deployments when Hub holds enough surplus hulls."""
-    if not is_hub_surplus_recycler_station(act):
+    is_s11_drain = is_hub_surplus_recycler_station(act)
+    is_s3_seed = is_hub_raid_s3_station(act)
+    if not (is_s11_drain or is_s3_seed):
         return False
     if state is None:
         return True
     lbl = f"{getattr(act, 'target_name', '') or ''} {getattr(act, 'reason', '') or ''}".lower()
-    if "s3" in lbl and "s11" not in lbl:
+    if is_s3_seed or ("s3" in lbl and "s11" not in lbl):
         return hub_docked_s3(state) >= (HUB_SPARE_RAID_S3_KEEP + HUB_RAID_S3_SEED_MIN)
     return hub_docked_s11(state) >= HUB_SURPLUS_DRAIN_MIN_S11
 
@@ -372,9 +381,11 @@ __all__ = [
     "HUB_RAID_S3_SEED_MAX",
     "HUB_RAID_S3_SEED_MAX_COLONIES",
     "HUB_RAID_S3_SEED_MIN",
+    "HUB_RAID_S3_STATION_TAG",
     "HUB_SPARE_RAID_S3_KEEP",
     "HUB_SURPLUS_DRAIN_MIN_S11",
     "HUB_SURPLUS_STATION_TAG",
+    "PROBE_STATION_TAG",
     "colony_has_ready_harvest_debris",
     "compute_hub_surplus_slot_reserves",
     "format_transport_abort_no_hulls",
@@ -382,6 +393,7 @@ __all__ = [
     "hub_docked_s3",
     "hub_docked_s11",
     "incoming_s11_within_window",
+    "is_hub_raid_s3_station",
     "is_hub_surplus_recycler_station",
     "is_hub_surplus_station_ready",
     "is_hub_transport_destination",

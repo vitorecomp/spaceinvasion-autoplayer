@@ -13,6 +13,13 @@ import datetime as dt
 import math
 import statistics
 
+from scripts._mission_scoreboard_targeted import (
+    galaxy_views_for_period as galaxy_views_for_period,
+)
+from scripts._mission_scoreboard_targeted import (
+    normalize_galaxy_view_kind as normalize_galaxy_view_kind,
+)
+from scripts._mission_scoreboard_targeted import targeted_checks_for_window
 from scripts._plan_outcomes_metrics import (
     RESOURCES,
     STOP_GAP_SECONDS,
@@ -383,52 +390,6 @@ def pages_with_galaxy_for_period(
     }
 
 
-_SWEEP_GALAXY_PURPOSES: frozenset[str] = frozenset(
-    {"galaxy", "scan_galaxy", "galaxy_sweep", "auto_sweep", "manual_sweep", "sweep"}
-)
-
-
-def normalize_galaxy_view_kind(purpose: str) -> str:
-    """Bucket a raw `page_purpose` label into `sweep`, `recycle`, `attack`, `spy`, `alien`, or `other`."""
-    low = str(purpose or "").strip().lower()
-    if low in _SWEEP_GALAXY_PURPOSES:
-        return "sweep"
-    if low in ("recycle", "attack", "spy"):
-        return low
-    if low.startswith("alien"):
-        return "alien"
-    return "other"
-
-
-def galaxy_views_for_period(
-    galaxy_page_samples: Sequence[PageSample],
-    period: Period,
-) -> dict[str, object]:
-    """Per-UTC-day `internalGalaxy` hits broken down by normalized caller kind + non-sweep total."""
-    has_ledger = any(period.holds(ts) for ts, _, _ in galaxy_page_samples)
-    if not has_ledger:
-        return {
-            "has_galaxy_views_ledger": False,
-            "total": float("nan"),
-            "non_sweep_total": float("nan"),
-            "by_kind": {},
-        }
-    raw_by_p = pages_by_purpose(galaxy_page_samples, period)
-    by_kind: dict[str, float] = {}
-    for raw_k, cnt in raw_by_p.items():
-        bucket = normalize_galaxy_view_kind(raw_k)
-        by_kind[bucket] = by_kind.get(bucket, 0.0) + float(cnt)
-    ordered = dict(sorted(by_kind.items(), key=lambda item: (-item[1], item[0])))
-    total = sum(ordered.values())
-    non_sweep = total - ordered.get("sweep", 0.0)
-    return {
-        "has_galaxy_views_ledger": True,
-        "total": total,
-        "non_sweep_total": non_sweep,
-        "by_kind": ordered,
-    }
-
-
 def pair_gate_intervals(events: Sequence[GateEventRow], *, until: float) -> list[GateInterval]:
     """Pair chronological `gate_detected` / `gate_cleared` events into `[t_det, t_end)` intervals."""
     intervals: list[GateInterval] = []
@@ -521,6 +482,9 @@ def gate_economics_summary(
         fleet_income_per_run_h=inc["fleet_per_running_hour"],
         total_income_per_run_h=inc["total_per_running_hour"],
     )
+    raw_det = gt.get("detected")
+    gates_det = int(raw_det) if isinstance(raw_det, (int, float)) and not isinstance(raw_det, bool) else 0
+    t_views, checks_100 = targeted_checks_for_window(page_samples, window, gates_detected=gates_det)
 
     span_pages: list[float] = []
     for prev_iv, cur_iv in zip(intervals, intervals[1:], strict=False):
@@ -573,6 +537,8 @@ def gate_economics_summary(
         "cost_per_page_total": gt["cost_per_page_total"],
         "cost_per_page_fleet_median_stop": med_fleet_page,
         "cost_per_page_total_median_stop": med_total_page,
+        "targeted_views": t_views,
+        "checks_per_100_targeted_views": checks_100,
     }
 
 
