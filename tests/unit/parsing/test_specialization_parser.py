@@ -200,3 +200,107 @@ def test_milestone_crossing_and_deny_helpers() -> None:
     assert is_denied_specialization_control(text="Unlock", context_text="Costs 4.99 EUR")
     assert is_safe_specialization_confirm_text("Do you want to activate Tier 3 of the fleeter?")
     assert not is_safe_specialization_confirm_text("Reset all specializations for 500 Urplasma?")
+
+
+def _render_classic_spec_dom(*, fleeter_tier: int, with_activate_links: bool) -> str:
+    def _tier_box(tier_num: int, state_cls: str, *, with_act: bool, set_id: int) -> str:
+        act_html = (
+            f'<a class="spec-tier__act" href="indexInternal.es?action=internalSpecs&amp;set={set_id}&amp;sid=LIVE999">activate</a>'
+            if with_act
+            else ""
+        )
+        open_attr = ' open=""' if state_cls == "is-active" else ""
+        return (
+            f'<details class="spec-tier {state_cls}"{open_attr}>'
+            f'<summary class="spec-tier__head">'
+            f'<span class="spec-tier__state"></span>'
+            f'<span class="spec-tier__name">Tier {tier_num}</span>'
+            f"{act_html}"
+            f'<span class="spec-tier__chev"></span>'
+            f"</summary>"
+            f'<div class="spec-tier__body"><ul class="spec-tier__desc"><li>Perk {tier_num}</li></ul></div>'
+            f"</details>"
+        )
+
+    def _block(slug: str, title: str, unlocked: int, set_id: int) -> str:
+        rows = []
+        for t in range(1, 5):
+            if t < unlocked:
+                st, act = "is-done", False
+            elif t == unlocked:
+                st, act = "is-active", False
+            elif t == unlocked + 1:
+                st, act = "is-next", with_activate_links
+            else:
+                st, act = "is-locked", False
+            rows.append(_tier_box(t, st, with_act=act, set_id=set_id))
+        return (
+            f'<div class="ecoshadow chat_background spec-cl spec-cl--{slug}">'
+            f'<div class="spec-cl__title chat_background">{title}</div>'
+            f'<div class="spec-tiers">{"".join(rows)}</div></div>'
+        )
+
+    return (
+        "<html><body><center>"
+        "<table><tbody>"
+        '<tr><td><span class="glyphicons glyphicons-ok-circle"></span></td><td>get 2.000.000 points</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-remove-circle"></span></td><td>get 10.000.000 points</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-remove-circle"></span></td><td>get 20.000.000 points</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-remove-circle"></span></td><td>get 30.000.000 points</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-remove-circle"></span></td><td>get 50.000.000 points</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-ok-circle"></span></td><td>complete the tutorial</td></tr>'
+        '<tr><td><span class="glyphicons glyphicons-ok-circle"></span></td><td>be out of vacation mode for 30 days</td></tr>'
+        "</tbody></table>"
+        + _block("miner", "the miner", 0, 1)
+        + _block("fleeter", "the fleeter", fleeter_tier, 2)
+        + _block("researcher", "the researcher", 0, 3)
+        + _block("alienhunter", "Alien Hunter", 0, 4)
+        + "</center></body></html>"
+    )
+
+
+def test_parse_classic_spec_cl_dom_pre_and_post_spend_and_slug_fallback() -> None:
+    pre = parse_specialization_page(_render_classic_spec_dom(fleeter_tier=2, with_activate_links=True))
+    assert pre is not None
+    assert pre.tiers == {"miner": 0, "fleeter": 2, "researcher": 0, "alien": 0}
+    assert pre.earned_milestones == 3
+    assert pre.total_milestones == 7
+    assert pre.free_points == 1
+    assert pre.paths["fleeter"].title == "the fleeter"
+    assert pre.paths["alien"].title == "Alien Hunter"
+
+    fl_cands = pre.paths["fleeter"].candidates
+    assert len(fl_cands) == 1
+    assert fl_cands[0].tag == "a"
+    assert fl_cands[0].text == "activate"
+    assert fl_cands[0].tier_hint == 3
+    assert fl_cands[0].href == "indexInternal.es?action=internalSpecs&set=2&sid=REDACTED"
+    assert pre.paths["miner"].candidates[0].tier_hint == 1
+    assert pre.paths["researcher"].candidates[0].tier_hint == 1
+    assert pre.paths["alien"].candidates[0].tier_hint == 1
+
+    post = parse_specialization_page(_render_classic_spec_dom(fleeter_tier=3, with_activate_links=False))
+    assert post is not None
+    assert post.tiers == {"miner": 0, "fleeter": 3, "researcher": 0, "alien": 0}
+    assert post.earned_milestones == 3
+    assert post.total_milestones == 7
+    assert post.free_points == 0
+    for path in ("miner", "fleeter", "researcher", "alien"):
+        assert post.paths[path].candidates == ()
+
+    # CSS slug fallback works even if localized `.spec-cl__title` text doesn't match English path names.
+    localized = """
+    <div class="ecoshadow spec-cl spec-cl--alienhunter">
+      <div class="spec-cl__title">Jäger</div>
+      <details class="spec-tier is-done"><summary><span class="spec-tier__name">Stufe 1</span></summary></details>
+      <details class="spec-tier is-active"><summary><span class="spec-tier__name">Stufe 2</span></summary></details>
+      <details class="spec-tier is-next"><summary><span class="spec-tier__name">Stufe 3</span>
+        <a class="spec-tier__act" href="indexInternal.es?action=internalSpecs&amp;set=4">activate</a>
+      </summary></details>
+    </div>
+    """
+    loc_parsed = parse_specialization_page(localized)
+    assert loc_parsed is not None
+    assert loc_parsed.tiers["alien"] == 2
+    assert len(loc_parsed.paths["alien"].candidates) == 1
+    assert loc_parsed.paths["alien"].candidates[0].tier_hint == 3
