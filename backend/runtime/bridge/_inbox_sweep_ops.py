@@ -39,7 +39,7 @@ from backend.runtime.bridge._hostile_lifecycle import (
     resolve_seconds_since_last_valid_home_observation,
 )
 from backend.runtime.bridge._intel_messages import is_real_client_method
-from backend.runtime.bridge._intel_messages_ops import delete_persisted_messages_on_page
+from backend.runtime.bridge._intel_messages_ops import count_confirmed_deleted_rows, delete_persisted_messages_on_page
 from backend.runtime.bridge._intel_messages_window import (
     record_inbox_folder_totals_from_html,
     record_session_main_window_handle,
@@ -271,12 +271,14 @@ def delete_current_page_from_open_dom(
     )
     if (not del_ok) or not is_confirmed_messages_page_html(post_del_html) or is_server_rate_limit_html(post_del_html):
         return False
-    after_sids = {
-        str(m.server_msg_id).strip()
-        for m in parse_inbox_messages_html(post_del_html, folder_type=folder)
-        if m.server_msg_id
-    }
-    deleted_now = sum(1 for m in stored_on_page if not m.server_msg_id or m.server_msg_id not in after_sids)
+    deleted_now = count_confirmed_deleted_rows(
+        client,
+        stored_on_page,
+        post_html=post_del_html,
+        folder_type=folder,
+        all_stored=bool(dom_msgs) and len(stored_on_page) == len(dom_msgs),
+        extra_remaining_sids=_extract_dom_checkbox_sids(post_del_html),
+    )
     run_state.deleted += deleted_now
     post_eff = post_del_html or dom_html
     record_inbox_folder_totals_from_html(ctx, post_eff)
@@ -324,9 +326,7 @@ def run_dry_sweep(
     sync_session_main_window_handle(ctx, client)
     pagers: dict[str, dict[str, object]] = {}
     folder_counts: dict[str, dict[str, int]] = {}
-    would_store = 0
-    would_delete = 0
-    pages_opened = 0
+    would_store = would_delete = pages_opened = 0
     deadline = mono_fn() + max(0.0, float(slice_max_seconds))
 
     def _inspect(folder: str) -> None:

@@ -74,18 +74,14 @@ def expand_messages_html(
     """Invoke `client.expand_collapsed_messages_on_page` with supported optional kwargs."""
     if client is None or not is_real_method_fn(client, "expand_collapsed_messages_on_page"):
         return html
-    eff_max = max(0, int(max_fetches))
-    eff_deadline = deadline_mono
-    eff_clock = clock_fn
+    eff_max, eff_deadline, eff_clock = max(0, int(max_fetches)), deadline_mono, clock_fn
     if budget is not None:
         avail_budget = budget.remaining_expands_for(folder_type)
         if budget.time_expired() or avail_budget <= 0:
             return html
         eff_max = avail_budget if normalize_message_folder(folder_type) == "battle" else min(eff_max, avail_budget)
-        if eff_deadline is None:
-            eff_deadline = budget.deadline_mono
-        if eff_clock is None:
-            eff_clock = budget.clock_fn
+        eff_deadline = budget.deadline_mono if eff_deadline is None else eff_deadline
+        eff_clock = budget.clock_fn if eff_clock is None else eff_clock
     if eff_max <= 0:
         return html
     try:
@@ -174,7 +170,7 @@ def _mark_deleted_game_messages(
         m.msg_uid
         for m in target_msgs
         if m.msg_uid
-        and (not m.server_msg_id or m.server_msg_id not in rem_set)
+        and ((all_complete and not m.server_msg_id) or (bool(m.server_msg_id) and m.server_msg_id not in rem_set))
         and (del_set is None or m.server_msg_id in del_set)
     ]
     if all_complete and not rem_set and (del_set is None or len(del_set) >= len(target_msgs)):
@@ -195,8 +191,7 @@ def _invoke_delete_and_confirm(
     eff_click_cap: int,
     budget: MessageSyncBudget | None,
 ) -> tuple[bool, str, tuple[str, ...], set[str]]:
-    deleted = False
-    post_html = html
+    deleted, post_html = False, html
     deleted_ids: tuple[str, ...] = ()
     try:
         fn = client.delete_messages_on_current_page
@@ -296,7 +291,7 @@ def delete_persisted_messages_on_page(
     )
     if not can_delete or client is None:
         return False, html
-    target_msgs = complete_msgs if all_complete else complete_msgs[:eff_click_cap]
+    target_msgs = complete_msgs
     server_ids = [m.server_msg_id for m in target_msgs if m.server_msg_id]
     if not all_complete and not server_ids:
         return False, html
@@ -368,7 +363,33 @@ def delete_known_messages_before_expand(
     return deleted, post_html
 
 
+def count_confirmed_deleted_rows(
+    client: GameBrowserClient,
+    stored_on_page: Sequence[InboxMessage],
+    *,
+    post_html: str,
+    folder_type: str,
+    all_stored: bool,
+    extra_remaining_sids: Collection[str] = (),
+) -> int:
+    """Count stored rows confirmed vanished after a delete POST (intersected with client telemetry)."""
+    after_sids = set(extra_remaining_sids) | {
+        str(m.server_msg_id).strip()
+        for m in parse_inbox_messages_html(post_html, folder_type=folder_type)
+        if m.server_msg_id
+    }
+    raw_del = client.last_deleted_server_msg_ids if isinstance(client, _HasDeleteTelemetry) else ()
+    del_set = {str(s).strip() for s in (raw_del or ()) if str(s).strip()}
+    return sum(
+        1
+        for m in stored_on_page
+        if ((all_stored and not m.server_msg_id) or (bool(m.server_msg_id) and m.server_msg_id not in after_sids))
+        and (not del_set or m.server_msg_id in del_set)
+    )
+
+
 __all__ = [
+    "count_confirmed_deleted_rows",
     "delete_known_messages_before_expand",
     "delete_persisted_messages_on_page",
     "expand_messages_html",

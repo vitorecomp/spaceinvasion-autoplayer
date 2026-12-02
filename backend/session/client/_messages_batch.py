@@ -22,6 +22,10 @@ from backend.session.auth import (
 from backend.session.client import _messages_delete_dom as _del_dom
 from backend.session.client._frames_focus import mark_tracked_frame
 from backend.session.client._messages_batch_js import DELETE_PREP_JS, VERIFY_ROW_CHECKED_JS
+from backend.session.client._messages_delete_inverted import (
+    run_inverted_select_all_from_batch,
+    should_use_inverted_select_all,
+)
 from backend.session.client._messages_dom import click_with_scroll_retry, scroll_into_view
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -171,6 +175,42 @@ def _select_all_from_batch(
     return row_count, (row_ids or tuple(sorted(clean_ids))), ""
 
 
+def _uncheck_els_chunked_action_chains(
+    driver: WebDriverLike,
+    elements: Sequence[WebElementLike],
+    ids: Sequence[str],
+    deadline_mono: float | None,
+    now_fn: Callable[[], float],
+) -> tuple[int, str]:
+    """Uncheck ONLY the given unstored/unknown row checkboxes via ordinary Selenium interactions."""
+    single_clicks, n, idx = 0, len(elements), 0
+    while idx < n:
+        if deadline_mono is not None and now_fn() >= deadline_mono:
+            break
+        end = min(n, idx + _BATCH_ACTION_CHUNK)
+        batch_els = elements[idx:end]
+        try:
+            actions = ActionChains(cast(WebDriver, driver), duration=0)
+            for el in batch_els:
+                actions.click(cast(WebElement, el))
+            actions.perform()
+            single_clicks += len(batch_els)
+            idx = end
+        except SELENIUM_NAV_ERRORS:
+            for cb, mid in zip(elements[idx:], ids[idx:], strict=True):
+                if deadline_mono is not None and now_fn() >= deadline_mono:
+                    break
+                with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+                    if not cb.is_selected():
+                        continue
+                single_clicks += 1
+                ok, warn = click_with_scroll_retry(driver, _el_finder(cb), label=f"messages:uncheck:{mid or 'unknown'}")
+                if not ok:
+                    return single_clicks, warn
+            break
+    return single_clicks, ""
+
+
 def run_delete_messages_batch(
     driver: WebDriverLike,
     *,
@@ -183,12 +223,13 @@ def run_delete_messages_batch(
     """Prepare form controls, select checkboxes via batched ActionChains, and pick `DELETED` option."""
     if not is_real_selenium_driver(driver):
         return DeleteBatchResult(handled=False, ok=False)
+    click_cap = max(0, int(max_checkbox_clicks))
     try:
         prep = driver.execute_script(
             DELETE_PREP_JS,
             sorted(clean_ids),
             bool(all_on_page_persisted),
-            max(0, int(max_checkbox_clicks)),
+            click_cap,
         )
     except SELENIUM_NAV_ERRORS:
         return DeleteBatchResult(handled=False, ok=False)
@@ -203,6 +244,9 @@ def run_delete_messages_batch(
         return DeleteBatchResult(handled=True, ok=False, warn=warn_map.get(str(prep.get("reason") or ""), ""))
 
     checked_count, single_clicks, checked_ids = 0, 0, cast(tuple[str, ...], ())
+    raw_keep = prep.get("keep_els")
+    keep_count = len(raw_keep) if isinstance(raw_keep, list) else 0
+    row_count = int(cast(int | str, prep.get("row_count") or 0))
     if all_on_page_persisted and prep.get("select_all_el") is not None:
         sa_out = _select_all_from_batch(driver, prep, clean_ids=clean_ids, deadline_mono=deadline_mono, now_fn=now_fn)
         if sa_out is None:
@@ -212,6 +256,21 @@ def run_delete_messages_batch(
             return DeleteBatchResult(handled=True, ok=False, warn=sa_warn)
     elif all_on_page_persisted:
         return DeleteBatchResult(handled=False, ok=False)
+    elif prep.get("select_all_el") is not None and should_use_inverted_select_all(
+        row_count=row_count, keep_count=keep_count, click_cap=click_cap
+    ):
+        checked_count, single_clicks, checked_ids, inv_warn = run_inverted_select_all_from_batch(
+            driver,
+            prep,
+            clean_ids=clean_ids,
+            click_cap=click_cap,
+            deadline_mono=deadline_mono,
+            now_fn=now_fn,
+            verify_row_fn=_verify_row_checked,
+            uncheck_fn=_uncheck_els_chunked_action_chains,
+        )
+        if inv_warn:
+            return DeleteBatchResult(handled=True, ok=False, single_clicks=single_clicks, warn=inv_warn)
     else:
         raw_already = prep.get("already_checked_ids")
         already_ids = [str(x) for x in raw_already if str(x)] if isinstance(raw_already, list) else []

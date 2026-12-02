@@ -84,6 +84,7 @@ var saTokens = ['checktop', 'js-msg-all', 'allmessages', 'checkall', 'selectall'
 var idRe = /(?:^check[_-]|(?:del|delete|msg|message|id)\\[)(\\d{1,20})/i;
 var primarySA = null, fallbackSA = null, firstRow = null, rowCount = 0;
 var allRowIds = [], alreadyChecked = [], toClickEls = [], toClickIds = [];
+var keepEls = [], keepIds = [], persistedOnPage = 0;
 var cbs = form.querySelectorAll('input[type="checkbox"]');
 for (var cIdx = 0; cIdx < cbs.length; cIdx++) {
   var cb = cbs[cIdx];
@@ -118,7 +119,13 @@ for (var cIdx = 0; cIdx < cbs.length; cIdx++) {
     if (/^\\d+$/.test(val) && val !== '0' && val !== '1') mid = val;
   }
   if (mid) allRowIds.push(mid);
-  if (allPersisted || !mid || !tset[mid]) continue;
+  if (allPersisted) continue;
+  if (!mid || !tset[mid]) {
+    keepEls.push(cb);
+    keepIds.push(mid);
+    continue;
+  }
+  persistedOnPage++;
   if (cb.checked) alreadyChecked.push(mid);
   else if (toClickEls.length < maxClicks) { toClickEls.push(cb); toClickIds.push(mid); }
 }
@@ -168,8 +175,63 @@ return {
   select_all_checked: Boolean(selectAllEl && selectAllEl.checked),
   select_all_fallback_el: selectAllFallback, first_row_el: firstRow, row_count: rowCount,
   all_row_ids: allRowIds, already_checked_ids: alreadyChecked,
-  to_click_els: toClickEls, to_click_ids: toClickIds
+  to_click_els: toClickEls, to_click_ids: toClickIds,
+  keep_els: keepEls, keep_ids: keepIds, persisted_on_page: persistedOnPage
 };
+"""
+
+VERIFY_INVERTED_STATE_JS: str = """
+var form = arguments[0];
+var targetIds = arguments[1] || [];
+var tset = Object.create(null);
+for (var i = 0; i < targetIds.length; i++) tset[String(targetIds[i])] = true;
+var isVis = function(el) {
+  if (!el) return false;
+  var r = el.getClientRects ? el.getClientRects().length : 0;
+  return Boolean((el.offsetWidth || el.offsetHeight || r) && getComputedStyle(el).visibility !== 'hidden');
+};
+if (!form || !form.isConnected) {
+  form = document.querySelector('form[name="messages"]');
+}
+if (!form) return {ok: false, reason: 'no_form', checked_ids: [], unsafe_els: [], unsafe_ids: []};
+var saTokens = ['checktop', 'js-msg-all', 'allmessages', 'checkall', 'selectall', 'markall', 'toggleall', 'all_msg', 'setall'];
+var idRe = /(?:^check[_-]|(?:del|delete|msg|message|id)\\[)(\\d{1,20})/i;
+var checkedIds = [], unsafeEls = [], unsafeIds = [];
+var cbs = form.querySelectorAll('input[type="checkbox"]');
+for (var cIdx = 0; cIdx < cbs.length; cIdx++) {
+  var cb = cbs[cIdx];
+  if (!isVis(cb)) continue;
+  var nm = String(cb.getAttribute('name') || '').trim();
+  var cid = String(cb.getAttribute('id') || '').trim();
+  var nmL = nm.toLowerCase(), cidL = cid.toLowerCase();
+  var clsL = String(cb.getAttribute('class') || '').toLowerCase();
+  var ocL = String(cb.getAttribute('onclick') || '').toLowerCase();
+  var ochL = String(cb.getAttribute('onchange') || '').toLowerCase();
+  var ttlL = String(cb.getAttribute('title') || '').toLowerCase();
+  var isSA = (nmL === 'check' || nmL === 'checktop' || cidL === 'check' || cidL === 'checktop');
+  if (!isSA) {
+    var blob = nmL + ' ' + cidL + ' ' + clsL + ' ' + ocL + ' ' + ochL + ' ' + ttlL;
+    for (var t = 0; t < saTokens.length; t++) {
+      if (blob.indexOf(saTokens[t]) !== -1) { isSA = true; break; }
+    }
+  }
+  if (isSA) continue;
+  if (!cb.checked) continue;
+  var mid = '';
+  var m1 = idRe.exec(nm) || idRe.exec(cid);
+  if (m1) mid = m1[1];
+  else {
+    var val = String(cb.getAttribute('value') || '').trim();
+    if (/^\\d+$/.test(val) && val !== '0' && val !== '1') mid = val;
+  }
+  if (!mid || !tset[mid]) {
+    unsafeEls.push(cb);
+    unsafeIds.push(mid);
+  } else {
+    checkedIds.push(mid);
+  }
+}
+return {ok: true, checked_ids: checkedIds, unsafe_els: unsafeEls, unsafe_ids: unsafeIds};
 """
 
 VERIFY_ROW_CHECKED_JS: str = """
@@ -223,6 +285,7 @@ def find_page_size_select_el(driver: WebDriverLike, target_str: str) -> WebEleme
 __all__ = [
     "DELETE_PREP_JS",
     "PAGE_SIZE_SELECT_JS",
+    "VERIFY_INVERTED_STATE_JS",
     "VERIFY_ROW_CHECKED_JS",
     "find_page_size_select_el",
 ]
