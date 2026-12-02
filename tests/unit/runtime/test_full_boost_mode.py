@@ -548,7 +548,7 @@ def test_full_boost_persists_cleared_ramp_across_reload_and_avoids_cold_boot_cau
         now_wall = 1_800_000_000.0
         stale_rt = {
             "page_view_limiter": {
-                "saved_at_wall": now_wall - 10.0,
+                "saved_ts_wall": now_wall - 10.0,
                 "resume_ramp_until_wall": now_wall + 500.0,
                 "cautious_until_wall": now_wall + 300.0,
                 "rate_limit_until_wall": now_wall + 90.0,
