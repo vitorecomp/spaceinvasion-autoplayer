@@ -121,7 +121,9 @@ def is_rank_watch_sync_due(
     allowed, reason, eff_state = check_toplist_read_guards(ctx, state, now_ts=eff_now)
     if not allowed:
         return False, reason, today_utc
-    if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
+    if (not bool(ctx.strategy_config.full_boost_enabled)) and is_quiet_hours_utc(
+        ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now
+    ):
         return False, "quiet_hours", today_utc
     cur, cov = hydrate_rank_watch_state(ctx)
     own_rank = resolve_own_rank_from_ctx(ctx, eff_state)

@@ -173,6 +173,7 @@ def reconcile_tick_night_flush_holds(
             actions=prob_actions,
             api_boot_ts=boot_ts,
             boot_probation_minutes=DEFAULT_BOOT_PROBATION_MINUTES,
+            full_boost=bool(getattr(cfg, "full_boost_enabled", False)),
         )
     eff_attempted_pids = {int(pid) for pid in (attempted_pids or ()) if int(pid) > 0}
     for k in attempted_keys or ():

@@ -62,6 +62,7 @@ export const AppHeader: React.FC = () => {
     showFeedback,
   } = useConsoleActions();
   const [scanToggling, setScanToggling] = React.useState(false);
+  const [boostToggling, setBoostToggling] = React.useState(false);
 
   const gs = dashboard?.state || {};
   const planets = Array.isArray(gs.planets) ? gs.planets : [];
@@ -90,6 +91,56 @@ export const AppHeader: React.FC = () => {
     : "TEMP --°C · FIELDS --/--";
 
   const hasDashboard = Boolean(dashboard);
+  const fullBoostOn = Boolean(dashboard?.config?.full_boost_enabled);
+  const boostToggleText = !hasDashboard
+    ? "FULL BOOST: --"
+    : boostToggling
+      ? fullBoostOn
+        ? "DISABLING..."
+        : "BOOSTING..."
+      : fullBoostOn
+        ? "FULL BOOST: ON"
+        : "FULL BOOST";
+  const boostToggleTitle = !hasDashboard
+    ? "Waiting for telemetry before toggling Full Boost mode"
+    : fullBoostOn
+      ? "Full Boost is ACTIVE — anti-bot click pacing, probation holds, resume ramp, quiet-hours throttling, and sweep/action caps are lifted while you are at the screen. CAPTCHAs still auto-pause for you to solve. Click to return to normal pacing."
+      : "Operator online at screen? Click to enable Full Boost: lifts anti-bot click pacing, probation holds, resume ramp, quiet-hours throttling, and sweep/action caps. CAPTCHAs still auto-pause for you to solve.";
+
+  const onToggleFullBoost = async () => {
+    if (!dashboard || boostToggling) return;
+    const nextBoost = !fullBoostOn;
+    setBoostToggling(true);
+    setConfigSaving((c) => c + 1);
+    bumpDashboardSeq();
+    try {
+      await apiCommand({
+        command: "update_config",
+        config: { full_boost_enabled: nextBoost },
+      });
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              config: { ...(prev.config || {}), full_boost_enabled: nextBoost },
+            }
+          : prev
+      );
+      showFeedback(
+        nextBoost
+          ? "Full Boost ENABLED — click pacing, probation holds, quiet-hours throttling, and sweep/action caps lifted (CAPTCHAs still auto-pause)."
+          : "Full Boost disabled — restored normal click pacing, probation, quiet-hours throttling, and action caps.",
+        nextBoost ? "ok" : "warn"
+      );
+      await loadDashboard({ refresh: false, preserveConfig: false, force: true });
+    } catch (err: any) {
+      showFeedback(`Failed toggling Full Boost: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      setConfigSaving((c) => Math.max(0, c - 1));
+      setBoostToggling(false);
+    }
+  };
+
   const scansAllowed = Boolean(dashboard?.config?.allow_galaxy_scan);
   const scanToggleText = !hasDashboard
     ? "SCANS: --"
@@ -298,6 +349,17 @@ export const AppHeader: React.FC = () => {
         </div>
 
         <div className="ruler-cluster">
+          <button
+            type="button"
+            className={`full-boost-pill tabular${hasDashboard && fullBoostOn ? " is-active" : ""}`}
+            id="btn-hud-full-boost"
+            aria-pressed={hasDashboard && fullBoostOn ? "true" : "false"}
+            title={boostToggleTitle}
+            disabled={!hasDashboard || boostToggling}
+            onClick={onToggleFullBoost}
+          >
+            {boostToggleText}
+          </button>
           <button
             type="button"
             className={`scan-toggle-pill tabular${hasDashboard && !scansAllowed ? " is-suspended" : ""}`}

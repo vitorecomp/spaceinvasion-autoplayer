@@ -79,6 +79,7 @@ def build_inbox_sweep_tick_state(
     rt_state: LoopRuntimeState,
     *,
     gate_probation_minutes: int | float,
+    full_boost: bool = False,
     eff_cleared_ts: float | None = None,
     eff_boot_ts: float | None = None,
     run_loop: bool,
@@ -98,16 +99,21 @@ def build_inbox_sweep_tick_state(
         else resolve_snapshot_boot_ts(snapshot.api_boot_ts, snapshot.seconds_since_api_boot, gp)
     )
     prob_pre = (
-        bool(gp.get("active"))
-        if isinstance(gp, Mapping)
-        else compute_gate_probation_status(
-            cleared_ts,
-            int(gate_probation_minutes),
-            state=None,
-            captcha_blocked=snapshot.captcha_blocked,
-            login_blocked=snapshot.login_blocked,
-            api_boot_ts=boot_ts,
-        ).active
+        False
+        if full_boost
+        else (
+            bool(gp.get("active"))
+            if isinstance(gp, Mapping)
+            else compute_gate_probation_status(
+                cleared_ts,
+                int(gate_probation_minutes),
+                state=None,
+                captcha_blocked=snapshot.captcha_blocked,
+                login_blocked=snapshot.login_blocked,
+                api_boot_ts=boot_ts,
+                full_boost=full_boost,
+            ).active
+        )
     )
 
     def _record(start_mono: float) -> None:

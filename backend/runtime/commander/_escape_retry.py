@@ -150,9 +150,10 @@ def init_tick_batch_flags(
     cfg: StrategyConfig, live: bool, max_actions: int, state: GameStateCmdLike
 ) -> tuple[int, int, bool, int]:
     """Compute batch retry/streak/parallel limits for ``execute_tick_batch``."""
+    streak_max = 10 if bool(cfg.full_boost_enabled) else max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2)))
     return (
         max(6, max_actions * 2),
-        max(0, min(10, safe_cmd_int(cfg.tick_build_streak_max, 2))),
+        streak_max,
         bool(live and max_actions > 1 and cfg.allow_multi_planet),
         max_actions + max(0, len(state.planets)),
     )

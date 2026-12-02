@@ -26,6 +26,7 @@ from backend.runtime.bridge._context_init import (
     default_transmitter_state,
     new_idle_planner_job,
     open_bridge_database,
+    resolve_executor_hourly_budget,
     resolve_executor_max_limiter_wait,
     resolve_initial_strategy_config,
     resolve_novnc_url,
@@ -42,7 +43,6 @@ from backend.runtime.bridge._driver_pool import ReusableAttachedClientPool
 from backend.runtime.bridge._helpers import (
     BRIDGE_RUNTIME_ERRORS,
     safe_debug_port,
-    safe_hourly_budget,
     safe_limiter_wait,
 )
 from backend.runtime.bridge._lock_hold_meter import MeteredBrowserLock
@@ -301,7 +301,7 @@ class BridgeContext:
             executor.fleet_direct_planet_open = cfg.fleet_direct_planet_open
             executor.colony_escape_reserve_max_per_planet = cfg.colony_escape_reserve_max_per_planet
             if self.max_actions_per_hour_override is None:
-                executor.max_actions_per_hour = safe_hourly_budget(cfg.max_actions_per_hour, 60)
+                executor.max_actions_per_hour = resolve_executor_hourly_budget(cfg)
 
     def is_browser_port_open(self) -> bool:
         """Return True when the configured Chrome DevTools debug port is open."""

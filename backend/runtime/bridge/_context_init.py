@@ -306,6 +306,15 @@ def resolve_executor_max_limiter_wait(raw: float | None, max_wait: float) -> flo
     return max_wait
 
 
+def resolve_executor_hourly_budget(cfg: StrategyConfig, *, max_actions_per_hour_override: int | None = None) -> int:
+    """Resolve effective hourly action budget (uncapped to 100k during Full Boost unless overridden)."""
+    if max_actions_per_hour_override is not None:
+        return safe_hourly_budget(max_actions_per_hour_override, 60)
+    if bool(cfg.full_boost_enabled):
+        return 100_000
+    return safe_hourly_budget(cfg.max_actions_per_hour, 60)
+
+
 def build_action_executors(
     cfg: StrategyConfig,
     *,
@@ -315,10 +324,7 @@ def build_action_executors(
 ) -> tuple[ActionExecutor, ActionExecutor]:
     """Construct paired live and dry-run `ActionExecutor` instances."""
     enforce_hourly = max_actions_per_hour_override is not None
-    raw_budget = (
-        max_actions_per_hour_override if max_actions_per_hour_override is not None else cfg.max_actions_per_hour
-    )
-    budget = safe_hourly_budget(raw_budget, 60)
+    budget = resolve_executor_hourly_budget(cfg, max_actions_per_hour_override=max_actions_per_hour_override)
 
     def _make(dry: bool) -> ActionExecutor:
         return ActionExecutor(

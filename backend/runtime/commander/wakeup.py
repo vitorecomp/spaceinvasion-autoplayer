@@ -387,6 +387,12 @@ def resolve_wake_bounds(
     strategy_cfg: CommanderConfigLike, *, has_cli_interval: bool, cli_interval_s: float
 ) -> tuple[float, float]:
     """Compute effective `(min_interval_s, max_idle_s)` from CLI override or resolved `strategy_cfg`."""
-    cfg_batch_s = max(5.0, min(86400.0, float(safe_cmd_int(strategy_cfg.action_batch_interval_seconds, 120))))
+    boost = bool(strategy_cfg.full_boost_enabled)
+    cfg_batch_s = (
+        5.0 if boost else max(5.0, min(86400.0, float(safe_cmd_int(strategy_cfg.action_batch_interval_seconds, 120))))
+    )
     eff_min_s = cli_interval_s if has_cli_interval else cfg_batch_s
-    return eff_min_s, (eff_min_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_s, 900.0))
+    eff_max_idle_s = eff_min_s if (has_cli_interval and cli_interval_s < 5.0) else max(eff_min_s, 900.0)
+    if boost and not has_cli_interval:
+        eff_max_idle_s = min(eff_max_idle_s, 30.0)
+    return eff_min_s, eff_max_idle_s

@@ -212,7 +212,10 @@ def _prepare_explicit_mode_batch(
     cfg = ctx.strategy_config
     owned_gals = owned_sweep_galaxies_for_ctx(ctx)
     max_planets_cap = effective_max_planets(ctx, cfg=cfg)
-    if eff_mode in ("home", "universe"):
+    if bool(cfg.full_boost_enabled):
+        cfg_delay_s = 0.0
+        cfg_jitter_s = 0.0
+    elif eff_mode in ("home", "universe"):
         cfg_delay_s = round(max(0.0, min(60.0, safe_api_float(cfg.home_galaxy_min_page_delay_seconds, 0.15))), 3)
         cfg_jitter_s = 0.0
     else:
@@ -348,8 +351,16 @@ def prepare_sweep_batch_locked(
         collect_colonies=collect_colonies,
         allocated_normal=allocated_normal,
         max_planets_cap=max_planets_cap,
-        cfg_delay_s=round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3),
-        cfg_jitter_s=round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3),
+        cfg_delay_s=(
+            0.0
+            if bool(cfg.full_boost_enabled)
+            else round(max(0.2, min(60.0, safe_api_float(cfg.galaxy_scan_click_delay_seconds, 1.5))), 3)
+        ),
+        cfg_jitter_s=(
+            0.0
+            if bool(cfg.full_boost_enabled)
+            else round(max(0.0, min(30.0, safe_api_float(cfg.galaxy_scan_click_jitter_seconds, 0.6))), 3)
+        ),
         cur_gal=sweep_targets[0][0],
         cur_sys=sweep_targets[0][1],
     )

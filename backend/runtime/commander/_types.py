@@ -257,6 +257,9 @@ class CommanderConfigLike(Protocol):
     @property
     def galaxy_scan_block_other_actions(self) -> bool: ...
 
+    @property
+    def full_boost_enabled(self) -> bool: ...
+
 
 @runtime_checkable
 class CommanderApiLike(Protocol):
