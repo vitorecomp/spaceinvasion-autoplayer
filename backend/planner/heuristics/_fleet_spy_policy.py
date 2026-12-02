@@ -227,7 +227,9 @@ def _merge_spy_actions_with_budget(
     paused_ref, paused_until_ts, ref_streak = _extract_discovery_refusal_state(ctx.stats_sources, ref_now=ctx.ref_now)
     spies_cap = max(0, _safe_strategy_int(getattr(cfg, "discovery_spies_per_hour", 10), 10))
     quiet_window = _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", ""))
-    quiet_active = is_in_quiet_hours_utc(ctx.ref_now, quiet_window)
+    quiet_active = (not bool(getattr(cfg, "full_boost_enabled", False))) and is_in_quiet_hours_utc(
+        ctx.ref_now, quiet_window
+    )
     by_system_unspied = order_discovery_targets_by_system(unspied_spies)
     unspied_exec, unspied_hold = apply_discovery_cap_and_quiet(
         by_system_unspied,

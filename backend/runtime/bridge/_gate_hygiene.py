@@ -162,7 +162,7 @@ def post_gate_sweep_cooldown_remaining(
     now_ts: float | None = None,
 ) -> float:
     """Return remaining seconds of the longer post-gate sweep hold (`max(600s, gate_probation_minutes)`)."""
-    if last_gate_cleared_ts <= 0.0:
+    if last_gate_cleared_ts <= 0.0 or bool(ctx.strategy_config.full_boost_enabled):
         return 0.0
     now = time.time() if now_ts is None else float(now_ts)
     elapsed = now - last_gate_cleared_ts

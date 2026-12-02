@@ -178,6 +178,11 @@ def build_default_browser_factories(
 
 def configure_page_limiter_from_config(page_limiter: PageViewLimiter, cfg: StrategyConfig) -> None:
     """Apply `StrategyConfig.page_view_limit_per_minute` rate & delay bounds to `PageViewLimiter`."""
+    if bool(cfg.full_boost_enabled):
+        limit = max(600, safe_api_int(cfg.page_view_limit_per_minute, 60))
+        page_limiter.configure(max_views_per_minute=limit, min_delay_range=(0.0, 0.0), reserved_interactive_views=6)
+        page_limiter.clear_cautious_and_resume_ramp()
+        return
     limit = max(6, min(600, safe_api_int(cfg.page_view_limit_per_minute, 60)))
     if limit <= 24:
         delay_range = (0.9, 1.8)

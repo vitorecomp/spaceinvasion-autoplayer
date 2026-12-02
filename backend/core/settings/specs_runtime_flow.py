@@ -64,6 +64,27 @@ COMMANDER_FLOW_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="full_boost_enabled",
+        title="Full Boost Mode (Operator Online at Screen)",
+        group="runtime",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: off · on | off",
+        summary=(
+            "Remove anti-bot click pacing, post-gate/post-boot probation holds, post-resume slow ramp, "
+            "quiet-hours click throttling, and sweep/action caps while you are at the screen ready to solve CAPTCHAs."
+        ),
+        mechanics_help=(
+            "Signals that the operator is online at the screen and ready to solve any CAPTCHA manually. "
+            "When enabled, lifts page-view rate caps (min 600/min, zero pacing delay), clears cautious startup and "
+            "post-resume slow ramp, bypasses post-gate and post-boot probation holds, lifts quiet-hours click throttling, "
+            "and raises sweep and Commander per-tick/hourly action caps. CAPTCHA/login/2FA auto-pause, HTTP 429 "
+            "cooldowns, P0 hostile defense, standing starbase saves, bash 3/24h limits, allow_galaxy_scan, and "
+            "zero-Urplasma rules remain strictly enforced."
+        ),
+    ),
+    SettingSpec(
         key="fleet_direct_planet_open",
         title="Open Fleet Page Directly on Origin Planet",
         group="runtime",

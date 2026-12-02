@@ -56,6 +56,8 @@ _HIGH_VALUE_REASON_TOKENS: tuple[str, ...] = (
 
 def home_block_interval_seconds(ctx: BridgeContext) -> float:
     """Return configured minimum cooldown in seconds between consecutive automatic sweep blocks."""
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return 0.0
     raw_min = safe_api_float(ctx.strategy_config.home_galaxy_block_interval_minutes, 5.0)
     return max(0.0, min(86_400.0, raw_min * 60.0))
 
@@ -173,6 +175,8 @@ def is_post_gate_sweep_hold_active(ctx: BridgeContext, *, now_ts: float | None =
 def is_auto_sweep_gate_view_braked(ctx: BridgeContext) -> tuple[bool, int]:
     """Return `(True, views_since_gate)` once galaxy views since last cleared gate reach `300`."""
     views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=get_last_gate_cleared_ts(ctx))
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return False, views_since
     return views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE, views_since
 
 
@@ -211,7 +215,9 @@ def evaluate_auto_sweep_blocked_locked(
             f"Deferred automatic galaxy sweep ({rem:.0f}s remaining in 10-minute post-gate cooldown).",
             True,
         )
-    if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
+    if (not bool(ctx.strategy_config.full_boost_enabled)) and is_quiet_hours_utc(
+        ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now
+    ):
         return True, "Deferred automatic galaxy sweep during operator quiet hours (UTC).", False
     has_alert, alert_rsn = has_open_hostile_alert_for_ctx(ctx, now_ts=eff_now)
     if has_alert:

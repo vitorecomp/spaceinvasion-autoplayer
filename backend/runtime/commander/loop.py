@@ -54,8 +54,7 @@ LOGGER = logging.getLogger("backend.runtime.commander")
 def _should_fetch_buildings(snapshot: BotControlSnapshot, rt_state: LoopRuntimeState, *, now_mono: float) -> bool:
     if rt_state.fast_recovery_after_timeout or snapshot.stale_resume_observe_only:
         return False
-    fresh_b = rt_state.last_full_buildings_at > 0.0 and (now_mono - rt_state.last_full_buildings_at) < 600.0
-    return not fresh_b and not (snapshot.resuming_from_gate and fresh_b)
+    return not (rt_state.last_full_buildings_at > 0.0 and (now_mono - rt_state.last_full_buildings_at) < 600.0)
 
 
 def _execute_and_summarize_tick(
@@ -86,13 +85,15 @@ def _execute_and_summarize_tick(
     fast_recovery = rt_state.fast_recovery_after_timeout
     rt_state.fast_recovery_after_timeout = False
     need_buildings = False if fast_recovery else _should_fetch_buildings(snapshot, rt_state, now_mono=monotonic_fn())
-    effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else (10 if run_loop else 1))
+    default_max = (25 if strategy_cfg.full_boost_enabled else 10) if run_loop else 1
+    effective_max_actions = max(1, opts.max_actions if opts.max_actions is not None else default_max)
     eff_cleared_ts = _wakeup.resolve_snapshot_last_gate_cleared_ts(snapshot)
     eff_boot_ts = _wakeup.resolve_snapshot_api_boot_ts(snapshot)
     sweep_st = _inbox_sweep.build_inbox_sweep_tick_state(
         snapshot,
         rt_state,
         gate_probation_minutes=strategy_cfg.gate_probation_minutes,
+        full_boost=bool(strategy_cfg.full_boost_enabled),
         run_loop=run_loop,
         effective_live=effective_live,
         monotonic_fn=monotonic_fn,
@@ -174,6 +175,7 @@ def _finalize_tick_after_execution(
     monotonic_fn: Callable[[], float],
 ) -> float | None:
     state, actual_action, actual_result, next_action, outcomes = tick_res
+    boost = bool(strategy_cfg.full_boost_enabled)
     prob_status = compute_gate_probation_status(
         _wakeup.resolve_snapshot_last_gate_cleared_ts(snapshot),
         strategy_cfg.gate_probation_minutes,
@@ -181,6 +183,7 @@ def _finalize_tick_after_execution(
         captcha_blocked=snapshot.captcha_blocked,
         login_blocked=snapshot.login_blocked,
         api_boot_ts=_wakeup.resolve_snapshot_api_boot_ts(snapshot),
+        full_boost=boost,
     )
     rt_state.last_full_buildings_at = next_full_buildings_at_after_tick(
         rt_state.last_full_buildings_at, state, need_buildings, effective_live, outcomes, monotonic_fn(), api=api
@@ -200,7 +203,7 @@ def _finalize_tick_after_execution(
         log_dir=opts.log_dir,
         logger=logger,
         jitter_fn=jitter_fn,
-        quiet_hours_active=is_quiet_hours_utc(strategy_cfg.operator_quiet_hours_utc),
+        quiet_hours_active=(not boost) and is_quiet_hours_utc(strategy_cfg.operator_quiet_hours_utc),
         enemy_spy_watch_active=snapshot.enemy_spy_watch_active,
         gate_probation_active=prob_status.active,
         on_wake_computed=lambda ws, wr: report_commander_telemetry_safe(api, wake_seconds=ws, wake_reason=wr),
@@ -302,9 +305,7 @@ def _run_tick_cycle(
 
 
 def _default_load_strategy_config(path: Path | None) -> StrategyConfig:
-    if path is None:
-        return StrategyConfig()
-    return load_strategy_config(path)
+    return StrategyConfig() if path is None else load_strategy_config(path)
 
 
 def run_commander_loop(
@@ -367,8 +368,7 @@ def run_commander_loop(
             if not run_loop or (opts.max_ticks > 0 and rt_state.tick >= opts.max_ticks):
                 break
             if loop_sleep is None:
-                jitter_f = jitter_fn(0.5, 2.5) if eff_min >= 5.0 else 0.0
-                loop_sleep = max(0.01, eff_min + jitter_f)
+                loop_sleep = max(0.01, eff_min + (jitter_fn(0.5, 2.5) if eff_min >= 5.0 else 0.0))
             sleep_fn(loop_sleep)
         return 0
     except KeyboardInterrupt:
@@ -393,8 +393,7 @@ def run_commander_main(
     if _reloader.should_spawn_reloader(opts.reload):
         resolved_entry = (entrypoint or Path(__file__)).resolve()
         resolved_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
-        raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
-        cmd = _reloader.current_python_cmd(resolved_entry, raw_argv)
+        cmd = _reloader.current_python_cmd(resolved_entry, list(sys.argv[1:]) if argv is None else list(argv))
         watches = discover_commander_watch_paths(resolved_root, resolved_entry)
         return int(_reloader.watch_and_run(label="CMD", cmd=cmd, watch_paths=watches))
     return run_commander_loop(opts, api=api, config_loader=config_loader)

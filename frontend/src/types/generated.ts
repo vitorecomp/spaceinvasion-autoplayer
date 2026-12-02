@@ -719,6 +719,7 @@ export interface StrategyConfigData {
   operator_quiet_hours_utc?: string;
   quiet_hours_galaxy_hit_budget?: number;
   gate_probation_minutes?: number;
+  full_boost_enabled?: boolean;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
   min_colony_fields?: number;
@@ -4350,6 +4351,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "min"
         },
         {
+          "key": "full_boost_enabled",
+          "id": "cfg-full_boost_enabled",
+          "title": "Full Boost Mode (Operator Online at Screen)",
+          "boundsLabel": "default: off · on | off",
+          "description": "Signals that the operator is online at the screen and ready to solve any CAPTCHA manually. When enabled, lifts page-view rate caps (min 600/min, zero pacing delay), clears cautious startup and post-resume slow ramp, bypasses post-gate and post-boot probation holds, lifts quiet-hours click throttling, and raises sweep and Commander per-tick/hourly action caps. CAPTCHA/login/2FA auto-pause, HTTP 429 cooldowns, P0 hostile defense, standing starbase saves, bash 3/24h limits, allow_galaxy_scan, and zero-Urplasma rules remain strictly enforced.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "fleet_direct_planet_open",
           "id": "cfg-fleet_direct_planet_open",
           "title": "Open Fleet Page Directly on Origin Planet",
@@ -4859,6 +4869,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "operator_quiet_hours_utc",
     "quiet_hours_galaxy_hit_budget",
     "gate_probation_minutes",
+    "full_boost_enabled",
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
@@ -4937,6 +4948,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "allow_fleetsave",
     "starbase_standing_save_enabled",
     "operator_alerts_enabled",
+    "full_boost_enabled",
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
