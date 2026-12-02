@@ -149,22 +149,27 @@ def is_scheduled_inbox_sweep_due(
     *,
     hour_utc: int,
     now_ts: float | None = None,
+    full_boost: bool = False,
+    backlog_count: int = 0,
 ) -> tuple[bool, str]:
-    """Return `(due, reason)` checking UTC hour setting, daily completion, active resume, and error backoff."""
+    """Return `(due, reason)` checking UTC hour setting, daily completion, active resume, boost backlog, and error backoff."""
     eff_now = float(now_ts) if (now_ts is not None and now_ts > 0.0) else time.time()
     eff_hour = coerce_int(hour_utc, 15)
     if eff_hour < 0 or eff_hour > 23:
         return False, "disabled"
     today_utc, cur_hour = utc_day_and_hour(eff_now)
-    if sweep_state.done_day_utc == today_utc and not sweep_state.active:
+    has_boost_work = bool(full_boost) and (bool(sweep_state.active) or int(backlog_count) > 0)
+    if sweep_state.done_day_utc == today_utc and not sweep_state.active and not has_boost_work:
         return False, "already_done_today"
     if (
         sweep_state.last_error_ts > 0.0
         and 0.0 <= (eff_now - sweep_state.last_error_ts) < INBOX_SWEEP_ERROR_RETRY_COOLDOWN_SECONDS
     ):
         return False, "error_cooldown"
-    if sweep_state.active and sweep_state.day_utc == today_utc:
+    if sweep_state.active and (sweep_state.day_utc == today_utc or bool(full_boost)):
         return True, "resume_slice"
+    if bool(full_boost) and int(backlog_count) > 0:
+        return True, "boost_backlog"
     if cur_hour < eff_hour:
         return False, "before_scheduled_hour"
     return True, "scheduled_due"
@@ -176,8 +181,11 @@ def has_hit_daily_sweep_cap(
     max_pages: int = INBOX_SWEEP_RUN_MAX_PAGES,
     max_deletes: int = INBOX_SWEEP_RUN_MAX_DELETES,
     max_minutes: float = INBOX_SWEEP_RUN_MAX_MINUTES,
+    full_boost: bool = False,
 ) -> str | None:
-    """Return the name of any exhausted daily run cap, or None when work can continue."""
+    """Return the name of any exhausted daily run cap, or None when uncapped (`full_boost`) or work can continue."""
+    if full_boost:
+        return None
     if max_pages > 0 and sweep_state.pages >= max_pages:
         return "run_max_pages"
     if max_deletes > 0 and sweep_state.deleted >= max_deletes:
@@ -187,16 +195,38 @@ def has_hit_daily_sweep_cap(
     return None
 
 
+def _sweep_tracked_folders(delete_personal: bool) -> frozenset[str]:
+    if delete_personal:
+        return frozenset(INBOX_SWEEP_ALL_FOLDERS)
+    return frozenset(INBOX_SWEEP_ACTION_FOLDERS)
+
+
 def compute_remaining_sweep_messages(
     sweep_state: InboxSweepRunState,
     *,
     delete_personal: bool = False,
 ) -> int:
     """Estimate remaining messages across sweepable folders from latest observed header totals."""
-    tracked = set(INBOX_SWEEP_ACTION_FOLDERS)
-    if delete_personal:
-        tracked.update(INBOX_SWEEP_PERSONAL_FOLDERS)
+    tracked = _sweep_tracked_folders(delete_personal)
     return sum(max(0, int(v)) for f, v in sweep_state.folder_totals.items() if f in tracked)
+
+
+def compute_inbox_sweep_backlog(
+    sweep_state: InboxSweepRunState,
+    *,
+    unread_messages: Mapping[str, int] | None,
+    delete_personal: bool = False,
+) -> int:
+    """Return live unread backlog across sweepable folders (`max` with persisted remaining when active)."""
+    tracked = _sweep_tracked_folders(delete_personal)
+    live_unread = (
+        sum(max(0, coerce_int(v, 0)) for f, v in unread_messages.items() if str(f).strip().lower() in tracked)
+        if isinstance(unread_messages, Mapping)
+        else 0
+    )
+    if sweep_state.active:
+        return max(live_unread, compute_remaining_sweep_messages(sweep_state, delete_personal=delete_personal))
+    return live_unread
 
 
 def is_in_pre_wave_window(
@@ -319,6 +349,7 @@ __all__ = [
     "InboxSweepRunState",
     "advance_past_known_empty_folders",
     "build_personal_inbox_notification_spec",
+    "compute_inbox_sweep_backlog",
     "compute_remaining_sweep_messages",
     "has_hit_daily_sweep_cap",
     "is_in_pre_wave_window",

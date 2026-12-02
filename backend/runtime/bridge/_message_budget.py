@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import threading
 import time
 from weakref import WeakKeyDictionary
@@ -258,6 +258,17 @@ def build_message_sync_budget_for_tick(
     )
 
 
+def grant_delete_grace_budget(budget: MessageSyncBudget, *, min_grace_seconds: float = 5.0) -> MessageSyncBudget:
+    """Extend `budget`'s deadline by `min_grace_seconds` when exhausted so open-page deletes still execute."""
+    if budget.deadline_mono is None:
+        return budget
+    now_fn = time.monotonic if budget.clock_fn is None else budget.clock_fn
+    min_deadline = float(now_fn()) + max(0.5, float(min_grace_seconds))
+    if float(budget.deadline_mono) >= min_deadline:
+        return budget
+    return replace(budget, deadline_mono=min_deadline, clock_fn=now_fn)
+
+
 __all__ = [
     "BATTLE_EXPAND_MAX_FETCHES",
     "MESSAGE_DELETE_MAX_CLICKS",
@@ -275,6 +286,7 @@ __all__ = [
     "build_message_sync_budget_for_tick",
     "create_interactive_message_sync_budget",
     "create_message_sync_budget",
+    "grant_delete_grace_budget",
     "has_active_recycle_fleet",
     "is_overdue_fleet_catchup_active",
     "normalize_folder_key_simple",

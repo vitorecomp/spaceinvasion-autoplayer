@@ -22,10 +22,10 @@ from backend.core.inbox_sweep import (
 from backend.core.model import GameState
 from backend.core.page_purpose import command_context
 from backend.parsing import InboxMessage, parse_inbox_messages_html, parse_inbox_pager_info
-from backend.parsing.inbox import inbox_message_requires_detail
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import call_with_optional_priority
+from backend.runtime.bridge._inbox_sweep_dry import run_dry_sweep
 from backend.runtime.bridge._inbox_sweep_guards import (
     check_inbox_sweep_preconditions,
     emit_personal_inbox_notifications,
@@ -39,12 +39,11 @@ from backend.runtime.bridge._inbox_sweep_ops import (
     build_sweep_defer_payload,
     delete_current_page_from_open_dom,
     get_inbox_sweep_status,
+    has_unexpanded_pending_rows,
     load_inbox_sweep_state,
     open_folder_page,
-    page_known_complete_ids,
-    run_dry_sweep,
+    resolve_inbox_sweep_backlog_count,
     save_inbox_sweep_state,
-    stored_uids_for_page,
     update_folder_totals_from_html,
 )
 from backend.runtime.bridge._intel_messages import ingest_page_messages_for_ctx, own_planet_coords_for_ctx
@@ -55,25 +54,14 @@ from backend.runtime.bridge._intel_messages_window import (
     sync_session_main_window_handle,
 )
 from backend.runtime.bridge._ledgers_plan_eval import bind_bridge_bounded_wait_sink
-from backend.runtime.bridge._message_budget import MessageSyncBudget, create_interactive_message_sync_budget
+from backend.runtime.bridge._message_budget import (
+    MessageSyncBudget,
+    create_interactive_message_sync_budget,
+    grant_delete_grace_budget,
+)
 from backend.runtime.bridge.state_cache import StateCacheService
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import GameBrowserClient, RateLimitError
-
-
-def _has_unexpanded_pending_rows(ctx: BridgeContext, folder: str, html: str, *, own_coords: set[str]) -> bool:
-    msgs = parse_inbox_messages_html(html, folder_type=folder, exclude_coords=own_coords)
-    if not msgs:
-        return False
-    known = page_known_complete_ids(ctx, folder, msgs)
-    uids = set(stored_uids_for_page(ctx, folder, msgs))
-    return any(
-        (not m.body_complete)
-        and inbox_message_requires_detail(m, folder_type=folder)
-        and (m.msg_uid not in uids)
-        and not (m.server_msg_id and m.server_msg_id in known)
-        for m in msgs
-    )
 
 
 def _sweep_one_folder_page(
@@ -134,20 +122,17 @@ def _sweep_one_folder_page(
     allow_del = (folder in INBOX_SWEEP_ACTION_FOLDERS) or bool(ctx.strategy_config.inbox_sweep_delete_personal)
     eff_post_html = post_ingest_html or html
     if not allow_del:
-        if _has_unexpanded_pending_rows(ctx, folder, eff_post_html, own_coords=own_coords):
+        if has_unexpanded_pending_rows(ctx, folder, eff_post_html, own_coords=own_coords):
             return False, False, pages_used
         advance_folder_cursor(
             run_state, deleted_now=0, post_html=eff_post_html, pager=pager, folder=folder, own_coords=own_coords
         )
         return True, True, pages_used
 
-    if (
-        slice_budget.time_expired()
-        or ctx.rate_limit_remaining() > 0.0
-        or (should_yield_fn is not None and should_yield_fn())
-    ):
+    if ctx.rate_limit_remaining() > 0.0 or (should_yield_fn is not None and should_yield_fn()):
         return False, False, pages_used
 
+    del_budget = grant_delete_grace_budget(slice_budget, min_grace_seconds=5.0)
     progressed = delete_current_page_from_open_dom(
         ctx,
         client,
@@ -156,10 +141,12 @@ def _sweep_one_folder_page(
         open_html=eff_post_html,
         own_coords=own_coords,
         priority=priority,
-        slice_budget=slice_budget,
+        slice_budget=del_budget,
         pager=pager,
         should_yield_fn=should_yield_fn,
     )
+    if del_budget is not slice_budget:
+        slice_budget.remaining_checkbox_clicks = del_budget.remaining_checkbox_clicks
     return progressed, progressed, pages_used
 
 
@@ -188,6 +175,7 @@ def _run_sweep_loop(
 
     eff_st = state if state is not None else ctx.last_state
     unread_map = eff_st.unread_messages if eff_st is not None else None
+    boost = bool(ctx.strategy_config.full_boost_enabled)
 
     while run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
         advance_past_known_empty_folders(
@@ -195,7 +183,7 @@ def _run_sweep_loop(
         )
         if run_state.folder_index >= len(INBOX_SWEEP_ALL_FOLDERS):
             break
-        if cap_hit := has_hit_daily_sweep_cap(run_state):
+        if cap_hit := has_hit_daily_sweep_cap(run_state, full_boost=boost):
             return cap_hit
         if (
             slice_budget.time_expired()
@@ -235,9 +223,9 @@ def _run_sweep_loop(
             if (mid_reason := mid_check()) is not None:
                 return mid_reason
             return "slice_budget"
-        if cap_hit := has_hit_daily_sweep_cap(run_state):
+        if cap_hit := has_hit_daily_sweep_cap(run_state, full_boost=boost):
             return cap_hit
-        if completed_page and run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
+        if (not boost) and completed_page and run_state.folder_index < len(INBOX_SWEEP_ALL_FOLDERS):
             return "slice_budget"
     return "completed"
 
@@ -365,8 +353,13 @@ def run_inbox_sweep_slice(
     today_utc, _ = utc_day_and_hour(eff_now)
     run_state = load_inbox_sweep_state(ctx)
     if scheduled:
+        backlog_count = resolve_inbox_sweep_backlog_count(ctx, run_state, state=state)
         due, due_reason = is_scheduled_inbox_sweep_due(
-            run_state, hour_utc=int(ctx.strategy_config.inbox_sweep_hour_utc), now_ts=eff_now
+            run_state,
+            hour_utc=int(ctx.strategy_config.inbox_sweep_hour_utc),
+            now_ts=eff_now,
+            full_boost=bool(ctx.strategy_config.full_boost_enabled),
+            backlog_count=backlog_count,
         )
         if not due:
             return sanitize_json_dict(
