@@ -210,12 +210,15 @@ def hydrate_boot_and_limiter_payload(
     stamp_api_boot_ts(ctx, now_ts=now_wall)
     raw_lim = rt_data.get("page_view_limiter") if isinstance(rt_data, Mapping) else None
     lim_payload = raw_lim if isinstance(raw_lim, Mapping) else None
+    boost = bool(ctx.strategy_config.full_boost_enabled)
     status = ctx.page_limiter.restore_runtime_state(
         lim_payload,
         now_wall=now_wall,
         stale_after_seconds=DEFAULT_LIMITER_STALE_SECONDS,
-        seed_cautious_if_stale=True,
+        seed_cautious_if_stale=not boost,
     )
+    if boost:
+        ctx.page_limiter.clear_cautious_and_resume_ramp()
     rt = _boot_rt(ctx)
     with _BOOT_LOCK:
         rt.limiter_initialized = True
@@ -235,12 +238,15 @@ def ensure_boot_probation_initialized(ctx: BridgeContext, *, now_wall: float | N
         already_init = bool(rt.limiter_initialized)
         rt.limiter_initialized = True
     if not already_init:
+        boost = bool(ctx.strategy_config.full_boost_enabled)
         ctx.page_limiter.restore_runtime_state(
             None,
             now_wall=eff,
             stale_after_seconds=DEFAULT_LIMITER_STALE_SECONDS,
-            seed_cautious_if_stale=True,
+            seed_cautious_if_stale=not boost,
         )
+        if boost:
+            ctx.page_limiter.clear_cautious_and_resume_ramp()
 
 
 __all__ = [

@@ -140,8 +140,6 @@ def _commit_config_update_locked(
             not bool(prev_cfg.browser_fresh_login_on_restart) and bool(new_cfg.browser_fresh_login_on_restart)
         ),
     )
-    if not new_cfg.allow_galaxy_scan:
-        bridge.ctx.sweep_wake_event.set()
     if bridge.ctx.db is not None:
         bridge.ctx.db.save_strategy_config_snapshot(asdict(new_cfg))
         merged_hand = merge_hand_set_seed_keys(
@@ -153,10 +151,6 @@ def _commit_config_update_locked(
         reset_urplasma_lab_share_ledger(bridge.ctx, target_share=float(new_cfg.research_urplasma_lab_share))
     record_economy_focus_change(bridge.ctx, prev_cfg, new_cfg)
     bridge.ctx.invalidate_dashboard_cache(keep_static_state=True)
-    if galaxy_scan_config_key(new_cfg) != galaxy_scan_config_key(prev_cfg):
-        bridge.ctx.smart_sweep_summary_ts = 0.0
-        bridge.ctx.sweep_wake_event.set()
-    bridge.lifecycle.persist_runtime_state()
     bridge.sync_executors_from_config()
     if enforce_hourly_on_max_patch:
         budget = 100_000 if new_cfg.full_boost_enabled else safe_hourly_budget(new_cfg.max_actions_per_hour, 60)
@@ -164,6 +158,12 @@ def _commit_config_update_locked(
             executor.max_actions_per_hour = budget
             executor.enforce_hourly_cap = True
     bridge.ctx.sync_page_limiter_from_config(new_cfg)
+    if not new_cfg.allow_galaxy_scan:
+        bridge.ctx.sweep_wake_event.set()
+    if galaxy_scan_config_key(new_cfg) != galaxy_scan_config_key(prev_cfg):
+        bridge.ctx.smart_sweep_summary_ts = 0.0
+        bridge.ctx.sweep_wake_event.set()
+    bridge.lifecycle.persist_runtime_state()
     return {
         "ok": True,
         "command": command_name,

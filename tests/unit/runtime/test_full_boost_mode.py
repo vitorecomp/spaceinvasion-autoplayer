@@ -21,7 +21,12 @@ from backend.core.settings import (
 )
 from backend.planner.heuristics import plan_actions
 from backend.runtime.bridge import GameApiBridge
-from backend.runtime.bridge._boot_probation import is_boot_probation_active, stamp_api_boot_ts
+from backend.runtime.bridge._boot_probation import (
+    ensure_boot_probation_initialized,
+    hydrate_boot_and_limiter_payload,
+    is_boot_probation_active,
+    stamp_api_boot_ts,
+)
 from backend.runtime.bridge._context_locks import configure_page_limiter_from_config
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._gate_page_floor import is_quiet_hours_optional_galaxy_hit_blocked
@@ -493,3 +498,94 @@ def test_commander_cadence_streak_max_actions_and_inbox_sweep_in_full_boost() ->
     assert captured["quiet_hours_active"] is False
     assert captured["eff_min_interval_s"] == 5.0
     assert captured["eff_max_idle_s"] == 30.0
+
+
+def test_full_boost_persists_cleared_ramp_across_reload_and_avoids_cold_boot_cautious(
+    pg_dsn: str, tmp_path: Path
+) -> None:
+    """Reload/restart with Full Boost ON keeps ramp/cautious cleared while preserving HTTP 429 cooldown."""
+    # 1. Toggle Full Boost ON during an active 10m resume ramp + active HTTP 429 cooldown
+    bridge1 = _new_bridge(
+        pg_dsn,
+        tmp_path,
+        cfg=StrategyConfig(full_boost_enabled=False, page_view_limit_per_minute=24, max_actions_per_hour=60),
+    )
+    try:
+        bridge1.ctx.page_limiter.activate_resume_ramp(duration_seconds=600.0)
+        bridge1.ctx.page_limiter.record_rate_limit(retry_after=120.0)
+        assert bridge1.ctx.page_limiter.resume_ramp_remaining() > 0.0
+        bridge1.handle_command({"command": "update_config", "config": {"full_boost_enabled": True}})
+        saved_rt = bridge1.ctx.db.load_runtime_state() if bridge1.ctx.db is not None else {}
+        lim_saved = saved_rt.get("page_view_limiter") if isinstance(saved_rt, dict) else {}
+        assert isinstance(lim_saved, dict)
+        assert float(lim_saved.get("resume_ramp_until_wall") or 0.0) == 0.0
+        assert float(lim_saved.get("rate_limit_until_wall") or 0.0) > 0.0
+    finally:
+        bridge1.close()
+
+    # 2. Hot-reload / restart against same DB: stays uncapped, zero ramp/cautious, 429 cooldown preserved
+    bridge2 = GameApiBridge(
+        debug_port=19999,
+        novnc_url="http://127.0.0.1:19999",
+        env_file=tmp_path / "no.env",
+        log_dir=None,
+        db_path=pg_dsn,
+        db_url=pg_dsn,
+        config_path=None,
+        ensure_session_fn=lambda: None,
+    )
+    try:
+        assert bridge2.ctx.strategy_config.full_boost_enabled is True
+        assert bridge2.ctx.page_limiter.max_views_per_minute == 600
+        assert bridge2.ctx.page_limiter.min_delay_range == (0.0, 0.0)
+        assert bridge2.ctx.page_limiter.resume_ramp_remaining() == 0.0
+        assert bridge2.ctx.page_limiter.stats()["resume_ramp_active"] is False
+        assert bridge2.ctx.page_limiter.stats()["cautious_startup"] is False
+        assert bridge2.ctx.page_limiter.rate_limit_remaining() > 0.0
+        assert bridge2.ctx.live_executor.max_actions_per_hour == 100_000
+
+        # 3. Stale/cold DB payload & legacy persisted resume ramp must NOT re-arm cautious/ramp when boosted
+        now_wall = 1_800_000_000.0
+        stale_rt = {
+            "page_view_limiter": {
+                "saved_at_wall": now_wall - 10.0,
+                "resume_ramp_until_wall": now_wall + 500.0,
+                "cautious_until_wall": now_wall + 300.0,
+                "rate_limit_until_wall": now_wall + 90.0,
+            }
+        }
+        hydrate_boot_and_limiter_payload(
+            bridge2.ctx, stale_rt, now_wall=now_wall, now_mono=1000.0, has_persisted_state=False
+        )
+        assert bridge2.ctx.page_limiter.stats()["resume_ramp_active"] is False
+        assert bridge2.ctx.page_limiter.stats()["cautious_startup"] is False
+        assert bridge2.ctx.page_limiter.rate_limit_remaining() > 0.0
+
+        # Cold empty payload (None) also never seeds cautious startup under Full Boost
+        hydrate_boot_and_limiter_payload(
+            bridge2.ctx, None, now_wall=now_wall, now_mono=1000.0, has_persisted_state=False
+        )
+        assert bridge2.ctx.page_limiter.stats()["cautious_startup"] is False
+    finally:
+        bridge2.close()
+
+    # 4. DB-less cold boot with Full Boost ON skips cautious startup seeding
+    cfg_path = tmp_path / "boost_only.json"
+    save_strategy_config(StrategyConfig(full_boost_enabled=True, page_view_limit_per_minute=24), cfg_path)
+    bridge3 = GameApiBridge(
+        debug_port=19999,
+        novnc_url="http://127.0.0.1:19999",
+        env_file=tmp_path / "no.env",
+        log_dir=None,
+        db_path=None,
+        db_url=None,
+        config_path=cfg_path,
+        ensure_session_fn=lambda: None,
+    )
+    try:
+        ensure_boot_probation_initialized(bridge3.ctx)
+        assert bridge3.ctx.page_limiter.stats()["cautious_startup"] is False
+        assert bridge3.ctx.page_limiter.max_views_per_minute == 600
+        assert bridge3.ctx.page_limiter.min_delay_range == (0.0, 0.0)
+    finally:
+        bridge3.close()
