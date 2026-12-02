@@ -202,6 +202,7 @@ class StrategyConfig:
     browser_restart_interval_hours: int = 8
     browser_fresh_login_on_restart: bool = False
     browser_restart_in_quiet_hours: bool = True
+    operator_alerts_enabled: bool = True
     operator_alert_repeat_minutes: int = 30
     operator_alert_idle_minutes: int = 60
     operator_alert_hostile_mode: str = "landed"

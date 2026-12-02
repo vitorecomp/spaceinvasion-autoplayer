@@ -76,6 +76,7 @@ class StrategyConfigData:
     browser_restart_interval_hours: int = field(default=8, metadata=OPT)
     browser_fresh_login_on_restart: bool = field(default=False, metadata=OPT)
     browser_restart_in_quiet_hours: bool = field(default=True, metadata=OPT)
+    operator_alerts_enabled: bool = field(default=True, metadata=OPT)
     operator_alert_repeat_minutes: int = field(default=30, metadata=OPT)
     operator_alert_idle_minutes: int = field(default=60, metadata=OPT)
     operator_alert_hostile_mode: str = field(default="landed", metadata=OPT)
