@@ -39,7 +39,9 @@ def query_stage0_inactive_refresh_plan_for_ctx(
     cfg = ctx.strategy_config
     max_g = max_galaxies_for_ctx(ctx)
     home_gal = resolve_ctx_home_galaxy(ctx, state_override=state_override)
-    daily_cap = max(0, min(400, safe_api_int(cfg.inactive_refresh_daily_page_cap, 42)))
+    daily_cap = (
+        400 if bool(cfg.full_boost_enabled) else max(0, min(400, safe_api_int(cfg.inactive_refresh_daily_page_cap, 42)))
+    )
     snap = PAGE_LEDGER.snapshot()
     live_boot = SERVER_BOOT_ID
     raw_by_p = snap.get("by_purpose")

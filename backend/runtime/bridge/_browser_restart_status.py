@@ -234,6 +234,7 @@ def build_browser_restart_status(
         captcha_blocked=bool(bc.get("captcha_blocked")),
         login_blocked=bool(bc.get("login_blocked")),
         api_boot_ts=api_boot_ts,
+        full_boost=bool(cfg.full_boost_enabled),
     )
     gate_prob_rem = (
         max(0.0, round((cleared_ts + float(cfg.gate_probation_minutes) * 60.0) - now, 1))

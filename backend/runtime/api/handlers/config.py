@@ -159,7 +159,7 @@ def _commit_config_update_locked(
     bridge.lifecycle.persist_runtime_state()
     bridge.sync_executors_from_config()
     if enforce_hourly_on_max_patch:
-        budget = safe_hourly_budget(new_cfg.max_actions_per_hour, 60)
+        budget = 100_000 if new_cfg.full_boost_enabled else safe_hourly_budget(new_cfg.max_actions_per_hour, 60)
         for executor in (bridge.ctx.live_executor, bridge.ctx.dry_executor):
             executor.max_actions_per_hour = budget
             executor.enforce_hourly_cap = True

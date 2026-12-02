@@ -114,6 +114,7 @@ def get_ctx_gate_probation_status(
         login_blocked=bool(ctx.bot_control.get("login_blocked")),
         api_boot_ts=boot_ts,
         boot_probation_minutes=DEFAULT_BOOT_PROBATION_MINUTES,
+        full_boost=bool(eff_cfg.full_boost_enabled),
     )
 
 

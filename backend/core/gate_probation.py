@@ -203,6 +203,7 @@ def compute_gate_probation_status(
     login_blocked: bool = False,
     api_boot_ts: object = None,
     boot_probation_minutes: object = DEFAULT_BOOT_PROBATION_MINUTES,
+    full_boost: bool = False,
 ) -> GateProbationStatus:
     """Evaluate active post-gate + 10m post-`api_boot` probation window, deadline, and alert overrides."""
     minutes = max(0, min(MAX_GATE_PROBATION_MINUTES, coerce_int(probation_minutes, DEFAULT_GATE_PROBATION_MINUTES)))
@@ -221,6 +222,9 @@ def compute_gate_probation_status(
     boot_active, boot_until, _ = _eval_probation_window(boot_ts, boot_minutes, eff_now=eff_now, blocked=blocked)
     boot_elapsed = resolve_seconds_since_api_boot(boot_ts, now_ts=eff_now)
 
+    if full_boost:
+        gate_active = False
+        boot_active = False
     active = gate_active or boot_active
     active_deadlines = [
         ts for on, ts in ((gate_active, gate_until), (boot_active, boot_until)) if on and ts is not None
@@ -363,8 +367,11 @@ def apply_tick_gate_probation(
     api_boot_ts: object = None,
     boot_probation_minutes: object = DEFAULT_BOOT_PROBATION_MINUTES,
     now_ts: float | None = None,
+    full_boost: bool = False,
 ) -> list[PlannedAction]:
     """Filter Commander tick `actions` using post-gate + 10m post-`api_boot` probation windows."""
+    if full_boost:
+        return list(actions)
     cleared = coerce_finite_float(last_gate_cleared_ts, 0.0)
     boot_ts = coerce_finite_float(api_boot_ts, 0.0)
     mins = coerce_int(probation_minutes, DEFAULT_GATE_PROBATION_MINUTES)
@@ -380,6 +387,7 @@ def apply_tick_gate_probation(
         actions=actions,
         api_boot_ts=boot_ts,
         boot_probation_minutes=b_mins,
+        full_boost=full_boost,
     )
     return filter_actions_for_gate_probation(actions, status)
 

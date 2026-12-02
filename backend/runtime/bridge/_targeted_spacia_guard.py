@@ -57,6 +57,7 @@ def galaxy_scan_config_key(cfg: StrategyConfig) -> tuple[object, ...]:
         cfg.galaxy_scan_all_galaxies,
         cfg.galaxy_scan_near_weight,
         cfg.galaxy_scan_attack_weight,
+        cfg.full_boost_enabled,
     )
 
 
@@ -70,6 +71,8 @@ def resolve_strategic_sweep_budget(
     if pages is not None or is_manual:
         return pages
     cfg_budget = max(0, min(400, safe_api_int(ctx.strategy_config.strategic_sweep_budget, 50)))
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return cfg_budget
     return min(AUTO_SWEEP_MAX_SYSTEMS_PER_TICK, cfg_budget)
 
 
@@ -122,9 +125,11 @@ def resolve_targeted_strategic_budget(
     """Cap automatic `strategic` batch size by remaining hourly/daily targeted Spacia budget."""
     if is_manual:
         return budget
-    rem = targeted_spacia_views_remaining(ctx, now_ts=now_ts)[0]
     cfg_cap = max(0, min(400, safe_api_int(ctx.strategy_config.strategic_sweep_budget, 50)))
     base = cfg_cap if budget is None else max(0, int(budget))
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return base
+    rem = targeted_spacia_views_remaining(ctx, now_ts=now_ts)[0]
     return min(base, rem)
 
 
@@ -187,10 +192,14 @@ def targeted_spacia_views_remaining(
     """Return `(remaining_allowed, used_hour, cap_hour, used_day, cap_day)` for targeted Spacia views."""
     eff_now = float(now_ts) if now_ts is not None else time.time()
     cfg = ctx.strategy_config
-    cap_h = max(0, min(120, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_hour, 12)))
-    cap_d = max(0, min(600, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_day, 120)))
     used_h = targeted_spacia_views_since(eff_now - 3600.0, now_ts=eff_now)
     used_d = targeted_spacia_views_since(eff_now - 86400.0, now_ts=eff_now)
+    if bool(cfg.full_boost_enabled):
+        cap_h = max(400, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_hour, 12))
+        cap_d = max(4000, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_day, 120))
+        return 400, used_h, cap_h, used_d, cap_d
+    cap_h = max(0, min(120, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_hour, 12)))
+    cap_d = max(0, min(600, safe_api_int(cfg.targeted_spacia_sweep_max_views_per_day, 120)))
     rem = min(max(0, cap_h - used_h), max(0, cap_d - used_d))
     return rem, used_h, cap_h, used_d, cap_d
 
@@ -202,6 +211,11 @@ def evaluate_targeted_spacia_blocked_locked(
 ) -> tuple[bool, str, bool]:
     """Enforce zero targeted Spacia views in quiet hours, gate/boot probation, open alert, or cap."""
     eff_now = float(now_ts) if now_ts is not None else time.time()
+    has_alert, alert_rsn = has_open_hostile_alert_for_ctx(ctx, now_ts=eff_now)
+    if bool(ctx.strategy_config.full_boost_enabled):
+        if has_alert:
+            return True, f"Blocked targeted Spacia view ({alert_rsn}).", False
+        return False, "", False
     prob = get_ctx_gate_probation_status(ctx, now_ts=eff_now)
     if prob.active:
         win_lbl = "post-boot probation" if (prob.boot_active and not prob.gate_active) else "post-gate probation"
@@ -216,7 +230,6 @@ def evaluate_targeted_spacia_blocked_locked(
         return True, f"Blocked targeted Spacia view ({rem_cd:.0f}s in 10m post-gate cooldown).", True
     if is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return True, "Blocked targeted Spacia view during operator quiet hours (UTC).", False
-    has_alert, alert_rsn = has_open_hostile_alert_for_ctx(ctx, now_ts=eff_now)
     if has_alert:
         return True, f"Blocked targeted Spacia view ({alert_rsn}).", False
     rem, used_h, cap_h, used_d, cap_d = targeted_spacia_views_remaining(ctx, now_ts=eff_now)

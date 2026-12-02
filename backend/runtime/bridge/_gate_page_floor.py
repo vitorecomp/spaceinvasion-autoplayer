@@ -197,6 +197,8 @@ def is_quiet_hours_optional_galaxy_hit_blocked(
     now_ts: float | None = None,
 ) -> tuple[bool, str]:
     """Block optional galaxy hits (sweeps, recycle preflights) inside quiet hours once budget is reached."""
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return False, ""
     eff_now = float(now_ts) if now_ts is not None else time.time()
     if not is_quiet_hours_utc(ctx.strategy_config.operator_quiet_hours_utc, now_ts=eff_now):
         return False, ""

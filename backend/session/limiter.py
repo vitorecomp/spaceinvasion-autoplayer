@@ -33,6 +33,7 @@ from backend.core._limiter_recovery import (
     activate_limiter_resume_ramp,
     begin_limiter_recovery_or_wait,
     clamp_limiter_acquire_wait,
+    clear_limiter_cautious_and_resume_ramp,
     compute_limiter_acquire_step,
     compute_limiter_effective_cap,
     finish_limiter_recovery,
@@ -41,6 +42,7 @@ from backend.core._limiter_recovery import (
     limiter_stats,
     p0_limiter_exempt_scope,
     raise_limiter_acquire_timeout,
+    reset_limiter_state,
     seed_limiter_hour_buckets,
     timed_limiter_sleep,
     wait_limiter_recovery_in_flight,
@@ -347,19 +349,14 @@ class PageViewLimiter:
     def resume_ramp_remaining(self) -> float:
         return limiter_resume_ramp_remaining(self)
 
+    def clear_cautious_and_resume_ramp(self) -> None:
+        clear_limiter_cautious_and_resume_ramp(self)
+
     def stats(self) -> dict[str, object]:
         return limiter_stats(self)
 
     def reset(self) -> None:
-        with self._recovery_cond:
-            self._views.clear()
-            self._hour_views.clear()
-            self._hour_views_total, self._total_views = 0, 0
-            self._last_view_at, self._rate_limit_until, self._rate_limit_hits = None, 0.0, 0
-            self._cautious_until, self._cautious_overhead, self._resume_ramp_until = 0.0, 0, 0.0
-            self._throttle_recovery_pending, self._throttle_recovery_in_flight = False, False
-            self._throttle_recovery_token += 1
-            self._bump_recovery_gen_locked()
+        reset_limiter_state(self)
 
     def seed_hour_view_buckets(self, buckets: Sequence[Sequence[int]], *, now_wall: float | None = None) -> None:
         seed_limiter_hour_buckets(self, buckets, now_wall=now_wall)

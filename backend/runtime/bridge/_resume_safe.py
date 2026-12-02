@@ -243,11 +243,12 @@ def activate_stale_resume_on_event(ctx: BridgeContext, *, trigger: str, now_ts: 
         rt.observe_only_home_seen = False
         rt.observe_only_home_seen_mono = 0.0
     ctx.last_buildings_fetched = False
-    ctx.page_limiter.activate_resume_ramp(
-        duration_seconds=RESUME_RAMP_DURATION_SECONDS,
-        max_views_per_minute=RESUME_RAMP_MAX_VIEWS_PER_MINUTE,
-        min_gap_seconds=RESUME_RAMP_MIN_GAP_SECONDS,
-    )
+    if not bool(ctx.strategy_config.full_boost_enabled):
+        ctx.page_limiter.activate_resume_ramp(
+            duration_seconds=RESUME_RAMP_DURATION_SECONDS,
+            max_views_per_minute=RESUME_RAMP_MAX_VIEWS_PER_MINUTE,
+            min_gap_seconds=RESUME_RAMP_MIN_GAP_SECONDS,
+        )
     _LOGGER.info("[RESUME-SAFE] Armed observe-only Tick 1 & 10m page ramp (%s, stop_age=%.0fs)", trigger, stop_age)
     return True
 

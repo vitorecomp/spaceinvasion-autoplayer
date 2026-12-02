@@ -74,15 +74,18 @@ def pick_due_worker_sweep_mode_locked(
         return "home" if now_ts >= safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0) else None
     if not bool(cfg.allow_galaxy_scan):
         return None
-    held, _rem = is_post_gate_sweep_hold_active(ctx, now_ts=now_ts)
-    if (
-        held
-        or is_ctx_gate_probation_active(ctx, now_ts=now_ts)
-        or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts)
-        or has_open_hostile_alert_for_ctx(ctx, now_ts=now_ts)[0]
-        or is_auto_sweep_gate_view_braked(ctx)[0]
-    ):
+    boost = bool(cfg.full_boost_enabled)
+    if has_open_hostile_alert_for_ctx(ctx, now_ts=now_ts)[0]:
         return None
+    if not boost:
+        held, _rem = is_post_gate_sweep_hold_active(ctx, now_ts=now_ts)
+        if (
+            held
+            or is_ctx_gate_probation_active(ctx, now_ts=now_ts)
+            or is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=now_ts)
+            or is_auto_sweep_gate_view_braked(ctx)[0]
+        ):
+            return None
     if not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
         next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
         if now_ts >= next_s0_due:
@@ -95,13 +98,15 @@ def pick_due_worker_sweep_mode_locked(
         home_runs_day > 0
         and now_ts >= next_home_due
         and not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
-        and not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0]
+        and (boost or not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0])
         and has_stale_home_systems_locked(
             ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
         )
     ):
         return "home"
-    block_iv_s = max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
+    block_iv_s = (
+        0.0 if boost else max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
+    )
     last_done_ts = safe_api_float(sw_state.get("last_sweep_completed_ts"), 0.0)
     if block_iv_s > 0.0 and last_done_ts > 0.0 and (now_ts - last_done_ts) < block_iv_s:
         return None
@@ -113,10 +118,10 @@ def pick_due_worker_sweep_mode_locked(
         or (overdue_only and not has_overdue_strategic_sweep_locked(ctx, sw_state, now_ts=now_ts))
     ):
         return None
-    min_iv_s = max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
+    min_iv_s = 60.0 if boost else max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
     next_strat_due = safe_api_float(sw_state.get("next_strategic_sweep_due_ts"), 0.0)
     last_strat_ts = safe_api_float(sw_state.get("last_strategic_sweep_ts"), 0.0)
-    if now_ts < next_strat_due or (last_strat_ts > 0.0 and (now_ts - last_strat_ts) < min_iv_s):
+    if (not boost and now_ts < next_strat_due) or (last_strat_ts > 0.0 and (now_ts - last_strat_ts) < min_iv_s):
         return None
     plan_st = query_strategic_plan_for_ctx(ctx, now_ts=now_ts, budget_override=min(budget, rem_t))
     return "strategic" if safe_api_int(plan_st.get("due_count"), 0) > 0 else None

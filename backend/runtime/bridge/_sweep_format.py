@@ -174,6 +174,8 @@ def check_sweep_view_price_deferral(
 ) -> tuple[bool, str]:
     """Return `(True, reason)` when `400 * view_price_res(h)` exceeds newly discovered sweep value."""
     _ = default_minutes
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return False, ""
     src = sweep_view_price_source(ctx)
     info = evaluate_sweep_age_floor(src, ctx.strategy_config, now_ts=now_ts)
     floor_mins = max(60, safe_api_int(info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES))
@@ -241,11 +243,12 @@ def sweep_value_decision_for_ctx(
     """Build operator-facing live `sweep-value` status and pause reason for `/bot_status` and logs."""
     eff_now = float(now_ts) if now_ts is not None else time.time()
     cfg = ctx.strategy_config
+    boost = bool(cfg.full_boost_enabled)
     cleared_ts = get_last_gate_cleared_ts(ctx)
     prob_rem = post_gate_sweep_cooldown_remaining(ctx, last_gate_cleared_ts=cleared_ts, now_ts=eff_now)
-    quiet_active = is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
+    quiet_active = (not boost) and is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
     views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts, mem_only=mem_only)
-    gate_braked = views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
+    gate_braked = (not boost) and views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
     backlog = sweep_debris_backlog_status_for_ctx(
         ctx, mem_only=mem_only, use_cached_inputs=use_cached_inputs, now_ts=eff_now
     )
@@ -262,12 +265,16 @@ def sweep_value_decision_for_ctx(
     rubble_on = bool(age_info.get("rubble_event_active"))
     floor_min = safe_api_int(age_info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES)
     eff_max_age_min = max(floor_min, safe_api_int(age_info.get("effective_max_age_minutes"), floor_min))
-    vp_deferred, vp_reason = should_defer_sweep_by_view_price(
-        src,
-        cfg,
-        block_systems=400,
-        base_max_age_minutes=max(60, floor_min),
-        now_ts=eff_now,
+    vp_deferred, vp_reason = (
+        (False, "")
+        if boost
+        else should_defer_sweep_by_view_price(
+            src,
+            cfg,
+            block_systems=400,
+            base_max_age_minutes=max(60, floor_min),
+            now_ts=eff_now,
+        )
     )
 
     if not bool(cfg.allow_galaxy_scan):

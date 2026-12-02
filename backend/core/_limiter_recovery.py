@@ -32,6 +32,7 @@ class _RecoveryLimiterHost(Protocol):
     _throttle_recovery_generation: int
     _hour_views: deque[tuple[float, int]]
     _hour_views_total: int
+    _total_views: int
     _views: deque[float]
     _cautious_overhead: int
     _cautious_until: float
@@ -49,6 +50,7 @@ class _RecoveryLimiterHost(Protocol):
     def _prune_and_now_locked(self) -> float: ...
     def _effective_cap(self, priority: str, *, now: float | None = None) -> int: ...
     def _compute_target_gap(self, delay_range: tuple[float, float] | None, *, cautious: bool = False) -> float: ...
+    def _bump_recovery_gen_locked(self) -> None: ...
 
 
 def activate_limiter_resume_ramp(
@@ -76,6 +78,27 @@ def limiter_resume_ramp_remaining(limiter: _RecoveryLimiterHost) -> float:
     """Return remaining seconds inside `limiter`'s active post-resume slow ramp."""
     with limiter._recovery_cond:
         return max(0.0, float(limiter._resume_ramp_until) - float(limiter._clock()))
+
+
+def clear_limiter_cautious_and_resume_ramp(limiter: _RecoveryLimiterHost) -> None:
+    """Clear post-resume ramp and cautious startup penalties without touching server HTTP 429 cooldowns."""
+    with limiter._recovery_cond:
+        limiter._resume_ramp_until = 0.0
+        limiter._cautious_until = 0.0
+        limiter._cautious_overhead = 0
+
+
+def reset_limiter_state(limiter: _RecoveryLimiterHost) -> None:
+    """Clear all counters, cooldowns, and recovery state on `limiter`."""
+    with limiter._recovery_cond:
+        limiter._views.clear()
+        limiter._hour_views.clear()
+        limiter._hour_views_total, limiter._total_views = 0, 0
+        limiter._last_view_at, limiter._rate_limit_until, limiter._rate_limit_hits = None, 0.0, 0
+        limiter._cautious_until, limiter._cautious_overhead, limiter._resume_ramp_until = 0.0, 0, 0.0
+        limiter._throttle_recovery_pending, limiter._throttle_recovery_in_flight = False, False
+        limiter._throttle_recovery_token += 1
+        limiter._bump_recovery_gen_locked()
 
 
 _P0_LIMITER_EXEMPT: ContextVar[bool] = ContextVar("p0_limiter_exempt", default=False)
@@ -313,6 +336,7 @@ __all__ = [
     "activate_limiter_resume_ramp",
     "begin_limiter_recovery_or_wait",
     "clamp_limiter_acquire_wait",
+    "clear_limiter_cautious_and_resume_ramp",
     "compute_limiter_acquire_step",
     "compute_limiter_effective_cap",
     "finish_limiter_recovery",
@@ -321,6 +345,7 @@ __all__ = [
     "limiter_stats",
     "p0_limiter_exempt_scope",
     "raise_limiter_acquire_timeout",
+    "reset_limiter_state",
     "seed_limiter_hour_buckets",
     "timed_limiter_sleep",
     "wait_limiter_recovery_in_flight",

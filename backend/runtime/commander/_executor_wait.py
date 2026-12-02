@@ -139,6 +139,7 @@ def finalize_tick_actions(
         last_gate_cleared_ts=last_gate_cleared_ts,
         api_boot_ts=api_boot_ts,
         now_ts=eff_now,
+        full_boost=bool(cfg.full_boost_enabled),
     )
     stale_chosen = filter_actions_for_stale_resume(
         prob_chosen, observe_only=eff_obs_only, awaiting_fresh_plan=eff_await_plan

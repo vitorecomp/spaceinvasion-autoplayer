@@ -489,6 +489,46 @@
   color: var(--mint);
 }
 
+.full-boost-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 0.86rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.05em;
+  border: 1px solid var(--line-mid);
+  border-radius: var(--radius);
+  background: var(--bg-panel-alt);
+  color: var(--ink);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.full-boost-pill:hover:not(:disabled) {
+  border-color: var(--mint);
+  background: var(--surface-mint-tint);
+  color: var(--mint);
+}
+
+.full-boost-pill.is-active {
+  border-color: var(--mint-hover);
+  background: var(--mint);
+  color: var(--mint-ink);
+}
+
+.full-boost-pill.is-active:hover:not(:disabled) {
+  border-color: var(--mint-hover);
+  background: var(--mint-hover);
+  color: var(--mint-ink);
+}
+
+.full-boost-pill:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 .scan-toggle-pill {
   display: inline-flex;
   align-items: center;

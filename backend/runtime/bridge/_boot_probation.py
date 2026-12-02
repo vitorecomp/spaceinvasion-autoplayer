@@ -110,7 +110,11 @@ def resolve_boot_elapsed_seconds(ctx: BridgeContext, *, now_ts: float | None = N
 
 def is_boot_probation_active(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:
     """Return True when `ctx` is inside the 10-minute post-`api_boot` probation window."""
-    if ctx.bot_control.get("captcha_blocked") or ctx.bot_control.get("login_blocked"):
+    if (
+        bool(ctx.strategy_config.full_boost_enabled)
+        or ctx.bot_control.get("captcha_blocked")
+        or ctx.bot_control.get("login_blocked")
+    ):
         return False
     boot_ts = get_api_boot_ts(ctx)
     if boot_ts <= 0.0:
