@@ -172,6 +172,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "teleporter_pair_auto",
     "browser_fresh_login_on_restart",
     "browser_restart_in_quiet_hours",
+    "operator_alerts_enabled",
 )
 
 

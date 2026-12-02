@@ -26,7 +26,10 @@ from backend.runtime.bridge._loss_alert_format import (
     parse_stolen_breakdown,
     resolve_escape_context,
 )
-from backend.runtime.bridge._operator_alerts_dispatch import dispatch_operator_alert_message
+from backend.runtime.bridge._operator_alerts_dispatch import (
+    dispatch_operator_alert_message,
+    is_operator_alerts_enabled,
+)
 from backend.runtime.bridge._operator_alerts_hostile_mode import resolve_operator_alert_hostile_mode
 from backend.runtime.webhook_sender import load_alert_webhook_config
 
@@ -173,6 +176,30 @@ def _emit_attack_loss_telemetry(
         _LOGGER.warning("Failed recording attack_loss runtime_event/notification", exc_info=True)
 
 
+def _maybe_dispatch_loss_webhook(
+    ctx: BridgeContext,
+    *,
+    loot_unknown: bool,
+    above_threshold: bool,
+    title: str,
+    body: str,
+) -> int:
+    if not is_operator_alerts_enabled(ctx):
+        return 0
+    mode = resolve_operator_alert_hostile_mode(ctx.strategy_config)
+    if mode == "off" or not (loot_unknown or above_threshold):
+        return 0
+    url, fmt = load_alert_webhook_config()
+    if not url:
+        return 0
+    from backend.runtime.bridge.operator_alerts import _get_rt, _now_ts
+
+    dispatch_operator_alert_message(
+        ctx, _get_rt(ctx), now_ts_fn=_now_ts, url=url, fmt=fmt, title=title, message=body, priority="low"
+    )
+    return 1
+
+
 def notify_defense_battle_loss_report(
     ctx: BridgeContext,
     *,
@@ -261,18 +288,9 @@ def notify_defense_battle_loss_report(
         eff_now=eff_now,
     )
 
-    mode = resolve_operator_alert_hostile_mode(ctx.strategy_config)
-    if mode == "off" or not (loot_unknown or above_threshold):
-        return 0
-    url, fmt = load_alert_webhook_config()
-    if not url:
-        return 0
-    from backend.runtime.bridge.operator_alerts import _get_rt, _now_ts
-
-    dispatch_operator_alert_message(
-        ctx, _get_rt(ctx), now_ts_fn=_now_ts, url=url, fmt=fmt, title=title, message=body, priority="low"
+    return _maybe_dispatch_loss_webhook(
+        ctx, loot_unknown=loot_unknown, above_threshold=above_threshold, title=title, body=body
     )
-    return 1
 
 
 __all__ = ["EVENT_ATTACK_LOSS", "NOTIF_CATEGORY_ATTACK_LOSS", "notify_defense_battle_loss_report"]

@@ -711,6 +711,7 @@ export interface StrategyConfigData {
   browser_restart_interval_hours?: number;
   browser_fresh_login_on_restart?: boolean;
   browser_restart_in_quiet_hours?: boolean;
+  operator_alerts_enabled?: boolean;
   operator_alert_repeat_minutes?: number;
   operator_alert_idle_minutes?: number;
   operator_alert_hostile_mode?: string;
@@ -1557,6 +1558,8 @@ export interface HealthPayload {
 
 export interface OperatorAlertsStatusData {
   configured?: boolean;
+  enabled?: boolean;
+  active?: boolean;
   format?: "json" | "ntfy" | string;
   last_sent_ts?: number | null;
   last_error?: string | null;
@@ -4242,6 +4245,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "unit": "views/min"
         },
         {
+          "key": "operator_alerts_enabled",
+          "id": "cfg-operator_alerts_enabled",
+          "title": "Enable Outbound Operator Alert Webhooks",
+          "boundsLabel": "default: on · on | off",
+          "description": "Controls whether any outbound webhook POSTs (gate, idle, recovery, hostile fleet, defense loss, speed-bonus, special-event, or test alerts) are sent to SPACEINVASION_ALERT_WEBHOOK_URL. Turn Off from the Config console to halt all outbound webhook requests immediately without editing .env or restarting containers. Internal console notifications and PostgreSQL runtime_events remain active, and switching autonomy profiles never re-enables webhooks silently. Boolean toggle.",
+          "control": "checkbox",
+          "defaultValue": true
+        },
+        {
           "key": "operator_alert_repeat_minutes",
           "id": "cfg-operator_alert_repeat_minutes",
           "title": "Operator Alert Gate Reminder Interval (min)",
@@ -4839,6 +4851,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "max_actions_per_hour",
     "tick_build_streak_max",
     "page_view_limit_per_minute",
+    "operator_alerts_enabled",
     "operator_alert_repeat_minutes",
     "operator_alert_idle_minutes",
     "operator_alert_hostile_mode",
@@ -4923,6 +4936,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "teleporter_pair_auto",
     "allow_fleetsave",
     "starbase_standing_save_enabled",
+    "operator_alerts_enabled",
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",

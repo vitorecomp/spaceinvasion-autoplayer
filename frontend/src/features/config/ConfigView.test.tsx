@@ -477,4 +477,90 @@ describe("ConfigView dirty guards, mid-save poll protection, rate-limit resilien
       expect(container.querySelector("#feedback-banner")?.textContent).toContain("Test alert sent via ntfy webhook");
     });
   });
+
+  it("toggles operator_alerts_enabled via one-click kill-switch button and disables test alert button", async () => {
+    let serverDash = createBaseDashboard({
+      operator_alerts: {
+        configured: true,
+        enabled: true,
+        active: true,
+        format: "ntfy",
+        last_sent_ts: null,
+        last_error: null,
+      },
+    });
+
+    const { postedCommands } = installMockFetch({
+      getDashboard: () => serverDash,
+      onCommand: (body) => {
+        if (body.command === "update_config") {
+          const nextCfg = { ...serverDash.config, ...(body.config || {}) };
+          const enabled = nextCfg.operator_alerts_enabled !== false;
+          const prevAlerts = serverDash.operator_alerts ?? {
+            configured: true,
+            format: "ntfy",
+            last_sent_ts: null,
+            last_error: null,
+          };
+          serverDash = createBaseDashboard({
+            config: nextCfg,
+            operator_alerts: {
+              ...prevAlerts,
+              enabled,
+              active: Boolean(prevAlerts.configured) && enabled,
+            },
+          });
+          return { ok: true, command: "update_config", config: nextCfg };
+        }
+        return undefined;
+      },
+    });
+
+    const { container } = render(
+      <ConsoleProvider>
+        <AppSidebar />
+        <AppHeader />
+        <FeedbackBanner />
+        <TestSyncTrigger />
+        <ConfigView />
+      </ConsoleProvider>
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("#btn-toggle-operator-alerts")?.textContent?.trim()).toBe(
+        "Stop webhook alerts"
+      );
+      expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("CONFIGURED");
+    });
+    expect((container.querySelector("#btn-test-operator-alert") as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(container.querySelector("#btn-toggle-operator-alerts")!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) =>
+            c.command === "update_config" &&
+            (c.config as Record<string, unknown> | undefined)?.operator_alerts_enabled === false
+        )
+      ).toBe(true);
+      expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("DISABLED");
+      expect(container.querySelector("#cfg-operator-alerts-status")?.textContent).toContain("disabled in config");
+      expect(container.querySelector("#btn-toggle-operator-alerts")?.textContent?.trim()).toBe(
+        "Enable webhook alerts"
+      );
+    });
+    expect((container.querySelector("#btn-test-operator-alert") as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(container.querySelector("#btn-toggle-operator-alerts")!);
+    await waitFor(() => {
+      expect(
+        postedCommands.some(
+          (c) =>
+            c.command === "update_config" &&
+            (c.config as Record<string, unknown> | undefined)?.operator_alerts_enabled === true
+        )
+      ).toBe(true);
+      expect(container.querySelector("#badge-operator-alerts")?.textContent?.trim()).toBe("CONFIGURED");
+    });
+  });
 });

@@ -17,7 +17,9 @@
   "message": "Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL).",
   "ok": true,
   "operator_alerts": {
+   "active": false,
    "configured": false,
+   "enabled": true,
    "format": "json",
    "last_error": null,
    "last_sent_ts": null

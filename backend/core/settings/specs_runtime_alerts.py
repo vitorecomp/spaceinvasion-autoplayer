@@ -6,6 +6,24 @@ from backend.core.settings.schema import VALID_OPERATOR_ALERT_HOSTILE_MODES, Set
 
 OPERATOR_ALERT_SPECS: tuple[SettingSpec, ...] = (
     SettingSpec(
+        key="operator_alerts_enabled",
+        title="Enable Outbound Operator Alert Webhooks",
+        group="runtime",
+        kind="bool",
+        default=True,
+        control="checkbox",
+        bounds_label="default: on · on | off",
+        summary="Master kill-switch for all outbound operator webhook POSTs (zero HTTP alerts when off; console notifications stay active).",
+        mechanics_help=(
+            "Controls whether any outbound webhook POSTs (gate, idle, recovery, hostile fleet, "
+            "defense loss, speed-bonus, special-event, or test alerts) are sent to "
+            "SPACEINVASION_ALERT_WEBHOOK_URL. Turn Off from the Config console to halt all outbound "
+            "webhook requests immediately without editing .env or restarting containers. Internal "
+            "console notifications and PostgreSQL runtime_events remain active, and switching "
+            "autonomy profiles never re-enables webhooks silently. Boolean toggle."
+        ),
+    ),
+    SettingSpec(
         key="operator_alert_repeat_minutes",
         title="Operator Alert Gate Reminder Interval (min)",
         group="runtime",

@@ -71,6 +71,8 @@ class OperatorAlertsStatusData:
     """Non-secret incoming webhook configuration and delivery status."""
 
     configured: bool = field(default=False, metadata=OPT)
+    enabled: bool = field(default=True, metadata=OPT)
+    active: bool = field(default=False, metadata=OPT)
     format: Literal["json", "ntfy"] | str = field(default="json", metadata=OPT)
     last_sent_ts: float | None = field(default=None, metadata=OPT)
     last_error: str | None = field(default=None, metadata=OPT)
