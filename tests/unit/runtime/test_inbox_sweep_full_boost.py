@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 import logging
 from pathlib import Path
-import time
 from unittest.mock import patch
 
 from backend.core.config import StrategyConfig
@@ -217,6 +216,18 @@ def test_scheduled_due_and_daily_caps_with_full_boost_and_backlog() -> None:
     )
     assert compute_inbox_sweep_backlog(active_state, unread_messages={"fleet": 10}, delete_personal=False) == 120
 
+    # Inactive post-sweep clamping prevents stale pre-sweep unread from causing post-completion spin,
+    # while a newer GameState (state_ts > last_slice_ts) re-triggers cleanly.
+    finished = InboxSweepRunState(
+        day_utc=today,
+        done_day_utc=today,
+        active=False,
+        folder_totals={"spio": 0, "battle": 0, "fleet": 0},
+        last_slice_ts=_BASE_TS,
+    )
+    assert compute_inbox_sweep_backlog(finished, unread_messages={"fleet": 3792}, state_ts=_BASE_TS - 30.0) == 0
+    assert compute_inbox_sweep_backlog(finished, unread_messages={"fleet": 5}, state_ts=_BASE_TS + 30.0) == 5
+
 
 def test_full_boost_sweeps_multiple_pages_bypasses_daily_done_and_yields_to_safety(tmp_path: Path, pg_dsn: str) -> None:
     """Multi-page Full Boost slice drains capped backlog immediately and yields to P0 hostile alert or watch stale."""
@@ -306,7 +317,8 @@ def test_full_boost_sweeps_multiple_pages_bypasses_daily_done_and_yields_to_safe
         bridge.state_cache.record_state(live_st, fetched_home=True)
 
         # /bot_status reports due=True ('boost_backlog') despite done_day_utc == today and hour 16 < 20
-        sw_status = bridge.get_bot_control()["inbox_sweep"]
+        with patch("time.time", side_effect=lambda: clock["wall"]):
+            sw_status = bridge.get_bot_control()["inbox_sweep"]
         assert sw_status["due"] is True
         assert sw_status["reason"] == "boost_backlog"
 
@@ -324,6 +336,22 @@ def test_full_boost_sweeps_multiple_pages_bypasses_daily_done_and_yields_to_safe
         assert res["reason"] == "completed"
         assert res["deleted"] == 3
         assert rows_fleet == []
+
+        # Immediately quiescent without needing a fresh internalHome poll!
+        assert bridge.ctx.last_state is not None
+        assert bridge.ctx.last_state.unread_messages.get("fleet") == 0
+        with patch("time.time", side_effect=lambda: clock["wall"]):
+            sw_after = bridge.get_bot_control()["inbox_sweep"]
+        assert sw_after["due"] is False
+        assert sw_after["reason"] == "already_done_today"
+
+        # New unread mail on a newer GameState re-triggers Full Boost backlog sweep cleanly
+        clock["wall"] += 120.0
+        bridge.state_cache.record_state(_sample_state(ts=clock["wall"], unread={"fleet": 2}), fetched_home=True)
+        with patch("time.time", side_effect=lambda: clock["wall"]):
+            sw_new = bridge.get_bot_control()["inbox_sweep"]
+        assert sw_new["due"] is True
+        assert sw_new["reason"] == "boost_backlog"
 
         # Yield immediately on P0 hostile alert even with Full Boost ON
         hostile_st = _sample_state(
@@ -493,6 +521,7 @@ def test_open_page_delete_runs_after_slow_expand_exhausts_slice_timer(tmp_path: 
             },
         ]
         trigger_hostile_during_expand["active"] = True
+        clock["wall"] += 60.0
         st2 = _sample_state(ts=clock["wall"], unread={"battle": 2})
         res2 = bridge.intel_sync.inbox_sweep_locked(
             cli,

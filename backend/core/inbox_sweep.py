@@ -216,14 +216,26 @@ def compute_inbox_sweep_backlog(
     *,
     unread_messages: Mapping[str, int] | None,
     delete_personal: bool = False,
+    state_ts: float = 0.0,
 ) -> int:
     """Return live unread backlog across sweepable folders (`max` with persisted remaining when active)."""
     tracked = _sweep_tracked_folders(delete_personal)
-    live_unread = (
-        sum(max(0, coerce_int(v, 0)) for f, v in unread_messages.items() if str(f).strip().lower() in tracked)
-        if isinstance(unread_messages, Mapping)
-        else 0
+    clamp_stale = (
+        (not sweep_state.active)
+        and sweep_state.last_slice_ts > 0.0
+        and float(state_ts) >= 0.0
+        and sweep_state.last_slice_ts >= float(state_ts)
     )
+    live_unread = 0
+    if isinstance(unread_messages, Mapping):
+        for raw_f, raw_v in unread_messages.items():
+            f = str(raw_f).strip().lower()
+            if f not in tracked:
+                continue
+            val = max(0, coerce_int(raw_v, 0))
+            if clamp_stale and f in sweep_state.folder_totals:
+                val = min(val, max(0, int(sweep_state.folder_totals[f])))
+            live_unread += val
     if sweep_state.active:
         return max(live_unread, compute_remaining_sweep_messages(sweep_state, delete_personal=delete_personal))
     return live_unread

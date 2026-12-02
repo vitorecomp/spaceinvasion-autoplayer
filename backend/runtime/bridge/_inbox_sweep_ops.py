@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 import logging
 import re
 import threading
@@ -80,10 +81,12 @@ def resolve_inbox_sweep_backlog_count(
     """Resolve live unread + active persisted sweep backlog count for `ctx`."""
     eff_state = state if state is not None else ctx.last_state
     unread = eff_state.unread_messages if eff_state is not None else None
+    state_ts = max(0.0, float(eff_state.timestamp)) if eff_state is not None else 0.0
     return compute_inbox_sweep_backlog(
         sweep_state,
         unread_messages=unread,
         delete_personal=bool(ctx.strategy_config.inbox_sweep_delete_personal),
+        state_ts=state_ts,
     )
 
 
@@ -158,15 +161,47 @@ def page_known_complete_ids(ctx: BridgeContext, folder: str, msgs: Sequence[Inbo
     return fn(folder_type=folder)
 
 
+def _sync_ctx_unread_messages(ctx: BridgeContext, observed_unread: Mapping[str, int]) -> None:
+    if not observed_unread:
+        return
+    with ctx.state_lock:
+        if not isinstance(ctx.last_state, GameState):
+            return
+        merged = dict(ctx.last_state.unread_messages or {})
+        changed = False
+        for ft, uc in observed_unread.items():
+            val = max(0, int(uc))
+            if merged.get(ft) != val:
+                merged[ft] = val
+                changed = True
+        if changed:
+            was_recorded = ctx.last_state is ctx.last_recorded_state_obj
+            ctx.last_state = replace(ctx.last_state, unread_messages=merged)
+            if was_recorded:
+                ctx.last_recorded_state_obj = ctx.last_state
+
+
 def update_folder_totals_from_html(
-    run_state: InboxSweepRunState, html: str, pager: InboxPagerInfo, folder: str
+    run_state: InboxSweepRunState,
+    html: str,
+    pager: InboxPagerInfo,
+    folder: str,
+    *,
+    ctx: BridgeContext | None = None,
 ) -> None:
-    """Update `run_state.folder_totals` from header counters in `html` and `pager`."""
-    for ft, _href, _uc, tot in extract_message_folder_links(html):
+    """Update `run_state.folder_totals` and optionally `ctx.last_state.unread_messages` from HTML counters."""
+    observed_unread: dict[str, int] = {}
+    for ft, _href, uc, tot in extract_message_folder_links(html):
         if ft:
             run_state.folder_totals[ft] = max(0, int(tot))
+            observed_unread[ft] = max(0, int(uc))
     if pager.total_count is not None:
-        run_state.folder_totals[folder] = max(0, int(pager.total_count))
+        tot_val = max(0, int(pager.total_count))
+        run_state.folder_totals[folder] = tot_val
+        if tot_val == 0:
+            observed_unread[folder] = 0
+    if ctx is not None and observed_unread:
+        _sync_ctx_unread_messages(ctx, observed_unread)
 
 
 def advance_folder_cursor(
@@ -177,10 +212,11 @@ def advance_folder_cursor(
     pager: InboxPagerInfo,
     folder: str,
     own_coords: set[str],
+    ctx: BridgeContext | None = None,
 ) -> None:
     """Advance `run_state` folder index / `start` offset after ingest and optional deletion."""
     post_pager = parse_inbox_pager_info(post_html, folder_type=folder, default_start=run_state.current_start)
-    update_folder_totals_from_html(run_state, post_html, post_pager, folder)
+    update_folder_totals_from_html(run_state, post_html, post_pager, folder, ctx=ctx)
     post_msgs = parse_inbox_messages_html(post_html, folder_type=folder, exclude_coords=own_coords)
     tot_now = post_pager.total_count
     if tot_now == 0 or (not post_msgs and run_state.current_start == 0 and post_pager.next_start is None):
@@ -249,7 +285,7 @@ def delete_current_page_from_open_dom(
     ]
     if not stored_on_page:
         advance_folder_cursor(
-            run_state, deleted_now=0, post_html=dom_html, pager=pager, folder=folder, own_coords=own_coords
+            run_state, deleted_now=0, post_html=dom_html, pager=pager, folder=folder, own_coords=own_coords, ctx=ctx
         )
         return True
 
@@ -289,7 +325,13 @@ def delete_current_page_from_open_dom(
     post_eff = post_del_html or dom_html
     record_inbox_folder_totals_from_html(ctx, post_eff)
     advance_folder_cursor(
-        run_state, deleted_now=deleted_now, post_html=post_eff, pager=pager, folder=folder, own_coords=own_coords
+        run_state,
+        deleted_now=deleted_now,
+        post_html=post_eff,
+        pager=pager,
+        folder=folder,
+        own_coords=own_coords,
+        ctx=ctx,
     )
     return True
 

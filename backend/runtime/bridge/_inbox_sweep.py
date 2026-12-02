@@ -86,7 +86,7 @@ def _sweep_one_folder_page(
     pages_used = open_cnt
     pager = parse_inbox_pager_info(html, folder_type=folder, default_start=run_state.current_start)
     record_inbox_folder_totals_from_html(ctx, html)
-    update_folder_totals_from_html(run_state, html, pager, folder)
+    update_folder_totals_from_html(run_state, html, pager, folder, ctx=ctx)
     if folder not in run_state.folders_touched:
         run_state.folders_touched.append(folder)
 
@@ -125,7 +125,13 @@ def _sweep_one_folder_page(
         if has_unexpanded_pending_rows(ctx, folder, eff_post_html, own_coords=own_coords):
             return False, False, pages_used
         advance_folder_cursor(
-            run_state, deleted_now=0, post_html=eff_post_html, pager=pager, folder=folder, own_coords=own_coords
+            run_state,
+            deleted_now=0,
+            post_html=eff_post_html,
+            pager=pager,
+            folder=folder,
+            own_coords=own_coords,
+            ctx=ctx,
         )
         return True, True, pages_used
 
