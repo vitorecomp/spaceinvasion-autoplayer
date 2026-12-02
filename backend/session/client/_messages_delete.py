@@ -12,6 +12,7 @@ from selenium.webdriver.common.by import By
 from backend.core.page_timing import begin_page_load, dom_ipc_scope, page_nav_trigger_scope
 from backend.session.client import _messages_delete_dom as _del_dom
 from backend.session.client._messages_batch import run_delete_messages_batch, wait_post_delete_html
+from backend.session.client._messages_delete_inverted import click_inverted_select_all_legacy
 from backend.session.client._messages_dom import click_with_scroll_retry, first_visible_element
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike, client_monotonic
 from backend.session.client._state import ClientSessionState
@@ -168,14 +169,11 @@ def _click_checkboxes_fallback_scan(
         all_ids = tuple(mid for _cb, _nm, mid in row_items if mid) or tuple(sorted(clean_ids))
         return len(row_items), 0, all_ids, ""
 
-    matched = 0
-    single_clicks = 0
-    checked_ids: list[str] = []
+    matched, single_clicks, checked_ids = 0, 0, []
     for cb, cb_name, mid in row_items:
-        try:
+        is_sel = False
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             is_sel = cb.is_selected()
-        except SELENIUM_NAV_ERRORS:
-            is_sel = False
         if is_sel:
             matched += 1
             if mid:
@@ -221,28 +219,26 @@ def _click_checkboxes_for_delete(
     )
     html_rows = _del_dom.collect_html_row_checkboxes(current_html)
     if all_on_page_persisted:
-        fast_all = _click_select_all_fast(
-            driver,
-            form,
-            clean_ids=clean_ids,
-            html_rows=html_rows,
-            deadline_mono=deadline_mono,
-            now_fn=now_fn,
-        )
-        if fast_all is not None:
+        if (
+            fast_all := _click_select_all_fast(
+                driver, form, clean_ids=clean_ids, html_rows=html_rows, deadline_mono=deadline_mono, now_fn=now_fn
+            )
+        ) is not None:
             return fast_all
     elif clean_ids and html_rows:
-        fast_partial = _click_html_targets_partial(
-            driver,
-            form,
-            clean_ids=clean_ids,
-            html_rows=html_rows,
-            click_cap=click_cap,
-            deadline_mono=click_deadline,
-            now_fn=now_fn,
-        )
-        if fast_partial is not None:
-            return fast_partial
+        for fn in (click_inverted_select_all_legacy, _click_html_targets_partial):
+            if (
+                res := fn(
+                    driver,
+                    form,
+                    clean_ids=clean_ids,
+                    html_rows=html_rows,
+                    click_cap=click_cap,
+                    deadline_mono=click_deadline,
+                    now_fn=now_fn,
+                )
+            ) is not None:
+                return res
     return _click_checkboxes_fallback_scan(
         driver,
         form,

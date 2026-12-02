@@ -1340,3 +1340,303 @@ def test_batched_messages_ipc_fast_paths_and_read_link_break() -> None:
     merged = cli_r.expand_collapsed_messages_on_page(folder_type="fleet", max_fetches=4)
     assert merged is not None
     assert l_702.click_count == 1 and l_704.click_count == 0
+
+
+def _build_inverted_test_page(
+    row_specs: Sequence[tuple[str, str]],
+    *,
+    stuck_names: set[str] | None = None,
+    include_select_all: bool = True,
+) -> tuple[_FakeMessageDriver, _FakeWebElement | None, dict[str, _FakeWebElement], _FakeWebElement, _FakeWebElement]:
+    stuck = stuck_names or set()
+    rows_html = "".join(f'<tr><td><input type="checkbox" name="{nm}" value="1"></td></tr>' for nm, _mid in row_specs)
+    sa_html = '<input type="checkbox" name="checkTop" class="js-msg-all-top" value="1">' if include_select_all else ""
+    html = (
+        f'<html><body><form name="messages">{sa_html}'
+        '<select name="todo_top"><option value="READ">Mark read</option><option value="DELETED">Delete</option></select>'
+        '<input type="submit" name="todoTopGo" value="Proceed">'
+        f"<table>{rows_html}</table></form></body></html>"
+    )
+    drv = _FakeMessageDriver(html)
+    row_cbs: dict[str, _FakeWebElement] = {}
+    for nm, _mid in row_specs:
+        if nm in stuck:
+            cb = _FakeWebElement(
+                "input",
+                attrs={"type": "checkbox", "name": nm, "value": "1"},
+                on_click=lambda el: setattr(el, "_selected", True),
+            )
+        else:
+            cb = _FakeWebElement("input", attrs={"type": "checkbox", "name": nm, "value": "1"})
+        row_cbs[nm] = cb
+
+    cb_top: _FakeWebElement | None = None
+    if include_select_all:
+
+        def _toggle_all(el: _FakeWebElement) -> None:
+            el._selected = not el._selected
+            for rcb in row_cbs.values():
+                rcb._selected = el._selected
+
+        cb_top = _FakeWebElement(
+            "input",
+            attrs={"type": "checkbox", "name": "checkTop", "class": "js-msg-all-top", "value": "1"},
+            on_click=_toggle_all,
+        )
+
+    sel_top = _FakeWebElement(
+        "select", attrs={"name": "todo_top"}, options=[("READ", "Mark read"), ("DELETED", "Delete")]
+    )
+    submitted_checked: list[list[str]] = []
+
+    def _on_submit(_el: _FakeWebElement) -> None:
+        checked_names = [nm for nm, rcb in row_cbs.items() if rcb.is_selected()]
+        submitted_checked.append(checked_names)
+        rem_html = "".join(
+            f'<tr><td><input type="checkbox" name="{nm}" value="1"></td></tr>'
+            for nm, _mid in row_specs
+            if nm not in checked_names
+        )
+        drv.set_main_html(f'<html><body><form name="messages"><table>{rem_html}</table></form></body></html>')
+
+    btn_top = _FakeWebElement(
+        "input", attrs={"type": "submit", "name": "todoTopGo", "value": "Proceed"}, on_click=_on_submit
+    )
+    children = ([cb_top] if cb_top is not None else []) + [sel_top, btn_top, *row_cbs.values()]
+    form = _FakeWebElement("form", attrs={"name": "messages"}, children=children)
+    drv.elements = [form, *children]
+    drv.submitted_checked = submitted_checked  # type: ignore[attr-defined]
+    return drv, cb_top, row_cbs, sel_top, btn_top
+
+
+def test_inverted_select_all_legacy_95_of_100_fail_closed_fallback_and_missing_id() -> None:
+    """Inverted select-all deletes 95/100 in 1+5 clicks, fail-closed aborts on stuck row, falls back cleanly, and keeps missing-ID rows."""
+    # 1) 100-row page: 95 persisted + 5 unstored -> inverted select-all (1 + 5 clicks), leaves 5 unstored untouched
+    specs_100 = [(f"check_{5000 + i}", str(5000 + i)) for i in range(100)]
+    persisted_95 = [str(5000 + i) for i in range(95)]
+    unstored_5 = [str(5000 + i) for i in range(95, 100)]
+    drv, cb_top, row_cbs, sel_top, btn_top = _build_inverted_test_page(specs_100)
+    assert cb_top is not None
+    cli = _make_client(drv)
+    ok, post_html = cli.delete_messages_on_current_page(persisted_95, all_on_page_persisted=False)
+    assert ok is True
+    assert cb_top.click_count == 1
+    assert btn_top.click_count == 1
+    assert sel_top.selected_value == "DELETED"
+    assert cli.last_delete_single_clicks == 5
+    assert set(cli.last_deleted_server_msg_ids) == set(persisted_95)
+    assert all(row_cbs[f"check_{mid}"].click_count == 0 for mid in persisted_95)
+    assert all(row_cbs[f"check_{mid}"].click_count == 1 for mid in unstored_5)
+    assert drv.submitted_checked == [[f"check_{mid}" for mid in persisted_95]]  # type: ignore[attr-defined]
+    assert all(f"check_{mid}" in post_html for mid in unstored_5)
+    assert all(f"check_{mid}" not in post_html for mid in persisted_95)
+
+    # 2) Fail-closed abort: if an unstored row refuses to uncheck, NEVER submit Proceed and delete 0
+    drv_ab, cb_top_ab, _cbs_ab, sel_ab, btn_ab = _build_inverted_test_page(specs_100, stuck_names={"check_5097"})
+    assert cb_top_ab is not None
+    cli_ab = _make_client(drv_ab)
+    ok_ab, _ = cli_ab.delete_messages_on_current_page(persisted_95, all_on_page_persisted=False)
+    assert ok_ab is False
+    assert btn_ab.click_count == 0
+    assert sel_ab.selected_value != "DELETED"
+    assert cli_ab.last_deleted_server_msg_ids == ()
+    assert cb_top_ab.is_selected() is False
+    assert any("inverted select_all aborted" in w for w in cli_ab.last_message_ui_warnings)
+
+    # 3a) Fallback to direct [:click_cap] when len(keep_ids) > click_cap (70 persisted + 30 unstored, cap=20)
+    persisted_70 = [str(5000 + i) for i in range(70)]
+    drv_fb1, cb_top_fb1, cbs_fb1, _sel1, btn_fb1 = _build_inverted_test_page(specs_100)
+    assert cb_top_fb1 is not None
+    cli_fb1 = _make_client(drv_fb1)
+    ok_fb1, _ = cli_fb1.delete_messages_on_current_page(
+        persisted_70, all_on_page_persisted=False, max_checkbox_clicks=20
+    )
+    assert ok_fb1 is True
+    assert cb_top_fb1.click_count == 0
+    assert btn_fb1.click_count == 1
+    assert cli_fb1.last_delete_single_clicks == 20
+    assert len(cli_fb1.last_deleted_server_msg_ids) == 20
+    assert all(cbs_fb1[f"check_{5000 + i}"].click_count == 0 for i in range(70, 100))
+
+    # 3b) Fallback to direct [:click_cap] when persisted_on_page <= click_cap (20 persisted + 5 unstored, cap=20)
+    specs_25 = [(f"check_{6000 + i}", str(6000 + i)) for i in range(25)]
+    persisted_20 = [str(6000 + i) for i in range(20)]
+    drv_fb2, cb_top_fb2, _cbs_fb2, _sel2, btn_fb2 = _build_inverted_test_page(specs_25)
+    assert cb_top_fb2 is not None
+    cli_fb2 = _make_client(drv_fb2)
+    ok_fb2, _ = cli_fb2.delete_messages_on_current_page(
+        persisted_20, all_on_page_persisted=False, max_checkbox_clicks=20
+    )
+    assert ok_fb2 is True
+    assert cb_top_fb2.click_count == 0
+    assert btn_fb2.click_count == 1
+    assert cli_fb2.last_delete_single_clicks == 20
+    assert set(cli_fb2.last_deleted_server_msg_ids) == set(persisted_20)
+
+    # 4) Missing-ID row is ALWAYS treated as unstored (`keep`) and NEVER deleted (both normal and stuck fail-closed)
+    specs_missing = [(f"check_{7000 + i}", str(7000 + i)) for i in range(96)] + [
+        ("check_7096", "7096"),
+        ("check_7097", "7097"),
+        ("check_7098", "7098"),
+        ("check_misc", ""),
+    ]
+    persisted_96 = [str(7000 + i) for i in range(96)]
+    drv_m, cb_top_m, cbs_m, _sel_m, btn_m = _build_inverted_test_page(specs_missing)
+    assert cb_top_m is not None
+    cli_m = _make_client(drv_m)
+    ok_m, post_m = cli_m.delete_messages_on_current_page(persisted_96, all_on_page_persisted=False)
+    assert ok_m is True
+    assert cb_top_m.click_count == 1
+    assert btn_m.click_count == 1
+    assert cli_m.last_delete_single_clicks == 4
+    assert cbs_m["check_misc"].click_count == 1
+    assert cbs_m["check_misc"].is_selected() is False
+    assert "check_misc" in post_m
+    assert set(cli_m.last_deleted_server_msg_ids) == set(persisted_96)
+
+    drv_ms, cb_top_ms, _cbs_ms, _sel_ms, btn_ms = _build_inverted_test_page(specs_missing, stuck_names={"check_misc"})
+    assert cb_top_ms is not None
+    cli_ms = _make_client(drv_ms)
+    ok_ms, _ = cli_ms.delete_messages_on_current_page(persisted_96, all_on_page_persisted=False)
+    assert ok_ms is False
+    assert btn_ms.click_count == 0
+    assert cli_ms.last_deleted_server_msg_ids == ()
+
+
+def test_inverted_select_all_batched_action_chains_and_fail_closed_verify() -> None:
+    """Real-driver batched path uses inverted select-all + ActionChains unchecks + mandatory fail-closed JS verify."""
+    from unittest.mock import patch
+
+    specs = [(f"check_{8000 + i}", str(8000 + i)) for i in range(95)] + [
+        ("check_8095", "8095"),
+        ("check_8096", "8096"),
+        ("check_8097", "8097"),
+        ("check_8098", "8098"),
+        ("check_misc", ""),
+    ]
+    persisted_95 = [str(8000 + i) for i in range(95)]
+    keep_names = {"check_8095", "check_8096", "check_8097", "check_8098", "check_misc"}
+    base_drv, cb_top, row_cbs, sel_top, btn_top = _build_inverted_test_page(specs)
+    assert cb_top is not None
+    opt_del = _FakeOption("DELETED", "Delete", sel_top)
+    form = base_drv.elements[0]
+    first_row = row_cbs["check_8000"]
+
+    class _InvBatchDrv(_FakeMessageDriver):
+        def __init__(self, *, stuck_name: str | None = None) -> None:
+            super().__init__(base_drv.page_source)
+            self.elements = list(base_drv.elements)
+            self.stuck_name = stuck_name
+
+        def execute_script(self, script: str, *args: object) -> object:
+            self.scripts.append(script)
+            if "keep_els: keepEls" in script:
+                tset = {str(x) for x in (args[0] if args and isinstance(args[0], list) else ())}
+                max_c = int(args[2]) if len(args) > 2 else 20  # type: ignore[arg-type]
+                keep_els, keep_ids, to_click_els, to_click_ids = [], [], [], []
+                persisted_cnt = 0
+                for nm, mid in specs:
+                    cb = row_cbs[nm]
+                    if not mid or mid not in tset:
+                        keep_els.append(cb)
+                        keep_ids.append(mid)
+                    else:
+                        persisted_cnt += 1
+                        if len(to_click_els) < max_c:
+                            to_click_els.append(cb)
+                            to_click_ids.append(mid)
+                return {
+                    "ok": True,
+                    "form_el": form,
+                    "submit_el": btn_top,
+                    "prefer_top": True,
+                    "selects": [
+                        {"el": sel_top, "opt_el": opt_del, "value": "DELETED", "exact": True, "already": False}
+                    ],
+                    "select_all_el": cb_top,
+                    "select_all_checked": cb_top.is_selected(),
+                    "select_all_fallback_el": None,
+                    "first_row_el": first_row,
+                    "row_count": len(specs),
+                    "all_row_ids": [mid for _, mid in specs if mid],
+                    "already_checked_ids": [],
+                    "to_click_els": to_click_els,
+                    "to_click_ids": to_click_ids,
+                    "keep_els": keep_els,
+                    "keep_ids": keep_ids,
+                    "persisted_on_page": persisted_cnt,
+                }
+            if "unsafe_els: unsafeEls" in script:
+                tset = {str(x) for x in (args[1] if len(args) > 1 and isinstance(args[1], list) else ())}
+                checked_ids, unsafe_els, unsafe_ids = [], [], []
+                for nm, mid in specs:
+                    cb = row_cbs[nm]
+                    if not cb.is_selected():
+                        continue
+                    if not mid or mid not in tset:
+                        unsafe_els.append(cb)
+                        unsafe_ids.append(mid)
+                    else:
+                        checked_ids.append(mid)
+                return {"ok": True, "checked_ids": checked_ids, "unsafe_els": unsafe_els, "unsafe_ids": unsafe_ids}
+            if "if (firstEl && firstEl.isConnected" in script:
+                return bool(first_row.is_selected())
+            return super().execute_script(script, *args)
+
+    clicked_chains: list[list[_FakeWebElement]] = []
+
+    class _FakeAC:
+        def __init__(self, _drv: object, duration: int = 0) -> None:
+            self._items: list[_FakeWebElement] = []
+
+        def click(self, el: _FakeWebElement) -> _FakeAC:
+            self._items.append(el)
+            return self
+
+        def perform(self) -> None:
+            clicked_chains.append(list(self._items))
+            for el in self._items:
+                el.click()
+
+    drv_ok = _InvBatchDrv()
+    btn_top._on_click = lambda _el: drv_ok.set_main_html(
+        '<html><body><form name="messages"><table>'
+        + "".join(
+            f'<tr><td><input type="checkbox" name="{nm}" value="1"></td></tr>'
+            for nm, _m in specs
+            if not row_cbs[nm].is_selected()
+        )
+        + "</table></form></body></html>"
+    )
+    cli_ok = _make_client(drv_ok)
+    with (
+        patch("backend.session.client._messages_batch.is_real_selenium_driver", return_value=True),
+        patch("backend.session.client._messages_batch.ActionChains", _FakeAC),
+    ):
+        ok, post_html = cli_ok.delete_messages_on_current_page(persisted_95, all_on_page_persisted=False)
+    assert ok is True
+    assert cb_top.click_count == 1
+    assert btn_top.click_count == 1
+    assert len(clicked_chains) == 1 and len(clicked_chains[0]) == 5
+    assert cli_ok.last_delete_single_clicks == 5
+    assert set(cli_ok.last_deleted_server_msg_ids) == set(persisted_95)
+    assert all(not row_cbs[nm].is_selected() for nm in keep_names)
+    assert all(nm in post_html for nm in keep_names)
+
+    # Now make `check_8097` refuse to uncheck -> mandatory fail-closed JS verification aborts before submit!
+    for cb in row_cbs.values():
+        cb._selected = False
+    cb_top._selected = False
+    row_cbs["check_8097"]._on_click = lambda el: setattr(el, "_selected", True)
+    drv_fail = _InvBatchDrv()
+    cli_fail = _make_client(drv_fail)
+    with (
+        patch("backend.session.client._messages_batch.is_real_selenium_driver", return_value=True),
+        patch("backend.session.client._messages_batch.ActionChains", _FakeAC),
+    ):
+        ok_f, _ = cli_fail.delete_messages_on_current_page(persisted_95, all_on_page_persisted=False)
+    assert ok_f is False
+    assert btn_top.click_count == 1  # unchanged — NEVER submitted!
+    assert cli_fail.last_deleted_server_msg_ids == ()
+    assert cb_top.is_selected() is False
+    assert any("inverted select_all aborted" in w for w in cli_fail.last_message_ui_warnings)
