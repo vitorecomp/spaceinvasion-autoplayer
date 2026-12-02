@@ -6,7 +6,7 @@ from collections.abc import Callable
 import inspect
 import logging
 import threading
-from typing import Protocol, TypeGuard
+from typing import Protocol, TypeGuard, runtime_checkable
 
 from backend.core.instances import (
     format_instance_alert_title,
@@ -16,8 +16,12 @@ from backend.core.instances import (
 from backend.core.redaction import redact_text
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import bounded_api_str
-from backend.runtime.bridge._operator_alerts_text import AlertRuntimeState, OperatorAlertSenderFn
-from backend.runtime.webhook_sender import WEBHOOK_SEND_ERRORS, send_webhook_sync
+from backend.runtime.bridge._operator_alerts_text import (
+    AlertRuntimeState,
+    OperatorAlertSenderFn,
+    build_operator_alert_test_response,
+)
+from backend.runtime.webhook_sender import WEBHOOK_SEND_ERRORS, load_alert_webhook_config, send_webhook_sync
 
 _LOGGER = logging.getLogger(__name__)
 _VALID_WEBHOOK_PRIORITIES: frozenset[str] = frozenset({"min", "low", "default", "high", "urgent", "max"})
@@ -44,6 +48,19 @@ def _sender_accepts_priority(sender: OperatorAlertSenderFn) -> TypeGuard[_Priori
     return "priority" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
+@runtime_checkable
+class _HasAlertsEnabledProto(Protocol):
+    operator_alerts_enabled: object
+
+
+def is_operator_alerts_enabled(ctx: BridgeContext) -> bool:
+    """Return True iff `StrategyConfig.operator_alerts_enabled` allows outbound alert webhooks."""
+    cfg = ctx.strategy_config
+    if isinstance(cfg, _HasAlertsEnabledProto):
+        return bool(cfg.operator_alerts_enabled)
+    return True
+
+
 def dispatch_operator_alert_message(
     ctx: BridgeContext,
     rt: AlertRuntimeState,
@@ -57,6 +74,8 @@ def dispatch_operator_alert_message(
     sync_override: bool = False,
 ) -> tuple[bool, str | None]:
     """Send one alert synchronously or on a tracked daemon thread and update delivery status."""
+    if not is_operator_alerts_enabled(ctx):
+        return False, "Disabled"
     raw_title = bounded_api_str(title, default="SpaceInvasion bot alert")
     inst_name = resolve_instance_name()
     if inst_name:
@@ -119,3 +138,48 @@ def dispatch_operator_alert_message(
         rt.inflight.append(thread)
     thread.start()
     return True, None
+
+
+def send_operator_alert_test_impl(
+    ctx: BridgeContext,
+    rt: AlertRuntimeState,
+    *,
+    now_ts_fn: Callable[[AlertRuntimeState], float],
+    get_status_fn: Callable[[BridgeContext], dict[str, object]],
+) -> dict[str, object]:
+    """Send `"test alert from the SpaceInvasion bot"` synchronously and return status + error class."""
+    url, fmt = load_alert_webhook_config()
+    enabled = is_operator_alerts_enabled(ctx)
+    if not enabled or not url:
+        msg_txt = (
+            "Operator alert webhooks are disabled in config (outbound POSTs stopped)."
+            if not enabled
+            else "Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL)."
+        )
+        return build_operator_alert_test_response(
+            configured=bool(url),
+            fmt=fmt,
+            sent=False,
+            error=None,
+            status=get_status_fn(ctx),
+            message=msg_txt,
+        )
+    ok, err_cls = dispatch_operator_alert_message(
+        ctx,
+        rt,
+        now_ts_fn=now_ts_fn,
+        url=url,
+        fmt=fmt,
+        title="SpaceInvasion bot test alert",
+        message="test alert from the SpaceInvasion bot",
+        sync_override=True,
+    )
+    msg_txt = f"Test alert sent via {fmt} webhook." if ok else f"Test alert failed ({err_cls or 'WebhookError'})."
+    return build_operator_alert_test_response(
+        configured=True,
+        fmt=fmt,
+        sent=bool(ok),
+        error=err_cls,
+        status=get_status_fn(ctx),
+        message=msg_txt,
+    )
