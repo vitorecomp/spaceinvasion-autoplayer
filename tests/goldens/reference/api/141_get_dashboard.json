@@ -109,6 +109,7 @@
     "operator_alert_idle_minutes": 60,
     "operator_alert_loss_min_resources": 1000000,
     "operator_alert_repeat_minutes": 30,
+    "operator_alerts_enabled": true,
     "operator_quiet_hours_utc": "",
     "page_view_limit_per_minute": 60,
     "payback_window_days": 14.0,
@@ -533,6 +534,7 @@
     "operator_alert_idle_minutes": 60,
     "operator_alert_loss_min_resources": 1000000,
     "operator_alert_repeat_minutes": 30,
+    "operator_alerts_enabled": true,
     "operator_quiet_hours_utc": "",
     "page_view_limit_per_minute": 60,
     "payback_window_days": 14.0,
@@ -6554,6 +6556,7 @@
    "operator_alert_idle_minutes": 60,
    "operator_alert_loss_min_resources": 1000000,
    "operator_alert_repeat_minutes": 30,
+   "operator_alerts_enabled": true,
    "operator_quiet_hours_utc": "",
    "page_view_limit_per_minute": 60,
    "payback_window_days": 14.0,
@@ -8005,7 +8008,9 @@
   "novnc_url": null,
   "ok": true,
   "operator_alerts": {
+   "active": false,
    "configured": false,
+   "enabled": true,
    "format": "json",
    "last_error": null,
    "last_sent_ts": null

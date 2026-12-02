@@ -17,7 +17,11 @@ from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_int
 from backend.runtime.bridge._operator_alerts_battle import notify_defense_battle_report
-from backend.runtime.bridge._operator_alerts_dispatch import dispatch_operator_alert_message
+from backend.runtime.bridge._operator_alerts_dispatch import (
+    dispatch_operator_alert_message,
+    is_operator_alerts_enabled,
+    send_operator_alert_test_impl,
+)
 from backend.runtime.bridge._operator_alerts_speed_bonus import (
     SPEED_BONUS_AT_RISK_REPEAT_SECONDS,
     format_gate_speed_bonus_line,
@@ -26,7 +30,6 @@ from backend.runtime.bridge._operator_alerts_text import (
     AlertRuntimeState,
     OperatorAlertSenderFn,
     apply_persisted_alert_state,
-    build_operator_alert_test_response,
     current_active_alert_block,
     format_alert_duration_hm,
     format_alert_utc_time,
@@ -138,19 +141,26 @@ def hydrate_operator_alerts_state(ctx: BridgeContext, db: RuntimeDatabaseGateway
 
 
 def get_operator_alerts_status(ctx: BridgeContext) -> dict[str, object]:
-    """Return non-secret public webhook status (`configured`, `format`, `last_sent_ts`, `last_error`)."""
+    """Return non-secret public webhook status (`configured`, `enabled`, `active`, `format`, `last_sent_ts`, `last_error`)."""
     url, fmt = load_alert_webhook_config()
+    enabled = is_operator_alerts_enabled(ctx)
+    base: dict[str, object] = {
+        "configured": bool(url),
+        "enabled": enabled,
+        "active": bool(url) and enabled,
+        "format": fmt,
+    }
     rt = _ALERT_RT_BY_CTX.get(ctx)
     if rt is None:
-        return {"configured": bool(url), "format": fmt, "last_sent_ts": None, "last_error": None}
+        return {**base, "last_sent_ts": None, "last_error": None}
     with rt.lock:
-        return {"configured": bool(url), "format": fmt, "last_sent_ts": rt.last_sent_ts, "last_error": rt.last_error}
+        return {**base, "last_sent_ts": rt.last_sent_ts, "last_error": rt.last_error}
 
 
 def evaluate_operator_alerts(ctx: BridgeContext, *, now_ts: float | None = None) -> int:
     """Evaluate gate, reminder, recovery, and idle watchdog state (zero browser calls)."""
     url, fmt = load_alert_webhook_config()
-    configured = bool(url)
+    configured = bool(url) and is_operator_alerts_enabled(ctx)
     rt = _get_rt(ctx)
     eff_now = _now_ts(rt, now_ts)
     cur_block = current_active_alert_block(ctx)
@@ -233,7 +243,7 @@ def dispatch_scoped_updates(
 ) -> int:
     """Evaluate a scoped alert collector and dispatch any resulting webhook messages."""
     url, fmt = load_alert_webhook_config()
-    if not url:
+    if not url or not is_operator_alerts_enabled(ctx):
         return 0
     rt = _get_rt(ctx)
     eff_now = _now_ts(rt, now_ts)
@@ -281,7 +291,7 @@ def notify_special_event_alerts(ctx: BridgeContext, *, event_calendar: object, n
 def notify_action_executed(ctx: BridgeContext, *, action_kind: str, now_ts: float | None = None) -> bool:
     """Update idle watchdog timestamp on executed live actions and send active recovery if alerted."""
     url, fmt = load_alert_webhook_config()
-    configured = bool(url)
+    configured = bool(url) and is_operator_alerts_enabled(ctx)
     rt = _get_rt(ctx)
     eff_now = _now_ts(rt, now_ts)
     cur_block = current_active_alert_block(ctx)
@@ -353,30 +363,7 @@ def notify_operator_pause_state(
 
 def send_operator_alert_test(ctx: BridgeContext) -> dict[str, object]:
     """Send `"test alert from the SpaceInvasion bot"` synchronously and return status + error class."""
-    url, fmt = load_alert_webhook_config()
-    rt = _get_rt(ctx)
-    if not url:
-        return build_operator_alert_test_response(
-            configured=False,
-            fmt=fmt,
-            sent=False,
-            error=None,
-            status=get_operator_alerts_status(ctx),
-            message="Operator alert webhook is not configured (set SPACEINVASION_ALERT_WEBHOOK_URL).",
-        )
-    ok, err_cls = _dispatch_message(
-        ctx,
-        rt,
-        url=url,
-        fmt=fmt,
-        title="SpaceInvasion bot test alert",
-        message="test alert from the SpaceInvasion bot",
-        sync_override=True,
-    )
-    msg_txt = f"Test alert sent via {fmt} webhook." if ok else f"Test alert failed ({err_cls or 'WebhookError'})."
-    return build_operator_alert_test_response(
-        configured=True, fmt=fmt, sent=bool(ok), error=err_cls, status=get_operator_alerts_status(ctx), message=msg_txt
-    )
+    return send_operator_alert_test_impl(ctx, _get_rt(ctx), now_ts_fn=_now_ts, get_status_fn=get_operator_alerts_status)
 
 
 __all__ = [

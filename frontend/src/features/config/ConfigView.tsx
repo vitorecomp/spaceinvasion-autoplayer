@@ -49,6 +49,9 @@ export const ConfigView: React.FC = () => {
   const activeDbTarget = String(
     dashboard?.db_backend?.target || dashboard?.db_summary?.target || "./data/postgres"
   );
+  const operatorAlertsEnabled = Boolean(
+    dashboard?.operator_alerts?.enabled ?? dashboard?.config?.operator_alerts_enabled ?? true
+  );
 
   const onModeChange = async (mode: string) => {
     const val = mode === "auto" ? null : mode;
@@ -90,6 +93,18 @@ export const ConfigView: React.FC = () => {
         ? {
             ...curDash,
             config: res.config,
+            operator_alerts: curDash.operator_alerts
+              ? {
+                  ...curDash.operator_alerts,
+                  enabled:
+                    res.config.operator_alerts_enabled ?? curDash.operator_alerts.enabled ?? true,
+                  active:
+                    Boolean(curDash.operator_alerts.configured) &&
+                    Boolean(
+                      res.config.operator_alerts_enabled ?? curDash.operator_alerts.enabled ?? true
+                    ),
+                }
+              : curDash.operator_alerts,
             planner_mode: res.config.planner_mode || curDash.planner_mode,
             effective_planner_mode:
               res.effective_planner_mode ??
@@ -249,6 +264,25 @@ export const ConfigView: React.FC = () => {
     }
   };
 
+  const onToggleOperatorAlerts = async (enabled: boolean) => {
+    try {
+      const res = await apiCommand({
+        command: "update_config",
+        config: { operator_alerts_enabled: enabled },
+      });
+      applyReturnedConfig(res);
+      showFeedback(
+        enabled
+          ? "Operator webhook alerts enabled."
+          : "Operator webhook alerts stopped — zero outbound POSTs will be sent.",
+        enabled ? "ok" : "info"
+      );
+      await loadDashboard({ refresh: false, preserveConfig: false, force: true });
+    } catch (err: any) {
+      showFeedback(`Webhook alert toggle failed: ${err.message}`, feedbackKindForError(err));
+    }
+  };
+
   const researchRows: UniverseResearchMaxRow[] = Array.isArray(dashboard?.universe_research_max)
     ? dashboard!.universe_research_max!
     : localResearchRows || [];
@@ -378,9 +412,11 @@ export const ConfigView: React.FC = () => {
               activeDbBackend={activeDbBackend}
               activeDbTarget={activeDbTarget}
               operatorAlerts={dashboard?.operator_alerts}
+              operatorAlertsEnabled={operatorAlertsEnabled}
               onModeChange={onModeChange}
               onApplyProfile={onApplyProfile}
               onTestOperatorAlert={onTestOperatorAlert}
+              onToggleOperatorAlerts={onToggleOperatorAlerts}
             />
           ) : null}
 

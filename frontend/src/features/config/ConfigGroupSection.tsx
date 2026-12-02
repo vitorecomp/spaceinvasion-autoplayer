@@ -10,9 +10,11 @@ export interface RuntimeExecutionSectionProps {
   activeDbBackend: "postgres" | "sqlite";
   activeDbTarget: string;
   operatorAlerts?: OperatorAlertsStatusData | null;
+  operatorAlertsEnabled?: boolean;
   onModeChange: (mode: string) => void;
   onApplyProfile: (profile: "safe" | "autonomous") => void;
   onTestOperatorAlert?: () => void;
+  onToggleOperatorAlerts?: (enabled: boolean) => void;
 }
 
 export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = ({
@@ -21,9 +23,11 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
   activeDbBackend,
   activeDbTarget,
   operatorAlerts,
+  operatorAlertsEnabled = true,
   onModeChange,
   onApplyProfile,
   onTestOperatorAlert,
+  onToggleOperatorAlerts,
 }) => (
   <section className="config-group" aria-labelledby="cfg-grp-execution-mode">
     <div className="config-group-head">
@@ -148,21 +152,38 @@ export const RuntimeExecutionSection: React.FC<RuntimeExecutionSectionProps> = (
               {operatorAlerts?.format === "ntfy" ? "ntfy" : "json"}
             </span>
             <span className="nav-badge tabular" id="badge-operator-alerts">
-              {operatorAlerts?.configured ? "CONFIGURED" : "NOT CONFIGURED"}
+              {!operatorAlertsEnabled
+                ? "DISABLED"
+                : operatorAlerts?.configured
+                  ? "CONFIGURED"
+                  : "NOT CONFIGURED"}
             </span>
           </div>
           <p className="config-item-desc" id="cfg-operator-alerts-status">
-            {operatorAlerts?.configured
-              ? `Operator alerts: configured (${operatorAlerts.format || "json"} webhook). Notifies you out of band when verification, login, mismatch, or idle pauses stop the bot.`
-              : "Operator alerts: not configured (set SPACEINVASION_ALERT_WEBHOOK_URL in .env to enable phone/chat webhook alerts)."}
+            {!operatorAlertsEnabled
+              ? "Operator alerts: disabled in config — all outbound webhook POSTs are stopped (no .env edit or restart required)."
+              : operatorAlerts?.configured
+                ? `Operator alerts: configured (${operatorAlerts.format || "json"} webhook). Notifies you out of band when verification, login, mismatch, or idle pauses stop the bot.`
+                : "Operator alerts: not configured (set SPACEINVASION_ALERT_WEBHOOK_URL in .env to enable phone/chat webhook alerts)."}
           </p>
         </div>
-        <div className="config-item-control">
+        <div className="config-item-control inline-actions">
+          {onToggleOperatorAlerts ? (
+            <button
+              type="button"
+              className={operatorAlertsEnabled ? "btn btn-warning btn-sm" : "btn btn-primary btn-sm"}
+              id="btn-toggle-operator-alerts"
+              onClick={() => onToggleOperatorAlerts(!operatorAlertsEnabled)}
+            >
+              {operatorAlertsEnabled ? "Stop webhook alerts" : "Enable webhook alerts"}
+            </button>
+          ) : null}
           {onTestOperatorAlert ? (
             <button
               type="button"
               className="btn btn-secondary btn-sm"
               id="btn-test-operator-alert"
+              disabled={!operatorAlertsEnabled}
               onClick={onTestOperatorAlert}
             >
               Send test alert
