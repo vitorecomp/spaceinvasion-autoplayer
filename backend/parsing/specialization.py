@@ -39,6 +39,11 @@ def _norm_ws(raw: object) -> str:
     return " ".join(str(raw or "").split())
 
 
+def _class_tokens(tag: Tag) -> list[str]:
+    cls_raw = tag.get("class")
+    return [str(c) for c in cls_raw] if isinstance(cls_raw, list) else str(cls_raw or "").split()
+
+
 def _match_path_title(title_text: str) -> str | None:
     low = _norm_ws(title_text).lower()
     if not low or len(low) > 64:
@@ -58,10 +63,20 @@ def _extract_block_title(block: Tag) -> tuple[str | None, str]:
     raw_attr = block.get("data-spec-path")
     if isinstance(raw_attr, str) and (matched := _match_path_title(raw_attr)) is not None:
         return matched, _norm_ws(raw_attr)
+    title_el = block.select_one(".spec-cl__title")
+    if isinstance(title_el, Tag):
+        txt = _norm_ws(title_el.get_text(" ", strip=True))
+        if (matched := _match_path_title(txt)) is not None:
+            return matched, txt
+    for tok in _class_tokens(block):
+        if tok.lower().startswith("spec-cl--"):
+            slug = tok[9:]
+            if (matched := _match_path_title(slug)) is not None:
+                return matched, _norm_ws(title_el.get_text(" ", strip=True)) if isinstance(title_el, Tag) else slug
     for child in block.find_all(["div", "h1", "h2", "h3", "h4", "span", "th", "legend"], recursive=True):
         if not isinstance(child, Tag):
             continue
-        if child.find(class_=["enabled-yes", "enabled-no"]) is not None:
+        if child.find(class_=["enabled-yes", "enabled-no", "spec-tier"]) is not None:
             continue
         if child.find("table") is not None:
             continue
@@ -76,7 +91,8 @@ def _find_path_blocks(soup: BeautifulSoup) -> dict[str, tuple[Tag, str]]:
     for elem in soup.find_all(["div", "section"]):
         if not isinstance(elem, Tag):
             continue
-        has_tiers = bool(elem.select("div.enabled-yes, div.enabled-no"))
+        cls_list = {c.lower() for c in _class_tokens(elem)}
+        has_tiers = "spec-cl" in cls_list or bool(elem.select("div.enabled-yes, div.enabled-no, .spec-tier"))
         if not has_tiers:
             raw_attr = elem.get("data-spec-path")
             if not (isinstance(raw_attr, str) and _match_path_title(raw_attr) is not None):
@@ -144,8 +160,16 @@ def _is_clickable_candidate(tag: Tag) -> bool:
 def _extract_tier_hint(tag: Tag, block: Tag) -> int | None:
     cur: Tag | None = tag
     while cur is not None and cur is not block:
-        cls_raw = cur.get("class")
-        cls_list = [str(c).lower() for c in cls_raw] if isinstance(cls_raw, list) else [str(cls_raw or "").lower()]
+        cls_list = [c.lower() for c in _class_tokens(cur)]
+        if "spec-tier" in cls_list:
+            name_el = cur.select_one(".spec-tier__name")
+            txt = (
+                _norm_ws(name_el.get_text(" ", strip=True))
+                if isinstance(name_el, Tag)
+                else _norm_ws(cur.get_text(" ", strip=True))
+            )
+            m = _TIER_NUM_RE.search(txt)
+            return int(m.group(1)) if m is not None else None
         if any(c in ("enabled-yes", "enabled-no") for c in cls_list):
             m = _TIER_NUM_RE.search(_norm_ws(cur.get_text(" ", strip=True)))
             if m is not None:
@@ -227,8 +251,7 @@ def _collect_block_candidates(
         raw_href = str(elem.get("href") or "").strip() or None
         raw_onclick = str(elem.get("onclick") or "").strip() or None
         raw_form_action = _extract_form_action(elem, block)
-        cls_raw = elem.get("class")
-        cls_txt = " ".join(str(c) for c in cls_raw) if isinstance(cls_raw, list) else str(cls_raw or "")
+        cls_txt = " ".join(_class_tokens(elem))
         extra_attrs = " ".join(
             part
             for part in (
@@ -250,43 +273,20 @@ def _collect_block_candidates(
             extra_attrs=extra_attrs,
             context_text=local_ctx,
         )
-        red_text = redact_text(raw_text)[:200]
-        red_href = redact_text(raw_href)[:400] if raw_href is not None else None
-        red_onclick = redact_text(raw_onclick)[:400] if raw_onclick is not None else None
-        red_form = redact_text(raw_form_action)[:400] if raw_form_action is not None else None
-        tier_hint = _extract_tier_hint(elem, block)
-        if reason is not None:
-            denied.append(
-                SpecializationCandidate(
-                    index=-1,
-                    doc_index=doc_idx,
-                    path=path,
-                    tier_hint=tier_hint,
-                    tag=tname,
-                    text=red_text,
-                    href=red_href,
-                    onclick=red_onclick,
-                    form_action=red_form,
-                    denied=True,
-                    deny_reason=reason,
-                )
-            )
-        else:
-            eligible.append(
-                SpecializationCandidate(
-                    index=len(eligible),
-                    doc_index=doc_idx,
-                    path=path,
-                    tier_hint=tier_hint,
-                    tag=tname,
-                    text=red_text,
-                    href=red_href,
-                    onclick=red_onclick,
-                    form_action=red_form,
-                    denied=False,
-                    deny_reason=None,
-                )
-            )
+        cand = SpecializationCandidate(
+            index=-1 if reason is not None else len(eligible),
+            doc_index=doc_idx,
+            path=path,
+            tier_hint=_extract_tier_hint(elem, block),
+            tag=tname,
+            text=redact_text(raw_text)[:200],
+            href=redact_text(raw_href)[:400] if raw_href is not None else None,
+            onclick=redact_text(raw_onclick)[:400] if raw_onclick is not None else None,
+            form_action=redact_text(raw_form_action)[:400] if raw_form_action is not None else None,
+            denied=reason is not None,
+            deny_reason=reason,
+        )
+        (denied if reason is not None else eligible).append(cand)
     return tuple(eligible), tuple(denied)
 
 
@@ -349,7 +349,11 @@ def parse_specialization_page(html: str | None) -> SpecializationPageData | None
                 )
                 continue
             block_tag, title_txt = entry
-            tier_val = max(0, min(SPECIALIZATION_MAX_TIER, len(block_tag.select("div.enabled-yes"))))
+            if block_tag.select(".spec-tier"):
+                active_cnt = len(block_tag.select(".spec-tier.is-done, .spec-tier.is-active"))
+            else:
+                active_cnt = len(block_tag.select("div.enabled-yes"))
+            tier_val = max(0, min(SPECIALIZATION_MAX_TIER, active_cnt))
             tiers[path] = tier_val
             elig, den = _collect_block_candidates(block_tag, path, doc_index_map)
             paths[path] = SpecializationPathBlock(
