@@ -30,6 +30,7 @@ _SWEEP_CADENCE_MIN_TICKS: int = 3
 _SWEEP_CADENCE_TARGET_GAP_S: float = 165.0
 _SWEEP_PENDING_WAIT_CAP_S: float = 45.0
 _SWEEP_MIN_SLEEP_CAP_S: float = 3.0
+_SWEEP_FULL_BOOST_CAP_S: float = 5.0
 
 
 @dataclass
@@ -38,6 +39,7 @@ class InboxSweepTickState:
 
     enabled_due: bool = False
     hostile_alert_active: bool = False
+    full_boost: bool = False
     tick: int = 0
     last_sweep_tick: int = -999
     last_sweep_at: float = 0.0
@@ -48,10 +50,11 @@ class InboxSweepTickState:
     monotonic_fn: Callable[[], float] = time.monotonic
 
     def can_attempt(self) -> bool:
-        """Return True when sweep is due, unattempted this tick, and `>= 3` ticks after the last slice."""
+        """Return True when sweep is due, unattempted this tick, and cadence spacing is satisfied."""
         if not self.enabled_due or self.attempted:
             return False
-        return self.last_sweep_tick < 0 or (self.tick - self.last_sweep_tick) >= _SWEEP_CADENCE_MIN_TICKS
+        min_ticks = 1 if self.full_boost else _SWEEP_CADENCE_MIN_TICKS
+        return self.last_sweep_tick < 0 or (self.tick - self.last_sweep_tick) >= min_ticks
 
 
 def _is_sweep_enabled_and_due(
@@ -125,6 +128,7 @@ def build_inbox_sweep_tick_state(
             snapshot, run_loop=run_loop, effective_live=effective_live, probation_active=prob_pre
         ),
         hostile_alert_active=bool(snapshot.hostile_alert_active),
+        full_boost=bool(full_boost),
         tick=int(rt_state.tick),
         last_sweep_tick=int(rt_state.last_inbox_sweep_tick),
         last_sweep_at=float(rt_state.last_inbox_sweep_at),
@@ -215,6 +219,8 @@ def apply_inbox_sweep_wakeup_cap(
                 return min(float(sleep_s), wait_cap)
             if reason in ("wave_window", "pre_wave_12m", "error_cooldown"):
                 return min(float(sleep_s), 60.0)
+    if tick_state.full_boost:
+        return min(float(sleep_s), _SWEEP_FULL_BOOST_CAP_S)
     if tick_state.last_sweep_tick >= 0 and (tick_state.tick - tick_state.last_sweep_tick) < _SWEEP_CADENCE_MIN_TICKS:
         rem_ticks = max(1, _SWEEP_CADENCE_MIN_TICKS - (tick_state.tick - tick_state.last_sweep_tick))
         elapsed = (
