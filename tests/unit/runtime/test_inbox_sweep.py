@@ -2539,3 +2539,159 @@ def test_inbox_sweep_post_slice_control_recheck_pre_wave_cap_and_dry_budget(tmp_
         assert dry_deletes == [["556"]]
     finally:
         br_dry.close()
+
+
+def test_inbox_sweep_passes_all_persisted_ids_for_inverted_select_all_and_raised_caps(tmp_path: Path) -> None:
+    """`inbox_sweep` passes all persisted IDs on mixed 100-row pages (no `[:20]` truncation) and uses raised daily caps."""
+    from backend.core.inbox_sweep import (
+        INBOX_SWEEP_RUN_MAX_DELETES,
+        INBOX_SWEEP_RUN_MAX_MINUTES,
+        INBOX_SWEEP_RUN_MAX_PAGES,
+        InboxSweepRunState,
+        has_hit_daily_sweep_cap,
+    )
+
+    assert INBOX_SWEEP_RUN_MAX_DELETES == 5000
+    assert INBOX_SWEEP_RUN_MAX_PAGES == 120
+    assert INBOX_SWEEP_RUN_MAX_MINUTES == 15.0
+    assert has_hit_daily_sweep_cap(InboxSweepRunState(pages=60, deleted=1000, seconds=600.0)) is None
+    assert has_hit_daily_sweep_cap(InboxSweepRunState(pages=120)) == "run_max_pages"
+    assert has_hit_daily_sweep_cap(InboxSweepRunState(deleted=5000)) == "run_max_deletes"
+    assert has_hit_daily_sweep_cap(InboxSweepRunState(seconds=900.0)) == "run_max_minutes"
+
+    def _run_mixed_100_case(sub: str, *, mode: str) -> None:
+        fleet_rows: list[dict[str, str]] = [
+            {
+                "sid": str(9000 + i),
+                "subject": "Fleet return [02:380:04]",
+                "body": f"Your fleet returns from [02:380:04] to [02:380:12] #{i}",
+            }
+            for i in range(95)
+        ] + [
+            {
+                "sid": str(9095 + j),
+                "subject": f"Recycling report [02:380:0{j + 1}]",
+                "body": "",
+                "collapsed": "1",
+            }
+            for j in range(5)
+        ]
+        delete_calls: list[tuple[list[str], bool, int]] = []
+
+        def _render_fleet() -> str:
+            parts: list[str] = []
+            for r in fleet_rows:
+                if r.get("collapsed"):
+                    parts.append(
+                        f'<tr><td><input type="checkbox" name="check_{r["sid"]}" value="1"></td>'
+                        f"<td>2026-11-26 15:00:00</td><td>System</td>"
+                        f'<td><a href="indexInternal.es?action=internalMessages&amp;type=fleet&amp;read={r["sid"]}">'
+                        f"{r['subject']}</a></td></tr>"
+                    )
+                else:
+                    parts.append(
+                        f'<tr><td><input type="checkbox" name="check_{r["sid"]}" value="1"></td>'
+                        f"<td>2026-11-26 15:00:00</td><td>System</td>"
+                        f"<td>{r['subject']} — {r['body']}</td></tr>"
+                    )
+            return (
+                "<html><body>"
+                '<div class="info" id="msg-spio"><span class="counter">0 / 0</span></div>'
+                '<div class="info" id="msg-battle"><span class="counter">0 / 0</span></div>'
+                f'<div class="info" id="msg-fleet"><span class="counter">{len(fleet_rows)} / {len(fleet_rows)}</span></div>'
+                '<div class="info" id="msg-normal"><span class="counter">0 / 0</span></div>'
+                '<div class="info" id="msg-alliance"><span class="counter">0 / 0</span></div>'
+                '<div class="info" id="msg-admin"><span class="counter">0 / 0</span></div>'
+                '<form name="messages">'
+                '<input type="checkbox" name="checkTop" class="js-msg-all-top" value="1">'
+                f"<table>{''.join(parts)}</table>"
+                '<select name="todo_top"><option value="DELETED">Delete</option></select>'
+                '<input type="submit" name="todoTopGo" value="Proceed">'
+                "</form></body></html>"
+            )
+
+        class _Mixed100Client:
+            driver = None
+            last_expand_fetch_count = 0
+            last_delete_single_clicks = 0
+            last_deleted_server_msg_ids: tuple[str, ...] = ()
+            last_message_ui_warnings: tuple[str, ...] = ()
+
+            def __enter__(self) -> _Mixed100Client:
+                return self
+
+            def __exit__(self, *_a: object) -> None:
+                return None
+
+            def ensure_in_game(self, **_kw: object) -> None:
+                return None
+
+            def open_messages(self, folder: str = "", **_kw: object) -> str:
+                if folder == "fleet":
+                    return _render_fleet()
+                return (
+                    "<html><body>"
+                    '<div class="info" id="msg-spio"><span class="counter">0 / 0</span></div>'
+                    '<div class="info" id="msg-battle"><span class="counter">0 / 0</span></div>'
+                    f'<div class="info" id="msg-fleet"><span class="counter">{len(fleet_rows)} / {len(fleet_rows)}</span></div>'
+                    '<div class="info" id="msg-normal"><span class="counter">0 / 0</span></div>'
+                    '<div class="info" id="msg-alliance"><span class="counter">0 / 0</span></div>'
+                    '<div class="info" id="msg-admin"><span class="counter">0 / 0</span></div>'
+                    '<form name="messages"><table></table></form></body></html>'
+                )
+
+            def expand_collapsed_messages_on_page(self, **_kw: object) -> str | None:
+                self.last_expand_fetch_count = 0
+                return None
+
+            def delete_messages_on_current_page(
+                self,
+                server_msg_ids: Sequence[str] = (),
+                *,
+                all_on_page_persisted: bool = False,
+                max_checkbox_clicks: int = 20,
+                **_kw: object,
+            ) -> tuple[bool, str]:
+                nonlocal fleet_rows
+                ids_list = [str(x) for x in server_msg_ids]
+                delete_calls.append((ids_list, bool(all_on_page_persisted), int(max_checkbox_clicks)))
+                chosen = ids_list if mode == "inverted" else ids_list[:max_checkbox_clicks]
+                chosen_set = set(chosen)
+                fleet_rows = [r for r in fleet_rows if r["sid"] not in chosen_set]
+                self.last_delete_single_clicks = 5 if mode == "inverted" else len(chosen)
+                self.last_deleted_server_msg_ids = tuple(chosen)
+                return True, _render_fleet()
+
+        cli = _Mixed100Client()
+        br = _make_bridge(tmp_path / sub, cli)
+        try:
+            res = br.intel_sync.inbox_sweep_locked(
+                cli,  # type: ignore[arg-type]
+                _sample_state(),
+                dry_run=False,
+                clock_fn=lambda: 100.0,
+                wall_clock_fn=lambda: _BASE_TS,
+            )
+            assert res["ok"] is True
+            assert len(delete_calls) == 1
+            call_ids, call_all_p, call_cap = delete_calls[0]
+            assert call_all_p is False
+            assert call_cap == 20
+            assert len(call_ids) == 95
+            assert all(str(9095 + j) not in call_ids for j in range(5))
+            expected_del = 95 if mode == "inverted" else 20
+            assert res["deleted"] == expected_del
+            assert len(fleet_rows) == 100 - expected_del
+            assert br.ctx.db is not None
+            db_rows = br.ctx.db.get_game_messages(folder_type="fleet", limit=200)
+            del_sids = {str(r["server_msg_id"]) for r in db_rows if int(r["deleted_in_game"]) == 1}
+            kept_sids = {str(r["server_msg_id"]) for r in db_rows if int(r["deleted_in_game"]) == 0}
+            assert len(del_sids) == expected_del
+            assert all(str(9095 + j) not in del_sids for j in range(5))
+            if mode == "direct":
+                assert len(kept_sids) == 75
+        finally:
+            br.close()
+
+    _run_mixed_100_case("inv_100", mode="inverted")
+    _run_mixed_100_case("dir_100", mode="direct")
