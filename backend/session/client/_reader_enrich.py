@@ -290,7 +290,7 @@ def enrich_research(
     if active_res:
         res_jobs = build_active_research_queue_jobs(r_html, active_res, merged_queues)
         merged_queues = [q for q in merged_queues if q.category != "research"] + res_jobs
-    elif research_offers:
+    elif any(o.can_research and bool(str(o.research_href or "").strip()) for o in research_offers):
         merged_queues = [q for q in merged_queues if q.category != "research"]
     return research_offers, active_pid, active_idx, merged_queues
 

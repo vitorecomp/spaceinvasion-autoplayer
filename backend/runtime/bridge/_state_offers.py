@@ -192,7 +192,11 @@ def carry_forward_prev_queues_and_metadata(
                 refreshed_cats: set[str] = set()
                 if fetched_buildings:
                     refreshed_cats.add("building")
-                if fetched_research and state.research_offers:
+                has_research_job = any(q.category == "research" for q in queues)
+                has_actionable_research = any(
+                    o.can_research and bool(str(o.research_href or "").strip()) for o in state.research_offers
+                )
+                if fetched_research and (has_research_job or has_actionable_research):
                     refreshed_cats.add("research")
                 cur_cats = {q.category for q in queues} | refreshed_cats
                 extra_q = [
