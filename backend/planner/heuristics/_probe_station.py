@@ -169,7 +169,7 @@ def plan_probe_stationing(
     if remaining <= 0 or not candidates:
         return []
     out: list[PlannedAction] = []
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         for _nfsh, _nfree, _fs, dest, need_qty in candidates[: min(remaining, _MAX_DEPLOYS_PER_TICK)]:
             qty = min(need_qty, surplus)
             if qty < PROBE_STATION_SEED_MIN:

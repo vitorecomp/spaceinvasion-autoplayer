@@ -118,12 +118,12 @@ def _build_spy_context_meta(
         plunder_pct=plunder_pct,
         safety_margin=eff_margin,
     )
-    spacia_refill = extract_spacia_refill_map(ctx.stats_sources)
-    eff_refill = spacia_refill if spacia_refill is not None else {}
+    eff_refill = extract_spacia_refill_map(ctx.stats_sources) or {}
     op_ctx = build_open_price_fast_context(
         ctx.state,
         ctx,
         night_pricing=bool(getattr(cfg, "open_price_night_pricing", False)),
+        full_boost=bool(getattr(cfg, "full_boost_enabled", False)),
         spacia_prior=spacia_prior,
         spacia_refill_rph=eff_refill,
     )
@@ -227,9 +227,7 @@ def _merge_spy_actions_with_budget(
     paused_ref, paused_until_ts, ref_streak = _extract_discovery_refusal_state(ctx.stats_sources, ref_now=ctx.ref_now)
     spies_cap = max(0, _safe_strategy_int(getattr(cfg, "discovery_spies_per_hour", 10), 10))
     quiet_window = _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", ""))
-    quiet_active = (not bool(getattr(cfg, "full_boost_enabled", False))) and is_in_quiet_hours_utc(
-        ctx.ref_now, quiet_window
-    )
+    quiet_active = (not getattr(cfg, "full_boost_enabled", False)) and is_in_quiet_hours_utc(ctx.ref_now, quiet_window)
     by_system_unspied = order_discovery_targets_by_system(unspied_spies)
     unspied_exec, unspied_hold = apply_discovery_cap_and_quiet(
         by_system_unspied,

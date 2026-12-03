@@ -61,16 +61,27 @@ _COMMANDER_CMDS: frozenset[str] = frozenset({"execute_next", "plan", ""})
 _OPEN_PRICE_GATED_KINDS: frozenset[str] = frozenset({"ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION"})
 _FLEET_MISSION_CMDS: frozenset[str] = frozenset({"ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE"})
 _OPEN_PRICE_NIGHT_PRICING: ContextVar[bool | None] = ContextVar("open_price_night_pricing", default=None)
+_OPEN_PRICE_FULL_BOOST: ContextVar[bool | None] = ContextVar("open_price_full_boost", default=None)
 
 
 @contextmanager
-def open_price_night_pricing_scope(enabled: bool) -> Iterator[None]:
-    """Scope whether 23:00-06:00 UTC night open-price thresholds override daytime pricing."""
+def open_price_night_pricing_scope(enabled: bool, *, full_boost: bool | None = None) -> Iterator[None]:
+    """Scope whether 23:00-06:00 UTC night open-price thresholds override daytime pricing (and Full Boost zeroing)."""
     tok = _OPEN_PRICE_NIGHT_PRICING.set(bool(enabled))
+    fb_tok = _OPEN_PRICE_FULL_BOOST.set(bool(full_boost)) if full_boost is not None else None
     try:
         yield
     finally:
+        if fb_tok is not None:
+            _OPEN_PRICE_FULL_BOOST.reset(fb_tok)
         _OPEN_PRICE_NIGHT_PRICING.reset(tok)
+
+
+def is_open_price_full_boost_enabled(*, full_boost: bool | None = None) -> bool:
+    """Return True when Full Boost mode zeroes out anti-bot fleet `open_price` thresholds."""
+    if full_boost is not None:
+        return bool(full_boost)
+    return bool(_OPEN_PRICE_FULL_BOOST.get())
 
 
 def is_night_open_price_enabled(*, night_pricing: bool | None = None) -> bool:
@@ -520,8 +531,10 @@ def extract_open_price_economics(state_or_stats: object) -> dict[str, object]:
     return out
 
 
-def is_open_price_active(state_or_stats: object) -> bool:
+def is_open_price_active(state_or_stats: object, *, full_boost: bool | None = None) -> bool:
     """Return True when empirical `open_price_economics` is populated and active."""
+    if is_open_price_full_boost_enabled(full_boost=full_boost):
+        return False
     econ = extract_open_price_economics(state_or_stats)
     if bool(econ.get("using_default_open_price", True)):
         return False
@@ -537,12 +550,15 @@ def fleet_open_price_res(
     *,
     now_ts: float | None = None,
     night_pricing: bool | None = None,
+    full_boost: bool | None = None,
 ) -> tuple[float, str, bool]:
     """Return `(open_price_wtd, window_label, active)` for `kind` at `now_ts`."""
     eff_now = time.time() if now_ts is None else float(now_ts)
     use_night = is_night_open_price_enabled(night_pricing=night_pricing) and is_night_open_price_hour(eff_now)
     win = "night" if use_night else "day"
-    if not is_open_price_active(state_or_stats):
+    if is_open_price_full_boost_enabled(full_boost=full_boost) or not is_open_price_active(
+        state_or_stats, full_boost=full_boost
+    ):
         return 0.0, win, False
     econ = extract_open_price_economics(state_or_stats)
     bkt = "spy" if str(kind or "").upper() == "SPY" else "ordinary"
@@ -643,11 +659,14 @@ def evaluate_value_against_open_price(
     value_raw: float,
     now_ts: float | None = None,
     night_pricing: bool | None = None,
+    full_boost: bool | None = None,
 ) -> OpenPriceVerdict:
     """Evaluate raw + weighted expected value for non-exempt fleet mission `kind`."""
     eff_wtd = max(0.0, coerce_finite_float(value_wtd, 0.0))
     eff_raw = max(0.0, coerce_finite_float(value_raw, 0.0))
-    price, win, active = fleet_open_price_res(state_or_stats, kind, now_ts=now_ts, night_pricing=night_pricing)
+    price, win, active = fleet_open_price_res(
+        state_or_stats, kind, now_ts=now_ts, night_pricing=night_pricing, full_boost=full_boost
+    )
     if not active or price <= 0.0 or kind.upper() not in _OPEN_PRICE_GATED_KINDS:
         return OpenPriceVerdict(
             allowed=True,
@@ -690,6 +709,7 @@ def evaluate_action_open_price(
     now_ts: float | None = None,
     hostile_locked_pids: frozenset[int] | None = None,
     night_pricing: bool | None = None,
+    full_boost: bool | None = None,
 ) -> OpenPriceVerdict:
     """Evaluate an emitted `PlannedAction` (`cost`/`missing`) against `open_price`."""
     eff_now = time.time() if now_ts is None else float(now_ts)
@@ -704,7 +724,13 @@ def evaluate_action_open_price(
     val_wtd = weighted_resource_value(res_obj, weights) if res_obj.total() > 0 else 0.0
     val_raw = float(res_obj.total()) if res_obj.total() > 0 else 0.0
     return evaluate_value_against_open_price(
-        state, kind=action.kind, value_wtd=val_wtd, value_raw=val_raw, now_ts=eff_now, night_pricing=night_pricing
+        state,
+        kind=action.kind,
+        value_wtd=val_wtd,
+        value_raw=val_raw,
+        now_ts=eff_now,
+        night_pricing=night_pricing,
+        full_boost=full_boost,
     )
 
 
@@ -753,6 +779,7 @@ __all__ = [
     "is_night_open_price_hour",
     "is_open_price_active",
     "is_open_price_exempt",
+    "is_open_price_full_boost_enabled",
     "is_research_supply_action",
     "is_starbase_gather_station",
     "open_price_night_pricing_scope",

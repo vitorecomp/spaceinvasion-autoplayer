@@ -327,6 +327,8 @@ def enforcement_view_price_res(
     hour_utc: int | None = None,
 ) -> tuple[int, bool]:
     """Return `(view_price_res, is_quiet_active)` for live gating (cold unconfigured epochs default to awake)."""
+    if bool(read_cfg_value(cfg, "full_boost_enabled", False)):
+        return 0, False
     econ = extract_view_price_economics(state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts)
     night_allowed = (not bool(econ["using_default_view_price"])) or bool(
         str(econ.get("configured_quiet_hours_utc") or "").strip()
@@ -349,6 +351,8 @@ def resolve_recycle_view_price_gate(
     hour_utc: int | None = None,
 ) -> tuple[bool, int, bool]:
     """Return `(enabled, view_price_res, is_quiet_active)` for non-event RECYCLE 1-hit gating."""
+    if bool(read_cfg_value(cfg, "full_boost_enabled", False)):
+        return False, 0, False
     fallback_en = bool(read_cfg_value(cfg, "flight_page_cost_enabled", True))
     enabled = bool(read_cfg_value(cfg, "recycle_hit_price_enabled", fallback_en))
     price, is_quiet = enforcement_view_price_res(state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts)
@@ -475,7 +479,12 @@ def evaluate_sweep_view_price_cadence(
 ) -> dict[str, object]:
     """Compare `block_systems * view_price_res(h)` vs newly discovered sweep loot and scale cadence."""
     econ = extract_view_price_economics(state_or_stats, cfg=cfg, hour_utc=hour_utc, now_ts=now_ts)
-    price = int(coerce_int(econ.get("current_view_price_res", DEFAULT_DAY_VIEW_PRICE_RES), DEFAULT_DAY_VIEW_PRICE_RES))
+    full_boost = bool(read_cfg_value(cfg, "full_boost_enabled", False)) if cfg is not None else False
+    price = (
+        0
+        if full_boost
+        else int(coerce_int(econ.get("current_view_price_res", DEFAULT_DAY_VIEW_PRICE_RES), DEFAULT_DAY_VIEW_PRICE_RES))
+    )
     n_sys = max(1, int(block_systems))
     block_cost = n_sys * price
     raw_fh = econ.get("fleet_res_per_run_hour")
@@ -520,6 +529,8 @@ def should_defer_sweep_by_view_price(
     hour_utc: int | None = None,
 ) -> tuple[bool, str]:
     """Return `(True, reason)` when `block_systems * view_price_res(h)` exceeds newly discovered sweep value."""
+    if bool(read_cfg_value(cfg, "full_boost_enabled", False)):
+        return False, ""
     info = evaluate_sweep_view_price_cadence(
         state_or_stats,
         cfg=cfg,

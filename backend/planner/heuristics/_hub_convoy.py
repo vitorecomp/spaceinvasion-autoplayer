@@ -265,7 +265,7 @@ def plan_hub_convoys(
     )
     reserve_plan = compute_colony_escape_reserves(state, cfg, now_ts=now_ts)
     out: list[PlannedAction] = []
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         for planet in state.planets or ():
             if (
                 planet.planet_id == hub.planet_id

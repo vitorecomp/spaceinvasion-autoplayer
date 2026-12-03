@@ -360,7 +360,7 @@ def plan_spread_station_deployments(
     donors = [d for d in donors if d.planet_id not in gather_pids]
     if not recipients or not donors:
         return []
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         spread_keep = (
             compute_spread_keep_by_pid(
                 state,

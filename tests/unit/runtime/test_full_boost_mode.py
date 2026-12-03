@@ -10,8 +10,26 @@ from unittest.mock import patch
 import pytest
 
 from backend.core.config import StrategyConfig, load_strategy_config, save_strategy_config
+from backend.core.galaxy_budget import resolve_recycle_galaxy_hit_price_res
 from backend.core.gate_probation import apply_tick_gate_probation, compute_gate_probation_status
 from backend.core.model import EnergyBalance, FleetAlert, GameState, PlanetState, PlannedAction, Resources
+from backend.core.open_price import (
+    OPEN_PRICE_HOLD_PREFIX,
+    evaluate_action_open_price,
+    evaluate_value_against_open_price,
+    fleet_open_price_res,
+    is_open_price_active,
+    is_open_price_full_boost_enabled,
+    open_price_night_pricing_scope,
+)
+from backend.core.page_cost import (
+    enforcement_view_price_res,
+    evaluate_sweep_view_price_cadence,
+    extract_attack_page_cost_params,
+    extract_recycle_page_cost_params,
+    resolve_recycle_view_price_gate,
+    should_defer_sweep_by_view_price,
+)
 from backend.core.page_purpose import note_galaxy_views, note_targeted_spacia_view
 from backend.core.settings import (
     AUTONOMOUS_PROFILE_VALUES,
@@ -19,7 +37,7 @@ from backend.core.settings import (
     SETTING_SPEC_BY_KEY,
     apply_profile_to_dict,
 )
-from backend.planner.heuristics import plan_actions
+from backend.planner.heuristics import plan_actions, plan_interplanet_stationing
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.bridge._boot_probation import (
     ensure_boot_probation_initialized,
@@ -28,10 +46,13 @@ from backend.runtime.bridge._boot_probation import (
     stamp_api_boot_ts,
 )
 from backend.runtime.bridge._context_locks import configure_page_limiter_from_config
+from backend.runtime.bridge._exec_preflight_cache import check_recycle_hit_price_abort_msg
+from backend.runtime.bridge._exec_preflight_hostile import check_yellow_attack_view_price_abort_msg
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._gate_page_floor import is_quiet_hours_optional_galaxy_hit_blocked
 from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
 from backend.runtime.bridge._lifecycle_gates import set_last_gate_cleared_ts
+from backend.runtime.bridge._open_price_preflight import check_fleet_open_price_abort_msg
 from backend.runtime.bridge._resume_safe import activate_stale_resume_on_event
 from backend.runtime.bridge._sweep_guards import (
     evaluate_auto_sweep_blocked_locked,
@@ -589,3 +610,392 @@ def test_full_boost_persists_cleared_ramp_across_reload_and_avoids_cold_boot_cau
         assert bridge3.ctx.page_limiter.min_delay_range == (0.0, 0.0)
     finally:
         bridge3.close()
+
+
+def _empirical_open_and_view_price_stats() -> dict[str, object]:
+    return {
+        "open_price_economics": {
+            "using_default_open_price": False,
+            "gates_used": 6,
+            "stop_hour_rate_wtd": 1_000_000.0,
+            "day_stop_hours": 1.0,
+            "night_stop_hours": 4.0,
+            "weights": {"pig_iron": 1.0, "metal": 1.0, "kryptonite": 1.0, "spice": 1.0},
+            "open_price_wtd": {
+                "day_ordinary": 40_000,
+                "day_spy": 40_000,
+                "night_ordinary": 150_000,
+                "night_spy": 150_000,
+            },
+            "avg_battle_loot_wtd": 20_000.0,
+            "avg_battle_loot_raw": 20_000.0,
+            "spy_conversion": {"unspied": 0.5, "respy": 0.5},
+        },
+        "page_cost_economics": {
+            "gates_used": 6,
+            "fleet_res_per_run_hour": 100_000_000.0,
+            "views_per_check": 500.0,
+            "day_stop_hours": 0.15,
+            "night_stop_hours": 6.0,
+            "page_price_res": 8_000,
+            "using_default_price": False,
+            "day_view_price_res": 30_000,
+            "night_view_price_res": 150_000,
+            "using_default_view_price": False,
+            "est_pages": {"ATTACK": 4.0, "RECYCLE": 4.0, "TRANSPORT": 3.0, "SPY": 2.0},
+        },
+    }
+
+
+def test_open_price_scope_nesting_and_contextvar_isolation() -> None:
+    """`open_price_night_pricing_scope(..., full_boost=...)` zeroes open_price, preserves nested scopes, and resets."""
+    day_ts = datetime(2026, 12, 2, 15, 0, 0, tzinfo=timezone.utc).timestamp()
+    stats = _empirical_open_and_view_price_stats()
+
+    assert is_open_price_full_boost_enabled() is False
+    assert is_open_price_active(stats) is True
+    for kind in ("SPY", "ATTACK", "RECYCLE", "TRANSPORT", "STATION"):
+        price, _win, active = fleet_open_price_res(stats, kind, now_ts=day_ts)
+        assert active is True and price == 40_000.0
+        v = evaluate_value_against_open_price(stats, kind=kind, value_wtd=15_000.0, value_raw=15_000.0, now_ts=day_ts)
+        assert v.allowed is False
+        assert OPEN_PRICE_HOLD_PREFIX in v.hold_reason
+
+    with open_price_night_pricing_scope(True, full_boost=True):
+        assert is_open_price_full_boost_enabled() is True
+        assert is_open_price_active(stats) is False
+        for kind in ("SPY", "ATTACK", "RECYCLE", "TRANSPORT", "STATION"):
+            price, _win, active = fleet_open_price_res(stats, kind, now_ts=day_ts)
+            assert (price, active) == (0.0, False)
+            v = evaluate_value_against_open_price(
+                stats, kind=kind, value_wtd=15_000.0, value_raw=15_000.0, now_ts=day_ts
+            )
+            assert v.allowed is True
+            assert v.active is False
+            assert v.open_price_wtd == 0.0
+            assert v.hold_reason == ""
+        # Nested scope with full_boost=None must NOT clobber outer full_boost=True
+        with open_price_night_pricing_scope(False):
+            assert is_open_price_full_boost_enabled() is True
+            assert is_open_price_active(stats) is False
+        assert is_open_price_full_boost_enabled() is True
+
+    # Outside scope: zero leaked ContextVar state
+    assert is_open_price_full_boost_enabled() is False
+    assert is_open_price_active(stats) is True
+    v_after = evaluate_value_against_open_price(
+        stats, kind="SPY", value_wtd=15_000.0, value_raw=15_000.0, now_ts=day_ts
+    )
+    assert v_after.allowed is False
+    assert OPEN_PRICE_HOLD_PREFIX in v_after.hold_reason
+
+
+def test_full_boost_zeroes_planner_open_price_view_price_and_page_cost_then_restores() -> None:
+    """Planner SPY/ATTACK/RECYCLE/TRANSPORT/STATION clear open_price/view_price in Full Boost and restore on OFF."""
+    day_ts = datetime(2026, 12, 2, 15, 0, 0, tzinfo=timezone.utc).timestamp()
+    stats = _empirical_open_and_view_price_stats()
+    home = PlanetState(
+        planet_id=101,
+        name="Home",
+        coords="02:100:05",
+        planet_type="normal",
+        temperature=20,
+        fields_used=40,
+        fields_max=250,
+        resources=Resources(2_000_000, 2_000_000, 2_000_000, 500_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 200),
+        buildings={"b1": 10, "b5": 10, "b8": 8, "b9": 8, "b10": 6},
+        ships={"s2": 10, "s10": 15, "s3": 40, "s11": 5},
+        defense={},
+    )
+    colony = PlanetState(
+        planet_id=102,
+        name="Colony",
+        coords="02:100:06",
+        planet_type="normal",
+        temperature=20,
+        fields_used=40,
+        fields_max=250,
+        resources=Resources(0, 0, 0, 5_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 200),
+        buildings={"b1": 5, "b5": 5, "b8": 4, "b9": 4, "b10": 2},
+        ships={},
+        defense={},
+    )
+    raid_targets = (
+        {
+            "coords": "02:100:08",
+            "owner": "Spacia",
+            "planet_name": "Spacia",
+            "status_color": "yellow",
+            "is_inactive": True,
+            "is_spacia": True,
+            "last_scanned_ts": day_ts - 60.0,
+            "avg_attack_loot": {"pig_iron": 5_000, "metal": 5_000, "kryptonite": 5_000, "spice": 5_000},
+        },
+        {
+            "coords": "02:100:09",
+            "owner": "SmallYellow",
+            "planet_name": "SmallYellow",
+            "status_color": "yellow",
+            "is_inactive": True,
+            "is_spacia": False,
+            "has_spy_intel": True,
+            "last_scanned_ts": day_ts - 60.0,
+            "last_spied_ts": day_ts - 30.0,
+            "resources": {"pig_iron": 17_500, "metal": 17_500, "kryptonite": 17_500, "spice": 17_500},
+            "fleet": {},
+            "defense": {},
+            "has_debris": True,
+            "debris_pig_iron": 8_000,
+            "debris_metal": 7_000,
+        },
+    )
+    state = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=101,
+        planets=(home, colony),
+        researches={"r4": 8, "r5": 8, "r6": 10, "r7": 8},
+        raid_targets=raid_targets,
+        raid_stats=stats,
+        timestamp=day_ts,
+    )
+    cfg_off = StrategyConfig(
+        allow_raids=True,
+        allow_galaxy_scan=True,
+        allow_transport=True,
+        flight_page_cost_enabled=True,
+        recycle_hit_price_enabled=True,
+        full_boost_enabled=False,
+    )
+    cfg_on = StrategyConfig(
+        allow_raids=True,
+        allow_galaxy_scan=True,
+        allow_transport=True,
+        flight_page_cost_enabled=True,
+        recycle_hit_price_enabled=True,
+        full_boost_enabled=True,
+    )
+
+    # View-price, sweep cadence, & page-cost gates active when OFF, zeroed when ON
+    assert enforcement_view_price_res(state, cfg=cfg_off, now_ts=day_ts)[0] == 30_000
+    assert enforcement_view_price_res(state, cfg=cfg_on, now_ts=day_ts) == (0, False)
+    assert resolve_recycle_view_price_gate(state, cfg=cfg_off, now_ts=day_ts)[0] is True
+    assert resolve_recycle_view_price_gate(state, cfg=cfg_on, now_ts=day_ts) == (False, 0, False)
+    assert resolve_recycle_galaxy_hit_price_res(cfg_off, now_ts=day_ts, state_or_stats=state)[0] is True
+    assert resolve_recycle_galaxy_hit_price_res(cfg_on, now_ts=day_ts, state_or_stats=state) == (False, 0.0, False)
+    assert extract_attack_page_cost_params(state, cfg_off)[3] > 0.0
+    assert extract_attack_page_cost_params(state, cfg_on)[3] == 0.0
+    assert extract_recycle_page_cost_params(state, cfg_off)[3] > 0.0
+    assert extract_recycle_page_cost_params(state, cfg_on)[3] == 0.0
+    cad_off = evaluate_sweep_view_price_cadence(state, cfg_off, base_max_age_minutes=720, now_ts=day_ts)
+    cad_on = evaluate_sweep_view_price_cadence(state, cfg_on, base_max_age_minutes=720, now_ts=day_ts)
+    assert int(cad_off["view_price_res"]) == 30_000
+    assert int(cad_on["view_price_res"]) == 0
+    assert int(cad_on["block_cost_res"]) == 0
+    assert int(cad_on["scaled_max_age_minutes"]) == 720
+    assert cad_on["deferred"] is False
+    assert should_defer_sweep_by_view_price(state, cfg_on, base_max_age_minutes=720, now_ts=day_ts) == (False, "")
+
+    # 1. OFF: low-value SPY and ATTACK get `[Hold: open price ...]`; low-value RECYCLE is not executable
+    acts_off = plan_actions(state, config=cfg_off, now_ts=day_ts)
+    assert any(a.kind == "SPY" and not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in acts_off)
+    assert any(a.kind == "ATTACK" and not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in acts_off)
+    assert not any(a.kind == "RECYCLE" and a.executable_now for a in acts_off)
+
+    # Low-value TRANSPORT via plan_actions gets `[Hold: open price ...]` when OFF
+    st_trickle = GameState(
+        timestamp=day_ts,
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=102,
+        planets=(
+            PlanetState(
+                planet_id=102,
+                name="ColNeed",
+                coords="02:100:06",
+                planet_type="normal",
+                temperature=20,
+                fields_used=40,
+                fields_max=250,
+                resources=Resources(0, 5_000_000, 5_000_000, 5_000_000),
+                storage=Resources(10_000_000, 10_000_000, 10_000_000, 10_000_000),
+                energy=EnergyBalance(500, 200),
+                buildings={"b1": 18, "b5": 5, "b8": 4, "b9": 4, "b10": 2},
+                ships={},
+                defense={},
+            ),
+            PlanetState(
+                planet_id=104,
+                name="SmallDonor",
+                coords="02:100:09",
+                planet_type="normal",
+                temperature=20,
+                fields_used=40,
+                fields_max=250,
+                resources=Resources(25_000, 5_000_000, 5_000_000, 5_000_000),
+                storage=Resources(10_000_000, 10_000_000, 10_000_000, 10_000_000),
+                energy=EnergyBalance(500, 200),
+                buildings={"b1": 20, "b5": 5, "b8": 4, "b9": 4, "b10": 2},
+                ships={"s1": 5},
+                defense={},
+            ),
+        ),
+        researches={"r4": 8, "r5": 8, "r6": 8},
+        raid_stats=stats,
+        speed_bonus={"fleet_speed": 1.0},
+    )
+    cfg_tr_off = StrategyConfig(
+        allow_raids=False, allow_galaxy_scan=False, allow_transport=True, full_boost_enabled=False
+    )
+    cfg_tr_on = StrategyConfig(
+        allow_raids=False, allow_galaxy_scan=False, allow_transport=True, full_boost_enabled=True
+    )
+    tr_off = [a for a in plan_actions(st_trickle, config=cfg_tr_off, now_ts=day_ts) if a.kind == "TRANSPORT"]
+    assert any(not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in tr_off)
+
+    # Low-value STATION action blocked under OFF, allowed under ON
+    st_ord = PlannedAction(
+        priority="P2",
+        kind="STATION",
+        planet_id=101,
+        planet_coords="02:100:05",
+        target_id=102,
+        target_name="Station -> 02:100:06 [1x s11]",
+        reason="One-way deploy 1x s11 to Colony",
+        executable_now=True,
+    )
+    with open_price_night_pricing_scope(False, full_boost=False):
+        v_st_off = evaluate_action_open_price(state, st_ord, now_ts=day_ts)
+    assert v_st_off.allowed is False and OPEN_PRICE_HOLD_PREFIX in v_st_off.hold_reason
+
+    # 2. ON: SPY, ATTACK, RECYCLE, TRANSPORT, STATION carry zero `[Hold: open price ...]`
+    acts_on = plan_actions(state, config=cfg_on, now_ts=day_ts)
+    assert not any(OPEN_PRICE_HOLD_PREFIX in a.reason for a in acts_on)
+    assert any(a.kind == "SPY" and a.executable_now for a in acts_on)
+    assert any(a.kind == "ATTACK" and a.executable_now for a in acts_on)
+    assert any(a.kind == "RECYCLE" and a.executable_now for a in acts_on)
+
+    tr_on = [a for a in plan_actions(st_trickle, config=cfg_tr_on, now_ts=day_ts) if a.kind == "TRANSPORT"]
+    assert any(a.executable_now and OPEN_PRICE_HOLD_PREFIX not in a.reason for a in tr_on)
+    with open_price_night_pricing_scope(False, full_boost=True):
+        v_st_on = evaluate_action_open_price(state, st_ord, now_ts=day_ts)
+    assert v_st_on.allowed is True and v_st_on.open_price_wtd == 0.0 and v_st_on.hold_reason == ""
+    st_on = plan_interplanet_stationing(state, cfg_on, now_ts=day_ts)
+    assert not any(OPEN_PRICE_HOLD_PREFIX in a.reason for a in st_on)
+
+    # 3. Turning OFF again immediately restores open_price holds (no leaked ContextVar)
+    assert is_open_price_full_boost_enabled() is False
+    acts_restored = plan_actions(state, config=cfg_off, now_ts=day_ts)
+    assert any(a.kind == "SPY" and not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in acts_restored)
+    assert any(
+        a.kind == "ATTACK" and not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in acts_restored
+    )
+    tr_restored = [a for a in plan_actions(st_trickle, config=cfg_tr_off, now_ts=day_ts) if a.kind == "TRANSPORT"]
+    assert any(not a.executable_now and OPEN_PRICE_HOLD_PREFIX in a.reason for a in tr_restored)
+    v_st_restored = evaluate_action_open_price(state, st_ord, now_ts=day_ts)
+    assert v_st_restored.allowed is False and OPEN_PRICE_HOLD_PREFIX in v_st_restored.hold_reason
+
+
+def test_full_boost_bypasses_preflight_open_price_and_view_price_aborts_then_restores(
+    pg_dsn: str, tmp_path: Path
+) -> None:
+    """Bridge preflight open_price, yellow view-price, and recycle hit-price aborts return None under Full Boost."""
+    day_ts = datetime(2026, 12, 2, 15, 0, 0, tzinfo=timezone.utc).timestamp()
+    stats = _empirical_open_and_view_price_stats()
+    bridge = _new_bridge(
+        pg_dsn,
+        tmp_path,
+        cfg=StrategyConfig(
+            full_boost_enabled=False,
+            flight_page_cost_enabled=True,
+            recycle_hit_price_enabled=True,
+        ),
+    )
+    try:
+        state = GameState(
+            universe_id=31,
+            user_id=1,
+            nickname="Hero",
+            active_planet_id=101,
+            planets=(_make_planet(),),
+            researches={"r4": 8, "r5": 8, "r6": 10, "r7": 8},
+            raid_targets=(
+                {
+                    "coords": "02:100:08",
+                    "owner": "SmallYellow",
+                    "status_color": "yellow",
+                    "is_inactive": True,
+                    "is_spacia": False,
+                    "resources": {"pig_iron": 10_000, "metal": 10_000, "kryptonite": 0, "spice": 0},
+                    "avg_attack_loot": {"pig_iron": 10_000, "metal": 10_000, "kryptonite": 0, "spice": 0},
+                    "debris": 12_000,
+                },
+            ),
+            raid_stats=stats,
+            timestamp=day_ts,
+        )
+        bridge.ctx.last_state = state
+        bridge.ctx.galaxy_debris_amounts = {"02:100:08": {"pig_iron": 6_000, "metal": 6_000}}
+
+        spy_act = PlannedAction(
+            priority="P2",
+            kind="SPY",
+            planet_id=101,
+            planet_coords="02:100:05",
+            target_name="02:100:08 (SmallYellow)",
+            reason="scout [Hold: open price 0.04M > value 0.01M (day, raw 0.02M)]",
+            executable_now=False,
+        )
+        atk_act = PlannedAction(
+            priority="P2",
+            kind="ATTACK",
+            planet_id=101,
+            planet_coords="02:100:05",
+            target_name="02:100:08 (SmallYellow)",
+            reason="raid target",
+            executable_now=True,
+        )
+        rec_act = PlannedAction(
+            priority="P2",
+            kind="RECYCLE",
+            planet_id=101,
+            planet_coords="02:100:05",
+            target_name="02:100:08",
+            reason="harvest debris",
+            executable_now=True,
+        )
+
+        # OFF: all three preflight checks abort/hold
+        assert check_fleet_open_price_abort_msg(bridge.ctx, "execute_next", state, spy_act, now_ts=day_ts) is not None
+        assert (
+            check_yellow_attack_view_price_abort_msg(bridge.ctx, state, atk_act, "02:100:08", now_ts=day_ts) is not None
+        )
+        assert (
+            check_recycle_hit_price_abort_msg(bridge.ctx, state, rec_act, "02:100:08", 2, 100, now_ts=day_ts)
+            is not None
+        )
+
+        # ON: all three preflight checks immediately return None
+        bridge.handle_command({"command": "update_config", "config": {"full_boost_enabled": True}})
+        assert check_fleet_open_price_abort_msg(bridge.ctx, "execute_next", state, spy_act, now_ts=day_ts) is None
+        assert check_yellow_attack_view_price_abort_msg(bridge.ctx, state, atk_act, "02:100:08", now_ts=day_ts) is None
+        assert check_recycle_hit_price_abort_msg(bridge.ctx, state, rec_act, "02:100:08", 2, 100, now_ts=day_ts) is None
+
+        # OFF again: all three preflight checks immediately re-enforce
+        bridge.handle_command({"command": "update_config", "config": {"full_boost_enabled": False}})
+        assert check_fleet_open_price_abort_msg(bridge.ctx, "execute_next", state, spy_act, now_ts=day_ts) is not None
+        assert (
+            check_yellow_attack_view_price_abort_msg(bridge.ctx, state, atk_act, "02:100:08", now_ts=day_ts) is not None
+        )
+        assert (
+            check_recycle_hit_price_abort_msg(bridge.ctx, state, rec_act, "02:100:08", 2, 100, now_ts=day_ts)
+            is not None
+        )
+    finally:
+        bridge.close()
