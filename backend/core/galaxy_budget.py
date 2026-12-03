@@ -46,6 +46,8 @@ def resolve_recycle_galaxy_hit_price_res(
     state_or_stats: object | None = None,
 ) -> tuple[bool, float, bool]:
     """Return `(enabled, galaxy_hit_price_res, is_night)` via the unified UTC `view_price` gate."""
+    if bool(_read_config_value(cfg, "full_boost_enabled", False)):
+        return False, 0.0, False
     from backend.core._view_price import resolve_recycle_view_price_gate  # lazy import avoids cycle
 
     if state_or_stats is None and (

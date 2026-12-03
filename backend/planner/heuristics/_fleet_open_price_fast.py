@@ -164,13 +164,18 @@ def build_open_price_fast_context(
     ctx: _FleetContext,
     *,
     night_pricing: bool | None = None,
+    full_boost: bool | None = None,
     spacia_prior: int | None = None,
     spacia_refill_rph: Mapping[str, float] | None = None,
 ) -> _OpenPriceFastContext:
     """Precompute `open_price` weights, thresholds, conversion rates, and exemptions once per plan."""
     eff_now = float(ctx.ref_now)
-    atk_price, win_label, active = fleet_open_price_res(state, "ATTACK", now_ts=eff_now, night_pricing=night_pricing)
-    spy_price, _, _ = fleet_open_price_res(state, "SPY", now_ts=eff_now, night_pricing=night_pricing)
+    atk_price, win_label, active = fleet_open_price_res(
+        state, "ATTACK", now_ts=eff_now, night_pricing=night_pricing, full_boost=full_boost
+    )
+    spy_price, _, _ = fleet_open_price_res(
+        state, "SPY", now_ts=eff_now, night_pricing=night_pricing, full_boost=full_boost
+    )
     weights = resolve_open_price_weights(state)
     conv_u, conv_r = resolve_spy_conversion_rates(state)
     econ = extract_open_price_economics(state)

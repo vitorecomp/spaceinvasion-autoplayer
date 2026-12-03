@@ -206,7 +206,7 @@ def plan_interplanet_transports(
     r_s3_map = raid_s3_by_pid or {}
     lender_loans: list[PlannedAction] = []
     served_pids: set[int] = set()
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
             lender_loans, served_pids = plan_hub_lender_loans(
                 state,

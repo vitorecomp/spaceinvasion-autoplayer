@@ -408,7 +408,8 @@ def _extract_kind_page_cost_params(
     mission_kind: str,
 ) -> tuple[bool, float, float | None, float]:
     """Return `(enabled, page_price_res, est_pages_kind, threshold_res)` for `mission_kind`."""
-    enabled = bool(getattr(cfg, "flight_page_cost_enabled", True)) if cfg is not None else True
+    boost = bool(getattr(cfg, "full_boost_enabled", False)) if cfg is not None else False
+    enabled = (not boost) and (bool(getattr(cfg, "flight_page_cost_enabled", True)) if cfg is not None else True)
     econ = extract_page_cost_economics(state_or_stats)
     price = float(coerce_finite_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))
     est_raw = econ.get("est_pages")

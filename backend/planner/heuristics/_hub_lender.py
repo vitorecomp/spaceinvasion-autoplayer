@@ -362,7 +362,7 @@ def plan_hub_lender_loans(
     served_pids: set[int] = set()
     rem_ships = pools.ships_rem.get(hub.planet_id, {})
     rem_surp = pools.surplus_rem.get(hub.planet_id, [0, 0, 0, 0])
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         for cand in candidates:
             if not rem_ships or sum(rem_surp) <= 0:
                 break
