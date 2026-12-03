@@ -99,32 +99,31 @@ def _resolve_position_planet_id(driver: WebDriverLike, pos: int) -> int | None:
     return None
 
 
-def _click_planet_dot(driver: WebDriverLike, pos: int) -> bool:
-    pid = _resolve_position_planet_id(driver, pos)
+def _click_planet_dot(driver: WebDriverLike, pos: int, *, planet_id: int | None = None) -> bool:
+    pid = planet_id if (planet_id is not None and planet_id > 0) else _resolve_position_planet_id(driver, pos)
     selectors: list[str] = []
     if pid is not None:
         selectors.extend(
             [
-                f'.planet-hit[data-planet="{pid}"] div[onclick*="clickPlanet"]',
                 f'.planet-hit[data-planet="{pid}"]',
+                f'.planet-hit[data-planet="{pid}"] div[onclick*="clickPlanet"]',
             ]
         )
     selectors.extend([f'.planet-hit[data-pos="{pos}"]', f'.planet-hit[data-position="{pos}"]'])
-    dot_el: WebElementLike | None = None
+    tried_ids: set[int] = set()
     for css in selectors:
         dot_el = first_displayed(driver, css)
-        if dot_el is not None:
-            break
-    if dot_el is None:
-        return False
-    try:
-        dot_el.click()
-    except SELENIUM_NAV_ERRORS:
-        return False
-    for el in driver.find_elements(By.CSS_SELECTOR, "#fa-pla"):
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            if coerce_int(el.get_attribute("value"), -1) == pos:
-                return True
+        if dot_el is None or id(dot_el) in tried_ids:
+            continue
+        tried_ids.add(id(dot_el))
+        try:
+            dot_el.click()
+        except SELENIUM_NAV_ERRORS:
+            continue
+        for el in driver.find_elements(By.CSS_SELECTOR, "#fa-pla"):
+            with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+                if coerce_int(el.get_attribute("value"), -1) == pos:
+                    return True
     return False
 
 

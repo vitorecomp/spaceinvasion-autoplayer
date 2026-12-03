@@ -297,6 +297,7 @@ def inject_event_planet_rows(
             "event_planet_image": norm["image"],
             "is_special_rubble": is_sp and has_deb,
             "event_cooldown_until_ts": norm["cooldown_until_ts"],
+            "event_last_seen_ts": norm["last_seen_ts"],
             "last_seen_ts": norm["last_seen_ts"],
         }
         seen_coords.add(nc)
@@ -315,6 +316,7 @@ def apply_event_planet_fields_to_item(ctx: BridgeContext, item: dict[str, object
     item["event_planet_image"] = bounded_api_str(ep.get("image") or "", default="")
     item["is_special_rubble"] = bool(item.get("has_debris", False) and ep.get("is_special_rubble", False))
     item["event_cooldown_until_ts"] = safe_api_float(ep.get("cooldown_until_ts"), 0.0)
+    item["event_last_seen_ts"] = safe_api_float(ep.get("last_seen_ts"), 0.0)
 
 
 def count_ready_event_planets_for_ctx(ctx: BridgeContext, *, now_ts: float | None = None) -> int:
