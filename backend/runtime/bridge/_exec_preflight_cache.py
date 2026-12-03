@@ -20,6 +20,7 @@ from backend.core.galaxy_budget import (
 from backend.core.model import GameState, PlannedAction, extract_in_flight_recycle_s11_by_coords
 from backend.parsing import GalaxySlot
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_planets import clear_special_rubble_for_ctx, sync_event_planets_for_ctx
 from backend.runtime.bridge._exec_preflight_hostile import resolve_view_price_state_source
 from backend.runtime.bridge._helpers import safe_api_float, safe_api_int
 
@@ -98,27 +99,22 @@ def check_in_flight_recycle_abort_msg(
 
 
 def _update_cached_system_slot_debris(
-    ctx: BridgeContext,
-    t_gal: int,
-    t_sys: int,
-    norm_target: str,
-    live_slot: GalaxySlot | None,
+    ctx: BridgeContext, t_gal: int, t_sys: int, norm_target: str, live_slot: GalaxySlot | None
 ) -> None:
     key = (int(t_gal), int(t_sys))
-    entry = ctx.preflight_galaxy_system_cache.get(key)
-    if entry is None:
+    if (entry := ctx.preflight_galaxy_system_cache.get(key)) is None:
         return
     scan_ts, slots = entry
-    new_slots: list[GalaxySlot] = []
-    for s in slots:
-        if normalize_coords(s.coords) != norm_target:
-            new_slots.append(s)
-        elif live_slot is None:
-            new_slots.append(
-                replace(s, has_debris=False, debris_pig_iron=0, debris_metal=0, debris_kryptonite=0, debris_spice=0)
-            )
-        else:
-            new_slots.append(live_slot)
+    new_slots = [
+        s
+        if normalize_coords(s.coords) != norm_target
+        else (
+            replace(s, has_debris=False, debris_pig_iron=0, debris_metal=0, debris_kryptonite=0, debris_spice=0)
+            if live_slot is None
+            else live_slot
+        )
+        for s in slots
+    ]
     ctx.preflight_galaxy_system_cache[key] = (scan_ts, tuple(new_slots))
 
 
@@ -149,6 +145,7 @@ def clear_debris_in_runtime_caches(
     if ctx.db is not None:
         ctx.db.set_target_debris(norm_target, False)
     ctx.galaxy_debris_amounts.pop(norm_target, None)
+    clear_special_rubble_for_ctx(ctx, norm_target)
     _update_cached_system_slot_debris(ctx, t_gal, t_sys, norm_target, None)
     if state_cache is not None:
         state_cache.refresh_raid_targets_locked(limit=None, state_override=state)
@@ -161,17 +158,15 @@ def clear_debris_in_runtime_caches(
 
 
 def sync_live_debris_slot_to_runtime(
-    ctx: BridgeContext, norm_target: str, t_gal: int, t_sys: int, live_slot: GalaxySlot
+    ctx: BridgeContext, norm_target: str, t_gal: int, t_sys: int, live_slot: GalaxySlot, *, from_cache: bool = False
 ) -> None:
     """Update runtime debris amount caches immediately after reading a live galaxy slot."""
-    deb_map = {
-        "pig_iron": max(0, int(live_slot.debris_pig_iron)),
-        "metal": max(0, int(live_slot.debris_metal)),
-        "kryptonite": max(0, int(live_slot.debris_kryptonite)),
-        "spice": max(0, int(live_slot.debris_spice)),
-    }
-    if sum(deb_map.values()) > 0:
-        ctx.galaxy_debris_amounts[norm_target] = deb_map
+    p, m = max(0, int(live_slot.debris_pig_iron)), max(0, int(live_slot.debris_metal))
+    k, s = max(0, int(live_slot.debris_kryptonite)), max(0, int(live_slot.debris_spice))
+    if p + m + k + s > 0:
+        ctx.galaxy_debris_amounts[norm_target] = {"pig_iron": p, "metal": m, "kryptonite": k, "spice": s}
+    if not from_cache:
+        sync_event_planets_for_ctx(ctx, (live_slot,))
     _update_cached_system_slot_debris(ctx, t_gal, t_sys, norm_target, live_slot)
 
 
@@ -258,22 +253,29 @@ def lookup_spacia_latest_spy_ts(ctx: BridgeContext, state: GameState, norm_targe
 def _slot_from_db_row(ctx: BridgeContext, row: Mapping[str, object]) -> GalaxySlot:
     coords = normalize_coords(str(row.get("coords") or ""))
     amt_map = ctx.galaxy_debris_amounts.get(coords) if coords else None
+    ep_map = ctx.event_planets.get(coords) if coords else None
     d_pig = max(0, safe_api_int(amt_map.get("pig_iron"), 0)) if isinstance(amt_map, Mapping) else 0
     d_met = max(0, safe_api_int(amt_map.get("metal"), 0)) if isinstance(amt_map, Mapping) else 0
     d_kry = max(0, safe_api_int(amt_map.get("kryptonite"), 0)) if isinstance(amt_map, Mapping) else 0
     d_spi = max(0, safe_api_int(amt_map.get("spice"), 0)) if isinstance(amt_map, Mapping) else 0
+    has_deb = bool(row.get("has_debris"))
     return GalaxySlot(
         coords=coords or str(row.get("coords") or ""),
         position=safe_api_int(row.get("position"), 1),
         name=str(row.get("planet_name") or ""),
         owner=str(row.get("owner") or ""),
         status_color=str(row.get("status_color") or "free"),
-        has_debris=bool(row.get("has_debris")),
+        has_debris=has_deb,
         is_spacia=bool(row.get("is_spacia")),
         debris_pig_iron=d_pig,
         debris_metal=d_met,
         debris_kryptonite=d_kry,
         debris_spice=d_spi,
+        is_event_planet=bool(ep_map.get("is_event_planet", False)) if isinstance(ep_map, Mapping) else False,
+        event_planet_image=str(ep_map.get("image") or "") if isinstance(ep_map, Mapping) else "",
+        is_special_rubble=bool(has_deb and ep_map.get("is_special_rubble", False))
+        if isinstance(ep_map, Mapping)
+        else False,
     )
 
 
@@ -361,25 +363,16 @@ def cache_single_system_slots(
 
 def lookup_attack_target_row(ctx: BridgeContext, t_coords: str) -> Mapping[str, object]:
     """Return known target metadata mapping for `t_coords` across cache and DB."""
-    target_row: Mapping[str, object] | None = next(
-        (
-            r
-            for r in (ctx.raid_targets or ())
-            if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
-        ),
-        None,
-    )
-    if target_row is None and ctx.db is not None:
-        target_row = ctx.db.get_spy_target_by_coords(t_coords)
-    if target_row is None and ctx.db is not None:
-        target_row = next(
-            (
-                r
-                for r in ctx.db.get_spy_targets(limit=200)
-                if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords
-            ),
+
+    def _find(rows: Sequence[Mapping[str, object]]) -> Mapping[str, object] | None:
+        return next(
+            (r for r in rows if normalize_coords(str(r.get("coords") or r.get("target_coords") or "")) == t_coords),
             None,
         )
+
+    target_row = _find(ctx.raid_targets or ())
+    if target_row is None and ctx.db is not None:
+        target_row = ctx.db.get_spy_target_by_coords(t_coords) or _find(ctx.db.get_spy_targets(limit=200))
     return target_row or {}
 
 

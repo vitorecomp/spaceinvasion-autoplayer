@@ -166,7 +166,7 @@ def check_fleet_origin_slots_abort_msg(
         or save_res > 0
     )
     starbase_other = (
-        (planned.kind in ("SPY", "ATTACK") and (has_res or is_automated))
+        (planned.kind in ("SPY", "ATTACK", "EVENT_FLIGHT") and (has_res or is_automated))
         or (planned.kind in ("RECYCLE", "ALIEN_ATTACK") and has_res)
         or is_standing_save_action(planned)
     )
@@ -177,7 +177,7 @@ def check_fleet_origin_slots_abort_msg(
         if is_col
         else (
             "s10"
-            if (planned.kind == "SPY" and is_automated)
+            if (planned.kind in ("SPY", "EVENT_FLIGHT") and is_automated)
             else ("attack" if (planned.kind == "ATTACK" and is_automated) else None)
         )
     )

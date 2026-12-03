@@ -15,6 +15,7 @@ from backend.db.dto import (
     GalaxySlotRecord,
 )
 from backend.db.models import GalaxyScan, GalaxyScanHistory, GalaxySlot, GalaxySlotHistory, SpyTarget
+from backend.db.repos._event_planets_sync import sync_event_planets_from_slots
 from backend.db.repos._galaxy_sync import (
     GalaxySlotInput,
     batch_upsert_slots_and_history,
@@ -163,20 +164,25 @@ class GalaxyRepository:
         )
         if sync_spy_targets and slots:
             sync_slots_to_spy_targets_and_debris(self._session, slots, now_ts)
-        elif clear_despawned_spacia and slots:
-            non_sp = {normalize_coords(sl.coords) for sl in slots if normalize_coords(sl.coords) and not sl.is_spacia}
-            if non_sp:
-                stale = set(
-                    self._session.execute(
-                        select(SpyTarget.coords).where(
-                            SpyTarget.coords.in_(non_sp), SpyTarget.is_own_planet == 0, SpyTarget.is_spacia == 1
-                        )
-                    ).scalars()
-                )
-                if stale:
-                    sync_slots_to_spy_targets_and_debris(
-                        self._session, [sl for sl in slots if normalize_coords(sl.coords) in stale], now_ts
+        else:
+            if clear_despawned_spacia and slots:
+                non_sp = {
+                    normalize_coords(sl.coords) for sl in slots if normalize_coords(sl.coords) and not sl.is_spacia
+                }
+                if non_sp:
+                    stale = set(
+                        self._session.execute(
+                            select(SpyTarget.coords).where(
+                                SpyTarget.coords.in_(non_sp), SpyTarget.is_own_planet == 0, SpyTarget.is_spacia == 1
+                            )
+                        ).scalars()
                     )
+                    if stale:
+                        sync_slots_to_spy_targets_and_debris(
+                            self._session, [sl for sl in slots if normalize_coords(sl.coords) in stale], now_ts
+                        )
+            if slots and any(sl.is_event_planet or (sl.has_debris and sl.is_special_rubble) for sl in slots):
+                sync_event_planets_from_slots(self._session, slots, now_ts)
 
         scan_stmt = pg_insert(GalaxyScan).values(
             galaxy=gal_i,

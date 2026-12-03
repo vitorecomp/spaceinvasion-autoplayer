@@ -5,11 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 import json
+import re
 
 from bs4 import BeautifulSoup, Tag
 
 from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.parsing.models import GalaxySlot
+
+_EVENT_PLANET_IMG_RE = re.compile(
+    r"/img/planet/planet_7\d+_small\.gif|planet_7\d+_small\.gif", re.IGNORECASE | re.ASCII
+)
 
 
 @dataclass(frozen=True)
@@ -28,6 +33,9 @@ class JsonSlotMeta:
     debris_metal: int
     debris_kryptonite: int
     debris_spice: int
+    is_event_planet: bool = False
+    event_planet_image: str = ""
+    is_special_rubble: bool = False
 
 
 def _infer_json_status_color(pdata: Mapping[object, object], *, is_free_j: bool, is_sp_j: bool) -> str:
@@ -49,7 +57,7 @@ def _infer_json_status_color(pdata: Mapping[object, object], *, is_free_j: bool,
     return "light_red"
 
 
-def _parse_json_rubble(pdata: Mapping[object, object]) -> tuple[bool, bool, int, int, int, int]:
+def _parse_json_rubble(pdata: Mapping[object, object]) -> tuple[bool, bool, int, int, int, int, bool]:
     has_rubble_key = False
     raw_rubble: object = None
     if "rubblefield1" in pdata:
@@ -62,21 +70,32 @@ def _parse_json_rubble(pdata: Mapping[object, object]) -> tuple[bool, bool, int,
                 raw_rubble = pdata.get(rk)
                 break
     d_pig = d_met = d_kry = d_spi = 0
+    is_special = False
     if isinstance(raw_rubble, Sequence) and not isinstance(raw_rubble, (str, bytes)):
         vals4 = [max(0, coerce_int(x, 0)) for x in raw_rubble[:4]]
         while len(vals4) < 4:
             vals4.append(0)
         d_pig, d_met, d_kry, d_spi = vals4[0], vals4[1], vals4[2], vals4[3]
         has_deb = (d_pig + d_met + d_kry + d_spi) > 0
+        is_special = bool(has_deb and len(raw_rubble) >= 5 and coerce_int(raw_rubble[4], 0) >= 2)
     elif isinstance(raw_rubble, Mapping):
         d_pig = max(0, coerce_int(raw_rubble.get("pig_iron", raw_rubble.get("pig", 0)), 0))
         d_met = max(0, coerce_int(raw_rubble.get("metal", 0), 0))
         d_kry = max(0, coerce_int(raw_rubble.get("kryptonite", 0), 0))
         d_spi = max(0, coerce_int(raw_rubble.get("spice", 0), 0))
         has_deb = (d_pig + d_met + d_kry + d_spi) > 0
+        is_special = bool(
+            has_deb
+            and (
+                bool(raw_rubble.get("is_special") or raw_rubble.get("special"))
+                or coerce_int(raw_rubble.get("type", raw_rubble.get("glow", 0)), 0) >= 2
+            )
+        )
     else:
         has_deb = bool(raw_rubble)
-    return has_rubble_key, has_deb, d_pig, d_met, d_kry, d_spi
+    if has_deb and not is_special:
+        is_special = bool(pdata.get("isSpecialRubble") or pdata.get("is_special_rubble"))
+    return has_rubble_key, has_deb, d_pig, d_met, d_kry, d_spi, is_special
 
 
 def parse_json_element_pos_meta(soup: BeautifulSoup) -> dict[int, JsonSlotMeta]:
@@ -139,7 +158,12 @@ def parse_json_element_pos_meta(soup: BeautifulSoup) -> dict[int, JsonSlotMeta]:
             raw_exact = pdata.get("uninhabited_fields", pdata.get("fields"))
             if isinstance(raw_exact, int) and not isinstance(raw_exact, bool) and 20 <= raw_exact <= 1000:
                 uf_exact = raw_exact
-        has_rubble_key, has_deb, d_pig, d_met, d_kry, d_spi = _parse_json_rubble(pdata)
+        has_rubble_key, has_deb, d_pig, d_met, d_kry, d_spi, is_spec_rub = _parse_json_rubble(pdata)
+        raw_img = str(pdata.get("image") or "").strip()
+        is_ev_p = bool(
+            pdata.get("isEventPlanet") or pdata.get("is_event_planet") or _EVENT_PLANET_IMG_RE.search(raw_img)
+        )
+        ev_img = raw_img if (is_ev_p or "planet_7" in raw_img.lower()) else ""
         pos_meta[p_pos] = JsonSlotMeta(
             c_min=c_min,
             c_max=c_max,
@@ -155,6 +179,9 @@ def parse_json_element_pos_meta(soup: BeautifulSoup) -> dict[int, JsonSlotMeta]:
             debris_metal=d_met,
             debris_kryptonite=d_kry,
             debris_spice=d_spi,
+            is_event_planet=is_ev_p,
+            event_planet_image=ev_img,
+            is_special_rubble=is_spec_rub,
         )
     return pos_meta
 
@@ -202,6 +229,13 @@ def merge_json_pos_meta(
                     debris_spice=(meta.debris_spice if meta.has_debris else 0)
                     if meta.has_rubble_key
                     else sl.debris_spice,
+                    is_event_planet=bool(meta.is_event_planet or sl.is_event_planet),
+                    event_planet_image=meta.event_planet_image or sl.event_planet_image,
+                    is_special_rubble=(
+                        bool(meta.has_debris and (meta.is_special_rubble or sl.is_special_rubble))
+                        if meta.has_rubble_key
+                        else sl.is_special_rubble
+                    ),
                 )
             enriched.append(sl)
         return enriched
@@ -227,6 +261,9 @@ def merge_json_pos_meta(
                 colonize_max_fields=meta.c_max,
                 uninhabited_fields=meta.uf_exact,
                 temperature=meta.temperature,
+                is_event_planet=meta.is_event_planet,
+                event_planet_image=meta.event_planet_image,
+                is_special_rubble=meta.is_special_rubble if meta.has_debris else False,
             )
         )
     return synthesized

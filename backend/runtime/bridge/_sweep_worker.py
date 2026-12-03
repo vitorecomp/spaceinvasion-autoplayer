@@ -8,9 +8,15 @@ import random
 import threading
 import time
 
-from backend.core.event_rules import resolve_rubblefields_event_state
+from backend.core.event_rules import (
+    EVENT_TREASURE_CHESTS,
+    active_event_from_calendar,
+    resolve_rubblefields_event_state,
+)
+from backend.core.full_events import has_active_fleet_special_event
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_planets import count_ready_event_planets_for_ctx
 from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int, sanitize_json_dict
 from backend.runtime.bridge._lock_hold_meter import browser_lock_context
@@ -89,6 +95,13 @@ def pick_due_worker_sweep_mode_locked(
         ):
             return None
     full_events = bool(cfg.full_events_mode)
+    ev_src = sweep_view_price_source(ctx) if full_events else {}
+    ev_cal = ev_src.get("event_calendar") if isinstance(ev_src, Mapping) else None
+    ev_planet_hunt = full_events and (
+        has_active_fleet_special_event(ev_src, now_ts=now_ts)
+        or active_event_from_calendar(ev_cal, now_ts=now_ts).get("slug") == EVENT_TREASURE_CHESTS
+    )
+    ready_ev_planets = count_ready_event_planets_for_ctx(ctx, now_ts=now_ts) if ev_planet_hunt else 0
     if not full_events and not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
         next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
         if now_ts >= next_s0_due:
@@ -99,10 +112,11 @@ def pick_due_worker_sweep_mode_locked(
     def _home_due() -> str | None:
         home_runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
         next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
+        bypass_debris_pause = ev_planet_hunt and ready_ev_planets < 5
         if (
             home_runs_day > 0
             and now_ts >= next_home_due
-            and not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
+            and (bypass_debris_pause or not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused")))
             and (boost or not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0])
             and has_stale_home_systems_locked(
                 ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
@@ -137,10 +151,9 @@ def pick_due_worker_sweep_mode_locked(
         return "strategic" if safe_api_int(plan_st.get("due_count"), 0) > 0 else None
 
     if full_events:
-        is_rubble_week = bool(
-            resolve_rubblefields_event_state(sweep_view_price_source(ctx), cfg, now_ts=now_ts).get("event_active")
-        )
-        if not is_rubble_week:
+        is_rubble_week = bool(resolve_rubblefields_event_state(ev_src, cfg, now_ts=now_ts).get("event_active"))
+        need_home_for_ev_planets = ev_planet_hunt and ready_ev_planets == 0
+        if not is_rubble_week and not need_home_for_ev_planets:
             return _strategic_due() or _home_due()
     return _home_due() or _strategic_due()
 

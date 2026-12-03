@@ -12,7 +12,7 @@ from backend.combat.slot_yardstick import (
     parse_reason_rph,
 )
 from backend.core.config import StrategyConfig
-from backend.core.full_events import is_full_events_priority_action
+from backend.core.full_events import is_full_events_priority_action, is_recycle_event_active
 from backend.core.model import GameState
 from backend.core.raid_slots import is_priority_raid_slot_action
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
@@ -69,6 +69,7 @@ def _gate_hub_convoys(
         exec_p = ctx.planet_by_id.get(act_hc.planet_id, ctx.pools.origin)
         max_hc = ctx.max_slots_for(exec_p)
         save_res = ctx.save_res_for(exec_p)
+        ev_res = slots.event_res_for(exec_p)
         spy_res = slots.spy_res_for(ctx, exec_p)
         col_res = col_res_by_planet.get(exec_p.planet_id, 0)
         slot_idx = ctx.used_slots_for(exec_p) + tr_dispatch.get(exec_p.planet_id, 0)
@@ -82,13 +83,19 @@ def _gate_hub_convoys(
         elif can_hc and save_res > 0 and slot_idx >= max_hc - save_res:
             can_hc = False
             rsn = append_standing_save_relaunch_hold(rsn, slot_idx, max_hc, save_res)
-        elif can_hc and spy_res > 0 and slot_idx >= max_hc - save_res - spy_res:
+        elif can_hc and ev_res > 0 and slot_idx >= max_hc - save_res - ev_res:
+            can_hc = False
+            if "full events" not in rsn.lower():
+                rsn += (
+                    f" [Hold: Fleet slot reserved for event fleets ({slot_idx}/{max_hc} in flight, {ev_res} reserved)]"
+                )
+        elif can_hc and spy_res > 0 and slot_idx >= max_hc - save_res - ev_res - spy_res:
             can_hc = False
             if "reserved for spy" not in rsn.lower():
                 rsn += (
                     f" [Hold: Fleet slot reserved for Spy probes ({slot_idx}/{max_hc} in flight, {spy_res} reserved)]"
                 )
-        elif can_hc and col_res > 0 and slot_idx >= max_hc - save_res - spy_res - col_res:
+        elif can_hc and col_res > 0 and slot_idx >= max_hc - save_res - ev_res - spy_res - col_res:
             can_hc = False
             if "reserved for colony" not in rsn.lower():
                 rsn += (
@@ -109,7 +116,7 @@ def _gate_hub_convoys(
                 low_dispatched[exec_p.planet_id] = low_dispatched.get(exec_p.planet_id, 0) + 1
         if allow_tr and act_hc.executable_now:
             cur_res = tr_res_by_planet.get(exec_p.planet_id, 0)
-            tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - save_res - spy_res))
+            tr_res_by_planet[exec_p.planet_id] = min(cur_res + 1, max(0, max_hc - save_res - ev_res - spy_res))
         gated.append(replace(act_hc, executable_now=can_hc, reason=rsn))
     return gated
 
@@ -124,13 +131,16 @@ def gate_harvest_tier(
     """Apply slot and low-value reservation gates across unified RECYCLE and ATTACK candidates."""
     harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
     full_ev = bool(slots.full_events_mode)
-    ordered = sorted(
-        (*scored_attacks, *recycle_actions),
-        key=lambda item: (
-            0 if (full_ev and is_full_events_priority_action(item[1], state=ctx.state, now_ts=ctx.ref_now)) else 1,
-            item[0],
-        ),
-    )
+    rec_ev_active = is_recycle_event_active(ctx.state, now_ts=ctx.ref_now)
+
+    def _harvest_tier(act: PlannedAction) -> int:
+        if (full_ev or rec_ev_active) and "special event rubble:" in str(act.reason or "").lower():
+            return -1
+        if full_ev and is_full_events_priority_action(act, state=ctx.state, now_ts=ctx.ref_now):
+            return 0
+        return 1
+
+    ordered = sorted((*scored_attacks, *recycle_actions), key=lambda item: (_harvest_tier(item[1]), item[0]))
     for sk, act in ordered:
         cur_low = low_dispatched.get(act.planet_id, 0)
         g = slots.gate_non_spy_slot(ctx, act, low_dispatched=cur_low)

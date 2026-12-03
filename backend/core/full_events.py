@@ -95,7 +95,9 @@ def has_active_fleet_special_event(state_or_stats: object, *, now_ts: float | No
             return True
         th = raw_xmas.get("treasure_hunt")
         if isinstance(th, Mapping) and coerce_int(th.get("weekly_max"), 0) > 0:
-            return True
+            latest_ts = max(gifts_seen_ts, shop_ts)
+            if latest_ts <= 0.0 or _is_recent_ts(latest_ts, eff_now):
+                return True
     entries: list[Mapping[str, object]] = []
     cal = rs.get("event_calendar")
     if isinstance(cal, Mapping):
@@ -271,6 +273,10 @@ def full_events_sort_override(
         return (1, 0, (-2, 2))
     if is_full_events_priority_action(action, state=state, config=config, now_ts=now_ts):
         rph_i = min(1_000_000_000, max(0, round(priced_action_rph(cast(Any, action), state=state))))
+        if kind in ("EVENT_FLIGHT", "SANTA_FLIGHT", "TREASURE_HUNT"):
+            return (1, 0, (-1, -3_000_000_000))
+        if "special event rubble:" in str(getattr(action, "reason", "") or "").lower():
+            return (1, 0, (-1, -1_500_000_000 - rph_i))
         return (1, 0, (-1, -rph_i))
     return None
 

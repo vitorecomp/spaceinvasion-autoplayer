@@ -373,7 +373,7 @@ def check_recycle_live_galaxy_preflight(
         return _abort(
             f"Aborted: live galaxy check confirmed [{norm_target}] is clean (no debris field); cleared stale debris flag."
         )
-    _preflight_cache.sync_live_debris_slot_to_runtime(ctx, norm_target, t_gal, t_sys, live_slot)
+    _preflight_cache.sync_live_debris_slot_to_runtime(ctx, norm_target, t_gal, t_sys, live_slot, from_cache=cached_hit)
     if cmd != "recycle":
         planned, cov_err = _preflight_cache.reconcile_recycle_action_for_live_debris(
             state, planned, live_slot, norm_target, outbound_s11=outbound_s11

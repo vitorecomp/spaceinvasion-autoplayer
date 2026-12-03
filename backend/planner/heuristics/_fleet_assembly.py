@@ -175,6 +175,7 @@ def _order_primary_fleet_actions(
     ctx: _FleetContext,
     *,
     full_ev: bool,
+    event_flight_actions: Sequence[PlannedAction],
     kept_harvest: list[PlannedAction],
     spy_actions: list[tuple[_SpySortKey, PlannedAction]],
     colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
@@ -201,6 +202,7 @@ def _order_primary_fleet_actions(
         ]
         ev_s_ids = {id(a) for a in ev_spies}
         other_spies = [a for _, a in spy_actions if id(a) not in ev_s_ids][:2]
+        out_actions.extend(event_flight_actions)
         out_actions.extend(ev_harvest)
         out_actions.extend(ev_spies)
         if colony_spy_actions:
@@ -224,6 +226,8 @@ def _order_primary_fleet_actions(
         out_actions.append(colony_ship_build_act)
     if designated_probe_build_act is not None:
         out_actions.append(designated_probe_build_act)
+    if not full_ev:
+        out_actions.extend(event_flight_actions)
     out_actions.extend(other_harvest)
     return out_actions
 
@@ -241,6 +245,7 @@ def _assemble_fleet_output(
     colony_ship_build_act: PlannedAction | None,
     designated_probe_build_act: PlannedAction | None,
     harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
+    event_flight_actions: Sequence[PlannedAction] = (),
     attack_net_txh: Mapping[str, float] | None = None,
 ) -> list[PlannedAction]:
     """Assemble final ordered fleet mission actions according to tutorial, tier, and scan fallbacks."""
@@ -257,7 +262,8 @@ def _assemble_fleet_output(
 
     full_ev = bool(getattr(cfg, "full_events_mode", False))
     if (
-        transport_actions
+        event_flight_actions
+        or transport_actions
         or station_actions
         or colonize_actions
         or colony_spy_actions
@@ -282,6 +288,7 @@ def _assemble_fleet_output(
             cfg,
             ctx,
             full_ev=full_ev,
+            event_flight_actions=event_flight_actions,
             kept_harvest=kept_harvest,
             spy_actions=spy_actions,
             colony_spy_actions=colony_spy_actions,
@@ -296,11 +303,7 @@ def _assemble_fleet_output(
         return out_actions
 
     if spy_actions or colony_spy_actions or designated_probe_build_act is not None:
-        out_spy_only: list[PlannedAction] = []
-        if colony_ship_build_act is not None:
-            out_spy_only.append(colony_ship_build_act)
-        if designated_probe_build_act is not None:
-            out_spy_only.append(designated_probe_build_act)
+        out_spy_only = [a for a in (colony_ship_build_act, designated_probe_build_act) if a is not None]
         if colony_spy_actions:
             colony_spy_actions.sort(key=lambda item: item[0])
             out_spy_only.extend(act for _, act in colony_spy_actions[:3])
@@ -310,13 +313,7 @@ def _assemble_fleet_output(
         if tut_boot_scan is not None:
             out_spy_only.append(tut_boot_scan)
         return out_spy_only
-
-    out_tail: list[PlannedAction] = []
-    if colony_ship_build_act is not None:
-        out_tail.append(colony_ship_build_act)
-    if tut_boot_scan is not None:
-        out_tail.append(tut_boot_scan)
-    return out_tail
+    return [a for a in (colony_ship_build_act, tut_boot_scan) if a is not None]
 
 
 def attack_net_txh_by_target(
@@ -365,6 +362,7 @@ def finalize_combat_plan(
     designated_probe_build_act: PlannedAction | None,
     harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]],
     raid_payloads: Sequence[_AttackWorkPayload],
+    event_flight_actions: Sequence[PlannedAction] = (),
 ) -> list[PlannedAction]:
     """Assemble final fleet output ordered by net Tx/h and reserve slots for large raids."""
     planned = _assemble_fleet_output(
@@ -379,6 +377,7 @@ def finalize_combat_plan(
         colony_ship_build_act=colony_ship_build_act,
         designated_probe_build_act=designated_probe_build_act,
         harvest_actions=harvest_actions,
+        event_flight_actions=event_flight_actions,
         attack_net_txh=attack_net_txh_by_target(state, cfg, ctx, raid_payloads),
     )
     return keep_slots_for_large_raids(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import backend.combat.slot_yardstick as _sy
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
@@ -84,6 +84,12 @@ class _SlotReservations:
     yardstick: SlotYardstickSnapshot | None = None
     rubble_bypass_low_cap: bool = False
     full_events_mode: bool = False
+    event_res_by_planet: Mapping[int, int] = field(default_factory=dict)
+
+    def event_res_for(self, p_obj: PlanetState) -> int:
+        if not self.full_events_mode:
+            return 0
+        return max(0, int(self.event_res_by_planet.get(p_obj.planet_id, 0)))
 
     def spy_res_for(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
         if (
@@ -105,6 +111,7 @@ class _SlotReservations:
             ctx.max_slots_for(p_obj)
             - ctx.used_slots_for(p_obj)
             - ctx.save_res_for(p_obj)
+            - self.event_res_for(p_obj)
             - self.spy_res_for(ctx, p_obj)
             - self.tr_res_by_planet.get(p_obj.planet_id, 0)
             - self.col_res_by_planet.get(p_obj.planet_id, 0)
@@ -146,6 +153,7 @@ class _SlotReservations:
         col_res = self.col_res_by_planet.get(p_obj.planet_id, 0)
         st_res = self.st_res_by_planet.get(p_obj.planet_id, 0)
         is_ev = self.full_events_mode and is_full_events_priority_action(act, state=ctx.state, now_ts=ctx.ref_now)
+        ev_res = 0 if is_ev else self.event_res_for(p_obj)
         if is_ev:
             eff_res = tr_res = col_res = st_res = 0
         elif is_large_raid(act):
@@ -153,6 +161,7 @@ class _SlotReservations:
         elif is_own_planet_high_value_recycle(act, state=ctx.state):
             tr_res = st_res = 0
         tiers = (
+            ("full events", "event fleets", ev_res),
             ("reserved for spy", "Spy probes", eff_res),
             ("reserved for transport", "Transport", tr_res),
             ("reserved for colony", "Colony ship", col_res),
@@ -237,8 +246,11 @@ def _gate_transport_tier(
         raw_transports,
         cfg,
         ctx,
-        lambda p_o, _act: (("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),),
-        lambda p_o: ctx.save_res_for(p_o) + slots.spy_res_for(ctx, p_o),
+        lambda p_o, _act: (
+            ("full events", "event fleets", slots.event_res_for(p_o)),
+            ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),
+        ),
+        lambda p_o: ctx.save_res_for(p_o) + slots.event_res_for(p_o) + slots.spy_res_for(ctx, p_o),
     )
 
 
@@ -261,6 +273,7 @@ def _gate_colonize_tier(
             0,
             ctx.max_slots_for(pl)
             - ctx.save_res_for(pl)
+            - slots.event_res_for(pl)
             - slots.spy_res_for(ctx, pl)
             - tr_res_by_planet.get(pl.planet_id, 0),
         )
@@ -290,6 +303,7 @@ def _gate_colonize_tier(
             exec_p,
             col_dispatch_by_pid.get(exec_p.planet_id, 0),
             (
+                ("full events", "event fleets", slots.event_res_for(exec_p)),
                 ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, exec_p)),
                 ("reserved for transport", "Transport", tr_res_by_planet.get(exec_p.planet_id, 0)),
             ),
@@ -338,9 +352,12 @@ def _gate_station_tier(
 
     def _st_tiers(p_o: PlanetState, act_st: PlannedAction) -> tuple[tuple[str, str, int], ...]:
         pid, is_hub = p_o.planet_id, is_hub_surplus_recycler_station(act_st)
-        tr_r = 0 if (is_p1_colony_escape_reserve_station(act_st) or is_hub) else tr_res_by_planet.get(pid, 0)
+        is_esc = is_p1_colony_escape_reserve_station(act_st)
+        ev_r = 0 if is_esc else slots.event_res_for(p_o)
+        tr_r = 0 if (is_esc or is_hub) else tr_res_by_planet.get(pid, 0)
         col_r = 0 if is_hub else col_res_by_planet.get(pid, 0)
         return (
+            ("full events", "event fleets", ev_r),
             ("reserved for spy", "Spy probes", slots.spy_res_for(ctx, p_o)),
             ("reserved for transport", "Transport", tr_r),
             ("reserved for colony", "Colony ship", col_r),
@@ -350,6 +367,7 @@ def _gate_station_tier(
         pid = p_o.planet_id
         return (
             ctx.save_res_for(p_o)
+            + slots.event_res_for(p_o)
             + slots.spy_res_for(ctx, p_o)
             + tr_res_by_planet.get(pid, 0)
             + col_res_by_planet.get(pid, 0)

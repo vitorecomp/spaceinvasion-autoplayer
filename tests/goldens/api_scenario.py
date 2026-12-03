@@ -612,6 +612,7 @@ API_STEPS: tuple[ApiStep, ...] = (
     _cmd("149y_open_advent_door_dry", "open_advent_door", dry_run=True),
     _cmd("149z_run_gift_o_mat_dry", "run_gift_o_mat", dry_run=True),
     _cmd("149za_buy_christmas_offer_dry", "buy_christmas_offer", tier=1, idx=1, amount=1, dry_run=True),
+    _cmd("149zb_event_flight_dry", "event_flight", dry_run=True, target_coords="03:120:03"),
 )
 
 

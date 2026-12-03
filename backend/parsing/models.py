@@ -80,6 +80,9 @@ class GalaxySlot:
     debris_metal: int = 0
     debris_kryptonite: int = 0
     debris_spice: int = 0
+    is_event_planet: bool = False
+    event_planet_image: str = ""
+    is_special_rubble: bool = False
 
 
 @dataclass(frozen=True)

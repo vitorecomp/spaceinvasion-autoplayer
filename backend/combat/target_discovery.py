@@ -260,6 +260,11 @@ def _append_own_or_free_target_row(
             item["is_own_planet"] = True
             ranked_rows.append(((1, -deb_rph, rt_s, nc), item))
         return True
+    if bool(raw.get("is_event_planet", False)):
+        seen_coords.add(nc)
+        _, rt_s = _min_flight_from_parts(origin_parts, t_parts, s10_sqrt)
+        ranked_rows.append(((1, -1e15, rt_s, nc), dict(raw)))
+        return True
     if is_free:
         if include_free_colonies:
             seen_coords.add(nc)

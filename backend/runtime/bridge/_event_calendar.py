@@ -183,6 +183,10 @@ def attach_event_rubble_stats(
         base_rs["page_cost_economics"] = default_page_cost_economics()
     if "open_price_economics" not in base_rs:
         base_rs["open_price_economics"] = default_open_price_economics()
+    from backend.runtime.bridge._event_planets import summarize_event_planets_for_ctx
+
+    if (ev_sum := summarize_event_planets_for_ctx(ctx, now_ts=now_ts))["entries"]:
+        base_rs["event_planets"] = ev_sum
 
 
 def attach_combat_planner_summaries(

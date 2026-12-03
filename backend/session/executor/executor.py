@@ -350,24 +350,21 @@ class ActionExecutor(ExecutorCompatMixin):
             res = self._build_ops.execute_throttle_building(client, state, act)
         elif kind == "SCAN_GALAXY":
             res = self._missions.execute_scan_galaxy(client, state, act)
-        elif kind == "SPY":
-            res = self._missions.execute_spy(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind == "RECYCLE":
-            res = self._missions.execute_recycle(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind in ("COLONIZE", "COLONIZE_INSPECT"):
-            res = self._missions.execute_colonize(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind == "TRANSPORT":
-            res = self._missions.execute_transport(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind == "STATION":
-            res = self._missions.execute_station(client, state, act, active_planet_confirmed=active_planet_confirmed)
-        elif kind == "ATTACK":
-            res = self._missions.execute_attack(client, state, act, active_planet_confirmed=active_planet_confirmed)
         elif kind == "RECALL_FLEET":
             res = execute_recall_fleet(self._ctx, client, state, act, dry_run=self.dry_run)
         else:
-            res = self._missions.execute_escape_flight(
-                client, state, act, active_planet_confirmed=active_planet_confirmed
-            )
+            m = self._missions
+            m_fn = {
+                "SPY": m.execute_spy,
+                "EVENT_FLIGHT": m.execute_event_flight,
+                "RECYCLE": m.execute_recycle,
+                "COLONIZE": m.execute_colonize,
+                "COLONIZE_INSPECT": m.execute_colonize,
+                "TRANSPORT": m.execute_transport,
+                "STATION": m.execute_station,
+                "ATTACK": m.execute_attack,
+            }.get(kind, m.execute_escape_flight)
+            res = m_fn(client, state, act, active_planet_confirmed=active_planet_confirmed)
         flush_active_page_load()
         return self._ctx.attach_observed_planet(res)
 
