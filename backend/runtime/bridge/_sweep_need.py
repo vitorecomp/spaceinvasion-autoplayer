@@ -13,6 +13,10 @@ from backend.combat.sweep_value import (
     select_stale_spacia_home_systems,
 )
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_planet_hunt import (
+    EVENT_PLANET_HUNT_HOME_MAX_AGE_MINUTES,
+    is_event_planet_hunt_debris_bypass,
+)
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int
 from backend.runtime.bridge._intel_sectors import (
     get_scanned_systems_for_ctx,
@@ -42,8 +46,11 @@ DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES: int = RUBBLE_OFF_MIN_AGE_MINUTES
 
 
 def galaxy_block_max_age_seconds(ctx: BridgeContext, *, now_ts: float | None = None) -> float:
-    """Return effective minimum staleness age in seconds (`>= 72h` RubbleOFF, `>= 12h` RubbleON)."""
-    return scaled_sweep_max_age_seconds(ctx, default_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES, now_ts=now_ts)
+    """Return effective minimum staleness age (`>=72h` RubbleOFF, `>=12h` RubbleON, `<=6h` Event Hunt)."""
+    base_s = scaled_sweep_max_age_seconds(ctx, default_minutes=DEFAULT_GALAXY_BLOCK_MAX_AGE_MINUTES, now_ts=now_ts)
+    if is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts):
+        return min(base_s, float(EVENT_PLANET_HUNT_HOME_MAX_AGE_MINUTES * 60))
+    return base_s
 
 
 def _home_galaxy_for_need(ctx: BridgeContext) -> int:
@@ -79,18 +86,12 @@ def _known_stale_spacia_home_systems(
     now_ts: float,
     require_previously_scanned: bool = False,
 ) -> list[int]:
-    raids: list[Mapping[str, object]] = [
-        r
-        for r in (
-            (
-                ctx.last_state.raid_targets
-                if (ctx.last_state is not None and ctx.last_state.raid_targets)
-                else ctx.raid_targets
-            )
-            or ()
-        )
-        if isinstance(r, Mapping)
-    ]
+    raw_raids = (
+        ctx.last_state.raid_targets
+        if (ctx.last_state is not None and ctx.last_state.raid_targets)
+        else ctx.raid_targets
+    )
+    raids: list[Mapping[str, object]] = [r for r in (raw_raids or ()) if isinstance(r, Mapping)]
     known_pairs = known_spacia_coords_in_galaxy(ctx, galaxy)
     if known_pairs:
         existing = {
@@ -238,13 +239,11 @@ def has_overdue_strategic_sweep_locked(
     cfg = ctx.strategy_config
     if safe_api_int(cfg.strategic_sweep_budget, 50) <= 0:
         return False
-    st: Mapping[str, object]
-    if sw_state is not None:
-        st = sw_state
-    elif ctx.db is not None:
-        st = ctx.db.get_galaxy_sweep_state(now_ts=now_ts)
-    else:
-        st = ctx.galaxy_sweep_mem
+    st: Mapping[str, object] = (
+        sw_state
+        if sw_state is not None
+        else (ctx.db.get_galaxy_sweep_state(now_ts=now_ts) if ctx.db is not None else ctx.galaxy_sweep_mem)
+    )
     last_strat_ts = safe_api_float(st.get("last_strategic_sweep_ts"), 0.0)
     if last_strat_ts <= 0.0:
         return False

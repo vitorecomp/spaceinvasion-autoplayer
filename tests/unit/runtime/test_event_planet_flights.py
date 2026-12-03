@@ -13,6 +13,7 @@ from unittest.mock import MagicMock
 from backend.combat.target_discovery import rank_and_filter_raid_targets
 from backend.core.action_priority import ai_tick_rank_key
 from backend.core.config import StrategyConfig
+from backend.core.event_rules import EVENT_TREASURE_CHESTS
 from backend.core.full_events import (
     full_events_sort_override,
     has_active_fleet_special_event,
@@ -33,6 +34,11 @@ from backend.parsing.models import GalaxySlot
 from backend.planner.heuristics import plan_actions
 from backend.runtime.api.handlers import build_command_registry
 from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._event_planet_hunt import (
+    EVENT_PLANET_HUNT_HOME_MAX_AGE_MINUTES,
+    is_event_planet_hunt_active,
+    is_event_planet_hunt_debris_bypass,
+)
 from backend.runtime.bridge._event_planets import (
     EVENT_FLIGHT_ALREADY_VISITED_COOLDOWN_S,
     EVENT_FLIGHT_DEFAULT_COOLDOWN_S,
@@ -45,7 +51,13 @@ from backend.runtime.bridge._exec_preflight_cache import (
     lookup_cached_system_slot,
     sync_live_debris_slot_to_runtime,
 )
-from backend.runtime.bridge._sweep_worker import pick_due_worker_sweep_mode_locked
+from backend.runtime.bridge._sweep_format import sweep_debris_backlog_status_for_ctx
+from backend.runtime.bridge._sweep_need import (
+    check_auto_sweep_blocked_locked,
+    galaxy_block_max_age_seconds,
+    select_stale_home_systems_locked,
+)
+from backend.runtime.bridge._sweep_worker import choose_worker_sweep_mode_locked, pick_due_worker_sweep_mode_locked
 from backend.runtime.bridge._targeted_spacia_guard import galaxy_scan_config_key
 from backend.runtime.commander.payloads import action_to_command_payload
 from backend.session.client._galaxy_event import dispatch_galaxy_event_via_ui
@@ -1268,3 +1280,210 @@ def test_post_reload_hydration_recycle_db_cache_spin_guard_and_hostile_lock(pg_d
         assert "hostile attack alert" in str(hostile_resp.get("message") or "").lower()
     finally:
         b2.close()
+
+
+def test_event_planet_hunt_home_sweep_guard_and_6h_staleness_cap(pg_dsn: str, tmp_path: Path) -> None:
+    """Regressions for b43: home-sweep guard bypasses debris backlog & caps staleness to 6h during Event Planet hunt."""
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    p1 = _make_planet(101, "02:380:01", ships={"s10": 10, "s11": 10, "s3": 50})
+    xmas_state = _make_state(
+        now_ts,
+        planets=(p1,),
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+    )
+    treasure_state = _make_state(
+        now_ts,
+        planets=(p1,),
+        raid_stats={
+            "event_calendar": {
+                "entries": [
+                    {
+                        "slug": EVENT_TREASURE_CHESTS,
+                        "name": "Treasure Chests",
+                        "start_date": "2026-12-01",
+                        "end_date": "2026-12-08",
+                        "active": True,
+                    }
+                ]
+            }
+        },
+    )
+    sw_state: Mapping[str, object] = {
+        "next_home_sweep_due_ts": 0.0,
+        "next_strategic_sweep_due_ts": 0.0,
+        "last_strategic_sweep_ts": 0.0,
+        "last_sweep_completed_ts": 0.0,
+    }
+    bridge = GameApiBridge(
+        debug_port=19998,
+        novnc_url="http://127.0.0.1:19998",
+        env_file=tmp_path / "no.env",
+        config_path=tmp_path / "strategy.json",
+        log_dir=None,
+        db_path=pg_dsn,
+        db_url=pg_dsn,
+        ensure_session_fn=lambda: None,
+        defer_initial_snapshot=True,
+    )
+    try:
+        ctx = bridge.ctx
+        ctx.boot_ts = now_ts - 7200.0
+        ctx.boot_probation_until_ts = 0.0
+        ctx.gate_probation_until_ts = 0.0
+        ctx.last_state = xmas_state
+        ctx.strategy_config = StrategyConfig(
+            allow_galaxy_scan=True,
+            full_events_mode=True,
+            home_galaxy_sweeps_per_day=2,
+            strategic_sweep_budget=0,
+        )
+        # Real debris backlog >= 2.5d (10 s11 vs 800M known debris in G2)
+        ctx.galaxy_debris_amounts = {
+            "02:380:08": {
+                "pig_iron": 200_000_000,
+                "metal": 200_000_000,
+                "kryptonite": 200_000_000,
+                "spice": 200_000_000,
+                "updated_ts": int(now_ts - 60.0),
+            }
+        }
+        assert bool(sweep_debris_backlog_status_for_ctx(ctx, now_ts=now_ts).get("paused")) is True
+
+        # All 400 systems in G2 scanned 7h ago (> 6h hunt cap, < 72h RubbleOFF floor)
+        scanned_7h = {f"02:{sys_n:03d}": now_ts - (7.0 * 3600.0) for sys_n in range(1, 401)}
+        ctx.scanned_systems = dict(scanned_7h)
+
+        # 1. Full Events ON + Christmas active + 0 ready event planets:
+        #    6h staleness cap active, 7h-old G2 systems eligible, and full worker choice is unblocked ("home")
+        assert is_event_planet_hunt_active(ctx, now_ts=now_ts) is True
+        assert is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts) is True
+        assert galaxy_block_max_age_seconds(ctx, now_ts=now_ts) == float(EVENT_PLANET_HUNT_HOME_MAX_AGE_MINUTES * 60)
+        picked_7h = select_stale_home_systems_locked(
+            ctx, galaxy=2, max_count=5, now_ts=now_ts, scanned_systems_override=scanned_7h, own_battle_debris_systems=()
+        )
+        assert len(picked_7h) == 5 and picked_7h[0] == (2, 380)
+        mode, is_manual, backoff = choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=None
+        )
+        assert (mode, is_manual, backoff) == ("home", False, False)
+        blk_on, _, _ = check_auto_sweep_blocked_locked(ctx, is_manual=False, now_ts=now_ts, sweep_mode="home")
+        assert blk_on is False
+
+        # 1b. 5h-old G2 systems stay fresh (< 6h cap)
+        scanned_5h = {f"02:{sys_n:03d}": now_ts - (5.0 * 3600.0) for sys_n in range(1, 401)}
+        assert (
+            select_stale_home_systems_locked(
+                ctx,
+                galaxy=2,
+                max_count=5,
+                now_ts=now_ts,
+                scanned_systems_override=scanned_5h,
+                own_battle_debris_systems=(),
+            )
+            == []
+        )
+
+        # 2. Treasure Chests calendar week (without Christmas) activates the same bypass + 6h cap
+        ctx.last_state = treasure_state
+        assert is_event_planet_hunt_active(ctx, now_ts=now_ts) is True
+        assert is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts) is True
+        assert choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=None
+        ) == ("home", False, False)
+
+        # 3. Safety guards remain enforced even when Event Planet hunt bypass is active
+        def _ready_p1() -> tuple[bool, str]:
+            return True, "Deferred galaxy sweep for ready P1 action (BUILD: Metal mine)."
+
+        assert (
+            choose_worker_sweep_mode_locked(
+                ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=_ready_p1
+            )[0]
+            is None
+        )
+        # Even when systems are >= 1.5x overdue (10h > 9h), high-value P1 action still blocks via evaluate_auto_sweep_blocked_locked
+        assert ctx.db is not None
+        ctx.db.record_galaxy_scan(2, 380, [], ts=now_ts - (10.0 * 3600.0))
+        assert choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=_ready_p1
+        ) == (None, False, False)
+        ctx.last_state = _make_state(
+            now_ts,
+            planets=(p1,),
+            raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+            fleet_alerts=(
+                FleetAlert(
+                    mission="Attack",
+                    hostile=True,
+                    summary="Hostile attack on 02:380:01",
+                    target_coords="02:380:01",
+                    origin_coords="02:380:09",
+                    remaining_seconds=600.0,
+                    arrival_ts=now_ts + 600.0,
+                    attacker="Enemy",
+                ),
+            ),
+        )
+        assert choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=None
+        ) == (None, False, True)
+        ctx.last_state = xmas_state
+
+        # 4. >= 5 ready event planets disables debris bypass & restores 72h staleness floor
+        for p_idx in (4, 5, 6, 7, 8):
+            ctx.event_planets[f"02:380:{p_idx:02d}"] = {
+                "is_event_planet": True,
+                "image": "",
+                "is_special_rubble": False,
+                "last_seen_ts": now_ts,
+                "last_launched_ts": 0.0,
+                "cooldown_until_ts": 0.0,
+            }
+        assert is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts) is False
+        assert galaxy_block_max_age_seconds(ctx, now_ts=now_ts) >= 4320.0 * 60.0
+        assert (
+            select_stale_home_systems_locked(
+                ctx,
+                galaxy=2,
+                max_count=5,
+                now_ts=now_ts,
+                scanned_systems_override=scanned_7h,
+                own_battle_debris_systems=(),
+            )
+            == []
+        )
+        blk_5, _, _ = check_auto_sweep_blocked_locked(ctx, is_manual=False, now_ts=now_ts, sweep_mode="home")
+        assert blk_5 is True
+        assert choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=None
+        ) == (None, False, True)
+
+        # 5. full_events_mode=False with 0 event planets keeps debris backlog pause & 72h floor
+        ctx.event_planets.clear()
+        ctx.strategy_config = StrategyConfig(
+            allow_galaxy_scan=True,
+            full_events_mode=False,
+            home_galaxy_sweeps_per_day=2,
+            strategic_sweep_budget=0,
+        )
+        assert is_event_planet_hunt_active(ctx, now_ts=now_ts) is False
+        assert is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts) is False
+        assert galaxy_block_max_age_seconds(ctx, now_ts=now_ts) >= 4320.0 * 60.0
+        assert (
+            select_stale_home_systems_locked(
+                ctx,
+                galaxy=2,
+                max_count=5,
+                now_ts=now_ts,
+                scanned_systems_override=scanned_7h,
+                own_battle_debris_systems=(),
+            )
+            == []
+        )
+        blk_off, _, _ = check_auto_sweep_blocked_locked(ctx, is_manual=False, now_ts=now_ts, sweep_mode="home")
+        assert blk_off is True
+        assert choose_worker_sweep_mode_locked(
+            ctx, sw_state, now_ts=now_ts, manual_home=False, manual_uni=False, has_p0_p1_ready_fn=None
+        ) == (None, False, True)
+    finally:
+        bridge.close()
