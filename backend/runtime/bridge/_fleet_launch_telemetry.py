@@ -24,6 +24,7 @@ from backend.combat.specs import plunder_percent_for_specs
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import is_rubble_event_action
+from backend.core.full_events import is_full_events_priority_action
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.raid_slots import is_priority_raid_slot_action
 from backend.parsing import parse_station_ships_spec
@@ -198,8 +199,14 @@ def build_fleet_launch_telemetry(
     r_hi = col_m.R_hi if col_m is not None else None
     eff_prio = str((match.priority if match is not None else res.action.priority) or "P2")
     eff_is_prio = is_priority_raid_slot_action(match or res.action)
+    is_full_ev_launch = bool(ctx.strategy_config.full_events_mode) and (
+        is_full_events_priority_action(match or res.action, state=state, config=ctx.strategy_config)
+        or is_full_events_priority_action(res.action, state=state, config=ctx.strategy_config)
+    )
 
-    if kind in ("STATION", "TRANSPORT") or eff_prio in ("P0", "P1") or eff_is_prio:
+    if is_full_ev_launch:
+        slot_cls = "event"
+    elif kind in ("STATION", "TRANSPORT") or eff_prio in ("P0", "P1") or eff_is_prio:
         slot_cls = "high"
     elif kind == "RECYCLE":
         if bool(ctx.strategy_config.rubble_event_bypass_low_cap) and (
@@ -273,7 +280,8 @@ def apply_yardstick_low_cap_hold(
             rph=rph,
             r_hi=col_m.R_hi,
             is_priority=is_priority_raid_slot_action(act)
-            or (bool(cfg.rubble_event_bypass_low_cap) and is_rubble_event_action(act)),
+            or (bool(cfg.rubble_event_bypass_low_cap) and is_rubble_event_action(act))
+            or (bool(cfg.full_events_mode) and is_full_events_priority_action(act, state=state, config=cfg)),
         )
         if not is_low:
             out.append(act)

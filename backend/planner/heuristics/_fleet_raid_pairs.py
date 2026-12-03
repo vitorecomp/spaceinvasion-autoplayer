@@ -49,11 +49,13 @@ def _rank(
     *,
     tutorial_fight: bool = False,
     net_per_tx_h: float | None = None,
+    full_events_mode: bool = False,
 ) -> _RankKey:
+    ev_pri = 0 if (full_events_mode and cand.is_spacia) else 1
     if tutorial_fight:
-        return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, 0.0, cand.planet.planet_id, target)
+        return (ev_pri, 0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, 0.0, cand.planet.planet_id, target)
     primary = cand.priced_rph if net_per_tx_h is None else net_per_tx_h
-    return (-primary, -cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
+    return (ev_pri, -primary, -cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
 
 
 def _launchable_candidates(scored: Mapping[str, _AttackCandidate]) -> dict[str, _AttackCandidate]:
@@ -157,9 +159,17 @@ def _run_greedy_raid_pairing(
     low_taken: dict[int, int],
 ) -> dict[str, _AttackCandidate]:
     tut = ctx.tutorial_fight_pending
+    full_ev = bool(cache.rules.full_events_mode)
     ranked = {
         pid: sorted(
-            ((_rank(c, t, tutorial_fight=tut, net_per_tx_h=net_txh.get((pid, t))), t, c) for t, c in sc.items()),
+            (
+                (
+                    _rank(c, t, tutorial_fight=tut, net_per_tx_h=net_txh.get((pid, t)), full_events_mode=full_ev),
+                    t,
+                    c,
+                )
+                for t, c in sc.items()
+            ),
             key=lambda x: x[0],
         )
         for pid, sc in open_pairs.items()
@@ -179,7 +189,11 @@ def _run_greedy_raid_pairing(
         docked[oid] = {k: left for k, n in docked[oid].items() if (left := n - cand.ships.get(k, 0)) > 0}
         raids_taken[oid] = raids_taken.get(oid, 0) + 1
         if slots is not None and slots.is_low_value_for(
-            cand.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=cand.large
+            cand.planet,
+            kind="ATTACK",
+            priority="P2",
+            rph=cand.rph,
+            is_priority=cand.large or (full_ev and cand.is_spacia),
         ):
             low_taken[oid] = low_taken.get(oid, 0) + 1
         rem = [t for t in open_pairs[oid] if t not in chosen_keys]
@@ -207,7 +221,17 @@ def _run_greedy_raid_pairing(
             if changed:
                 ranked[oid] = sorted(
                     (
-                        (_rank(c, t, tutorial_fight=tut, net_per_tx_h=net_txh.get((oid, t))), t, c)
+                        (
+                            _rank(
+                                c,
+                                t,
+                                tutorial_fight=tut,
+                                net_per_tx_h=net_txh.get((oid, t)),
+                                full_events_mode=full_ev,
+                            ),
+                            t,
+                            c,
+                        )
                         for t, c in new_open.items()
                     ),
                     key=lambda x: x[0],

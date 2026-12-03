@@ -176,6 +176,7 @@ def _assemble_base_pair(
         large,
         bool(target.undefended_base and def_power <= 0.0),
         open_price_hold,
+        target.is_spacia,
     )
 
 
@@ -350,6 +351,12 @@ class _RaidPlanCache:
             return None
         if base.capped_held:
             return build_attack_candidate_fast(origin, base, hold_cargo_floor=self.rules.capped_floor)
+        skip_cost = (
+            target.stage0_target
+            or ctx.tutorial_fight_pending
+            or target.res_is_zero
+            or (self.rules.full_events_mode and target.is_spacia)
+        )
         rec_hold = (
             eval_recycle_floor_hold(
                 ctx,
@@ -366,12 +373,10 @@ class _RaidPlanCache:
                 low_taken=low_taken,
             )
             if (
-                self.rules.recycle_floor_48h > 0.0
+                not skip_cost
+                and self.rules.recycle_floor_48h > 0.0
                 and harvest_demand is not None
                 and base.rph < self.rules.recycle_floor_48h - 1e-6
-                and not target.stage0_target
-                and not ctx.tutorial_fight_pending
-                and not target.res_is_zero
             )
             else 0.0
         )
@@ -385,13 +390,7 @@ class _RaidPlanCache:
             )
         if base.open_price_hold:
             return build_attack_candidate_fast(origin, base, hold_open_price=base.open_price_hold)
-        if (
-            not target.stage0_target
-            and not ctx.tutorial_fight_pending
-            and not target.res_is_zero
-            and hub_can_hold
-            and base.eff_priced < origin.hub_shadow - 1e-6
-        ):
+        if not skip_cost and hub_can_hold and base.eff_priced < origin.hub_shadow - 1e-6:
             return build_attack_candidate_fast(origin, base, hold_hub_slot_cost=(base.eff_priced, origin.hub_shadow))
         return build_attack_candidate_fast(
             origin, base, can_exec=base.can_exec, large=base.large, undefended=base.undefended

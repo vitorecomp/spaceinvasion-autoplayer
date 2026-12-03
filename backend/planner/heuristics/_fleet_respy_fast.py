@@ -319,6 +319,7 @@ def _eval_respy_origin(
     rt_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2)
     if (
         prep.is_spacia
+        and not meta.full_events_mode
         and not prep.needs_post_battle_probe
         and not spacia_multi_attack_supported(
             is_spacia=True,
@@ -341,6 +342,7 @@ def _eval_respy_origin(
         return None
     if (
         not prep.stage0_yellow
+        and not (meta.full_events_mode and prep.is_spacia)
         and meta.recycle_floor_48h > 0.0
         and rph < meta.recycle_floor_48h - 1e-6
         and respy_competes_fn(ctx, meta, om.coords, ships, rph)

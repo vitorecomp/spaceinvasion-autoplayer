@@ -11,6 +11,7 @@ from backend.core.coercion import coerce_int
 from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.full_events import is_full_events_priority_action
 from backend.core.hub_drain import (
     is_hub_raid_s3_station,
     is_hub_surplus_recycler_station,
@@ -253,6 +254,30 @@ def _tier4_subrank(
     return (6, -priced_action_rph(act, state=state) if kind == "ATTACK" else 0.0)
 
 
+def _full_events_ai_rank_override(
+    act: ActionPriorityLike,
+    kind: str,
+    *,
+    state: object | None,
+) -> tuple[int, int, int, float, int] | None:
+    if not bool(act.executable_now):
+        return None
+    if is_p1_colony_escape_reserve_station(act):
+        return (1, 0, 0, 0.0, 1)
+    if kind in ("ESCAPE_FLIGHT", "RECALL_FLEET") or is_blast_furnace_on_throttle(act):
+        return None
+    if kind == "THROTTLE_BUILDING" and is_emergency_throttle_reason(act.reason):
+        return None
+    if not is_full_events_priority_action(act, state=state):
+        return None
+    ev_tie = (
+        0
+        if kind in ("ALIEN_ATTACK", "TREASURE_HUNT", "SANTA_FLIGHT", "EVENT_FLIGHT")
+        else (1 if kind == "ATTACK" else (2 if kind == "RECYCLE" else (3 if kind == "SPY" else 4)))
+    )
+    return (1, 0, 2, -priced_action_rph(act, state=state), ev_tie)
+
+
 def ai_tick_rank_key(
     act: ActionPriorityLike,
     built_pids: set[int],
@@ -261,6 +286,7 @@ def ai_tick_rank_key(
     *,
     recycle_floor_rph: float | None = None,
     state: object | None = None,
+    full_events_mode: bool = False,
 ) -> tuple[int, int, int, float, int]:
     """Deterministic value-first Commander sort key unifying `ATTACK`, `RECYCLE`, and `STATION`."""
     tier = action_value_tier(
@@ -272,6 +298,8 @@ def ai_tick_rank_key(
     is_manual = 0 if act.manual_queue_id is not None else 1
     if tier == 0:
         return (0, 0 if kind == "ALERT_HOSTILE" else (1 if kind == "ESCAPE_FLIGHT" else 2), 0, 0.0, 0)
+    if full_events_mode and (ev_rank := _full_events_ai_rank_override(act, kind, state=state)) is not None:
+        return ev_rank
     eff_floor = (
         recycle_floor_rph
         if recycle_floor_rph is not None

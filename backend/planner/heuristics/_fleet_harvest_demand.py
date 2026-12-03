@@ -9,6 +9,7 @@ from backend.combat.harvest_floor import RecycleCostGate
 from backend.combat.slot_yardstick import summarize_slot_yardstick
 from backend.core.config import StrategyConfig
 from backend.core.event_rules import RUBBLE_EVENT_PREFIX
+from backend.core.full_events import is_recycle_event_active
 from backend.core.model import GameState, PlanetState
 from backend.planner.heuristics._fleet_context import _FleetContext
 from backend.planner.heuristics._fleet_harvest_waves import (
@@ -38,8 +39,9 @@ def build_yardstick_base_slots(
         fleet_slot_limits={p.planet_id: ctx.physical_max_slots_for(p) for p in state.planets},
         reserved_spy_by_pid=reserved_spy_by_pid,
     )
-    rubble_bypass = bool(getattr(cfg, "rubble_event_bypass_low_cap", True))
-    return replace(raw_slots, yardstick=yardstick, rubble_bypass_low_cap=rubble_bypass)
+    full_events = bool(getattr(cfg, "full_events_mode", False))
+    rubble_bypass = bool(getattr(cfg, "rubble_event_bypass_low_cap", True)) or full_events
+    return replace(raw_slots, yardstick=yardstick, rubble_bypass_low_cap=rubble_bypass, full_events_mode=full_events)
 
 
 def _has_low_headroom(
@@ -71,8 +73,10 @@ def _consume_soft_harvest_slot(
     rph: float,
     is_priority: bool = False,
     reason: str = "",
+    is_event: bool = False,
 ) -> bool:
-    if slots.free_harvest_slots(ctx, planet) <= 0 or not _has_low_headroom(
+    free_here = slots.free_event_slots(ctx, planet) if is_event else slots.free_harvest_slots(ctx, planet)
+    if free_here <= 0 or not _has_low_headroom(
         slots, soft_low_slots, planet, kind=kind, priority="P2", rph=rph, is_priority=is_priority, reason=reason
     ):
         return False
@@ -100,11 +104,13 @@ def _cand_slot_tiers(
     rph: float,
     is_priority: bool = False,
     reason: str = "",
+    is_event: bool = False,
 ) -> tuple[int, int]:
     low_ok = _has_low_headroom(
         slots, soft_low_slots, planet, kind=kind, priority="P2", rph=rph, is_priority=is_priority, reason=reason
     )
-    t0 = 0 if (can_exec and slots.free_harvest_slots(ctx, planet) > 0 and low_ok) else 1
+    free_here = slots.free_event_slots(ctx, planet) if is_event else slots.free_harvest_slots(ctx, planet)
+    t0 = 0 if (can_exec and free_here > 0 and low_ok) else 1
     t1 = 0 if (soft_free_slots.get(planet.planet_id, 0) > 0 and low_ok) else 1
     return t0, t1
 
@@ -129,6 +135,9 @@ def _assign_recycle_item(
     docked_s11_by_pid: Mapping[int, int],
 ) -> tuple[tuple[_HarvestSortKey, PlannedAction] | None, float | None]:
     ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
+    is_ev_rec = bool(
+        slots.full_events_mode and (payload.is_event or is_recycle_event_active(state, cfg, now_ts=ctx.ref_now))
+    )
 
     def _tiers_for(cand: _RecycleCandidate) -> tuple[int, int]:
         return _cand_slot_tiers(
@@ -140,14 +149,25 @@ def _assign_recycle_item(
             can_exec=cand.can_exec,
             kind="RECYCLE",
             rph=cand.rph,
+            is_priority=is_ev_rec,
             reason=ev_rsn,
+            is_event=is_ev_rec,
         )
 
     def _consume_for(cand: _RecycleCandidate) -> bool:
         return bool(
             cand.can_exec
             and _consume_soft_harvest_slot(
-                ctx, slots, soft_free_slots, soft_low_slots, cand.planet, kind="RECYCLE", rph=cand.rph, reason=ev_rsn
+                ctx,
+                slots,
+                soft_free_slots,
+                soft_low_slots,
+                cand.planet,
+                kind="RECYCLE",
+                rph=cand.rph,
+                is_priority=is_ev_rec,
+                reason=ev_rsn,
+                is_event=is_ev_rec,
             )
         )
 
@@ -169,3 +189,18 @@ def _assign_recycle_item(
         incoming_1h_by_pid=incoming_1h_by_pid,
         docked_s11_by_pid=docked_s11_by_pid,
     )
+
+
+def harvest_item_event_tier(
+    kind: str,
+    is_debris_event: bool,
+    is_spacia_attack: bool,
+    full_ev: bool,
+    rec_ev_active: bool,
+) -> int:
+    """Return 0 for event harvest items under Full Events mode, else 1."""
+    if not full_ev:
+        return 1
+    if kind == "RECYCLE" and (is_debris_event or rec_ev_active):
+        return 0
+    return 0 if (kind == "ATTACK" and is_spacia_attack) else 1

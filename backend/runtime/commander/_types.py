@@ -17,16 +17,10 @@ RATE_LIMIT_MARKERS: tuple[str, ...] = tuple(
     "cooldown|too many requests|http 429|retry after".split("|")
 )
 
-CAPTCHA_STOP_MARKERS: tuple[str, ...] = (
-    "antibot",
-    "anti-bot",
-    "captcha",
-    "turnstile",
-    "sicherheitsprüfung",
-    "sicherheitspruefung",
-    "kein bot",
-    "not a bot",
-    "cloudflare gate",
+CAPTCHA_STOP_MARKERS: tuple[str, ...] = tuple(
+    "antibot|anti-bot|captcha|turnstile|sicherheitsprüfung|sicherheitspruefung|kein bot|not a bot|cloudflare gate".split(
+        "|"
+    )
 )
 
 CONNECTION_REFUSED_MARKERS: tuple[str, ...] = (
@@ -259,6 +253,9 @@ class CommanderConfigLike(Protocol):
 
     @property
     def full_boost_enabled(self) -> bool: ...
+
+    @property
+    def full_events_mode(self) -> bool: ...
 
 
 @runtime_checkable

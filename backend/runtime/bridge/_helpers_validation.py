@@ -174,6 +174,7 @@ _CONFIG_BOOL_KEYS: tuple[str, ...] = (
     "browser_restart_in_quiet_hours",
     "operator_alerts_enabled",
     "full_boost_enabled",
+    "full_events_mode",
 )
 
 

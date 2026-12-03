@@ -8,6 +8,7 @@ from backend.core import catalog
 from backend.core.action_priority import is_own_planet_high_value_recycle
 from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
+from backend.core.full_events import full_events_sort_override
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import GameState, PlanetState, ResearchOffer
@@ -367,9 +368,15 @@ def plan_tutorial_or_economy(
 
 
 def fleet_action_sort_key(
-    action: PlannedAction, *, state: object | None = None, recycle_floor_rph: float | None = None
+    action: PlannedAction,
+    *,
+    state: object | None = None,
+    recycle_floor_rph: float | None = None,
+    full_events_mode: bool = False,
 ) -> tuple[int, int, tuple[int, int]]:
     """Return sort key ordering Fleet Planner actions by priority band, readiness, and tactical rank."""
+    if full_events_mode and (ov := full_events_sort_override(action, state=state)) is not None:
+        return ov
     return (
         _PRIORITY_RANK.get(action.priority, 9),
         -1 if action.kind == "ALERT_HOSTILE" else (0 if action.executable_now else 1),
@@ -377,8 +384,15 @@ def fleet_action_sort_key(
     )
 
 
-def plan_band_sort_key(action: PlannedAction, *, state: object | None = None) -> tuple[int, int, tuple[int, int]]:
+def plan_band_sort_key(
+    action: PlannedAction,
+    *,
+    state: object | None = None,
+    full_events_mode: bool = False,
+) -> tuple[int, int, tuple[int, int]]:
     """Return sort key ordering heuristic plan actions with value-ranked RECYCLEs."""
+    if full_events_mode and (ov := full_events_sort_override(action, state=state)) is not None:
+        return ov
     return (
         _PRIORITY_RANK.get(action.priority, 9),
         0 if action.executable_now else 1,
