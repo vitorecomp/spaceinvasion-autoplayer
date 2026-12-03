@@ -121,6 +121,19 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
   );
 
   const totalFilteredCount = filteredExecJobs.length + filteredPlanActions.length;
+  const displayedSlotUsed = fleetSlotUsage
+    ? flightFilter === null
+      ? fleetSlotUsage.used
+      : filteredExecJobs.length
+    : 0;
+  const slotsFull = Boolean(
+    fleetSlotUsage && fleetSlotUsage.total > 0 && displayedSlotUsed >= fleetSlotUsage.total
+  );
+  const slotsTitle = fleetSlotUsage
+    ? `In-flight fleets: ${displayedSlotUsed} of ${fleetSlotUsage.total} slots${
+        filteredPlanActions.length > 0 ? ` · ${filteredPlanActions.length} planned in queue` : ""
+      }`
+    : undefined;
   const planSort = useTableSort(filteredPlanActions, PLAN_ACTION_SORT_COLUMNS);
   const visibleInlineRows =
     maxRows != null && maxRows > 0
@@ -266,11 +279,11 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
           <h2>Fleet Queue</h2>
           {fleetSlotUsage ? (
             <span
-              className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && totalFilteredCount >= fleetSlotUsage.total ? " is-full" : ""}`}
+              className={`module-meta tabular dash-fleet-slots${slotsFull ? " is-full" : ""}`}
               id="dash-fleet-slots-badge"
-              title={`Fleet queue / slots: ${totalFilteredCount} of ${fleetSlotUsage.total}`}
+              title={slotsTitle}
             >
-              {`${totalFilteredCount}/${fleetSlotUsage.total} SLOTS`}
+              {`${displayedSlotUsed}/${fleetSlotUsage.total} SLOTS`}
             </span>
           ) : (
             <span className="module-meta tabular dash-q-count" id="dash-fleet-slots-badge">
@@ -318,10 +331,10 @@ export const DashboardFleetQueueCard: React.FC<DashboardFleetQueueCardProps> = (
                 <h2 id="dash-fleet-modal-title">Fleet Queue</h2>
                 {fleetSlotUsage ? (
                   <span
-                    className={`module-meta tabular dash-fleet-slots${fleetSlotUsage.total > 0 && totalFilteredCount >= fleetSlotUsage.total ? " is-full" : ""}`}
-                    title={`Fleet queue / slots: ${totalFilteredCount} of ${fleetSlotUsage.total}`}
+                    className={`module-meta tabular dash-fleet-slots${slotsFull ? " is-full" : ""}`}
+                    title={slotsTitle}
                   >
-                    {`${totalFilteredCount}/${fleetSlotUsage.total} SLOTS`}
+                    {`${displayedSlotUsed}/${fleetSlotUsage.total} SLOTS`}
                   </span>
                 ) : (
                   <span className="module-meta tabular dash-q-count">

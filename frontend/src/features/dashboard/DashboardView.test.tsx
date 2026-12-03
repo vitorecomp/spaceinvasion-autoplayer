@@ -1169,10 +1169,10 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(reqCard.querySelector("#btn-dash-add-transport-queue")).toBeNull();
     expect(reqCard.querySelector("#btn-dash-goto-fleet-control")).toBeNull();
 
-    // Fleet Queue has Expand button, combined count/total fleet slots pill (no duplicate count badge), and no + Queue or Fleet -> buttons
+    // Fleet Queue has Expand button, in-flight used/total fleet slots pill (no duplicate count badge), and no + Queue or Fleet -> buttons
     const fleetCard = container.querySelector("#dash-queue-card-fleet") as HTMLElement;
     expect(fleetCard.querySelector("#dash-fleet-q-count")).toBeNull();
-    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("4/14 SLOTS");
+    expect(fleetCard.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("3/14 SLOTS");
     expect(fleetCard.querySelector("#btn-dash-add-fleet-queue")).toBeNull();
     expect(fleetCard.querySelector('[data-goto-page="combat"]')).toBeNull();
     expect(fleetCard.querySelector("#btn-dash-fleet-expand")).not.toBeNull();
@@ -1292,6 +1292,124 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => {
       expect(container.querySelector("#gann-loot-modal")).toBeNull();
+    });
+  });
+
+  it("counts only in-flight fleets in Fleet Queue SLOTS badge and modal pill (never planned actions)", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // 2 in-flight fleets (1 attack, 1 recycle) + 4 planned actions = 6 > 4 total slots
+    const dash = createBaseDashboard({
+      state: {
+        ...createBaseDashboard().state,
+        raid_stats: {
+          fleet_slot_limits: { "12476": 4 },
+        },
+        active_queues: [
+          {
+            category: "fleet",
+            name: "Attack -> [02:378:15] Spacia",
+            planet_id: 12476,
+            origin_coords: "02:380:12",
+            remaining_seconds: 300,
+            finish_ts: nowSec + 300,
+          },
+          {
+            category: "fleet",
+            name: "Recycle -> [02:380:09] Debris",
+            planet_id: 12476,
+            origin_coords: "02:380:12",
+            remaining_seconds: 500,
+            finish_ts: nowSec + 500,
+          },
+        ],
+      },
+      plan: [
+        {
+          priority: "P2",
+          kind: "ATTACK",
+          planet_id: 12476,
+          planet_coords: "02:380:12",
+          target_name: "Spacia 02:378:16",
+          executable_now: true,
+          wait_eta: "Ready",
+          total_eta: "20m",
+        },
+        {
+          priority: "P2",
+          kind: "ATTACK",
+          planet_id: 12476,
+          planet_coords: "02:380:12",
+          target_name: "Inactive 02:378:17",
+          executable_now: false,
+          wait_eta: "Hold",
+          total_eta: "25m",
+        },
+        {
+          priority: "P2",
+          kind: "RECYCLE",
+          planet_id: 12476,
+          planet_coords: "02:380:12",
+          target_name: "02:380:10",
+          executable_now: true,
+          wait_eta: "Ready",
+          total_eta: "15m",
+        },
+        {
+          priority: "P2",
+          kind: "SPY",
+          planet_id: 12476,
+          planet_coords: "02:380:12",
+          target_name: "02:380:11",
+          executable_now: true,
+          wait_eta: "Ready",
+          total_eta: "5m",
+        },
+      ],
+    });
+
+    const { container } = render(
+      <SeededConsole page="dashboard" dashboard={dash}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("2/4 SLOTS");
+    });
+
+    const inlineBadge = container.querySelector("#dash-fleet-slots-badge") as HTMLElement;
+    expect(inlineBadge.classList.contains("is-full")).toBe(false);
+    expect(inlineBadge.title).toBe("In-flight fleets: 2 of 4 slots · 4 planned in queue");
+
+    // Expanded modal pill mirrors in-flight count and never lights up .is-full from planned overflow
+    fireEvent.click(container.querySelector("#btn-dash-fleet-expand") as HTMLButtonElement);
+    await waitFor(() => {
+      expect(container.querySelector("#dash-fleet-modal")).not.toBeNull();
+    });
+    const modalBadge = container.querySelector("#dash-fleet-modal .dash-fleet-slots") as HTMLElement;
+    expect(modalBadge.textContent).toBe("2/4 SLOTS");
+    expect(modalBadge.classList.contains("is-full")).toBe(false);
+    expect(modalBadge.title).toBe("In-flight fleets: 2 of 4 slots · 4 planned in queue");
+
+    // Filtering by Attack shows only the 1 in-flight attack (ignoring 2 planned attacks)
+    fireEvent.click(
+      container.querySelector("#dash-queue-card-fleet [data-fleet-type-filter='attack']") as HTMLButtonElement
+    );
+    await waitFor(() => {
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("1/4 SLOTS");
+      expect(container.querySelector("#dash-fleet-modal .dash-fleet-slots")?.textContent).toBe("1/4 SLOTS");
+    });
+    expect((container.querySelector("#dash-fleet-slots-badge") as HTMLElement).title).toBe(
+      "In-flight fleets: 1 of 4 slots · 2 planned in queue"
+    );
+
+    // Clearing the filter restores fleetSlotUsage.used (2/4 SLOTS)
+    fireEvent.click(
+      container.querySelector("#dash-queue-card-fleet [data-fleet-type-filter='attack']") as HTMLButtonElement
+    );
+    await waitFor(() => {
+      expect(container.querySelector("#dash-fleet-slots-badge")?.textContent).toBe("2/4 SLOTS");
+      expect(container.querySelector("#dash-fleet-modal .dash-fleet-slots")?.textContent).toBe("2/4 SLOTS");
     });
   });
 });
