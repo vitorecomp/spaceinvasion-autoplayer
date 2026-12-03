@@ -72,19 +72,13 @@ def _trigger_option_switch(
             click_visible_element(client, chosen_opt)
             switched = True
             stale_during_switch = False
-        except (
-            StaleElementReferenceException,
-            NoSuchElementException,
-            ElementNotInteractableException,
-            WebDriverException,
-        ) as exc:
+        except SELENIUM_NAV_ERRORS as exc:
             stale_during_switch = isinstance(exc, StaleElementReferenceException)
     return switched, stale_during_switch
 
 
 def _record_fallback_pid(ctx: ExecutorContext, dom_selected_pid: int | None, obs_html_pid: int | None) -> None:
-    fallback_pid = dom_selected_pid if dom_selected_pid is not None else obs_html_pid
-    if fallback_pid is not None:
+    if (fallback_pid := dom_selected_pid if dom_selected_pid is not None else obs_html_pid) is not None:
         record_observed_planet(ctx, fallback_pid, confirmed=True)
 
 
@@ -104,9 +98,7 @@ def _await_confirm_switch(
     obs_after = extract_verified_header_planet_id(updated_html)
     if obs_after is not None:
         record_observed_planet(ctx, obs_after, confirmed=True)
-        if obs_after == pid:
-            return True, updated_html
-        return None, updated_html
+        return (True if obs_after == pid else None), updated_html
     record_observed_planet(ctx, None, confirmed=False)
     return None, updated_html
 
@@ -154,13 +146,20 @@ def _trigger_option_with_fallback(
     matched_in_html: bool,
     target_re: re.Pattern[str],
     target_value: str | None,
-) -> tuple[bool, bool]:
+) -> tuple[bool, bool, bool]:
     switched, stale_during_switch = _trigger_option_switch(client, select_el, scan_val, scan_opt)
     if not switched and not stale_during_switch and scan_opt is None and matched_in_html:
-        live_scan = scan_planet_options(select_el, target_re, target_value)
+        try:
+            live_scan = scan_planet_options(select_el, target_re, target_value)
+        except StaleElementReferenceException:
+            return False, True, False
+        except SELENIUM_NAV_ERRORS:
+            return False, False, False
+        if live_scan.already_selected:
+            return False, False, True
         if (opt := live_scan.chosen_opt) is not None:
             switched, stale_during_switch = _trigger_option_switch(client, select_el, live_scan.chosen_val, opt)
-    return switched, stale_during_switch
+    return switched, stale_during_switch, False
 
 
 def select_planet_if_needed_impl(
@@ -204,8 +203,7 @@ def select_planet_if_needed_impl(
 
         if "planet-chooser" in eff_html_str.lower():
             c_status, paced, c_html = _try_chooser_attempt(ctx, client, pid, target_re, paced=paced)
-            if c_html is not None:
-                updated_html = c_html
+            updated_html = c_html if c_html is not None else updated_html
             if c_status == "ok":
                 return True, updated_html
             if c_status == "retry":
@@ -215,7 +213,7 @@ def select_planet_if_needed_impl(
 
         try:
             select_el = find_header_select_element(client, eff_html_str)
-            use_html_scan = bool(eff_html_str) and supports_direct_dom_selectors(client.driver)
+            use_html_scan = attempt == 0 and bool(eff_html_str) and supports_direct_dom_selectors(client.driver)
             html_scan = scan_planet_options_from_html(eff_html_str, target_re, target_value) if use_html_scan else None
             scan = html_scan if html_scan is not None else scan_planet_options(select_el, target_re, target_value)
             dom_selected_pid = scan.dom_selected_pid
@@ -240,9 +238,12 @@ def select_planet_if_needed_impl(
 
         paced, nav_token = _prepare_planet_switch_nav(ctx, client, paced=paced)
         with page_nav_trigger_scope("planet_switch", clock_fn=ctx.clock):
-            switched, stale_during_switch = _trigger_option_with_fallback(
+            switched, stale_during_switch, already_sel = _trigger_option_with_fallback(
                 client, select_el, scan.chosen_val, scan.chosen_opt, scan.matched_in_html, target_re, target_value
             )
+        if already_sel:
+            record_observed_planet(ctx, pid, confirmed=True)
+            return True, _current_page_or(client, updated_html)
         if switched:
             ok, updated_html = _await_confirm_switch(ctx, client, pid, nav_token)
             if ok is True:
