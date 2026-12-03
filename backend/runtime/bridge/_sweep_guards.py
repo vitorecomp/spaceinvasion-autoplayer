@@ -16,6 +16,7 @@ from backend.core.model import GameState, PlannedAction
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._commander_flow import is_consecutive_auto_sweep_blocked
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_planet_hunt import is_event_planet_hunt_debris_bypass
 from backend.runtime.bridge._gate_hygiene import post_gate_sweep_cooldown_remaining
 from backend.runtime.bridge._gate_page_floor import resolve_galaxy_views_since_gate
 from backend.runtime.bridge._gate_probation import get_ctx_gate_probation_status
@@ -235,9 +236,15 @@ def evaluate_auto_sweep_blocked_locked(
             False,
         )
     if eff_mode not in ("strategic", "inactive_stage0"):
-        backlog = sweep_debris_backlog_status_for_ctx(ctx)
-        if bool(backlog.get("paused")):
-            return True, str(backlog.get("reason") or "Paused automatic galaxy sweep (debris backlog >= 2.5d)."), False
+        bypass_debris_pause = eff_mode == "home" and is_event_planet_hunt_debris_bypass(ctx, now_ts=eff_now)
+        if not bypass_debris_pause:
+            backlog = sweep_debris_backlog_status_for_ctx(ctx)
+            if bool(backlog.get("paused")):
+                return (
+                    True,
+                    str(backlog.get("reason") or "Paused automatic galaxy sweep (debris backlog >= 2.5d)."),
+                    False,
+                )
         vp_deferred, vp_reason = check_sweep_view_price_deferral(
             ctx, default_minutes=default_max_age_minutes, now_ts=eff_now
         )

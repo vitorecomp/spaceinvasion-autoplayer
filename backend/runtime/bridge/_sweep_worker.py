@@ -8,14 +8,13 @@ import random
 import threading
 import time
 
-from backend.core.event_rules import (
-    EVENT_TREASURE_CHESTS,
-    active_event_from_calendar,
-    resolve_rubblefields_event_state,
-)
-from backend.core.full_events import has_active_fleet_special_event
+from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._event_planet_hunt import (
+    is_event_planet_hunt_active,
+    is_event_planet_hunt_debris_bypass,
+)
 from backend.runtime.bridge._event_planets import count_ready_event_planets_for_ctx
 from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int, sanitize_json_dict
@@ -96,11 +95,7 @@ def pick_due_worker_sweep_mode_locked(
             return None
     full_events = bool(cfg.full_events_mode)
     ev_src = sweep_view_price_source(ctx) if full_events else {}
-    ev_cal = ev_src.get("event_calendar") if isinstance(ev_src, Mapping) else None
-    ev_planet_hunt = full_events and (
-        has_active_fleet_special_event(ev_src, now_ts=now_ts)
-        or active_event_from_calendar(ev_cal, now_ts=now_ts).get("slug") == EVENT_TREASURE_CHESTS
-    )
+    ev_planet_hunt = is_event_planet_hunt_active(ctx, now_ts=now_ts)
     ready_ev_planets = count_ready_event_planets_for_ctx(ctx, now_ts=now_ts) if ev_planet_hunt else 0
     if not full_events and not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
         next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
@@ -112,7 +107,7 @@ def pick_due_worker_sweep_mode_locked(
     def _home_due() -> str | None:
         home_runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
         next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
-        bypass_debris_pause = ev_planet_hunt and ready_ev_planets < 5
+        bypass_debris_pause = is_event_planet_hunt_debris_bypass(ctx, now_ts=now_ts)
         if (
             home_runs_day > 0
             and now_ts >= next_home_due
@@ -252,7 +247,7 @@ def launch_background_galaxy_sweep(
     )
 
 
-def _choose_worker_sweep_mode_locked(
+def choose_worker_sweep_mode_locked(
     ctx: BridgeContext,
     sw: Mapping[str, object],
     *,
@@ -336,7 +331,7 @@ def run_galaxy_sweep_worker_loop(
                     and ctx.rate_limit_remaining() <= 0.0
                     and ctx.is_browser_port_open()
                 ):
-                    chosen_mode, is_manual_cycle, should_backoff = _choose_worker_sweep_mode_locked(
+                    chosen_mode, is_manual_cycle, should_backoff = choose_worker_sweep_mode_locked(
                         ctx,
                         sw,
                         now_ts=now_ts,

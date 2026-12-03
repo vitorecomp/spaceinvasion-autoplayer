@@ -8,7 +8,12 @@ from pathlib import Path
 
 from backend.core.action_priority import ai_tick_rank_key
 from backend.core.config import StrategyConfig, load_strategy_config, save_strategy_config
-from backend.core.event_rules import EVENT_RUBBLEFIELDS, EVENT_TREASURE_CHESTS, resolve_rubblefields_event_state
+from backend.core.event_rules import (
+    EVENT_RUBBLEFIELDS,
+    EVENT_SPACIA_RAID,
+    EVENT_TREASURE_CHESTS,
+    resolve_rubblefields_event_state,
+)
 from backend.core.full_events import (
     FULL_EVENTS_HOLD_MARKER,
     full_events_heuristic_pick_group,
@@ -729,8 +734,8 @@ def test_bridge_christmas_stats_telemetry_and_sweep_worker(pg_dsn: str, tmp_path
                 "event_calendar": {
                     "entries": [
                         {
-                            "slug": EVENT_TREASURE_CHESTS,
-                            "name": "Treasure Chests",
+                            "slug": EVENT_SPACIA_RAID,
+                            "name": "Spacia-Raid",
                             "start_date": "2026-12-01",
                             "end_date": "2026-12-08",
                             "active": True,
