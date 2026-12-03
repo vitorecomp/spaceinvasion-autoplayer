@@ -27,7 +27,7 @@ _FARMER_RE = re.compile(r"\binactive\s+farmer\b", re.IGNORECASE | re.ASCII)
 _RES_CUT_RE = re.compile(r"(\d+)\s*hours?\s*(?:\(active\)\s*)?research\s+time\s+reduction", re.I | re.ASCII)
 _TX_FREE_RE = re.compile(r"\btransmitter\b.*\bfree[-\s]*game\b", re.IGNORECASE | re.ASCII)
 _HOURS_RE = re.compile(r"\((\d+)\s*(?:hours?|h)\)", re.IGNORECASE | re.ASCII)
-_RESEARCH_TIERS: tuple[tuple[int, int, int], ...] = ((3, 48, 3), (2, 10, 5), (1, 4, 5))
+_RESEARCH_TIERS: tuple[tuple[int, int, int], ...] = ((4, 96, 2), (3, 48, 3), (2, 10, 5), (1, 4, 5))
 
 
 @dataclass(frozen=True)
@@ -154,7 +154,7 @@ def _parse_offers(raw_offers: object) -> list[_ShopOffer]:
 def _pick_buff(
     offers: Sequence[_ShopOffer], gifts: Mapping[str, int], *, kind: str, reason: str
 ) -> ChristmasAutoSpendDecision | None:
-    for tier in (3, 2, 1):
+    for tier in (3, 2, 1, 4):
         for o in offers:
             if o.tier == tier and o.kind == kind and gifts.get(o.color, 0) >= o.cost:
                 return _dec(o, 1, kind, reason)
