@@ -12,6 +12,7 @@ from backend.combat.slot_yardstick import (
     parse_reason_rph,
 )
 from backend.core.config import StrategyConfig
+from backend.core.full_events import is_full_events_priority_action
 from backend.core.model import GameState
 from backend.core.raid_slots import is_priority_raid_slot_action
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
@@ -122,16 +123,25 @@ def gate_harvest_tier(
 ) -> list[tuple[_HarvestSortKey, PlannedAction]]:
     """Apply slot and low-value reservation gates across unified RECYCLE and ATTACK candidates."""
     harvest_actions: list[tuple[_HarvestSortKey, PlannedAction]] = []
-    for sk, act in sorted((*scored_attacks, *recycle_actions), key=lambda item: item[0]):
+    full_ev = bool(slots.full_events_mode)
+    ordered = sorted(
+        (*scored_attacks, *recycle_actions),
+        key=lambda item: (
+            0 if (full_ev and is_full_events_priority_action(item[1], state=ctx.state, now_ts=ctx.ref_now)) else 1,
+            item[0],
+        ),
+    )
+    for sk, act in ordered:
         cur_low = low_dispatched.get(act.planet_id, 0)
         g = slots.gate_non_spy_slot(ctx, act, low_dispatched=cur_low)
         exec_p = ctx.planet_by_id.get(g.planet_id, ctx.pools.origin)
+        is_ev_pri = full_ev and is_full_events_priority_action(g, state=ctx.state, now_ts=ctx.ref_now)
         if g.executable_now and slots.is_low_value_for(
             exec_p,
             kind=g.kind,
             priority=g.priority,
             rph=parse_reason_rph(g.reason) or 0.0,
-            is_priority=is_priority_raid_slot_action(g),
+            is_priority=is_ev_pri or is_priority_raid_slot_action(g),
             reason=g.reason,
         ):
             low_dispatched[g.planet_id] = cur_low + 1

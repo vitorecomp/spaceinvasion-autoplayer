@@ -7,12 +7,10 @@ from dataclasses import replace
 import re
 from typing import TypeVar
 
-from backend.core.action_priority import (
-    extract_yardstick_r_hi_floor,
-    is_own_planet_high_value_recycle,
-)
+from backend.core.action_priority import extract_yardstick_r_hi_floor, is_own_planet_high_value_recycle
 from backend.core.colony_escape_reserve import is_colony_escape_reserve_station
 from backend.core.escape_recall import build_recall_fleet_command_payload
+from backend.core.full_events import full_events_sort_override
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
 from backend.core.model import PlannedAction, Resources
@@ -329,14 +327,8 @@ def _cmd_fleet_subrank(
         val_sub = p2_value_sort_key(act, state=state, recycle_floor_rph=eff_floor, require_floor_for_attack=False)
         if val_sub is not None:
             return val_sub
-        if act.kind == "SPY":
-            return (1, 0)
-        if act.kind == "COLONIZE":
-            return (3, 0)
-        if act.kind == "TRANSPORT":
-            return (4, 0)
-        if act.kind == "STATION":
-            return (5, 0)
+        if act.kind in ("SPY", "COLONIZE", "TRANSPORT", "STATION"):
+            return ({"SPY": 1, "COLONIZE": 3, "TRANSPORT": 4, "STATION": 5}[act.kind], 0)
         rph_tail = min(1_000_000_000, max(0, round(priced_action_rph(act, state=state))))
         return (6, -rph_tail if act.kind == "ATTACK" else 0)
     return (0, 0)
@@ -349,6 +341,7 @@ def hold_busy_fleet_slots(
     re_sort_priority: bool = False,
     state: object | None = None,
     recycle_floor_rph: float | None = None,
+    full_events_mode: bool = False,
 ) -> list[PlannedAction]:
     """Mark fleet dispatches on cooldown-busy planets non-executable and optionally re-sort."""
     if not fleet_slot_cooldowns or not actions:
@@ -391,9 +384,13 @@ def hold_busy_fleet_slots(
         apply_fleet_slot_or_priority_resort(
             out,
             key=lambda a: (
-                _PRIO_RANK.get(a.priority, 9),
-                -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-                _cmd_fleet_subrank(a, state=state, recycle_floor_rph=recycle_floor_rph),
+                ov
+                if (full_events_mode and (ov := full_events_sort_override(a, state=state)) is not None)
+                else (
+                    _PRIO_RANK.get(a.priority, 9),
+                    -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
+                    _cmd_fleet_subrank(a, state=state, recycle_floor_rph=recycle_floor_rph),
+                )
             ),
         )
     return out

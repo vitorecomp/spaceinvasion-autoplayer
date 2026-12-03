@@ -241,7 +241,7 @@ def _finalize_hybrid_plan(
     filtered = hold_hostile_locked_fleet_actions(
         enriched_state, [*pre, *m_acts, *sp_acts, *([spec_act] if spec_act is not None else [])], now_ts=eff_now
     )
-    return dedupe_and_sort_hybrid_actions(enriched_state, filtered)
+    return dedupe_and_sort_hybrid_actions(enriched_state, filtered, full_events_mode=bool(cfg.full_events_mode))
 
 
 def _persist_hybrid_post_plan_state(

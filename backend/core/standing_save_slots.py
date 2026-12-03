@@ -14,6 +14,7 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.full_events import is_full_events_priority_action
 from backend.core.hostile_alerts import starbase_count
 from backend.core.hub_drain import is_hub_surplus_recycler_station, resolve_fleet_tier_hold
 from backend.core.model import GameState, PlanetState, PlannedAction
@@ -177,6 +178,10 @@ def apply_spy_slot_hold(
     spy_only_res: bool,
     res_spy_cfg: int,
     spy_used_here: int,
+    full_events_mode: bool = False,
+    state: object | None = None,
+    config: object | None = None,
+    now_ts: float | None = None,
 ) -> tuple[PlannedAction, bool, bool]:
     """Enforce escape, standing-save relaunch, and strict spy slot holds for a `SPY` action."""
     if used_slots >= max_slots:
@@ -204,6 +209,8 @@ def apply_spy_slot_hold(
         )
         return upd, did, False
     if spy_only_res:
+        if full_events_mode and is_full_events_priority_action(act, state=state, config=config, now_ts=now_ts):
+            return act, False, bool(act.executable_now)
         spy_cap = min(max(0, max_slots - save_res), res_spy_cfg)
         if spy_used_here >= spy_cap:
             upd, did = hold_single_action(
@@ -230,6 +237,9 @@ def resolve_non_save_hold_reason(
     col_res: int,
     st_res: int,
     state: GameState | None = None,
+    full_events_mode: bool = False,
+    config: object | None = None,
+    now_ts: float | None = None,
 ) -> tuple[str, str] | None:
     """Return `(marker, suffix)` when escape, standing-save relaunch, or tier reserves hold `act`."""
     phys = max_slots if phys_max_slots is None else phys_max_slots
@@ -247,7 +257,9 @@ def resolve_non_save_hold_reason(
             STANDING_SAVE_RELAUNCH_HOLD_MARKER,
             format_standing_save_relaunch_hold_tag(used_slots, max_slots, save_res),
         )
-    if act.kind == "ALIEN_ATTACK" or is_large_raid(act):
+    if full_events_mode and is_full_events_priority_action(act, state=state, config=config, now_ts=now_ts):
+        eff_res = hub_sur_res = tr_res = col_res = st_res = 0
+    elif act.kind == "ALIEN_ATTACK" or is_large_raid(act):
         eff_res = hub_sur_res = tr_res = st_res = 0
     elif is_own_planet_high_value_recycle(act, state=state):
         hub_sur_res = tr_res = st_res = 0

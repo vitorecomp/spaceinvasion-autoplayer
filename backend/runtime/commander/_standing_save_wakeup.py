@@ -230,6 +230,7 @@ def reselect_after_mid_batch_refresh(
     prepare_urgent_fn: Callable[..., tuple[list[PlannedAction], bool]],
     should_reserve_raid_fn: Callable[..., bool],
     select_cand_fn: Callable[..., PlannedAction | None],
+    full_events_mode: bool = False,
 ) -> tuple[GameStateCmdLike, list[PlannedAction], PlannedAction | None]:
     """Recompute actions after any mid-batch state refresh and select next candidate."""
     next_actions = recompute(refreshed, cur_mq)
@@ -263,6 +264,7 @@ def reselect_after_mid_batch_refresh(
         build_streak=build_streak,
         streak_max=streak_max,
         reserve_raid=next_reserve,
+        full_events_mode=full_events_mode,
     )
     return refreshed, next_actions, next_ready
 
@@ -296,6 +298,7 @@ def handle_standing_save_hub_arrival_mid_batch(
     should_reserve_raid_fn: Callable[..., bool],
     select_cand_fn: Callable[..., PlannedAction | None],
     logger: logging.Logger,
+    full_events_mode: bool = False,
 ) -> tuple[bool, GameStateCmdLike, list[PlannedAction], PlannedAction | None]:
     """Check 1-page Hub arrival refresh before non-P0 action and recompute next batch candidate."""
     did_hub, refreshed_hub = maybe_refresh_hub_on_standing_save_arrival(
@@ -333,6 +336,7 @@ def handle_standing_save_hub_arrival_mid_batch(
         prepare_urgent_fn=prepare_urgent_fn,
         should_reserve_raid_fn=should_reserve_raid_fn,
         select_cand_fn=select_cand_fn,
+        full_events_mode=full_events_mode,
     )
     return True, st_out, acts_out, ready_out
 
@@ -352,6 +356,7 @@ def build_refresh_reselect_kw(
     prepare_urgent_fn: Callable[..., tuple[list[PlannedAction], bool]],
     should_reserve_raid_fn: Callable[..., bool],
     select_cand_fn: Callable[..., PlannedAction | None],
+    full_events_mode: bool = False,
 ) -> dict[str, object]:
     """Bundle shared post-refresh reselection arguments cleanly."""
     return {
@@ -368,6 +373,7 @@ def build_refresh_reselect_kw(
         "prepare_urgent_fn": prepare_urgent_fn,
         "should_reserve_raid_fn": should_reserve_raid_fn,
         "select_cand_fn": select_cand_fn,
+        "full_events_mode": full_events_mode,
     }
 
 

@@ -11,6 +11,7 @@ import requests
 
 from backend.core.action_priority import ai_tick_rank_key, collect_waiting_raid_coords, extract_attack_rph
 from backend.core.config import StrategyConfig
+from backend.core.full_events import full_events_heuristic_pick_group, is_full_events_priority_action
 from backend.core.model import GameState as ModelGameState
 from backend.core.model import PlannedAction, Resources, normalize_planet_type
 from backend.core.model import game_state_from_dict as model_game_state_from_dict
@@ -108,14 +109,12 @@ def pick_next_ready_action(
     hostile_locked_coords: frozenset[str] = frozenset(),
     state: GameStateCmdLike | None = None,
     recycle_floor_rph: float | None = None,
+    full_events_mode: bool = False,
 ) -> PlannedAction | None:
     """Select the next executable, unattempted action for the current tick."""
     candidates = [a for a in cur_actions if a.executable_now and action_dedup_key(a) not in attempted]
     candidates = filter_hostile_locked_candidates(
-        candidates,
-        cur_actions,
-        locked_pids=hostile_locked_pids,
-        locked_coords=hostile_locked_coords,
+        candidates, cur_actions, locked_pids=hostile_locked_pids, locked_coords=hostile_locked_coords
     )
     p0_escape = [
         a for a in candidates if _PRIO_RANK.get(str(a.priority or "").upper(), 9) == 0 and a.kind == "ESCAPE_FLIGHT"
@@ -151,16 +150,18 @@ def pick_next_ready_action(
             ),
         )
     if reserve_raid_slot:
-        raid_candidates = [a for a in candidates if a.kind == "ATTACK"]
-        if raid_candidates:
-            return min(raid_candidates, key=lambda act: (-extract_attack_rph(act),))
+        raid_pool = (
+            [a for a in candidates if is_full_events_priority_action(a, state=state)] if full_events_mode else []
+        ) or [a for a in candidates if a.kind == "ATTACK"]
+        if raid_pool:
+            return min(raid_pool, key=lambda act: (-extract_attack_rph(act),))
     pool = candidates
     if build_streak_max > 0 and build_streak >= build_streak_max:
-        non_builds = [a for a in candidates if a.kind not in PARALLEL_BUILD_KINDS]
-        if non_builds:
-            pool = non_builds
+        pool = [a for a in candidates if a.kind not in PARALLEL_BUILD_KINDS] or candidates
     if not is_ai_planner:
-        return pool[0]
+        return (
+            min(pool, key=lambda a: full_events_heuristic_pick_group(a, state=state)) if full_events_mode else pool[0]
+        )
     return min(
         pool,
         key=lambda a: ai_tick_rank_key(
@@ -170,6 +171,7 @@ def pick_next_ready_action(
             waiting_raid_coords=waiting_raids,
             recycle_floor_rph=recycle_floor_rph,
             state=state,
+            full_events_mode=full_events_mode,
         ),
     )
 
@@ -301,7 +303,11 @@ def compute_tick_actions(
             specialization_status=_opt_dict(specialization_status),
         )
         chosen = hold_busy_fleet_slots(
-            [to_canonical_action(a) for a in raw_base], active_fsc, re_sort_priority=True, state=st_for_plan
+            [to_canonical_action(a) for a in raw_base],
+            active_fsc,
+            re_sort_priority=True,
+            state=st_for_plan,
+            full_events_mode=bool(cfg.full_events_mode),
         )
         if mq_items:
             merged_raw, _ = merge_manual_queue_actions(st_for_plan, raw_base, list(mq_items), config=cfg)
@@ -383,13 +389,12 @@ class TickPlanContext:
         self.transmitter_status = _keep_mapping(res_dict, "transmitter_status", self.transmitter_status)
         self.building_upgrades = _keep_mapping(res_dict, "building_upgrades", self.building_upgrades)
         self.synth_status = _keep_mapping(res_dict, "synth_status", self.synth_status)
-        if isinstance(raw_alien := res_dict.get("alien_status"), Mapping):
-            self.alien_status = {str(k): v for k, v in raw_alien.items()}
-        else:
-            raw_st = res_dict.get("state")
-            st_rs = raw_st.get("raid_stats") if isinstance(raw_st, Mapping) else None
-            if isinstance(st_al := st_rs.get("alien_status") if isinstance(st_rs, Mapping) else None, Mapping):
-                self.alien_status = {str(k): v for k, v in st_al.items()}
+        self.alien_status = _keep_mapping(res_dict, "alien_status", self.alien_status)
+        if not isinstance(res_dict.get("alien_status"), Mapping) and isinstance(
+            raw_st := res_dict.get("state"), Mapping
+        ):
+            if isinstance(st_rs := raw_st.get("raid_stats"), Mapping):
+                self.alien_status = _keep_mapping(st_rs, "alien_status", self.alien_status)
         self.merchant_status = _keep_mapping(res_dict, "merchant_status", self.merchant_status)
         self.space_pass_status = _keep_mapping(res_dict, "space_pass_status", self.space_pass_status)
         self.specialization_status = _keep_mapping(res_dict, "specialization", self.specialization_status)

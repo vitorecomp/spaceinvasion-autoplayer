@@ -9,6 +9,7 @@ import time
 
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.full_events import full_events_sort_override
 from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     GameState,
@@ -40,15 +41,19 @@ def _is_p0_emergency_escape(act: PlannedAction) -> bool:
     return act.kind == "ESCAPE_FLIGHT" and str(act.priority or "").upper() == "P0" and not is_standing_save_action(act)
 
 
-def _sort_actions_by_priority(actions: list[PlannedAction], *, state: GameState | None = None) -> None:
-    apply_fleet_slot_or_priority_resort(
-        actions,
-        key=lambda act: (
+def _sort_actions_by_priority(
+    actions: list[PlannedAction], *, state: GameState | None = None, full_events_mode: bool = False
+) -> None:
+    def _key(act: PlannedAction) -> tuple[int, int, tuple[int, int]]:
+        if full_events_mode and (ov := full_events_sort_override(act, state=state)) is not None:
+            return ov
+        return (
             _PRIO_RANK.get(act.priority, 9),
             -1 if act.kind == "ALERT_HOSTILE" else (0 if act.executable_now else 1),
             fleet_subrank(act, state=state),
-        ),
-    )
+        )
+
+    apply_fleet_slot_or_priority_resort(actions, key=_key)
 
 
 def get_fleet_slot_cooldowns(ctx: BridgeContext) -> dict[str, float]:
@@ -96,7 +101,9 @@ def apply_fleet_slot_cooldowns(
                 continue
         out.append(act)
     if changed and re_sort_priority:
-        _sort_actions_by_priority(out, state=ctx.last_state)
+        _sort_actions_by_priority(
+            out, state=ctx.last_state, full_events_mode=bool(ctx.strategy_config.full_events_mode)
+        )
     return out
 
 
@@ -318,6 +325,7 @@ def apply_fleet_slot_holds(
     re_sort_priority: bool = False,
 ) -> list[PlannedAction]:
     """Enforce per-planet fleet slot reservations (Colonize and large raid, Spy, Transport, Station, Raid)."""
+    eff_fe = bool((cfg or ctx.strategy_config).full_events_mode)
     return apply_fleet_slot_holds_impl(
         ctx,
         state,
@@ -326,6 +334,6 @@ def apply_fleet_slot_holds(
         re_sort_priority=re_sort_priority,
         phys_slots_fn=max_fleet_slots_for_planet,
         usable_slots_fn=lambda c, p: planner_max_fleet_slots_for_planet(c, p, state=state),
-        sort_actions_fn=lambda acts: _sort_actions_by_priority(acts, state=state),
+        sort_actions_fn=lambda acts: _sort_actions_by_priority(acts, state=state, full_events_mode=eff_fe),
         used_slots_fn=effective_used_fleet_slots,
     )

@@ -7,6 +7,7 @@ import math
 
 from backend.combat.spacia_cadence import compute_net_loot_per_tx_hour
 from backend.core.config import StrategyConfig
+from backend.core.full_events import is_full_events_priority_action
 from backend.core.model import GameState
 from backend.core.raid_slots import keep_slots_for_large_raids
 from backend.planner.heuristics._common import _safe_strategy_int
@@ -73,11 +74,27 @@ def _keep_harvest_actions(
     harvest_cap: int,
     *,
     attack_net_txh: Mapping[str, float] | None = None,
+    full_events_mode: bool = False,
+    state: GameState | None = None,
+    cfg: StrategyConfig | None = None,
+    now_ts: float | None = None,
 ) -> list[PlannedAction]:
     """Keep up to `harvest_cap` primary harvest/Spacia actions, plus Stage-0 idle raids on remaining slots."""
     head_items = [item for item in harvest_actions if item[0][0] < 10]
     stage0_items = sorted((item for item in harvest_actions if item[0][0] >= 10), key=lambda item: item[0])
-    kept_idxs = _balance_recycle_origins(head_items, list(range(min(harvest_cap, len(head_items)))))
+    if full_events_mode:
+        ev_idxs = [
+            i
+            for i, (_sk, act) in enumerate(head_items)
+            if act.executable_now and is_full_events_priority_action(act, state=state, config=cfg, now_ts=now_ts)
+        ]
+        ev_set = set(ev_idxs)
+        rem_cap = max(0, harvest_cap - len(ev_idxs))
+        non_ev_idxs = [i for i in range(len(head_items)) if i not in ev_set]
+        bal_non_ev = _balance_recycle_origins(head_items, non_ev_idxs[:rem_cap]) if rem_cap > 0 else []
+        kept_idxs = [*ev_idxs, *bal_non_ev]
+    else:
+        kept_idxs = _balance_recycle_origins(head_items, list(range(min(harvest_cap, len(head_items)))))
     kept_set = set(kept_idxs)
     kept = [head_items[idx][1] for idx in kept_idxs]
     cut_raids = sorted(
@@ -102,7 +119,18 @@ def _keep_harvest_actions(
         if len(atk_idxs) > 1:
             ordered_atks = sorted(
                 (kept[i] for i in atk_idxs),
-                key=lambda act: (0 if act.executable_now else 1, -attack_net_txh[act.target_name], act.target_name),
+                key=lambda act: (
+                    0 if act.executable_now else 1,
+                    0
+                    if (
+                        full_events_mode
+                        and act.executable_now
+                        and is_full_events_priority_action(act, state=state, config=cfg, now_ts=now_ts)
+                    )
+                    else 1,
+                    -attack_net_txh[act.target_name],
+                    act.target_name,
+                ),
             )
             for idx, act in zip(atk_idxs, ordered_atks, strict=True):
                 kept[idx] = act
@@ -141,6 +169,65 @@ def _maybe_tutorial_bootstrap_scan(
     return None
 
 
+def _order_primary_fleet_actions(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    *,
+    full_ev: bool,
+    kept_harvest: list[PlannedAction],
+    spy_actions: list[tuple[_SpySortKey, PlannedAction]],
+    colony_spy_actions: list[tuple[_ColonySpySortKey, PlannedAction]],
+    transport_actions: list[PlannedAction],
+    colonize_actions: list[tuple[tuple[int, int, int, int, int], PlannedAction]],
+    station_actions: list[PlannedAction],
+    colony_ship_build_act: PlannedAction | None,
+    designated_probe_build_act: PlannedAction | None,
+) -> list[PlannedAction]:
+    out_actions: list[PlannedAction] = []
+    if full_ev:
+        ev_harvest = [
+            a
+            for a in kept_harvest
+            if a.executable_now and is_full_events_priority_action(a, state=state, config=cfg, now_ts=ctx.ref_now)
+        ]
+        ev_h_ids = {id(a) for a in ev_harvest}
+        other_harvest = [a for a in kept_harvest if id(a) not in ev_h_ids]
+        spy_actions.sort(key=lambda item: item[0])
+        ev_spies = [
+            a
+            for _, a in spy_actions
+            if a.executable_now and is_full_events_priority_action(a, state=state, config=cfg, now_ts=ctx.ref_now)
+        ]
+        ev_s_ids = {id(a) for a in ev_spies}
+        other_spies = [a for _, a in spy_actions if id(a) not in ev_s_ids][:2]
+        out_actions.extend(ev_harvest)
+        out_actions.extend(ev_spies)
+        if colony_spy_actions:
+            colony_spy_actions.sort(key=lambda item: item[0])
+            out_actions.extend(act for _, act in colony_spy_actions[:2])
+        out_actions.extend(other_spies)
+    else:
+        if colony_spy_actions:
+            colony_spy_actions.sort(key=lambda item: item[0])
+            out_actions.extend(act for _, act in colony_spy_actions[:2])
+        if spy_actions:
+            spy_actions.sort(key=lambda item: item[0])
+            out_actions.extend(act for _, act in spy_actions[:2])
+        other_harvest = kept_harvest
+    out_actions.extend(transport_actions)
+    if colonize_actions:
+        colonize_actions.sort(key=lambda item: item[0])
+        out_actions.extend(act for _, act in colonize_actions)
+    out_actions.extend(station_actions)
+    if colony_ship_build_act is not None:
+        out_actions.append(colony_ship_build_act)
+    if designated_probe_build_act is not None:
+        out_actions.append(designated_probe_build_act)
+    out_actions.extend(other_harvest)
+    return out_actions
+
+
 def _assemble_fleet_output(
     state: GameState,
     cfg: StrategyConfig,
@@ -168,6 +255,7 @@ def _assemble_fleet_output(
 
     tut_boot_scan = _maybe_tutorial_bootstrap_scan(state, cfg, ctx, spy_actions, harvest_actions)
 
+    full_ev = bool(getattr(cfg, "full_events_mode", False))
     if (
         transport_actions
         or station_actions
@@ -176,28 +264,33 @@ def _assemble_fleet_output(
         or colony_ship_build_act is not None
         or harvest_actions
     ):
-        out_actions: list[PlannedAction] = []
-        if colony_spy_actions:
-            colony_spy_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in colony_spy_actions[:2])
-        if spy_actions:
-            spy_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in spy_actions[:2])
-        if transport_actions:
-            out_actions.extend(transport_actions)
-        if colonize_actions:
-            colonize_actions.sort(key=lambda item: item[0])
-            out_actions.extend(act for _, act in colonize_actions)
-        if station_actions:
-            out_actions.extend(station_actions)
-        if colony_ship_build_act is not None:
-            out_actions.append(colony_ship_build_act)
-        if designated_probe_build_act is not None:
-            out_actions.append(designated_probe_build_act)
+        kept_harvest: list[PlannedAction] = []
         if harvest_actions:
             harvest_actions.sort(key=lambda item: item[0])
             harvest_cap = min(12, max(5, 3 * max(len(ctx.pools.attack_planets), len(ctx.pools.recycler_planets), 1)))
-            out_actions.extend(_keep_harvest_actions(harvest_actions, harvest_cap, attack_net_txh=attack_net_txh))
+            kept_harvest = _keep_harvest_actions(
+                harvest_actions,
+                harvest_cap,
+                attack_net_txh=attack_net_txh,
+                full_events_mode=full_ev,
+                state=state,
+                cfg=cfg,
+                now_ts=ctx.ref_now,
+            )
+        out_actions = _order_primary_fleet_actions(
+            state,
+            cfg,
+            ctx,
+            full_ev=full_ev,
+            kept_harvest=kept_harvest,
+            spy_actions=spy_actions,
+            colony_spy_actions=colony_spy_actions,
+            transport_actions=transport_actions,
+            colonize_actions=colonize_actions,
+            station_actions=station_actions,
+            colony_ship_build_act=colony_ship_build_act,
+            designated_probe_build_act=designated_probe_build_act,
+        )
         if tut_boot_scan is not None:
             out_actions.append(tut_boot_scan)
         return out_actions
@@ -293,4 +386,7 @@ def finalize_combat_plan(
         {p.planet_id: ctx.used_slots_for(p) for p in state.planets},
         {p.planet_id: max(0, ctx.max_slots_for(p) - ctx.save_res_for(p)) for p in state.planets},
         state=state,
+        full_events_mode=bool(getattr(cfg, "full_events_mode", False)),
+        config=cfg,
+        now_ts=ctx.ref_now,
     )

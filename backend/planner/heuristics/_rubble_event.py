@@ -74,13 +74,17 @@ def select_rubblefields_event_choices(
     if ctx.tutorial_recycle_pending or not debris_entries:
         return {}, 0.0
     ev = resolve_rubblefields_event_state(state, cfg, now_ts=ctx.ref_now)
-    if not bool(ev.get("active")):
+    full_events_override = bool(ev.get("full_events_override", False))
+    if not bool(ev.get("active")) and not full_events_override:
         return {}, 0.0
     in_flight_rec = len(getattr(ctx, "in_flight_recycle_coords", ()) or ())
-    rem_goal = max(0, _safe_strategy_int(ev.get("remaining"), 0) - in_flight_rec)
-    max_conc = _safe_strategy_int(ev.get("max_concurrent_slots"), 0)
-    if max_conc > 0:
-        rem_goal = min(rem_goal, max(0, max_conc - in_flight_rec))
+    if full_events_override:
+        rem_goal = len(debris_entries)
+    else:
+        rem_goal = max(0, _safe_strategy_int(ev.get("remaining"), 0) - in_flight_rec)
+        max_conc = _safe_strategy_int(ev.get("max_concurrent_slots"), 0)
+        if max_conc > 0:
+            rem_goal = min(rem_goal, max(0, max_conc - in_flight_rec))
     if rem_goal <= 0:
         return {}, 0.0
 
@@ -88,7 +92,7 @@ def select_rubblefields_event_choices(
     sp_status = rs.get("space_pass_status") if isinstance(rs, dict) else None
     sp_task = find_rubble_space_pass_task(sp_status)
     pace = resolve_rubble_pace_state(ev, sp_status, sp_task, in_flight_rec=in_flight_rec, now_ts=ctx.ref_now)
-    pace_behind = bool(pace.get("pace_behind", False))
+    pace_behind = bool(pace.get("pace_behind", False)) or full_events_override
 
     best_per_entry: list[tuple[float, float, int, _EventRecycleEntry]] = []
     for entry in debris_entries:

@@ -64,6 +64,7 @@ class _SpyContextMeta:
     open_price_ctx: _OpenPriceFastContext | None = None
     recent_spy_launches: Mapping[str, float] | None = None
     spacia_refill_rph: Mapping[str, float] | None = None
+    full_events_mode: bool = False
 
 
 def _respy_competes_with_harvest(
@@ -169,6 +170,7 @@ def _respy_cand_passes_floors(
     rt_s = float(rec.flight_seconds or 0.0) or round(2.0 * out_s, 2)  # type: ignore[attr-defined]
     if (
         is_spacia
+        and not meta.full_events_mode
         and not needs_post_battle_probe
         and not spacia_multi_attack_supported(
             is_spacia=True,
@@ -191,6 +193,7 @@ def _respy_cand_passes_floors(
         return None
     if (
         not stage0_yellow
+        and not (meta.full_events_mode and is_spacia)
         and meta.recycle_floor_48h > 0.0
         and rph < meta.recycle_floor_48h - 1e-6
         and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)

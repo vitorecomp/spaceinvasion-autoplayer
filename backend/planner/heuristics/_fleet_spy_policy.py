@@ -14,12 +14,9 @@ from backend.combat.slot_yardstick import extract_recycle_median_rph_48h
 from backend.combat.spacia_cadence import extract_spacia_refill_map
 from backend.combat.specs import plunder_percent_for_specs
 from backend.combat.target_discovery import (
-    apply_discovery_cap_and_quiet,
     compute_unspied_loot_priors,
     is_in_quiet_hours_utc,
     min_flight_times_seconds,
-    order_discovery_targets_by_system,
-    order_spy_system_clusters_with_budget,
     raid_origins_and_reference_ships,
 )
 from backend.core.config import StrategyConfig
@@ -49,13 +46,10 @@ from backend.planner.heuristics._fleet_respy_math import (
 from backend.planner.heuristics._fleet_respy_math import (
     extract_spy_budget_counts as _extract_spy_budget_counts,
 )
-from backend.planner.heuristics._fleet_respy_math import (
-    min_flight_times_from_parts,
-    s10_rt_seconds_fast,
-)
+from backend.planner.heuristics._fleet_respy_math import min_flight_times_from_parts, s10_rt_seconds_fast
+from backend.planner.heuristics._fleet_spy_hygiene import merge_spy_entries_with_budget
 from backend.planner.heuristics._fleet_spy_respy import (
     _should_respy_stale_target,
-    apply_respy_budget_and_quiet,
     is_occupied_spy_blocked_by_hygiene,
 )
 from backend.planner.heuristics._fleet_spy_respy import (
@@ -152,6 +146,7 @@ def _build_spy_context_meta(
         open_price_ctx=op_ctx,
         recent_spy_launches=extract_recent_spy_launch_map(ctx.stats_sources),
         spacia_refill_rph=eff_refill,
+        full_events_mode=bool(getattr(cfg, "full_events_mode", False)),
     )
 
 
@@ -228,47 +223,24 @@ def _merge_spy_actions_with_budget(
     spies_cap = max(0, _safe_strategy_int(getattr(cfg, "discovery_spies_per_hour", 10), 10))
     quiet_window = _safe_strategy_str(getattr(cfg, "operator_quiet_hours_utc", ""))
     quiet_active = (not getattr(cfg, "full_boost_enabled", False)) and is_in_quiet_hours_utc(ctx.ref_now, quiet_window)
-    by_system_unspied = order_discovery_targets_by_system(unspied_spies)
-    unspied_exec, unspied_hold = apply_discovery_cap_and_quiet(
-        by_system_unspied,
+    raids_24h = extract_raids_24h(ctx.stats_sources, ref_now=ctx.ref_now)
+    return merge_spy_entries_with_budget(
+        unspied_spies,
+        respy_spies,
+        ctx=ctx,
+        cfg=cfg,
+        full_events_mode=bool(cfg.full_events_mode),
+        recent_u=recent_u,
+        recent_r=recent_r,
         spies_used_1h=spies_used_1h,
         spies_cap=spies_cap,
         quiet_active=quiet_active,
-        tutorial_spy_pending=ctx.tutorial_spy_pending,
-        paused_refusals=paused_ref,
-        paused_until_ts=paused_until_ts,
-        consecutive_refusals=ref_streak,
-    )
-    respy_exec_raw = sorted((x for x in respy_spies if x[0] == 0), key=lambda x: (-x[4], x[3], x[5]))
-    respy_hold_raw = sorted((x for x in respy_spies if x[0] != 0), key=lambda x: (-x[4], x[3], x[5]))
-    raids_24h = extract_raids_24h(ctx.stats_sources, ref_now=ctx.ref_now)
-    respy_exec, respy_hold = apply_respy_budget_and_quiet(
-        respy_exec_raw,
-        respy_hold_raw,
-        quiet_active=quiet_active,
         quiet_window=quiet_window,
-        tutorial_spy_pending=ctx.tutorial_spy_pending,
-        recent_u=recent_u,
-        recent_r=recent_r,
-        planned_unspied_exec=len(unspied_exec),
+        paused_ref=paused_ref,
+        paused_until_ts=paused_until_ts,
+        ref_streak=ref_streak,
         raids_24h=raids_24h,
     )
-    exec_triples = order_spy_system_clusters_with_budget(
-        [(*x[:6], (x[3], x[5], x[6])) for x in unspied_exec],
-        [(x[3], x[5], x[6]) for x in respy_exec],
-        recent_unspied_24h=recent_u,
-        recent_respy_24h=recent_r,
-    )
-    hold_triples = order_spy_system_clusters_with_budget(
-        [(*x[:6], (x[3], x[5], x[6])) for x in unspied_hold],
-        [(x[3], x[5], x[6]) for x in respy_hold],
-        recent_unspied_24h=recent_u,
-        recent_respy_24h=recent_r,
-    )
-    return [
-        ((0 if act.executable_now else 1, idx, s10_s, nc), act)
-        for idx, (s10_s, nc, act) in enumerate(exec_triples + hold_triples)
-    ]
 
 
 def _resolve_respy_open_price(

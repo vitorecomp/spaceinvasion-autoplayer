@@ -254,6 +254,7 @@
      "event_end": null,
      "event_start": null,
      "free_collected": false,
+     "full_events_override": false,
      "goal": 100,
      "max_concurrent_slots": 0,
      "remaining": 100,

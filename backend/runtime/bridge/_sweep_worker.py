@@ -8,6 +8,7 @@ import random
 import threading
 import time
 
+from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gate_probation import is_ctx_gate_probation_active
@@ -20,6 +21,7 @@ from backend.runtime.bridge._sweep_format import (
     check_sweep_view_price_deferral,
     sweep_debris_backlog_status_for_ctx,
     sweep_value_decision_for_ctx,
+    sweep_view_price_source,
 )
 from backend.runtime.bridge._sweep_guards import is_auto_sweep_gate_view_braked
 from backend.runtime.bridge._sweep_modes import (
@@ -86,45 +88,61 @@ def pick_due_worker_sweep_mode_locked(
             or is_auto_sweep_gate_view_braked(ctx)[0]
         ):
             return None
-    if not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
+    full_events = bool(cfg.full_events_mode)
+    if not full_events and not overdue_only and str(cfg.inactive_raid_stage or "off").strip().lower() == "stage0":
         next_s0_due = safe_api_float(sw_state.get("next_inactive_refresh_due_ts"), 0.0)
         if now_ts >= next_s0_due:
             s0_plan = query_stage0_inactive_refresh_plan_for_ctx(ctx, now_ts=now_ts)
             if safe_api_int(s0_plan.get("refresh_count"), 0) > 0:
                 return "inactive_stage0"
-    home_runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
-    next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
-    if (
-        home_runs_day > 0
-        and now_ts >= next_home_due
-        and not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
-        and (boost or not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0])
-        and has_stale_home_systems_locked(
-            ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
+
+    def _home_due() -> str | None:
+        home_runs_day = max(0, min(24, safe_api_int(cfg.home_galaxy_sweeps_per_day, 2)))
+        next_home_due = safe_api_float(sw_state.get("next_home_sweep_due_ts"), 0.0)
+        if (
+            home_runs_day > 0
+            and now_ts >= next_home_due
+            and not bool(sweep_debris_backlog_status_for_ctx(ctx).get("paused"))
+            and (boost or not check_sweep_view_price_deferral(ctx, now_ts=now_ts)[0])
+            and has_stale_home_systems_locked(
+                ctx, galaxy=resolve_ctx_home_galaxy(ctx), now_ts=now_ts, overdue_only=overdue_only
+            )
+        ):
+            return "home"
+        return None
+
+    def _strategic_due() -> str | None:
+        block_iv_s = (
+            0.0 if boost else max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
         )
-    ):
-        return "home"
-    block_iv_s = (
-        0.0 if boost else max(0.0, min(86400.0, safe_api_float(cfg.home_galaxy_block_interval_minutes, 5.0) * 60.0))
-    )
-    last_done_ts = safe_api_float(sw_state.get("last_sweep_completed_ts"), 0.0)
-    if block_iv_s > 0.0 and last_done_ts > 0.0 and (now_ts - last_done_ts) < block_iv_s:
-        return None
-    budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
-    rem_t = targeted_spacia_views_remaining(ctx, now_ts=now_ts)[0]
-    if (
-        budget <= 0
-        or rem_t <= 0
-        or (overdue_only and not has_overdue_strategic_sweep_locked(ctx, sw_state, now_ts=now_ts))
-    ):
-        return None
-    min_iv_s = 60.0 if boost else max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
-    next_strat_due = safe_api_float(sw_state.get("next_strategic_sweep_due_ts"), 0.0)
-    last_strat_ts = safe_api_float(sw_state.get("last_strategic_sweep_ts"), 0.0)
-    if (not boost and now_ts < next_strat_due) or (last_strat_ts > 0.0 and (now_ts - last_strat_ts) < min_iv_s):
-        return None
-    plan_st = query_strategic_plan_for_ctx(ctx, now_ts=now_ts, budget_override=min(budget, rem_t))
-    return "strategic" if safe_api_int(plan_st.get("due_count"), 0) > 0 else None
+        last_done_ts = safe_api_float(sw_state.get("last_sweep_completed_ts"), 0.0)
+        if block_iv_s > 0.0 and last_done_ts > 0.0 and (now_ts - last_done_ts) < block_iv_s:
+            return None
+        budget = max(0, min(400, safe_api_int(cfg.strategic_sweep_budget, 50)))
+        rem_t = targeted_spacia_views_remaining(ctx, now_ts=now_ts)[0]
+        if (
+            budget <= 0
+            or rem_t <= 0
+            or (overdue_only and not has_overdue_strategic_sweep_locked(ctx, sw_state, now_ts=now_ts))
+        ):
+            return None
+        min_iv_s = (
+            60.0 if boost else max(300.0, float(safe_api_int(cfg.strategic_sweep_min_interval_minutes, 60)) * 60.0)
+        )
+        next_strat_due = safe_api_float(sw_state.get("next_strategic_sweep_due_ts"), 0.0)
+        last_strat_ts = safe_api_float(sw_state.get("last_strategic_sweep_ts"), 0.0)
+        if (not boost and now_ts < next_strat_due) or (last_strat_ts > 0.0 and (now_ts - last_strat_ts) < min_iv_s):
+            return None
+        plan_st = query_strategic_plan_for_ctx(ctx, now_ts=now_ts, budget_override=min(budget, rem_t))
+        return "strategic" if safe_api_int(plan_st.get("due_count"), 0) > 0 else None
+
+    if full_events:
+        is_rubble_week = bool(
+            resolve_rubblefields_event_state(sweep_view_price_source(ctx), cfg, now_ts=now_ts).get("event_active")
+        )
+        if not is_rubble_week:
+            return _strategic_due() or _home_due()
+    return _home_due() or _strategic_due()
 
 
 def launch_background_galaxy_sweep(

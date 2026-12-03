@@ -108,6 +108,7 @@ def select_tick_candidate(
     build_streak: int,
     streak_max: int,
     reserve_raid: bool,
+    full_events_mode: bool = False,
 ) -> PlannedAction | None:
     """Pick the next ready action honoring hostile locks and AI idle-shipyard reservations."""
     from backend.runtime.commander._executor_plan import idle_shipyard_planet_ids, pick_next_ready_action
@@ -127,6 +128,7 @@ def select_tick_candidate(
         hostile_locked_pids=locked_pids,
         hostile_locked_coords=locked_coords,
         state=state,
+        full_events_mode=full_events_mode,
     )
 
 
@@ -322,6 +324,7 @@ def select_batch_candidate_with_home_refresh(
         max_actions=max_actions,
         acted=acted,
     )
+    full_ev = bool(cfg.full_events_mode)
     ready = select_tick_candidate(
         state,
         actions,
@@ -333,6 +336,7 @@ def select_batch_candidate_with_home_refresh(
         build_streak=build_streak,
         streak_max=streak_max,
         reserve_raid=reserve_raid,
+        full_events_mode=full_ev,
     )
     if ready is not None and str(ready.priority or "").strip().upper() == "P0":
         return state, actions, ready
@@ -350,6 +354,7 @@ def select_batch_candidate_with_home_refresh(
         prepare_urgent_fn=prepare_urgent_tick_actions,
         should_reserve_raid_fn=should_reserve_raid,
         select_cand_fn=select_tick_candidate,
+        full_events_mode=full_ev,
     )
     res_args = (cfg, active_fsc, cur_mq, attempted_keys, built_planets, ordered_shipyards)
     if live:

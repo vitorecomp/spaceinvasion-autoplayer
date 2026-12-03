@@ -115,6 +115,7 @@ def _run_wait_and_batch_stage(
         after_live=after_live,
         is_ai_planner=is_ai,
         paused_stop=bool(local_stops),
+        full_events_mode=bool(cfg.full_events_mode),
     )
     return state, actual_action, actual_result, next_action, outcomes
 

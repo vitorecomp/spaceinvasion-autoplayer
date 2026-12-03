@@ -63,6 +63,7 @@ export const AppHeader: React.FC = () => {
   } = useConsoleActions();
   const [scanToggling, setScanToggling] = React.useState(false);
   const [boostToggling, setBoostToggling] = React.useState(false);
+  const [eventsToggling, setEventsToggling] = React.useState(false);
 
   const gs = dashboard?.state || {};
   const planets = Array.isArray(gs.planets) ? gs.planets : [];
@@ -91,6 +92,56 @@ export const AppHeader: React.FC = () => {
     : "TEMP --°C · FIELDS --/--";
 
   const hasDashboard = Boolean(dashboard);
+  const fullEventsOn = Boolean(dashboard?.config?.full_events_mode);
+  const eventsToggleText = !hasDashboard
+    ? "FULL EVENTS: --"
+    : eventsToggling
+      ? fullEventsOn
+        ? "DISABLING..."
+        : "ENABLING..."
+      : fullEventsOn
+        ? "FULL EVENTS: ON"
+        : "FULL EVENTS";
+  const eventsToggleTitle = !hasDashboard
+    ? "Waiting for telemetry before toggling Full Events mode"
+    : fullEventsOn
+      ? "Full Events is ACTIVE — weekly rotation events (Treasure Hunt, Recycle Day past 100 clears, Spacia attacks & re-spies, Alien waves) and active special/seasonal events (e.g. Christmas Event) get complete fleet slot and dispatch priority ahead of normal raids, scans, transports, stations, and builds. P0 escapes, standing starbase saves, Bash limits, safe combat (>=1.4x), and CAPTCHA pauses remain strictly enforced. Click to return to normal priority."
+      : "Click to enable Full Events: gives complete fleet slot and dispatch priority to all active fleet-dependent events — weekly rotation (Treasure Hunt, Recycle Day, Spacia, Alien waves) and special/seasonal events (e.g. Christmas Event) — while strictly preserving P0 escapes, standing starbase saves, Bash limits, safe combat (>=1.4x), and CAPTCHA pauses.";
+
+  const onToggleFullEvents = async () => {
+    if (!dashboard || eventsToggling) return;
+    const nextEvents = !fullEventsOn;
+    setEventsToggling(true);
+    setConfigSaving((c) => c + 1);
+    bumpDashboardSeq();
+    try {
+      await apiCommand({
+        command: "update_config",
+        config: { full_events_mode: nextEvents },
+      });
+      setDashboard((prev) =>
+        prev
+          ? {
+              ...prev,
+              config: { ...(prev.config || {}), full_events_mode: nextEvents },
+            }
+          : prev
+      );
+      showFeedback(
+        nextEvents
+          ? "Full Events ENABLED — active weekly rotation and special/seasonal events (Treasure Hunt, Recycle Day, Spacia, Alien waves, Christmas) now have complete fleet slot and dispatch priority (P0 escapes, standing saves, Bash, and safe combat remain enforced)."
+          : "Full Events disabled — restored normal fleet slot and dispatch priority.",
+        nextEvents ? "ok" : "warn"
+      );
+      await loadDashboard({ refresh: false, preserveConfig: false, force: true });
+    } catch (err: any) {
+      showFeedback(`Failed toggling Full Events: ${err.message}`, feedbackKindForError(err));
+    } finally {
+      setConfigSaving((c) => Math.max(0, c - 1));
+      setEventsToggling(false);
+    }
+  };
+
   const fullBoostOn = Boolean(dashboard?.config?.full_boost_enabled);
   const boostToggleText = !hasDashboard
     ? "FULL BOOST: --"
@@ -349,6 +400,17 @@ export const AppHeader: React.FC = () => {
         </div>
 
         <div className="ruler-cluster">
+          <button
+            type="button"
+            className={`full-events-pill tabular${hasDashboard && fullEventsOn ? " is-active" : ""}`}
+            id="btn-hud-full-events"
+            aria-pressed={hasDashboard && fullEventsOn ? "true" : "false"}
+            title={eventsToggleTitle}
+            disabled={!hasDashboard || eventsToggling}
+            onClick={onToggleFullEvents}
+          >
+            {eventsToggleText}
+          </button>
           <button
             type="button"
             className={`full-boost-pill tabular${hasDashboard && fullBoostOn ? " is-active" : ""}`}
