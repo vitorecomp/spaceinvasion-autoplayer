@@ -26,6 +26,29 @@ _GALAXY_NON_NAME_TOKEN_RE = re.compile(
 _GALAXY_DEBRIS_NUMBER_RE = re.compile(
     r"^[\d.,\s]+(?:k|m)?\s*(?:debris|tf|metal|pig\s*iron)?$", re.IGNORECASE | re.ASCII
 )
+_EVENT_PLANET_DOM_IMG_RE = re.compile(r"/img/planet/planet_7\d+_small\.gif", re.IGNORECASE | re.ASCII)
+
+
+def _detect_dom_event_flags(container: Tag, *, has_debris: bool) -> tuple[bool, str, bool]:
+    raw_html = str(container)
+    m_img = _EVENT_PLANET_DOM_IMG_RE.search(raw_html)
+    is_ev_p = m_img is not None
+    ev_img = m_img.group(0) if m_img is not None else ""
+    spec_el = container.select_one(".rubble-glow-special")
+    is_spec_rub = bool(
+        (has_debris or spec_el is not None)
+        and ("rubble-glow-special" in raw_html.lower())
+        and (
+            spec_el is None
+            or (
+                not spec_el.has_attr("hidden")
+                and not re.search(
+                    r"display\s*:\s*none|visibility\s*:\s*hidden", attr_str(spec_el, "style"), re.IGNORECASE
+                )
+            )
+        )
+    )
+    return is_ev_p, ev_img, is_spec_rub
 
 
 def _extract_action_href_from_el(el: Tag) -> str:
@@ -102,6 +125,8 @@ def _build_dom_slot(container: Tag, *, gal: int, sys_num: int, pos: int, planet_
     if is_spacia and planet_name and not owner:
         owner = "Spacia"
     style_attrs, semantic_attrs = extract_slot_attr_blobs(container)
+    has_debris = any(tok in row_html for tok in ("debris", "trümmer", "truemmer", "rubble", "recycle"))
+    is_ev_p, ev_img, is_spec_rub = _detect_dom_event_flags(container, has_debris=has_debris)
     return GalaxySlot(
         coords=f"{gal:02d}:{sys_num:03d}:{pos:02d}",
         position=pos,
@@ -115,7 +140,7 @@ def _build_dom_slot(container: Tag, *, gal: int, sys_num: int, pos: int, planet_
             style_attrs=style_attrs,
             semantic_attrs=semantic_attrs,
         ),
-        has_debris=any(tok in row_html for tok in ("debris", "trümmer", "truemmer", "rubble", "recycle")),
+        has_debris=has_debris or is_spec_rub,
         is_spacia=is_spacia,
         spy_href=spy_href,
         has_asteroid=bool(
@@ -123,6 +148,9 @@ def _build_dom_slot(container: Tag, *, gal: int, sys_num: int, pos: int, planet_
             or container.select(".asteroid, [class*='asteroid']")
         ),
         attack_href=attack_href,
+        is_event_planet=is_ev_p,
+        event_planet_image=ev_img,
+        is_special_rubble=is_spec_rub,
     )
 
 
@@ -256,6 +284,7 @@ def _parse_2d_map_slots(soup: BeautifulSoup, gal: int, sys_num: int) -> list[Gal
                 style_attrs=style_attrs,
                 semantic_attrs=semantic_attrs,
             )
+        is_ev_p, ev_img, is_spec_rub = _detect_dom_event_flags(hit, has_debris=has_debris)
         slots.append(
             GalaxySlot(
                 coords=f"{gal:02d}:{sys_num:03d}:{pos:02d}",
@@ -263,11 +292,14 @@ def _parse_2d_map_slots(soup: BeautifulSoup, gal: int, sys_num: int) -> list[Gal
                 name=planet_name,
                 owner=owner,
                 status_color=status_color,
-                has_debris=has_debris,
+                has_debris=has_debris or is_spec_rub,
                 is_spacia=is_spacia,
                 spy_href=spy_href,
                 has_asteroid=hit.select_one("[name='astro'], [id^='astro-']") is not None,
                 attack_href=attack_href,
+                is_event_planet=is_ev_p,
+                event_planet_image=ev_img,
+                is_special_rubble=is_spec_rub,
             )
         )
     return slots

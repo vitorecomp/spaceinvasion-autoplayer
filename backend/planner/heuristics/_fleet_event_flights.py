@@ -1,0 +1,185 @@
+"""Planner for Christmas Gift / Treasure Hunt Event Planet (`EVENT_FLIGHT`) missions."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from backend.combat.flight import estimate_fleet_flight_seconds, format_flight_duration
+from backend.core.config import StrategyConfig
+from backend.core.coords import extract_coords_from_text
+from backend.core.hostile_alerts import escape_hold_target_label
+from backend.core.model import (
+    GameState,
+    PlanetState,
+    classify_queue_mission,
+    is_in_flight_fleet_job,
+    normalize_planet_type,
+)
+from backend.core.standing_save_slots import append_standing_save_relaunch_hold
+from backend.parsing import parse_station_ships_spec
+from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._fleet_context import _EventPlanetEntry, _FleetContext
+from backend.planner.heuristics._fleet_slots import _SlotReservations
+from backend.planner.heuristics._types import PlannedAction
+
+_EVENT_QUEUE_TOKENS: tuple[str, ...] = ("event", "santa", "treasure", "geschenk", "weihnacht", "schatztruhe")
+_RETURN_QUEUE_TOKENS: tuple[str, ...] = ("return", "rück", "rueck", "↩")
+
+
+def extract_in_flight_event_flight_coords(state: GameState) -> set[str]:
+    """Return normalized coordinates of event planets with an active event/Santa or outbound s10-only flight."""
+    out: set[str] = set()
+    for q in state.active_queues:
+        if not is_in_flight_fleet_job(q):
+            continue
+        blob = f"{q.name or ''} {q.detail or ''}"
+        target_c = extract_coords_from_text(str(q.detail or "")) or extract_coords_from_text(str(q.name or ""))
+        if not target_c:
+            continue
+        low = blob.lower()
+        if any(tok in low for tok in _EVENT_QUEUE_TOKENS):
+            out.add(target_c)
+            continue
+        is_returning = any(tok in low for tok in _RETURN_QUEUE_TOKENS)
+        if is_returning:
+            continue
+        ships = parse_station_ships_spec(blob)
+        if ships and set(ships.keys()) == {"s10"}:
+            out.add(target_c)
+            continue
+        if classify_queue_mission(q) == "SPY":
+            out.add(target_c)
+    return out
+
+
+def _eligible_event_origins(state: GameState, cfg: StrategyConfig, ctx: _FleetContext) -> list[PlanetState]:
+    allow_starbases = bool(getattr(cfg, "starbases_fly_missions", False))
+    origins: list[PlanetState] = []
+    for p in state.planets:
+        if p.planet_id in ctx.hostile_locked_pids:
+            continue
+        ptype = normalize_planet_type(p.planet_type)
+        if ptype == "asteroid" and not allow_starbases:
+            continue
+        if _safe_strategy_int(p.ships.get("s10", 0), 0) >= 1:
+            origins.append(p)
+    return origins
+
+
+def _build_slot_hold_suffix(ctx: _FleetContext, p_obj: PlanetState, used_slots: int) -> str:
+    phys_max = ctx.physical_max_slots_for(p_obj)
+    max_c = ctx.max_slots_for(p_obj)
+    save_r = ctx.save_res_for(p_obj)
+    if used_slots >= max_c:
+        if max_c < phys_max and used_slots < phys_max:
+            lbl = escape_hold_target_label(p_obj, state=ctx.state, physical_slots=phys_max)
+            return f" [Hold: Fleet slot reserved for {lbl} ({used_slots}/{phys_max} in flight, 1 reserved)]"
+        return f" [Hold: Fleet slots full ({used_slots}/{phys_max} in flight)]"
+    if save_r > 0 and used_slots >= max_c - save_r:
+        return append_standing_save_relaunch_hold("", used_slots, max_c, save_r)
+    return ""
+
+
+def plan_event_planet_flights(
+    state: GameState,
+    cfg: StrategyConfig,
+    ctx: _FleetContext,
+    entries: Sequence[_EventPlanetEntry],
+    slots: _SlotReservations,
+) -> tuple[list[PlannedAction], dict[int, int]]:
+    """Plan `EVENT_FLIGHT` missions (1x `s10` Spy probe) to active event planets, tracking soft slots and `s10`."""
+    del slots
+    if not entries:
+        return [], {}
+    in_flight = extract_in_flight_event_flight_coords(state)
+    origins = _eligible_event_origins(state, cfg, ctx)
+    if not origins:
+        return [], {}
+
+    soft_s10: dict[int, int] = {p.planet_id: max(0, _safe_strategy_int(p.ships.get("s10", 0), 0)) for p in origins}
+    soft_used: dict[int, int] = {p.planet_id: ctx.used_slots_for(p) for p in origins}
+    soft_free: dict[int, int] = {
+        p.planet_id: max(0, ctx.max_slots_for(p) - ctx.used_slots_for(p) - ctx.save_res_for(p)) for p in origins
+    }
+    allow_dispatch = bool(cfg.allow_galaxy_scan or cfg.allow_raids)
+    full_ev = bool(getattr(cfg, "full_events_mode", False))
+    priority = "P1" if full_ev else "P2"
+
+    scored_entries: list[tuple[float, _EventPlanetEntry, list[tuple[float, PlanetState]]]] = []
+    for entry in entries:
+        if entry.norm_coords in in_flight or entry.cooldown_until_ts > ctx.ref_now:
+            continue
+        by_origin = [
+            (
+                estimate_fleet_flight_seconds(
+                    p.coords, entry.norm_coords, {"s10": 1}, researches=state.researches, round_trip=True
+                ),
+                p,
+            )
+            for p in origins
+        ]
+        by_origin.sort(key=lambda item: (item[0], item[1].planet_id))
+        scored_entries.append((by_origin[0][0], entry, by_origin))
+    scored_entries.sort(key=lambda item: (item[0], item[1].norm_coords))
+
+    planned: list[PlannedAction] = []
+    reserved_by_pid: dict[int, int] = {}
+    for _min_rt, entry, by_origin in scored_entries:
+        chosen_exec = next(
+            (
+                (rt_s, p)
+                for rt_s, p in by_origin
+                if soft_s10.get(p.planet_id, 0) >= 1 and soft_free.get(p.planet_id, 0) >= 1
+            ),
+            None,
+        )
+        if chosen_exec is not None and allow_dispatch:
+            rt_s, origin = chosen_exec
+            pid = origin.planet_id
+            soft_s10[pid] -= 1
+            soft_free[pid] -= 1
+            soft_used[pid] += 1
+            reserved_by_pid[pid] = reserved_by_pid.get(pid, 0) + 1
+            rt_txt = format_flight_duration(rt_s)
+            planned.append(
+                PlannedAction(
+                    priority=priority,
+                    kind="EVENT_FLIGHT",
+                    planet_id=pid,
+                    planet_coords=_safe_strategy_str(origin.coords),
+                    target_id=10,
+                    target_level=1,
+                    target_name=f"{entry.norm_coords} (Event Planet)",
+                    reason=f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords} ({rt_txt} RT)",
+                    executable_now=True,
+                )
+            )
+            continue
+
+        rt_s, origin = chosen_exec if chosen_exec is not None else by_origin[0]
+        pid = origin.planet_id
+        rt_txt = format_flight_duration(rt_s)
+        rsn = f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords} ({rt_txt} RT)"
+        if not allow_dispatch:
+            rsn += " [Hold: allow_galaxy_scan/allow_raids disabled in Config]"
+        elif soft_s10.get(pid, 0) < 1:
+            rsn += " [Hold: No Spy probes (s10) available]"
+        else:
+            rsn += _build_slot_hold_suffix(ctx, origin, soft_used.get(pid, ctx.used_slots_for(origin)))
+        planned.append(
+            PlannedAction(
+                priority=priority,
+                kind="EVENT_FLIGHT",
+                planet_id=pid,
+                planet_coords=_safe_strategy_str(origin.coords),
+                target_id=10,
+                target_level=1,
+                target_name=f"{entry.norm_coords} (Event Planet)",
+                reason=rsn,
+                executable_now=False,
+            )
+        )
+    return planned, reserved_by_pid
+
+
+__all__ = ["extract_in_flight_event_flight_coords", "plan_event_planet_flights"]

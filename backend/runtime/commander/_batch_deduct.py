@@ -134,7 +134,9 @@ def apply_compact_state_delta(state: GameStateCmdLike, delta: Mapping[str, objec
     )
 
 
-_DISPATCH_FLEET_KINDS: frozenset[str] = frozenset({"TRANSPORT", "STATION", "ATTACK", "RECYCLE", "COLONIZE"})
+_DISPATCH_FLEET_KINDS: frozenset[str] = frozenset(
+    {"TRANSPORT", "STATION", "ATTACK", "RECYCLE", "COLONIZE", "EVENT_FLIGHT"}
+)
 
 
 def _alert_sigs(state: GameStateCmdLike) -> tuple[tuple[str, bool, str, str, str], ...]:
@@ -197,7 +199,7 @@ def should_recompute_after_execution(
 
 
 def _action_required_ships(act: PlannedAction) -> dict[str, int]:
-    if act.kind == "SPY":
+    if act.kind in ("SPY", "EVENT_FLIGHT"):
         return {"s10": max(1, safe_cmd_int(act.target_level, 1))}
     if act.kind == "RECYCLE":
         qty = safe_cmd_int(act.target_level, 0)

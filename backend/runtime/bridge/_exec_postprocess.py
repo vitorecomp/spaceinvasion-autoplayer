@@ -22,6 +22,7 @@ from backend.runtime.bridge._commander_flow import merge_raid_wait_extra_details
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._context_init import BridgeConstants
 from backend.runtime.bridge._escape_recall import record_escape_recall_outcome, record_p0_escape_launched
+from backend.runtime.bridge._event_planets import record_event_flight_outcome
 from backend.runtime.bridge._exec_preflight import compute_fleet_slot_busy_cooldown_s
 from backend.runtime.bridge._exec_preflight_cache import cache_single_system_slots
 from backend.runtime.bridge._exec_raid_record import record_executed_attack_raid, sync_target_block_and_debris
@@ -57,7 +58,7 @@ _GAL_SYS_RE = re.compile(r"(\d{1,2}):(\d{1,3})", re.ASCII)
 _COORDS_3_RE = re.compile(r"(\d{1,2}:\d{1,3}:\d{1,2})", re.ASCII)
 _COORDS_2_OR_3_RE = re.compile(r"(\d{1,2}:\d{1,3}(?::\d{1,2})?)", re.ASCII)
 _FLEET_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
+    {"ATTACK", "ALIEN_ATTACK", "SPY", "EVENT_FLIGHT", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
 
 
@@ -251,6 +252,7 @@ def apply_fleet_and_target_block_effects(
                         stage="execute",
                     )
 
+    record_event_flight_outcome(ctx, state, res)
     sync_target_block_and_debris(ctx, state_cache, state, res)
 
 

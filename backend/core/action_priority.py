@@ -270,12 +270,16 @@ def _full_events_ai_rank_override(
         return None
     if not is_full_events_priority_action(act, state=state):
         return None
+    if kind in ("EVENT_FLIGHT", "SANTA_FLIGHT", "TREASURE_HUNT"):
+        return (1, 0, 1, 0.0, 0)
+    if "special event rubble:" in str(act.reason or "").lower():
+        return (1, 0, 2, -priced_action_rph(act, state=state), 0)
     ev_tie = (
         0
-        if kind in ("ALIEN_ATTACK", "TREASURE_HUNT", "SANTA_FLIGHT", "EVENT_FLIGHT")
+        if kind == "ALIEN_ATTACK"
         else (1 if kind == "ATTACK" else (2 if kind == "RECYCLE" else (3 if kind == "SPY" else 4)))
     )
-    return (1, 0, 2, -priced_action_rph(act, state=state), ev_tie)
+    return (1, 0, 3, -priced_action_rph(act, state=state), ev_tie)
 
 
 def ai_tick_rank_key(

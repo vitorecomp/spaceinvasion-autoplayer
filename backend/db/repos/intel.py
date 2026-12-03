@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.db.dto import SpyReportDTO, SpyTargetRecord
 from backend.db.models import GalaxySlot, SpyReportRecord, SpyTarget
+from backend.db.repos._event_planets_sync import clear_special_rubble_in_meta
 from backend.db.repos._helpers import (
     affected_rows,
     clamp_int64,
@@ -227,6 +228,7 @@ class IntelRepository:
                 if norm_c in updated:
                     updated.pop(norm_c, None)
                     settings.upsert_meta_json("galaxy_debris_amounts", updated, ts=now_ts)
+                clear_special_rubble_in_meta(self._session, norm_c, now_ts=now_ts)
             elif debris_amounts is not None:
                 dp, dm, dk, ds = (max(0, clamp_int64(int(v))) for v in debris_amounts)
                 if dp + dm + dk + ds > 0:

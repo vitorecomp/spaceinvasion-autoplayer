@@ -24,6 +24,7 @@ from backend.session.executor._fleet_step1 import (
     NavigateAndSelectFn,
     SelectPlanetFn,
 )
+from backend.session.executor._missions_event_flight import execute_event_flight as execute_event_flight_impl
 from backend.session.executor._missions_galaxy import scan_galaxy_system
 from backend.session.executor._missions_helpers import (
     compute_transport_cargo_and_ships,
@@ -334,6 +335,29 @@ class MissionRunner:
             mission_kind="STATION",
             active_planet_confirmed=active_planet_confirmed,
         )
+
+    def execute_event_flight(
+        self,
+        client: BrowserClientLike,
+        state: GameState,
+        action: PlannedAction | PlannedActionLike,
+        *,
+        active_planet_confirmed: bool = True,
+    ) -> ExecutionResult:
+        """Dispatch a 2D Galaxy `#flight-event` (Santa / Treasure Hunt) flight with `s10` Spy probes."""
+        act = coerce_action(action)
+        result, slots = execute_event_flight_impl(
+            self._ctx,
+            client,
+            state,
+            act,
+            active_planet_confirmed=active_planet_confirmed,
+            navigate_and_select_fn=self._navigate_and_select_fn,
+            build_updated_state_fn=self._build_updated_state_fn,
+        )
+        if slots:
+            self.last_galaxy_slots = slots
+        return result
 
 
 __all__ = ["MissionRunner"]

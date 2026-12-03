@@ -261,17 +261,8 @@ def hydrate_adaptive_idle_buckets(ctx: BridgeContext, rt: Mapping[str, object]) 
     ctx.adaptive_idle_buckets = loaded_buckets
 
 
-def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:
-    """Load persisted custom planet names, debris amounts, transport dispatches, and galaxy bounds."""
-    try:
-        loaded_names = db.get_custom_planet_names()
-        if isinstance(loaded_names, Mapping):
-            ctx.custom_planet_names = {
-                str(k): str(v) for k, v in loaded_names.items() if str(k).strip() and str(v).strip()
-            }
-    except BRIDGE_RUNTIME_ERRORS:
-        _LOGGER.debug("Failed to load persisted custom planet names", exc_info=True)
-
+def hydrate_galaxy_meta_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:
+    """Load persisted `galaxy_debris_amounts` and `event_planets_state` before raid-target hydration."""
     try:
         loaded_deb = db.get_galaxy_debris_amounts()
         if isinstance(loaded_deb, Mapping):
@@ -282,6 +273,22 @@ def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) 
             }
     except BRIDGE_RUNTIME_ERRORS:
         _LOGGER.debug("Failed to load persisted galaxy debris amounts", exc_info=True)
+
+    from backend.runtime.bridge._event_planets import load_event_planets_meta
+
+    ctx.event_planets = load_event_planets_meta(ctx)
+
+
+def hydrate_db_auxiliary_caches(ctx: BridgeContext, db: RuntimeDatabaseGateway) -> None:
+    """Load persisted custom planet names, transport dispatches, galaxy bounds, and telemetry."""
+    try:
+        loaded_names = db.get_custom_planet_names()
+        if isinstance(loaded_names, Mapping):
+            ctx.custom_planet_names = {
+                str(k): str(v) for k, v in loaded_names.items() if str(k).strip() and str(v).strip()
+            }
+    except BRIDGE_RUNTIME_ERRORS:
+        _LOGGER.debug("Failed to load persisted custom planet names", exc_info=True)
 
     hydrated_dispatches: list[dict[str, object]] = []
     try:

@@ -31,7 +31,7 @@ from backend.runtime.bridge._ledgers_fleet_holds import (
 from backend.runtime.bridge._ledgers_fleet_holds import apply_fleet_slot_holds_impl
 
 _FLEET_COOLDOWN_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "ALIEN_ATTACK", "SPY", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
+    {"ATTACK", "ALIEN_ATTACK", "SPY", "EVENT_FLIGHT", "TRANSPORT", "STATION", "RECYCLE", "ESCAPE_FLIGHT", "COLONIZE"}
 )
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
 FLEET_SLOTS_FILLED_TTL_SECONDS: float = 1800.0

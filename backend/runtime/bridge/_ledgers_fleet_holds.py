@@ -39,7 +39,7 @@ from backend.runtime.bridge._helpers import safe_api_int
 from backend.runtime.bridge._hostile_slot_events import note_p0_escape_slot_hold_if_blocked
 
 _FLEET_HOLD_KINDS: frozenset[str] = frozenset(
-    {"SPY", "TRANSPORT", "COLONIZE", "STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK"}
+    {"SPY", "EVENT_FLIGHT", "TRANSPORT", "COLONIZE", "STATION", "ATTACK", "RECYCLE", "ALIEN_ATTACK"}
 )
 
 

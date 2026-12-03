@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 
 from backend.core.config import StrategyConfig
 from backend.core.model import GameState, PlanetState
@@ -16,6 +17,7 @@ from backend.planner.heuristics._fleet_assembly import (
 )
 from backend.planner.heuristics._fleet_assembly import finalize_combat_plan
 from backend.planner.heuristics._fleet_context import _build_fleet_context
+from backend.planner.heuristics._fleet_event_flights import plan_event_planet_flights
 from backend.planner.heuristics._fleet_harvest import _plan_unified_harvest
 from backend.planner.heuristics._fleet_harvest_demand import build_yardstick_base_slots
 from backend.planner.heuristics._fleet_harvest_stage0 import append_stage0_idle_raids, partition_stage0_entries
@@ -73,6 +75,11 @@ def _plan_combat_and_raid_actions(
         all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
         primary_entries, stage0_entries = partition_stage0_entries(state, cfg, ctx, scanned.attack_entries)
         base_slots = build_yardstick_base_slots(state, cfg, ctx, res_spy_cfg, spy_only_res, all_spy_planet_ids)
+        event_flight_actions, ev_slot_res = plan_event_planet_flights(
+            state, cfg, ctx, scanned.event_planet_entries, base_slots
+        )
+        if ev_slot_res and bool(getattr(cfg, "full_events_mode", False)):
+            base_slots = replace(base_slots, event_res_by_planet=ev_slot_res)
         slots, transport_actions, colonize_actions, station_actions, low_dispatched, raid_payloads = (
             plan_pre_harvest_tiers(
                 state,
@@ -125,4 +132,5 @@ def _plan_combat_and_raid_actions(
             designated_probe_build_act=_build_designated_probe_action(state, cfg, ctx),
             harvest_actions=harvest_actions,
             raid_payloads=raid_payloads,
+            event_flight_actions=event_flight_actions,
         )

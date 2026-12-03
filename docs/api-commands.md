@@ -42,6 +42,7 @@ Generated automatically from `CommandRegistry`.
 | `ensure_session` | Yes | No | `EnsureSessionParams` | Verify Chrome debug port and logged-in SpaceInvasion game session. |
 | `escape_flight` | Yes | Yes | `EscapeFlightParams` | Dispatch an invisible Escape Flight to save fleet and resources. |
 | `espionage_intel` | No | No | `EspionageIntelParams` | List enriched espionage targets and reports. |
+| `event_flight` | Yes | Yes | `EventFlightParams` | Dispatch spy probe(s) via 2D Galaxy #flight-event (Santa / Treasure Hunt) to an event planet. |
 | `fleet_planner_get` | No | No | `FleetPlannerGetParams` | Evaluate Fleet & Attack Planner graph and spare ship budget. |
 | `fleetsave_plan` | Yes | No | `FleetsavePlanParams` | Compute an Escape Flight packing plan for a planet. |
 | `galaxy_sweep` | No | Yes | `GalaxySweepParams` | Start, stop, reset, inspect, or dry-run the background galaxy sweep. |
@@ -503,6 +504,21 @@ List enriched espionage targets and reports.
 | --- | --- | :---: | --- | --- |
 | `limit` | `int` | No | `150` | min=1, max=1000 |
 | `coords` | `object` | No | `None` | — |
+
+## `event_flight`
+
+Dispatch spy probe(s) via 2D Galaxy #flight-event (Santa / Treasure Hunt) to an event planet.
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `target_coords` | `object` | No | `None` | — |
+| `quantity` | `object` | No | `1` | — |
+| `planet_id` | `object` | No | `None` | — |
+| `reason` | `object` | No | `None` | — |
+| `priority` | `object` | No | `None` | — |
+| `manual_queue_id` | `object` | No | `None` | — |
+| `dry_run` | `bool` | No | `False` | — |
+| `refresh` | `bool` | No | `False` | — |
 
 ## `fleet_planner_get`
 

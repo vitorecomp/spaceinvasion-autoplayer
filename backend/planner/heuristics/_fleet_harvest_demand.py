@@ -134,9 +134,11 @@ def _assign_recycle_item(
     incoming_1h_by_pid: Mapping[int, int],
     docked_s11_by_pid: Mapping[int, int],
 ) -> tuple[tuple[_HarvestSortKey, PlannedAction] | None, float | None]:
-    ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ""
+    is_spec = bool(payload.entry.is_special_rubble)
+    ev_rsn = RUBBLE_EVENT_PREFIX if payload.is_event else ("Special event rubble:" if is_spec else "")
+    rec_ev_active = is_recycle_event_active(state, cfg, now_ts=ctx.ref_now)
     is_ev_rec = bool(
-        slots.full_events_mode and (payload.is_event or is_recycle_event_active(state, cfg, now_ts=ctx.ref_now))
+        (slots.full_events_mode and (payload.is_event or is_spec or rec_ev_active)) or (is_spec and rec_ev_active)
     )
 
     def _tiers_for(cand: _RecycleCandidate) -> tuple[int, int]:
@@ -197,8 +199,11 @@ def harvest_item_event_tier(
     is_spacia_attack: bool,
     full_ev: bool,
     rec_ev_active: bool,
+    is_special_rubble: bool = False,
 ) -> int:
-    """Return 0 for event harvest items under Full Events mode, else 1."""
+    """Return `-1` for special glowing event rubble, `0` for event harvest items under Full Events, else `1`."""
+    if kind == "RECYCLE" and is_special_rubble and (full_ev or rec_ev_active):
+        return -1
     if not full_ev:
         return 1
     if kind == "RECYCLE" and (is_debris_event or rec_ev_active):

@@ -333,7 +333,7 @@ def _plan_unified_harvest(
     buf.work_items.extend(_HarvestWorkItem(-p.candidates[0].priced_rph, "ATTACK", attack=p) for p in resolved_raids)
 
     full_ev = bool(getattr(cfg, "full_events_mode", False))
-    rec_ev_active = full_ev and is_recycle_event_active(state, cfg, now_ts=ctx.ref_now)
+    rec_ev_active = is_recycle_event_active(state, cfg, now_ts=ctx.ref_now)
     heap: list[tuple[int, float, str, int, _HarvestWorkItem]] = [
         (
             harvest_item_event_tier(
@@ -342,6 +342,7 @@ def _plan_unified_harvest(
                 bool(item.attack and (item.attack.tag == "Spacia" or any(c.is_spacia for c in item.attack.candidates))),
                 full_ev,
                 rec_ev_active,
+                bool(item.debris and item.debris.entry.is_special_rubble),
             ),
             item.neg_best_rph,
             item.kind,
@@ -381,16 +382,8 @@ def _plan_unified_harvest(
             if action_entry is not None:
                 recycle_actions.append(action_entry)
             if followup_rph is not None:
-                heapq.heappush(
-                    heap,
-                    (
-                        ev_tier,
-                        -followup_rph,
-                        "RECYCLE",
-                        next_seq,
-                        _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris),
-                    ),
-                )
+                f_item = _HarvestWorkItem(-followup_rph, "RECYCLE", debris=item.debris)
+                heapq.heappush(heap, (ev_tier, -followup_rph, "RECYCLE", next_seq, f_item))
                 next_seq += 1
         elif item.attack is not None:
             scored_attacks.append(

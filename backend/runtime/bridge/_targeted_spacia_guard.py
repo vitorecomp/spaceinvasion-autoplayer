@@ -58,6 +58,7 @@ def galaxy_scan_config_key(cfg: StrategyConfig) -> tuple[object, ...]:
         cfg.galaxy_scan_near_weight,
         cfg.galaxy_scan_attack_weight,
         cfg.full_boost_enabled,
+        cfg.full_events_mode,
     )
 
 

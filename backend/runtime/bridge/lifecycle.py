@@ -26,6 +26,7 @@ from backend.runtime.bridge._lifecycle_hydrate import (
     hydrate_adaptive_idle_buckets,
     hydrate_bot_control_and_scalars,
     hydrate_db_auxiliary_caches,
+    hydrate_galaxy_meta_caches,
     hydrate_strategy_config_from_db,
     hydrate_timers_and_slots,
     hydrate_transport_and_spend_ledgers,
@@ -124,6 +125,7 @@ class BridgeLifecycleService:
                 self._prune_ledgers_fn(now_wall)
             if self._recompute_transport_util_fn is not None:
                 self._recompute_transport_util_fn(now_wall)
+        hydrate_galaxy_meta_caches(ctx, db)
         persisted_gs, eff_rt_map = reconcile_post_crash_hydrate(ctx, db.load_latest_game_state(), rt_map)
         has_gs = isinstance(persisted_gs, GameState)
         if isinstance(persisted_gs, GameState):
@@ -140,11 +142,7 @@ class BridgeLifecycleService:
             ap0 = ctx.last_state.active_planet() if ctx.last_state is not None else None
             ctx.last_buildings_fetched = bool(ap0 is not None and ap0.building_offers)
         hydrate_boot_and_limiter_payload(
-            ctx,
-            eff_rt_map,
-            now_wall=now_wall,
-            now_mono=now_mono,
-            has_persisted_state=has_gs,
+            ctx, eff_rt_map, now_wall=now_wall, now_mono=now_mono, has_persisted_state=has_gs
         )
         if rt_map:
             hydrate_hostile_watch_payload(ctx, rt_map)

@@ -69,6 +69,9 @@ def sync_target_block_and_debris(
                 ctx.raid_targets = state_cache.enrich_raid_targets(ctx.raid_targets)
     if f_coords and res.clear_target_debris:
         ctx.galaxy_debris_amounts.pop(f_coords, None)
+        from backend.runtime.bridge._event_planets import clear_special_rubble_for_ctx
+
+        clear_special_rubble_for_ctx(ctx, f_coords)
         if ctx.db is not None:
             ctx.db.set_target_debris(f_coords, False)
             state_cache.refresh_raid_targets_locked(limit=100, state_override=state)

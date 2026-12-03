@@ -12,6 +12,7 @@ from backend.core.coords import normalize_coords
 from backend.core.model import GameState
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._db_token_scope import read_raid_targets_change_token
+from backend.runtime.bridge._event_planets import apply_event_planet_fields_to_item, inject_event_planet_rows
 from backend.runtime.bridge._helpers import (
     bounded_api_str,
     safe_api_float,
@@ -90,6 +91,7 @@ def enrich_raid_target_rows(
                 item["debris_pig_iron"], item["debris_metal"] = dp, dm
                 item["debris_kryptonite"], item["debris_spice"] = dk, ds
                 item["debris_total"] = game_data.cap_json_int(dp + dm + dk + ds)
+        apply_event_planet_fields_to_item(ctx, item, coords)
         item["blocked_until_ts"] = safe_api_float(item.get("blocked_until_ts", 0.0))
         item["block_reason"] = bounded_api_str(item.get("block_reason") or "", default="")
         item["bash_hits"] = game_data.cap_json_int(safe_api_int(item.get("bash_hits", 0)))
@@ -160,7 +162,12 @@ def load_ranked_raid_targets_for_ctx(
     """Load, enrich, filter (<=24h outbound), and rank raid targets by expected loot per RT hour."""
     db = ctx.db
     if db is None:
-        return enrich_raid_target_rows(ctx, ctx.raid_targets)
+        mem_rows = [dict(r) for r in ctx.raid_targets if isinstance(r, Mapping)]
+        mem_seen = {
+            nc for r in mem_rows if (nc := normalize_coords(str(r.get("coords") or r.get("target_coords") or "")))
+        }
+        inject_event_planet_rows(ctx, mem_rows, mem_seen)
+        return enrich_raid_target_rows(ctx, mem_rows)
     own_coords = [str(p.coords or "") for p in (state.planets if state is not None else ()) if p.coords]
     allow_pvp = bool(ctx.strategy_config.allow_pvp_in_az)
     if limit is None:
@@ -194,6 +201,7 @@ def load_ranked_raid_targets_for_ctx(
         if nc:
             seen_coords.add(nc)
         merged.append(dict(srow))
+    inject_event_planet_rows(ctx, merged, seen_coords)
     enriched = enrich_raid_target_rows(ctx, merged)
     return rank_and_filter_raid_targets(
         enriched,

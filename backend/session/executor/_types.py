@@ -162,7 +162,7 @@ def format_dry_run_suffix(action: PlannedAction) -> str:
         return f" -> {catalog.fmt_compact_int(tgt_lvl_opt)}%"
     if action.kind == "BUILD_SHIP" and tgt_lvl_opt:
         return f" x{catalog.fmt_compact_int(tgt_lvl_opt)}"
-    if action.kind == "SPY":
+    if action.kind in ("SPY", "EVENT_FLIGHT"):
         return f" ({max(1, catalog.cap_json_int(catalog.safe_int(action.target_level, 1)))}x s10)"
     if action.kind == "RECYCLE":
         return f" ({max(1, catalog.cap_json_int(catalog.safe_int(action.target_level, 1)))}x s11)"
@@ -230,6 +230,7 @@ SUPPORTED_EXECUTOR_KINDS: frozenset[str] = frozenset(
         "RECALL_FLEET",
         "SCAN_GALAXY",
         "SPY",
+        "EVENT_FLIGHT",
         "TRANSPORT",
         "STATION",
         "RECYCLE",
