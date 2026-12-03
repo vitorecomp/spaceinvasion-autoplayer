@@ -151,7 +151,15 @@ def build_recycle_harvest_entry(
         f" ({entry.owner or entry.pname})" if (entry.owner or entry.pname) else ""
     )
     rec_prefix = (
-        "Tutorial recycle: " if ctx.tutorial_recycle_pending else (f"{RUBBLE_EVENT_PREFIX} " if is_event else "")
+        "Tutorial recycle: "
+        if ctx.tutorial_recycle_pending
+        else (
+            f"{RUBBLE_EVENT_PREFIX} Special event rubble: "
+            if (is_event and entry.is_special_rubble)
+            else (
+                "Special event rubble: " if entry.is_special_rubble else (f"{RUBBLE_EVENT_PREFIX} " if is_event else "")
+            )
+        )
     )
     est_tag = "est. " if entry.known_debris <= 0 else ""
     clear_tag = "1x clear · " if is_event else ""

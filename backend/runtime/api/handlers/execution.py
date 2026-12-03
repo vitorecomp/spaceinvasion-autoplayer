@@ -9,6 +9,7 @@ from backend.runtime.api.handlers._exec_alien_attack import register_alien_attac
 from backend.runtime.api.handlers._exec_build import register_build_handlers
 from backend.runtime.api.handlers._exec_christmas import register_christmas_handlers
 from backend.runtime.api.handlers._exec_economy import register_economy_handlers
+from backend.runtime.api.handlers._exec_event_flight import register_event_flight_handlers
 from backend.runtime.api.handlers._exec_fleet import register_fleet_core_handlers
 from backend.runtime.api.handlers._exec_fleet_attack import register_fleet_combat_handlers
 from backend.runtime.api.handlers._exec_fleet_logistics import register_fleet_logistics_handlers
@@ -41,6 +42,7 @@ def register_execution_handlers(registry: CommandRegistry[BrowserBridgeFacade]) 
     register_build_handlers(registry)
     register_economy_handlers(registry)
     register_fleet_core_handlers(registry)
+    register_event_flight_handlers(registry)
     register_fleet_logistics_handlers(registry)
     register_fleet_combat_handlers(registry)
     register_fleet_recall_handlers(registry)

@@ -59,6 +59,9 @@ def _to_galaxy_slot_inputs(slots: Sequence[GalaxySlot]) -> list[GalaxySlotInput]
             debris_metal=int(s.debris_metal),
             debris_kryptonite=int(s.debris_kryptonite),
             debris_spice=int(s.debris_spice),
+            is_event_planet=bool(s.is_event_planet),
+            event_planet_image=str(s.event_planet_image or ""),
+            is_special_rubble=bool(s.is_special_rubble),
         )
         for s in slots
     ]

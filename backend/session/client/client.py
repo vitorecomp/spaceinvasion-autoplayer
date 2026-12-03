@@ -156,13 +156,9 @@ class GameBrowserClient(ClientCompatMixin):
         if "page_load_strategy" in inspect.signature(attach_chrome_driver).parameters:
             att_kw["page_load_strategy"] = "none"
         driver = attach_chrome_driver(**att_kw)  # type: ignore[arg-type]
-        kw = {
-            "detach_on_close": True,
-            "timeout": timeout,
-            "page_limiter": page_limiter,
-            "max_limiter_wait": max_limiter_wait,
-        }
-        return cls(driver, **kw)  # type: ignore[arg-type]
+        return cls(
+            driver, detach_on_close=True, timeout=timeout, page_limiter=page_limiter, max_limiter_wait=max_limiter_wait
+        )
 
     def __enter__(self) -> GameBrowserClient:
         return self
@@ -214,23 +210,15 @@ class GameBrowserClient(ClientCompatMixin):
 
     def open_universe_mission_card(self, card_title: str, before_html: str) -> MissionCardClickResult:
         """Click one verified daily card once and return post-click HTML + alert."""
-        s, g, sf = self._state, self._guards, self._switch_frame
-        fn = click_universe_mission_card_impl
+        s, g, sf, fn = self._state, self._guards, self._switch_frame, click_universe_mission_card_impl
         return fn(s, g, switch_frame_fn=sf, card_title=card_title, before_html=before_html)
 
     def cleanup_universe_mission_page(
         self, *, preferred_planet_id: int | None = None, menu_action: str = "internalUniverse"
     ) -> MissionPageCleanupResult:
         """Close dialog or reload frame by menu click, then verify planet switching works."""
-        fn, kw = (
-            cleanup_and_verify_mission_page_impl,
-            {
-                "navigate_menu_fn": self.navigate_menu,
-                "preferred_planet_id": preferred_planet_id,
-                "menu_action": menu_action,
-            },
-        )
-        return fn(self._state, self._frames, **kw)  # type: ignore[arg-type]
+        fn, s, f, nav = cleanup_and_verify_mission_page_impl, self._state, self._frames, self.navigate_menu
+        return fn(s, f, navigate_menu_fn=nav, preferred_planet_id=preferred_planet_id, menu_action=menu_action)
 
     def cleanup_shop_offer_page(self, *, preferred_planet_id: int | None = None) -> MissionPageCleanupResult:
         """Close dialog or reload `internalShop` by menu click, then verify planet switching."""
@@ -249,8 +237,13 @@ class GameBrowserClient(ClientCompatMixin):
 
     def activate_bonus_inventory_item(self, *, item: str, dry_run: bool = True) -> InventoryActivateResult:
         """Inspect or safely activate one named item on `internalEconomy` Bonus Inventory."""
-        s, g, f, nav = self._state, self._guards, self._frames, self.navigate_menu
-        fn = activate_bonus_inventory_item_impl
+        s, g, f, nav, fn = (
+            self._state,
+            self._guards,
+            self._frames,
+            self.navigate_menu,
+            activate_bonus_inventory_item_impl,
+        )
         return fn(s, g, f, navigate_menu_fn=nav, item=item, dry_run=dry_run)
 
     def claim_free_shop_offer(self, *, item: str, dry_run: bool = True) -> ShopFreeClaimResult:
@@ -303,25 +296,13 @@ class GameBrowserClient(ClientCompatMixin):
                 _allow_full_load=_allow_full_load,
             )
 
-    def dispatch_galaxy_spy(
-        self,
-        *,
-        galaxy: int,
-        system: int,
-        position: int,
-        quantity: int = 1,
-        is_asteroid: bool = False,
-        priority: str = "interactive",
-    ) -> dict[str, object]:
+    def dispatch_galaxy_spy(self, **kw: object) -> dict[str, object]:
         with page_purpose("galaxy", rank=RANK_PAGE_KIND):
-            return self._galaxy.dispatch_galaxy_spy(
-                galaxy=galaxy,
-                system=system,
-                position=position,
-                quantity=quantity,
-                is_asteroid=is_asteroid,
-                priority=priority,
-            )
+            return self._galaxy.dispatch_galaxy_spy(**kw)  # type: ignore[arg-type]
+
+    def dispatch_galaxy_event(self, **kw: object) -> dict[str, object]:
+        with page_purpose("galaxy", rank=RANK_PAGE_KIND):
+            return self._galaxy.dispatch_galaxy_event(**kw)  # type: ignore[arg-type]
 
     def open_messages(
         self,

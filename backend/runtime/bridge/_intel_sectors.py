@@ -98,14 +98,15 @@ def persist_galaxy_slots_for_ctx(
         if not norm_sc:
             continue
         if slot.has_debris:
-            dp = max(0, safe_api_int(slot.debris_pig_iron, 0))
-            dm = max(0, safe_api_int(slot.debris_metal, 0))
-            dk = max(0, safe_api_int(slot.debris_kryptonite, 0))
-            ds = max(0, safe_api_int(slot.debris_spice, 0))
+            dp, dm = max(0, safe_api_int(slot.debris_pig_iron, 0)), max(0, safe_api_int(slot.debris_metal, 0))
+            dk, ds = max(0, safe_api_int(slot.debris_kryptonite, 0)), max(0, safe_api_int(slot.debris_spice, 0))
             if dp + dm + dk + ds > 0:
                 ctx.galaxy_debris_amounts[norm_sc] = {"pig_iron": dp, "metal": dm, "kryptonite": dk, "spice": ds}
         else:
             ctx.galaxy_debris_amounts.pop(norm_sc, None)
+    from backend.runtime.bridge._event_planets import sync_event_planets_for_ctx
+
+    sync_event_planets_for_ctx(ctx, slots)
     if ctx.db is not None:
         saved = int(ctx.db.record_galaxy_slots(slots))
         for slot in slots:
@@ -146,7 +147,7 @@ def _persist_galaxy_slots_in_memory(
     saved = 0
     for slot in slots:
         norm_sc = normalize_coords(slot.coords)
-        if slot.status_color == "free" and not slot.is_spacia and not slot.has_debris:
+        if slot.status_color == "free" and not slot.is_spacia and not slot.has_debris and not slot.is_event_planet:
             if norm_sc in ctx.target_blocks:
                 mem_rsn = ctx.target_blocks[norm_sc][1]
                 if is_cant_be_attacked_reason(mem_rsn) or is_attack_zone_reason(mem_rsn):

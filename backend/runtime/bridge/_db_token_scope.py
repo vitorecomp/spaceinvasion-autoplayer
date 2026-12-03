@@ -47,6 +47,7 @@ RAID_TARGET_META_KEYS: frozenset[str] = frozenset(
     {
         "colony_refusal_state",
         "discarded_colony_coords",
+        "event_planets_state",
         "galaxy_debris_amounts",
         "space_pass_status",
         "universe_status",

@@ -10,6 +10,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from backend.db.models import GalaxySlot, GalaxySlotHistory, SpyTarget
+from backend.db.repos._event_planets_sync import sync_debris_and_event_planets_meta
 from backend.db.repos._helpers import (
     clamp_int64,
     normalize_coords,
@@ -19,7 +20,6 @@ from backend.db.repos._helpers import (
 )
 from backend.db.repos._intel_helpers import coalesce_legacy_spy_target_coords
 from backend.db.repos._target_block_sql import attack_zone_reason_sql, attackable_slot_sql, cant_attack_reason_sql
-from backend.db.repos.settings import SettingsRepository
 
 
 @dataclass(frozen=True)
@@ -42,6 +42,9 @@ class GalaxySlotInput:
     debris_metal: int = 0
     debris_kryptonite: int = 0
     debris_spice: int = 0
+    is_event_planet: bool = False
+    event_planet_image: str = ""
+    is_special_rubble: bool = False
 
 
 def _prepare_slot_rows(
@@ -294,27 +297,6 @@ def _reset_free_targets(session: Session, coords: Sequence[str], now_ts: float) 
     )
 
 
-def _sync_debris_meta(
-    session: Session,
-    debris_updates: dict[str, list[object] | None],
-    now_ts: float,
-) -> None:
-    settings = SettingsRepository(session)
-    raw_map = settings.get_meta_json("galaxy_debris_amounts")
-    deb_map: dict[str, object] = dict(raw_map) if isinstance(raw_map, dict) else {}
-    changed = False
-    for dc, dval in debris_updates.items():
-        if dval is None:
-            if dc in deb_map:
-                deb_map.pop(dc, None)
-                changed = True
-        elif deb_map.get(dc) != dval:
-            deb_map[dc] = dval
-            changed = True
-    if changed:
-        settings.upsert_meta_json("galaxy_debris_amounts", deb_map, ts=now_ts)
-
-
 def _opt_i64(val: int | None) -> int | None:
     return clamp_int64(int(val)) if val is not None else None
 
@@ -392,8 +374,8 @@ def sync_slots_to_spy_targets_and_debris(
         _reset_free_targets(session, reset_free_coords, now_ts)
     if occupied_rows:
         _upsert_occupied_targets(session, list(occupied_rows.values()))
-    if debris_updates:
-        _sync_debris_meta(session, debris_updates, now_ts)
+    if debris_updates or slots:
+        sync_debris_and_event_planets_meta(session, debris_updates, slots, now_ts)
     return saved_occupied
 
 

@@ -1,0 +1,1270 @@
+"""End-to-end offline tests for live Event Planet (`#flight-event`) flights and special glowing rubble."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from backend.combat.target_discovery import rank_and_filter_raid_targets
+from backend.core.action_priority import ai_tick_rank_key
+from backend.core.config import StrategyConfig
+from backend.core.full_events import (
+    full_events_sort_override,
+    has_active_fleet_special_event,
+)
+from backend.core.model import (
+    EnergyBalance,
+    FleetAlert,
+    GameState,
+    PlannedAction,
+    PlanetState,
+    QueueJob,
+    Resources,
+)
+from backend.db.repos import GalaxySlotInput
+from backend.db.store import DatabaseStore
+from backend.parsing.galaxy import parse_galaxy_system_html
+from backend.parsing.models import GalaxySlot
+from backend.planner.heuristics import plan_actions
+from backend.runtime.api.handlers import build_command_registry
+from backend.runtime.bridge import GameApiBridge
+from backend.runtime.bridge._event_planets import (
+    EVENT_FLIGHT_ALREADY_VISITED_COOLDOWN_S,
+    EVENT_FLIGHT_DEFAULT_COOLDOWN_S,
+    count_ready_event_planets_for_ctx,
+    record_event_flight_outcome,
+    summarize_event_planets_for_ctx,
+    sync_event_planets_for_ctx,
+)
+from backend.runtime.bridge._exec_preflight_cache import (
+    lookup_cached_system_slot,
+    sync_live_debris_slot_to_runtime,
+)
+from backend.runtime.bridge._sweep_worker import pick_due_worker_sweep_mode_locked
+from backend.runtime.bridge._targeted_spacia_guard import galaxy_scan_config_key
+from backend.runtime.commander.payloads import action_to_command_payload
+from backend.session.client._galaxy_event import dispatch_galaxy_event_via_ui
+from backend.session.client._state import ClientSessionState
+from backend.session.client.guards import PageGuardChecker
+from backend.session.executor import ActionExecutor, ExecutionResult
+from backend.session.limiter import PageViewLimiter
+
+
+def _make_planet(
+    planet_id: int = 101,
+    coords: str = "02:380:01",
+    *,
+    ships: dict[str, int] | None = None,
+    buildings: dict[str, int] | None = None,
+    planet_type: str = "normal",
+) -> PlanetState:
+    return PlanetState(
+        planet_id=planet_id,
+        name=f"Colony {planet_id}",
+        coords=coords,
+        planet_type=planet_type,
+        temperature=20,
+        fields_used=50,
+        fields_max=300,
+        resources=Resources(pig_iron=500_000, metal=500_000, kryptonite=500_000, spice=500_000),
+        storage=Resources(pig_iron=10_000_000, metal=10_000_000, kryptonite=10_000_000, spice=10_000_000),
+        energy=EnergyBalance(800, 200),
+        buildings=dict(buildings or {"b1": 20, "b2": 20, "b3": 20, "b4": 20, "b6": 20, "b8": 10, "b9": 10, "b12": 12}),
+        ships=dict(ships or {"s10": 10, "s11": 200, "s3": 100}),
+    )
+
+
+def _make_state(
+    now_ts: float,
+    *,
+    planets: tuple[PlanetState, ...] | None = None,
+    raid_targets: tuple[dict[str, object], ...] = (),
+    raid_stats: dict[str, object] | None = None,
+    active_queues: tuple[QueueJob, ...] = (),
+    fleet_alerts: tuple[FleetAlert, ...] = (),
+) -> GameState:
+    pls = planets if planets is not None else (_make_planet(),)
+    rs = dict(raid_stats or {})
+    rs.setdefault("fleet_slot_limits", {str(p.planet_id): 10 for p in pls})
+    return GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=pls[0].planet_id,
+        planets=pls,
+        researches={"r4": 8, "r5": 8, "r6": 10, "r7": 8, "r12": 6},
+        raid_targets=raid_targets,
+        raid_stats=rs,
+        active_queues=active_queues,
+        fleet_alerts=fleet_alerts,
+        timestamp=now_ts,
+    )
+
+
+def test_treasure_hunt_recency_guard_and_event_flight_sort_order() -> None:
+    """`treasure_hunt.weekly_max` respects the 14d recency window; `EVENT_FLIGHT` and special rubble sort first."""
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    stale_rs = {
+        "christmas_event": {
+            "gifts_seen_ts": now_ts - (20.0 * 86400.0),
+            "shop_last_seen_ts": 0.0,
+            "treasure_hunt": {"weekly_max": 100, "weekly_collected": 12},
+        }
+    }
+    assert has_active_fleet_special_event(stale_rs, now_ts=now_ts) is False
+
+    fresh_rs = {
+        "christmas_event": {
+            "gifts_seen_ts": 0.0,
+            "shop_last_seen_ts": now_ts - 600.0,
+            "treasure_hunt": {"weekly_max": 100, "weekly_collected": 12},
+        }
+    }
+    assert has_active_fleet_special_event(fresh_rs, now_ts=now_ts) is True
+
+    no_ts_rs = {
+        "christmas_event": {
+            "gifts_seen_ts": 0.0,
+            "shop_last_seen_ts": 0.0,
+            "treasure_hunt": {"weekly_max": 100, "weekly_collected": 0},
+        }
+    }
+    assert has_active_fleet_special_event(no_ts_rs, now_ts=now_ts) is True
+
+    state = _make_state(now_ts, raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}})
+    p1_col_esc = PlannedAction(
+        priority="P1",
+        kind="STATION",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_name="Colony 02:380:02",
+        reason="[Colony escape reserve] station 5 s3",
+        executable_now=True,
+    )
+    ev_flight = PlannedAction(
+        priority="P1",
+        kind="EVENT_FLIGHT",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_id=10,
+        target_level=1,
+        target_name="02:380:04 (Event Planet)",
+        reason="Santa/Event flight: Send 1x Spy probe (s10) to event planet 02:380:04",
+        executable_now=True,
+    )
+    special_rec = PlannedAction(
+        priority="P2",
+        kind="RECYCLE",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_name="02:380:03",
+        reason="Special event rubble: Harvest debris (100,000 res/h)",
+        executable_now=True,
+    )
+    ordinary_rec = PlannedAction(
+        priority="P2",
+        kind="RECYCLE",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_name="02:380:05",
+        reason="Harvest debris (900,000 res/h)",
+        executable_now=True,
+    )
+    ov_esc = full_events_sort_override(p1_col_esc, state=state, now_ts=now_ts)
+    ov_ev = full_events_sort_override(ev_flight, state=state, now_ts=now_ts)
+    ov_sp = full_events_sort_override(special_rec, state=state, now_ts=now_ts)
+    ov_ord = full_events_sort_override(ordinary_rec, state=state, now_ts=now_ts)
+    assert ov_esc is not None and ov_ev is not None and ov_sp is not None and ov_ord is not None
+    assert ov_esc < ov_ev < ov_sp < ov_ord
+
+    k_esc = ai_tick_rank_key(p1_col_esc, set(), state=state, full_events_mode=True)
+    k_ev = ai_tick_rank_key(ev_flight, set(), state=state, full_events_mode=True)
+    k_sp = ai_tick_rank_key(special_rec, set(), state=state, full_events_mode=True)
+    k_ord = ai_tick_rank_key(ordinary_rec, set(), state=state, full_events_mode=True)
+    assert k_esc < k_ev < k_sp < k_ord
+
+
+def test_parse_galaxy_event_planet_and_special_rubble_json_and_dom() -> None:
+    """Parser detects `isEventPlanet`, `planet_7*.gif`, 5th rubblefield flag `>= 2`, and `rubble-glow-special`."""
+    payload = {
+        "gal": 2,
+        "sun": 380,
+        "planets": {
+            "3": {
+                "isEventPlanet": False,
+                "id": 12467,
+                "position": 3,
+                "coords": "02:380:03",
+                "name": "NormalColony",
+                "image": "/img/planet/planet_12_small.gif",
+                "uid": 999,
+                "user": {"name": "YellowGuy", "inactiv": 1},
+                "rubblefield": [120000, 100000, 80000, 50000, 2],
+            },
+            "4": {
+                "isEventPlanet": True,
+                "id": 12468,
+                "position": 4,
+                "coords": "02:380:04",
+                "name": "",
+                "image": "/img/planet/planet_71_small.gif",
+                "uid": 0,
+                "user": False,
+                "rubblefield": [6364267, 5832260, 4811446, 5341208, 2],
+                "colonize": [100, 280, 0],
+            },
+            "5": {
+                "isEventPlanet": False,
+                "id": 12469,
+                "position": 5,
+                "coords": "02:380:05",
+                "name": "OrdinaryDebris",
+                "image": "/img/planet/planet_14_small.gif",
+                "uid": 1001,
+                "user": {"name": "OtherGuy", "inactiv": 1},
+                "rubblefield": [50000, 50000, 50000, 50000, 1],
+            },
+        },
+    }
+    html = f"""
+    <html><body>
+      <textarea id="json-element">{json.dumps(payload)}</textarea>
+      <div id="galaxy-bar"></div>
+    </body></html>
+    """
+    slots = {s.position: s for s in parse_galaxy_system_html(html, galaxy=2, system=380)}
+    assert slots[4].is_event_planet is True
+    assert slots[4].event_planet_image == "/img/planet/planet_71_small.gif"
+    assert slots[4].status_color == "free"
+    assert slots[4].has_debris is True
+    assert slots[4].is_special_rubble is True
+    assert slots[4].debris_pig_iron == 6364267
+
+    assert slots[3].is_event_planet is False
+    assert slots[3].has_debris is True
+    assert slots[3].is_special_rubble is True
+
+    assert slots[5].is_event_planet is False
+    assert slots[5].has_debris is True
+    assert slots[5].is_special_rubble is False
+
+    dom_only_html = """
+    <html><body>
+      <table>
+        <tr id="slot-4">
+          <td>4</td>
+          <td><img src="/img/planet/planet_72_small.gif" /></td>
+          <td></td>
+          <td></td>
+          <td><div class="rubble-glow-special"></div></td>
+        </tr>
+        <tr id="slot-6">
+          <td>6</td>
+          <td><img src="/img/planet/planet_05_small.gif" /></td>
+          <td></td>
+          <td></td>
+          <td><div class="rubble-glow-special" style="display: none;"></div></td>
+        </tr>
+      </table>
+    </body></html>
+    """
+    dom_slots = {s.position: s for s in parse_galaxy_system_html(dom_only_html, galaxy=2, system=380)}
+    assert dom_slots[4].is_event_planet is True
+    assert dom_slots[4].event_planet_image == "/img/planet/planet_72_small.gif"
+    assert dom_slots[4].is_special_rubble is True
+    assert dom_slots[6].is_event_planet is False
+    assert dom_slots[6].is_special_rubble is False
+
+
+def test_db_event_planets_sync_cooldown_preserve_debris_clear_and_prune(pg_dsn: str) -> None:
+    """DB meta sync upserts event/special slots, preserves cooldowns, clears special rubble on harvest, and prunes >48h."""
+    store = DatabaseStore.from_dsn(pg_dsn)
+    t0 = 1_764_700_000.0
+    slots_v1 = [
+        GalaxySlotInput(
+            coords="02:380:04",
+            position=4,
+            planet_name="",
+            owner="",
+            status_color="free",
+            has_debris=True,
+            debris_pig_iron=6_000_000,
+            debris_metal=5_000_000,
+            debris_kryptonite=4_000_000,
+            debris_spice=5_000_000,
+            is_event_planet=True,
+            event_planet_image="/img/planet/planet_71_small.gif",
+            is_special_rubble=True,
+        ),
+        GalaxySlotInput(
+            coords="02:380:03",
+            position=3,
+            planet_name="SpecialDebrisOnly",
+            owner="YellowGuy",
+            status_color="yellow",
+            has_debris=True,
+            debris_pig_iron=100_000,
+            debris_metal=100_000,
+            debris_kryptonite=100_000,
+            debris_spice=100_000,
+            is_event_planet=False,
+            is_special_rubble=True,
+        ),
+    ]
+    with store.repositories() as repos:
+        repos.galaxy.record_system_scan(2, 380, slots=slots_v1, ts=t0, sync_spy_targets=True)
+        meta1 = repos.settings.get_meta_json("event_planets_state")
+        assert isinstance(meta1, dict)
+        assert meta1["02:380:04"]["is_event_planet"] is True
+        assert meta1["02:380:04"]["is_special_rubble"] is True
+        assert meta1["02:380:03"]["is_event_planet"] is False
+        assert meta1["02:380:03"]["is_special_rubble"] is True
+
+        # Seed a launch cooldown and verify re-scan preserves it
+        meta1["02:380:04"]["last_launched_ts"] = t0 + 10.0
+        meta1["02:380:04"]["cooldown_until_ts"] = t0 + 600.0
+        repos.settings.upsert_meta_json("event_planets_state", meta1, ts=t0 + 10.0)
+
+        repos.galaxy.record_system_scan(2, 380, slots=slots_v1, ts=t0 + 60.0, sync_spy_targets=False)
+        meta2 = repos.settings.get_meta_json("event_planets_state")
+        assert isinstance(meta2, dict)
+        assert meta2["02:380:04"]["cooldown_until_ts"] == t0 + 600.0
+
+        # Clearing debris clears is_special_rubble on 02:380:03 (removes entry) and keeps 02:380:04 event planet
+        repos.intel.set_target_debris("02:380:03", has_debris=False)
+        repos.intel.set_target_debris("02:380:04", has_debris=False)
+        meta3 = repos.settings.get_meta_json("event_planets_state")
+        assert isinstance(meta3, dict)
+        assert "02:380:03" not in meta3
+        assert meta3["02:380:04"]["is_event_planet"] is True
+        assert meta3["02:380:04"]["is_special_rubble"] is False
+
+        # Re-scanning > 48h later prunes stale entries
+        repos.galaxy.record_system_scan(
+            2,
+            381,
+            slots=[GalaxySlotInput(coords="02:381:01", position=1, status_color="free")],
+            ts=t0 + 50.0 * 3600.0,
+            sync_spy_targets=True,
+        )
+        meta4 = repos.settings.get_meta_json("event_planets_state")
+        assert isinstance(meta4, dict)
+        assert "02:380:04" not in meta4
+
+
+def test_target_discovery_keeps_and_ranks_event_planet_rows() -> None:
+    """`rank_and_filter_raid_targets` never drops free `is_event_planet` rows and ranks them ahead of free colonies."""
+    rows: list[dict[str, object]] = [
+        {
+            "coords": "02:380:02",
+            "status_color": "free",
+            "owner": "",
+            "has_debris": False,
+            "uninhabited_fields": 340,
+            "is_event_planet": False,
+        },
+        {
+            "coords": "02:380:04",
+            "status_color": "free",
+            "owner": "",
+            "has_debris": False,
+            "is_event_planet": True,
+            "event_planet_image": "/img/planet/planet_71_small.gif",
+        },
+    ]
+    ranked = rank_and_filter_raid_targets(
+        rows,
+        origin_coords=["02:380:01"],
+        raid_ships={"s10": 5, "s3": 100},
+        researches={1: 10},
+        include_free_colonies=False,
+    )
+    coords_out = [str(r.get("coords")) for r in ranked]
+    assert "02:380:04" in coords_out
+    assert "02:380:02" not in coords_out
+
+    ranked_both = rank_and_filter_raid_targets(
+        rows,
+        origin_coords=["02:380:01"],
+        raid_ships={"s10": 5, "s3": 100},
+        researches={1: 10},
+        include_free_colonies=True,
+    )
+    coords_both = [str(r.get("coords")) for r in ranked_both]
+    assert coords_both.index("02:380:04") < coords_both.index("02:380:02")
+
+
+def test_planner_event_flight_and_special_rubble_priority() -> None:
+    """Planner emits `EVENT_FLIGHT` (P1/P2), skips in-flight/cooldown, avoids colony-spy waste, and prioritizes special rubble."""
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    p1 = _make_planet(101, "02:380:01", ships={"s10": 2, "s11": 500, "s3": 100})
+    targets = (
+        {
+            "coords": "02:380:04",
+            "status_color": "free",
+            "owner": "",
+            "has_debris": True,
+            "debris_pig_iron": 2_000_000,
+            "debris_metal": 2_000_000,
+            "debris_kryptonite": 2_000_000,
+            "debris_spice": 2_000_000,
+            "is_event_planet": True,
+            "event_planet_image": "/img/planet/planet_71_small.gif",
+            "is_special_rubble": True,
+            "event_cooldown_until_ts": 0.0,
+            "colonize_max_fields": 340,
+        },
+        {
+            "coords": "02:380:06",
+            "status_color": "free",
+            "owner": "",
+            "has_debris": False,
+            "is_event_planet": True,
+            "event_cooldown_until_ts": now_ts + 900.0,
+        },
+        {
+            "coords": "02:380:07",
+            "status_color": "free",
+            "owner": "",
+            "has_debris": False,
+            "is_event_planet": True,
+            "event_cooldown_until_ts": 0.0,
+        },
+        {
+            "coords": "02:380:08",
+            "status_color": "yellow",
+            "owner": "RichRubble",
+            "has_debris": True,
+            "debris_pig_iron": 8_000_000,
+            "debris_metal": 8_000_000,
+            "debris_kryptonite": 8_000_000,
+            "debris_spice": 8_000_000,
+            "is_special_rubble": False,
+        },
+    )
+    in_flight_job = QueueJob(
+        category="fleet",
+        name="Santa-Flight → [02:380:07]",
+        remaining_text="00:08:00",
+        remaining_seconds=480.0,
+        finish_ts=now_ts + 480.0,
+        origin_coords="02:380:01",
+        detail="Outbound · 1x s10",
+    )
+    state = _make_state(
+        now_ts,
+        planets=(p1,),
+        raid_targets=targets,
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+        active_queues=(in_flight_job,),
+    )
+    cfg_on = StrategyConfig(allow_galaxy_scan=True, allow_raids=True, allow_colonize=True, full_events_mode=True)
+    plan_on = plan_actions(state, config=cfg_on, now_ts=now_ts)
+    ev_acts = [a for a in plan_on if a.kind == "EVENT_FLIGHT"]
+    assert len(ev_acts) == 1
+    assert "02:380:04" in ev_acts[0].target_name
+    assert ev_acts[0].priority == "P1"
+    assert ev_acts[0].target_id == 10
+    assert ev_acts[0].target_level == 1
+    assert ev_acts[0].executable_now is True
+    # Cooldown (02:380:06) and in-flight (02:380:07) are skipped
+    assert not any("02:380:06" in a.target_name or "02:380:07" in a.target_name for a in ev_acts)
+    # Event planet is never wasted on colony SPY or COLONIZE
+    assert not any(a.kind in ("SPY", "COLONIZE") and "02:380:04" in a.target_name for a in plan_on)
+
+    # Special glowing rubble on 02:380:04 ranks strictly ahead of larger ordinary rubble on 02:380:08
+    rec_acts = [a for a in plan_on if a.kind == "RECYCLE" and a.executable_now]
+    assert len(rec_acts) >= 2
+    assert "02:380:04" in rec_acts[0].target_name
+    assert "Special event rubble:" in rec_acts[0].reason
+
+    # With full_events_mode=False, EVENT_FLIGHT is still planned at P2
+    cfg_off = StrategyConfig(allow_galaxy_scan=True, allow_raids=False, full_events_mode=False)
+    plan_off = plan_actions(state, config=cfg_off, now_ts=now_ts)
+    ev_off = [a for a in plan_off if a.kind == "EVENT_FLIGHT"]
+    assert len(ev_off) == 1
+    assert ev_off[0].priority == "P2"
+
+    # Hostile alert on origin locks EVENT_FLIGHT
+    hostile_state = _make_state(
+        now_ts,
+        planets=(p1,),
+        raid_targets=targets,
+        fleet_alerts=(
+            FleetAlert(
+                mission="Attack",
+                hostile=True,
+                summary="Hostile attack on 02:380:01",
+                target_coords="02:380:01",
+                origin_coords="02:380:09",
+                remaining_seconds=600.0,
+                arrival_ts=now_ts + 600.0,
+                attacker="Enemy",
+            ),
+        ),
+    )
+    plan_hostile = plan_actions(hostile_state, config=cfg_on, now_ts=now_ts)
+    assert not any(a.kind == "EVENT_FLIGHT" and a.executable_now for a in plan_hostile)
+
+
+class _FakeEl:
+    def __init__(
+        self,
+        *,
+        text: str = "",
+        attrs: dict[str, str] | None = None,
+        displayed: bool = True,
+        enabled: bool = True,
+        on_click=None,
+    ) -> None:
+        self.text = text
+        self.attrs = dict(attrs or {})
+        self._displayed = displayed
+        self._enabled = enabled
+        self._on_click = on_click
+
+    def is_displayed(self) -> bool:
+        return self._displayed
+
+    def is_enabled(self) -> bool:
+        return self._enabled
+
+    def get_attribute(self, name: str) -> str | None:
+        return self.attrs.get(name)
+
+    def click(self) -> None:
+        if self._on_click is not None:
+            self._on_click()
+
+    def clear(self) -> None:
+        self.attrs["value"] = ""
+
+    def send_keys(self, val: str) -> None:
+        self.attrs["value"] = str(val)
+
+
+class _Fake2DGalaxyDriver:
+    def __init__(self, *, is_event_planet: bool = True, ships_count: int = 10, gone_after_click: bool = False) -> None:
+        self.is_event_planet = is_event_planet
+        self.ships_count = ships_count
+        self.gone_after_click = gone_after_click
+        self.slots_used = 1
+        self.slots_max = 10
+        self.selected_pos = 0
+        self.clicked_launch = False
+        self.error_text = ""
+        self.page_source = self._build_html()
+
+        self._fa_gal = _FakeEl(attrs={"value": "2"})
+        self._fa_sun = _FakeEl(attrs={"value": "380"})
+        self._fa_pla = _FakeEl(attrs={"value": "0"})
+        self._planet_coords = _FakeEl(text="02:380:01")
+        self._planet_slots = _FakeEl(text="1/10")
+        self._flight_event = _FakeEl(attrs={"title": "Santa-Flight"}, displayed=False)
+        self._flight_event_ships = _FakeEl(text=str(ships_count), displayed=False)
+        self._fleet_event = _FakeEl(attrs={"value": ""}, displayed=False)
+        self._launch_btn = _FakeEl(attrs={"title": "Santa-Flight"}, displayed=False, on_click=self._handle_launch)
+        self._dot = _FakeEl(on_click=self._handle_dot_click)
+        self._ms_ok = _FakeEl(displayed=False)
+        self._err_box = _FakeEl(displayed=False)
+        self._err_txt = _FakeEl(text="")
+
+    def _build_html(self) -> str:
+        payload = {
+            "gal": 2,
+            "sun": 380,
+            "planets": {
+                "4": {
+                    "isEventPlanet": self.is_event_planet,
+                    "id": 12468,
+                    "position": 4,
+                    "coords": "02:380:04",
+                    "name": "",
+                    "image": "/img/planet/planet_71_small.gif" if self.is_event_planet else "",
+                    "uid": 0,
+                    "user": False,
+                    "rubblefield": [6364267, 5832260, 4811446, 5341208, 2] if self.is_event_planet else [0, 0, 0, 0, 0],
+                }
+            },
+        }
+        return f'<html><body><div id="galaxy-bar"></div><textarea id="json-element">{json.dumps(payload)}</textarea></body></html>'
+
+    def _handle_dot_click(self) -> None:
+        self.selected_pos = 4
+        self._fa_pla.attrs["value"] = "4"
+        if self.is_event_planet:
+            self._flight_event._displayed = True
+            self._flight_event_ships._displayed = True
+            self._fleet_event._displayed = True
+            self._launch_btn._displayed = True
+
+    def _handle_launch(self) -> None:
+        self.clicked_launch = True
+        if self.error_text:
+            self._err_box._displayed = True
+            self._err_txt.text = self.error_text
+            return
+        qty = int(self._fleet_event.attrs.get("value") or "1")
+        self.slots_used += 1
+        self.ships_count = max(0, self.ships_count - qty)
+        self._planet_slots.text = f"{self.slots_used}/{self.slots_max}"
+        self._flight_event_ships.text = str(self.ships_count)
+        self._ms_ok._displayed = True
+        if self.gone_after_click:
+            self.is_event_planet = False
+            self.page_source = self._build_html()
+
+    def execute_script(self, script: str, *_args: object) -> object:
+        if "location.href" in script:
+            return "https://uni.example/internalGalaxy"
+        return None
+
+    def find_elements(self, _by: object, css: str) -> list[_FakeEl]:
+        if css == "#json-element":
+            payload_start = self.page_source.find("{")
+            payload_end = self.page_source.rfind("}") + 1
+            return [_FakeEl(attrs={"value": self.page_source[payload_start:payload_end]})]
+        if css == "#fa-gal":
+            return [self._fa_gal]
+        if css == "#fa-sun":
+            return [self._fa_sun]
+        if css == "#fa-pla":
+            return [self._fa_pla]
+        if css == "#planet-coords":
+            return [self._planet_coords]
+        if css == "#planet-slots":
+            return [self._planet_slots]
+        if "planet-hit" in css:
+            return [self._dot]
+        if css == "#flight-event":
+            return [self._flight_event]
+        if css == "#flight-event-ships":
+            return [self._flight_event_ships]
+        if css == "#fleet-event":
+            return [self._fleet_event]
+        if "fa-space-shuttle" in css:
+            return [self._launch_btn]
+        if "message-fleetstart" in css and "-2" not in css:
+            return [self._ms_ok]
+        if css == "#message-error":
+            return [self._err_box]
+        if css == "#message-error-text":
+            return [self._err_txt]
+        return []
+
+
+def test_2d_galaxy_event_dispatch_ui_and_executor() -> None:
+    """2D Galaxy `#flight-event` clicks real DOM controls, confirms slots/probes, handles gone targets, and integrates with `ActionExecutor`."""
+    drv = _Fake2DGalaxyDriver(is_event_planet=True, ships_count=10, gone_after_click=False)
+    limiter = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=100)
+    c_state = ClientSessionState(
+        driver=drv,
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=(0.0, 0.0),
+        min_nav_delay=(0.0, 0.0),
+        timeout=5.0,
+        max_limiter_wait=5.0,
+    )
+    frames = SimpleNamespace(switch_frame=lambda _name: None)
+    guards = PageGuardChecker(c_state)
+    dom = SimpleNamespace(sync_galaxy_json_textarea=lambda: None)
+
+    out = dispatch_galaxy_event_via_ui(
+        c_state,
+        frames,  # type: ignore[arg-type]
+        guards,
+        dom,  # type: ignore[arg-type]
+        lambda **kw: (drv.page_source, kw["galaxy"], kw["system"]),
+        galaxy=2,
+        system=380,
+        position=4,
+        quantity=1,
+        priority="interactive",
+        expected_origin_coords="02:380:01",
+    )
+    assert out["started"] is True
+    assert out["confirmation_reason"] == "slots_inc"
+    assert out["slots_used"] == 2
+    assert out["remaining_probes"] == 9
+    assert out["event_label"] == "Santa-Flight"
+    assert out["target_gone"] is False
+    assert drv.clicked_launch is True
+
+    # Target already gone before click
+    drv_gone = _Fake2DGalaxyDriver(is_event_planet=False, ships_count=10)
+    c_state_gone = ClientSessionState(
+        driver=drv_gone,
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=(0.0, 0.0),
+        min_nav_delay=(0.0, 0.0),
+        timeout=5.0,
+        max_limiter_wait=5.0,
+    )
+    out_gone = dispatch_galaxy_event_via_ui(
+        c_state_gone,
+        frames,  # type: ignore[arg-type]
+        PageGuardChecker(c_state_gone),
+        dom,  # type: ignore[arg-type]
+        lambda **kw: (drv_gone.page_source, kw["galaxy"], kw["system"]),
+        galaxy=2,
+        system=380,
+        position=4,
+        quantity=1,
+        priority="interactive",
+    )
+    assert out_gone["started"] is False
+    assert out_gone["target_gone"] is True
+    assert drv_gone.clicked_launch is False
+
+    # Insufficient probes in #flight-event-ships
+    drv_empty = _Fake2DGalaxyDriver(is_event_planet=True, ships_count=0)
+    c_state_empty = ClientSessionState(
+        driver=drv_empty,
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=(0.0, 0.0),
+        min_nav_delay=(0.0, 0.0),
+        timeout=5.0,
+        max_limiter_wait=5.0,
+    )
+    out_empty = dispatch_galaxy_event_via_ui(
+        c_state_empty,
+        frames,  # type: ignore[arg-type]
+        PageGuardChecker(c_state_empty),
+        dom,  # type: ignore[arg-type]
+        lambda **kw: (drv_empty.page_source, kw["galaxy"], kw["system"]),
+        galaxy=2,
+        system=380,
+        position=4,
+        quantity=1,
+        priority="interactive",
+    )
+    assert out_empty["started"] is False
+    assert "insufficient" in str(out_empty["error"]).lower()
+    assert drv_empty.clicked_launch is False
+
+    # ActionExecutor dispatch for EVENT_FLIGHT
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    state = _make_state(now_ts)
+
+    class _FakeClient:
+        driver = drv
+        page_limiter = limiter
+        timeout = 5.0
+        max_limiter_wait = 5.0
+        last_galaxy_coords = (2, 380)
+        last_home_daily_bonus_present = None
+
+        def _switch_frame(self, _frame_id: str) -> None:
+            return None
+
+        def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
+            _ = (refresh, priority)
+            return state
+
+        def dispatch_galaxy_event(self, **_kw: object) -> dict[str, object]:
+            return {
+                "supported": True,
+                "submitted": True,
+                "started": True,
+                "target_gone": False,
+                "target_still_event_planet": True,
+                "event_label": "Santa-Flight",
+                "confirmation_reason": "slots_inc",
+                "slots_used": 2,
+                "slots_max": 10,
+                "remaining_probes": 9,
+                "html": drv.page_source,
+                "galaxy": 2,
+                "system": 380,
+            }
+
+    act = PlannedAction(
+        priority="P1",
+        kind="EVENT_FLIGHT",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_id=10,
+        target_level=1,
+        target_name="02:380:04 (Event Planet)",
+        reason="Santa/Event flight",
+        executable_now=True,
+    )
+    executor = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), page_limiter=limiter)
+    res = executor.execute_action(_FakeClient(), state, act)  # type: ignore[arg-type]
+    assert res.executed is True
+    assert res.updated_state is not None
+    assert res.updated_state.planets[0].ships["s10"] == 9
+    assert any("02:380:04" in q.name for q in res.updated_state.active_queues)
+    assert len(executor.last_galaxy_slots) >= 1
+
+
+def test_bridge_command_event_flight_outcomes_commander_and_sweep_worker(pg_dsn: str, tmp_path: Path) -> None:
+    """Tests `@command('event_flight')`, cooldown/clear outcomes, commander payload, config key, and sweep bypass."""
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+
+    # 1. Commander payload mapping
+    act = PlannedAction(
+        priority="P1",
+        kind="EVENT_FLIGHT",
+        planet_id=101,
+        planet_coords="02:380:01",
+        target_id=10,
+        target_level=1,
+        target_name="02:380:04 (Event Planet)",
+        reason="Santa/Event flight",
+        executable_now=True,
+    )
+    cmd_payload = action_to_command_payload(act, dry_run=False)
+    assert cmd_payload is not None
+    assert cmd_payload["command"] == "event_flight"
+    assert cmd_payload["target_coords"] == "02:380:04"
+    assert cmd_payload["quantity"] == 1
+    assert cmd_payload["planet_id"] == 101
+
+    # 2. galaxy_scan_config_key includes full_events_mode
+    k_off = galaxy_scan_config_key(StrategyConfig(full_events_mode=False))
+    k_on = galaxy_scan_config_key(StrategyConfig(full_events_mode=True))
+    assert k_off != k_on
+
+    # 3. Registry & bridge dry-run + outcomes + sweep worker home bypass
+    reg = build_command_registry()
+    assert reg.get("event_flight") is not None
+
+    bridge = GameApiBridge(
+        debug_port=19998,
+        novnc_url="http://127.0.0.1:19998",
+        env_file=tmp_path / "no.env",
+        config_path=tmp_path / "strategy.json",
+        log_dir=None,
+        db_path=pg_dsn,
+        db_url=pg_dsn,
+        ensure_session_fn=lambda: None,
+        defer_initial_snapshot=True,
+    )
+    try:
+        state = _make_state(now_ts, raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}})
+
+        class _DryClient:
+            driver = None
+
+            def __enter__(self) -> _DryClient:
+                return self
+
+            def __exit__(self, *_a: object) -> None:
+                return None
+
+            def ensure_in_game(self, *, priority: str = "normal") -> None:
+                _ = priority
+
+            def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
+                _ = (refresh, priority)
+                return state
+
+            def read_full_snapshot(self, **_kw: object) -> GameState:
+                return state
+
+            def page_source_safe(self) -> str:
+                return ""
+
+        bridge.ctx.client_factory = lambda _port: _DryClient()  # type: ignore[assignment]
+        bridge.ctx.last_state = state
+        bridge.ctx.last_state_at = time.monotonic()
+        bridge.ctx.strategy_config = StrategyConfig(
+            allow_galaxy_scan=True,
+            full_events_mode=True,
+            home_galaxy_sweeps_per_day=2,
+            strategic_sweep_budget=10,
+        )
+        # Dry run command through bridge command dispatcher
+        dry_resp = bridge.handle_command(
+            {"command": "event_flight", "target_coords": "02:380:04", "quantity": 1, "planet_id": 101, "dry_run": True}
+        )
+        assert dry_resp["ok"] is True
+        assert dry_resp["dry_run"] is True
+        assert dry_resp["executed"] is False
+
+        # Event planet sync + summary + ready count
+        ev_slot = GalaxySlot(
+            coords="02:380:04",
+            position=4,
+            name="",
+            owner="",
+            status_color="free",
+            has_debris=True,
+            debris_pig_iron=1_000_000,
+            is_event_planet=True,
+            event_planet_image="/img/planet/planet_71_small.gif",
+            is_special_rubble=True,
+        )
+        sync_event_planets_for_ctx(bridge.ctx, [ev_slot], now_ts=now_ts)
+        assert count_ready_event_planets_for_ctx(bridge.ctx, now_ts=now_ts) == 1
+        summary = summarize_event_planets_for_ctx(bridge.ctx, now_ts=now_ts)
+        assert summary["active_event_planets"] == 1
+        assert summary["ready_event_planets"] == 1
+        assert summary["special_rubble_count"] == 1
+
+        # Outcome A: launched while still event planet -> cooldown >= 300s
+        record_event_flight_outcome(
+            bridge.ctx,
+            state,
+            ExecutionResult(
+                executed=True,
+                dry_run=False,
+                action=act,
+                message="Dispatched",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        cd_after = float(bridge.ctx.event_planets["02:380:04"]["cooldown_until_ts"])
+        assert cd_after >= now_ts + EVENT_FLIGHT_DEFAULT_COOLDOWN_S
+        assert count_ready_event_planets_for_ctx(bridge.ctx, now_ts=now_ts + 10.0) == 0
+
+        # Outcome B: already visited error -> 6h cooldown
+        record_event_flight_outcome(
+            bridge.ctx,
+            state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: already visited this event planet.",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        assert float(bridge.ctx.event_planets["02:380:04"]["cooldown_until_ts"]) >= (
+            now_ts + EVENT_FLIGHT_ALREADY_VISITED_COOLDOWN_S
+        )
+
+        # Outcome C: target_gone clears is_event_planet (keeps special rubble if present)
+        record_event_flight_outcome(
+            bridge.ctx,
+            state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: event planet gone.",
+                details={"target_coords": "02:380:04", "target_gone": True, "target_still_event_planet": False},
+            ),
+            now_ts=now_ts,
+        )
+        assert bridge.ctx.event_planets["02:380:04"]["is_event_planet"] is False
+
+        # Sweep worker: when full_events_mode=True + Christmas active + 0 ready event planets,
+        # home sweep bypasses debris backlog pause and runs ahead of strategic!
+        bridge.ctx.event_planets.clear()
+        sw_state: Mapping[str, object] = {
+            "next_home_sweep_due_ts": 0.0,
+            "next_strategic_sweep_due_ts": 0.0,
+            "last_strategic_sweep_ts": 0.0,
+            "last_sweep_completed_ts": 0.0,
+        }
+        import backend.runtime.bridge._sweep_worker as sw_mod
+
+        orig_debris = sw_mod.sweep_debris_backlog_status_for_ctx
+        orig_price = sw_mod.check_sweep_view_price_deferral
+        orig_stale = sw_mod.has_stale_home_systems_locked
+        orig_strat = sw_mod.query_strategic_plan_for_ctx
+        orig_rem = sw_mod.targeted_spacia_views_remaining
+        orig_prob = sw_mod.is_ctx_gate_probation_active
+        orig_hold = sw_mod.is_post_gate_sweep_hold_active
+        orig_brake = sw_mod.is_auto_sweep_gate_view_braked
+        try:
+            sw_mod.sweep_debris_backlog_status_for_ctx = lambda _ctx: {"paused": True}
+            sw_mod.check_sweep_view_price_deferral = lambda _ctx, **_kw: (False, "")
+            sw_mod.has_stale_home_systems_locked = lambda _ctx, **_kw: True
+            sw_mod.query_strategic_plan_for_ctx = lambda _ctx, **_kw: {"due_count": 3}
+            sw_mod.targeted_spacia_views_remaining = lambda _ctx, **_kw: (10, 0, 10, 0, 100)
+            sw_mod.is_ctx_gate_probation_active = lambda _ctx, **_kw: False
+            sw_mod.is_post_gate_sweep_hold_active = lambda _ctx, **_kw: (False, 0.0)
+            sw_mod.is_auto_sweep_gate_view_braked = lambda _ctx: (False, "")
+
+            # 0 ready event planets -> home runs FIRST (ahead of strategic) even though debris backlog is paused
+            assert pick_due_worker_sweep_mode_locked(bridge.ctx, sw_state, now_ts=now_ts) == "home"
+
+            # 2 ready event planets (< 5) -> strategic runs first; if strategic has 0 due, home still bypasses backlog pause
+            for p_idx in (4, 5):
+                bridge.ctx.event_planets[f"02:380:{p_idx:02d}"] = {
+                    "is_event_planet": True,
+                    "image": "",
+                    "is_special_rubble": False,
+                    "last_seen_ts": now_ts,
+                    "last_launched_ts": 0.0,
+                    "cooldown_until_ts": 0.0,
+                }
+            assert pick_due_worker_sweep_mode_locked(bridge.ctx, sw_state, now_ts=now_ts) == "strategic"
+            sw_mod.query_strategic_plan_for_ctx = lambda _ctx, **_kw: {"due_count": 0}
+            assert pick_due_worker_sweep_mode_locked(bridge.ctx, sw_state, now_ts=now_ts) == "home"
+
+            # 5 ready event planets (>= 5) -> debris backlog pause applies again
+            for p_idx in (6, 7, 8):
+                bridge.ctx.event_planets[f"02:380:{p_idx:02d}"] = {
+                    "is_event_planet": True,
+                    "image": "",
+                    "is_special_rubble": False,
+                    "last_seen_ts": now_ts,
+                    "last_launched_ts": 0.0,
+                    "cooldown_until_ts": 0.0,
+                }
+            assert pick_due_worker_sweep_mode_locked(bridge.ctx, sw_state, now_ts=now_ts) is None
+        finally:
+            sw_mod.sweep_debris_backlog_status_for_ctx = orig_debris
+            sw_mod.check_sweep_view_price_deferral = orig_price
+            sw_mod.has_stale_home_systems_locked = orig_stale
+            sw_mod.query_strategic_plan_for_ctx = orig_strat
+            sw_mod.targeted_spacia_views_remaining = orig_rem
+            sw_mod.is_ctx_gate_probation_active = orig_prob
+            sw_mod.is_post_gate_sweep_hold_active = orig_hold
+            sw_mod.is_auto_sweep_gate_view_braked = orig_brake
+    finally:
+        bridge.close()
+        _ = MagicMock
+
+
+def test_post_reload_hydration_recycle_db_cache_spin_guard_and_hostile_lock(pg_dsn: str, tmp_path: Path) -> None:
+    """Regressions for #2084: post-reload hydration, DB-cached recycle preflight, spin guard, and hostile lock."""
+    now_ts = float(int(time.time()))
+    p1 = _make_planet(101, "02:380:01", ships={"s10": 10, "s11": 500, "s3": 100})
+    persisted_state = _make_state(
+        now_ts,
+        planets=(p1,),
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+    )
+    ev_slot = GalaxySlot(
+        coords="02:380:04",
+        position=4,
+        name="",
+        owner="",
+        status_color="free",
+        has_debris=True,
+        debris_pig_iron=6_000_000,
+        debris_metal=5_000_000,
+        debris_kryptonite=4_000_000,
+        debris_spice=5_000_000,
+        is_event_planet=True,
+        event_planet_image="/img/planet/planet_71_small.gif",
+        is_special_rubble=True,
+    )
+
+    ev_slot_2 = GalaxySlot(
+        coords="02:380:09",
+        position=9,
+        name="",
+        owner="",
+        status_color="free",
+        has_debris=False,
+        is_event_planet=True,
+        event_planet_image="/img/planet/planet_72_small.gif",
+        is_special_rubble=False,
+    )
+
+    # 1. Populate PG in bridge #1, then restart fresh bridge #2 with defer_noncritical=False
+    b1 = GameApiBridge(
+        debug_port=19998,
+        novnc_url="http://127.0.0.1:19998",
+        env_file=tmp_path / "no.env",
+        config_path=tmp_path / "strategy.json",
+        log_dir=None,
+        db_path=pg_dsn,
+        db_url=pg_dsn,
+        ensure_session_fn=lambda: None,
+        defer_initial_snapshot=True,
+    )
+    try:
+        assert b1.ctx.db is not None
+        b1.ctx.db.record_state_snapshot(persisted_state)
+        b1.ctx.db.save_meta_json(
+            "christmas_event_state",
+            {"gifts": {"red": 5}, "gifts_seen_ts": now_ts - 60.0},
+            ts=now_ts,
+        )
+        b1.ctx.db.record_galaxy_scan(2, 380, [ev_slot, ev_slot_2], ts=now_ts)
+        b1.ctx.db.record_galaxy_slots([ev_slot, ev_slot_2], ts=now_ts)
+    finally:
+        b1.close()
+
+    b2 = GameApiBridge(
+        debug_port=19998,
+        novnc_url="http://127.0.0.1:19998",
+        env_file=tmp_path / "no.env",
+        config_path=tmp_path / "strategy.json",
+        log_dir=None,
+        db_path=pg_dsn,
+        db_url=pg_dsn,
+        ensure_session_fn=lambda: None,
+        defer_initial_snapshot=True,
+    )
+    try:
+        # Hydrate synchronously (defer_noncritical=False) as on boot/reload;
+        # cached ctx.raid_targets & ctx.last_state must already carry event flags without a second refresh.
+        b2.lifecycle.hydrate_persisted_bridge_state(defer_noncritical=False)
+        assert "02:380:04" in b2.ctx.event_planets
+        assert "02:380:09" in b2.ctx.event_planets
+        assert b2.ctx.last_state is not None
+        cached_ev_rows = [r for r in b2.ctx.raid_targets if str(r.get("coords")) == "02:380:04"]
+        assert len(cached_ev_rows) == 1
+        assert cached_ev_rows[0].get("is_event_planet") is True
+        assert cached_ev_rows[0].get("is_special_rubble") is True
+        plan_reload = plan_actions(
+            b2.ctx.last_state,
+            config=StrategyConfig(allow_galaxy_scan=True, allow_raids=True, full_events_mode=True),
+            now_ts=now_ts,
+        )
+        assert any(a.kind == "EVENT_FLIGHT" and "02:380:04" in a.target_name for a in plan_reload)
+        assert any(
+            a.kind == "RECYCLE" and "02:380:04" in a.target_name and "Special event rubble:" in a.reason
+            for a in plan_reload
+        )
+
+        # 2. DB-cached RECYCLE preflight after restart (empty in-memory system cache) must NOT erase ctx.event_planets
+        b2.ctx.preflight_galaxy_system_cache.clear()
+        hit, db_slot = lookup_cached_system_slot(
+            b2.ctx, 2, 380, "02:380:04", max_age_seconds=1800.0, now_ts=now_ts + 10.0
+        )
+        assert hit is True and db_slot is not None
+        assert db_slot.is_event_planet is True
+        assert db_slot.is_special_rubble is True
+        assert db_slot.event_planet_image == "/img/planet/planet_71_small.gif"
+        sync_live_debris_slot_to_runtime(b2.ctx, "02:380:04", 2, 380, db_slot, from_cache=True)
+        assert "02:380:04" in b2.ctx.event_planets
+        assert "02:380:09" in b2.ctx.event_planets
+        assert b2.ctx.event_planets["02:380:04"]["is_event_planet"] is True
+
+        # 3. Spin guard on unexecuted live EVENT_FLIGHT failures
+        act = PlannedAction(
+            priority="P1",
+            kind="EVENT_FLIGHT",
+            planet_id=101,
+            planet_coords="02:380:01",
+            target_id=10,
+            target_level=1,
+            target_name="02:380:04 (Event Planet)",
+            reason="Santa/Event flight",
+            executable_now=True,
+        )
+        # 3a. Fleet-slot-busy abort leaves per-target cooldown untouched (0.0)
+        b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"] = 0.0
+        record_event_flight_outcome(
+            b2.ctx,
+            persisted_state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: no free fleet slot on [02:380:01].",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        assert float(b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"]) == 0.0
+
+        # 3b. #flight-event hidden -> bounded fallback cooldown >= 300s persisted
+        record_event_flight_outcome(
+            b2.ctx,
+            persisted_state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: 2D Galaxy #flight-event bar hidden or unavailable.",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        assert float(b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"]) >= now_ts + EVENT_FLIGHT_DEFAULT_COOLDOWN_S
+
+        # 3c. DOM confirmation timeout -> bounded fallback cooldown >= 300s
+        b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"] = 0.0
+        record_event_flight_outcome(
+            b2.ctx,
+            persisted_state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: 2D Galaxy event-flight launch could not be confirmed in visible DOM after click.",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        assert float(b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"]) >= now_ts + EVENT_FLIGHT_DEFAULT_COOLDOWN_S
+
+        # 3d. Localized German already-visited error -> 6h cooldown
+        b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"] = 0.0
+        record_event_flight_outcome(
+            b2.ctx,
+            persisted_state,
+            ExecutionResult(
+                executed=False,
+                dry_run=False,
+                action=act,
+                message="Aborted: Du kannst diesen Eventplaneten nicht mehr anfliegen.",
+                details={"target_coords": "02:380:04", "target_gone": False, "target_still_event_planet": True},
+            ),
+            now_ts=now_ts,
+        )
+        assert float(b2.ctx.event_planets["02:380:04"]["cooldown_until_ts"]) >= (
+            now_ts + EVENT_FLIGHT_ALREADY_VISITED_COOLDOWN_S
+        )
+
+        # 4. Origin hostile-lock abort in @command("event_flight")
+        hostile_state = _make_state(
+            now_ts,
+            planets=(p1,),
+            fleet_alerts=(
+                FleetAlert(
+                    mission="Attack",
+                    hostile=True,
+                    summary="Hostile attack on 02:380:01",
+                    target_coords="02:380:01",
+                    origin_coords="02:380:09",
+                    remaining_seconds=600.0,
+                    arrival_ts=now_ts + 600.0,
+                    attacker="Enemy",
+                ),
+            ),
+        )
+
+        class _HostileClient:
+            driver = None
+
+            def __enter__(self) -> _HostileClient:
+                return self
+
+            def __exit__(self, *_a: object) -> None:
+                return None
+
+            def ensure_in_game(self, *, priority: str = "normal") -> None:
+                _ = priority
+
+            def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
+                _ = (refresh, priority)
+                return hostile_state
+
+            def read_full_snapshot(self, **_kw: object) -> GameState:
+                return hostile_state
+
+            def page_source_safe(self) -> str:
+                return ""
+
+        b2.ctx.client_factory = lambda _port: _HostileClient()  # type: ignore[assignment]
+        b2.ctx.last_state = hostile_state
+        b2.ctx.last_state_at = time.monotonic()
+        hostile_resp = b2.handle_command(
+            {"command": "event_flight", "target_coords": "02:380:04", "quantity": 1, "planet_id": 101, "dry_run": False}
+        )
+        assert hostile_resp["ok"] is True
+        assert hostile_resp["executed"] is False
+        assert "hostile attack alert" in str(hostile_resp.get("message") or "").lower()
+    finally:
+        b2.close()

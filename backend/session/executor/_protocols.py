@@ -83,6 +83,17 @@ class BrowserClientLike(Protocol):
         is_asteroid: bool = False,
         priority: str = "interactive",
     ) -> dict[str, object]: ...
+    def dispatch_galaxy_event(
+        self,
+        *,
+        galaxy: int,
+        system: int,
+        position: int,
+        quantity: int = 1,
+        priority: str = "interactive",
+        expected_origin_coords: str = "",
+        dry_run: bool = False,
+    ) -> dict[str, object]: ...
     def open_building_detail(self, building_id: int, *, priority: str = "interactive") -> str: ...
     def open_alien_page(self, action: str = "internalAlien", *, priority: str = "interactive") -> str: ...
     def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState: ...

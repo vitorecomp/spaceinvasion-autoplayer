@@ -50,6 +50,14 @@ class _DebrisEntry:
     pname: str
     known_debris: int
     debris_resources: tuple[int, int, int, int] | None = None
+    is_special_rubble: bool = False
+
+
+@dataclass(frozen=True)
+class _EventPlanetEntry:
+    norm_coords: str
+    image: str = ""
+    cooldown_until_ts: float = 0.0
 
 
 @dataclass(frozen=True)

@@ -247,6 +247,7 @@ class BridgeContext:
         self.co_yearly_proj_cache: dict[tuple[object, ...], dict[str, object]] = {}
         self.recent_transport_dispatches: list[dict[str, object]] = []
         self.galaxy_debris_amounts: dict[str, dict[str, int]] = {}
+        self.event_planets: dict[str, dict[str, object]] = {}
         self.last_early_transport_needs: dict[int, dict[str, object]] = {}
         self.last_early_transport_needs_sig: object = None
         self.universe_max_galaxies: int | None = None
@@ -273,8 +274,7 @@ class BridgeContext:
         self.auto_handoff_consecutive_failures: int = 0
         self.inflight_browser_waiters: int = 0
         self.tracked_browser_lock = TrackedBrowserLock(self)
-        now_boot = time.time()
-        self.browser_restart = BrowserRestartRuntimeState(boot_ts=now_boot, timer_anchor_ts=now_boot)
+        self.browser_restart = BrowserRestartRuntimeState(boot_ts=(now_boot := time.time()), timer_anchor_ts=now_boot)
 
     def init_executors(self) -> None:
         """Build or refresh live and dry-run `ActionExecutor` instances from current strategy config."""

@@ -31,6 +31,7 @@ from backend.planner.heuristics._common import (
 from backend.planner.heuristics._fleet_context import (
     _AttackEntry,
     _DebrisEntry,
+    _EventPlanetEntry,
     _FleetContext,
     _TargetSlot,
 )
@@ -66,6 +67,7 @@ class _TargetScanResults:
     colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]]
     debris_entries: list[_DebrisEntry]
     attack_entries: list[_AttackEntry]
+    event_planet_entries: list[_EventPlanetEntry] = ()  # type: ignore[assignment]
 
 
 def _classify_occupied_target(
@@ -237,7 +239,16 @@ def _record_target_telemetry_and_debris(
             allow_deb = False
         if allow_deb:
             seen_recycle_coords.add(norm_coords)
-            debris_entries.append(_DebrisEntry(norm_coords, owner, pname, rem_debris, rem_comp))
+            debris_entries.append(
+                _DebrisEntry(
+                    norm_coords,
+                    owner,
+                    pname,
+                    rem_debris,
+                    rem_comp,
+                    is_special_rubble=bool(raw.get("is_special_rubble", False)),
+                )
+            )
     return eff_blocked_until
 
 
@@ -262,6 +273,25 @@ def _build_respy_meta(
     return _build_spy_context_meta(cfg, ctx, slots=prelim_slots, harvest_demand=harvest_demand)
 
 
+def _maybe_record_event_planet(
+    raw: Mapping[str, object],
+    norm_coords: str,
+    seen_event_coords: set[str],
+    event_planet_entries: list[_EventPlanetEntry],
+) -> bool:
+    is_ev_planet = bool(raw.get("is_event_planet", False))
+    if is_ev_planet and norm_coords not in seen_event_coords:
+        seen_event_coords.add(norm_coords)
+        event_planet_entries.append(
+            _EventPlanetEntry(
+                norm_coords=norm_coords,
+                image=catalog.safe_key(raw.get("event_planet_image") or ""),
+                cooldown_until_ts=_safe_strategy_float(raw.get("event_cooldown_until_ts"), 0.0),
+            )
+        )
+    return is_ev_planet
+
+
 def _collect_target_candidates(
     cfg: StrategyConfig,
     ctx: _FleetContext,
@@ -273,8 +303,10 @@ def _collect_target_candidates(
     colonize_actions: list[tuple[_ColonizeSortKey, PlannedAction]] = []
     debris_entries: list[_DebrisEntry] = []
     attack_entries: list[_AttackEntry] = []
+    event_planet_entries: list[_EventPlanetEntry] = []
     seen_recycle_coords: set[str] = set()
     seen_colony_coords: set[str] = set()
+    seen_event_coords: set[str] = set()
     occupied_targets: list[tuple[Mapping[str, object], str, str, int, str, str, str, bool, float]] = []
 
     for raw in ctx.raid_targets:
@@ -294,6 +326,7 @@ def _collect_target_candidates(
         if norm_coords in ctx.own_coords or bool(raw.get("is_own_planet", False)):
             continue
 
+        is_ev_planet = _maybe_record_event_planet(raw, norm_coords, seen_event_coords, event_planet_entries)
         is_spacia = bool(raw.get("is_spacia", False))
         explicit_color = catalog.safe_key(raw.get("status_color") or "").strip().lower()
         status_color = (
@@ -307,6 +340,7 @@ def _collect_target_candidates(
         if (
             ctx.want_colonize
             and not is_spacia
+            and not is_ev_planet
             and not bool(raw.get("discarded", False))
             and is_free_slot
             and norm_coords not in seen_colony_coords
@@ -349,4 +383,5 @@ def _collect_target_candidates(
         colonize_actions=colonize_actions,
         debris_entries=debris_entries,
         attack_entries=attack_entries,
+        event_planet_entries=event_planet_entries,
     )

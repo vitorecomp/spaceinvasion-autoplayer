@@ -14,6 +14,7 @@ from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_dom import GalaxyDomOps
+from backend.session.client._galaxy_event import dispatch_galaxy_event_via_ui
 from backend.session.client._galaxy_js import PROBE_SI_META_JS
 from backend.session.client._galaxy_spy import dispatch_galaxy_spy_via_ui
 from backend.session.client._galaxy_step import GalaxyStepper
@@ -342,4 +343,36 @@ class GalaxyNavigator:
             is_asteroid=is_asteroid,
             priority=priority,
             expected_origin_coords=expected_origin_coords,
+        )
+
+    def dispatch_galaxy_event(
+        self,
+        *,
+        galaxy: int,
+        system: int,
+        position: int,
+        quantity: int = 1,
+        priority: str = "interactive",
+        expected_origin_coords: str = "",
+        dry_run: bool = False,
+    ) -> dict[str, object]:
+        """Dispatch a 2D Galaxy `#flight-event` (Santa / Treasure Hunt) using visible controls only."""
+        gal_arg = cap_json_int(max(1, min(1000, coerce_int(galaxy, 1))))
+        sys_arg = cap_json_int(max(1, min(1000, coerce_int(system, 1))))
+        note_requested_page(f"internalGalaxy({gal_arg}:{sys_arg})")
+        pos_arg = cap_json_int(max(1, min(16, coerce_int(position, 1))))
+        qty_arg = cap_json_int(max(1, min(9, coerce_int(quantity, 1))))
+        return dispatch_galaxy_event_via_ui(
+            self._state,
+            self._frames,
+            self._guards,
+            self._dom,
+            self.step_galaxy_system,
+            galaxy=gal_arg,
+            system=sys_arg,
+            position=pos_arg,
+            quantity=qty_arg,
+            priority=priority,
+            expected_origin_coords=expected_origin_coords,
+            dry_run=dry_run,
         )

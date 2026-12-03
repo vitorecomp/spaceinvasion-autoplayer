@@ -223,7 +223,7 @@ def _fleet_action_payload(action: PlannedActionCmdLike, pid: int, *, dry_run: bo
         gs_m = _GAL_SYS_RE.search(t_name) or _GAL_SYS_RE.search(p_coords)
         gal, sys_num = (int(gs_m.group(1)), int(gs_m.group(2))) if gs_m else (1, 1)
         return {"command": "scan_galaxy", "galaxy": gal, "system": sys_num, "planet_id": pid, "dry_run": dry_run}
-    if action.kind in ("SPY", "RECYCLE"):
+    if action.kind in ("SPY", "RECYCLE", "EVENT_FLIGHT"):
         sr_payload: dict[str, object] = {
             "command": action.kind.lower(),
             "target_coords": coords_or_name,

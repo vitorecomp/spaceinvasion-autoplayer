@@ -27,7 +27,18 @@ from backend.runtime.commander.errors import is_automation_paused_or_gated, safe
 _LOGGER = logging.getLogger("backend.runtime.commander")
 
 LOCKED_FLEET_KINDS: frozenset[str] = frozenset(
-    {"ATTACK", "ALIEN_ATTACK", "RECYCLE", "SPY", "TRANSPORT", "STATION", "COLONIZE", "EXPEDITION", "TRANSFER"}
+    {
+        "ATTACK",
+        "ALIEN_ATTACK",
+        "RECYCLE",
+        "SPY",
+        "EVENT_FLIGHT",
+        "TRANSPORT",
+        "STATION",
+        "COLONIZE",
+        "EXPEDITION",
+        "TRANSFER",
+    }
 )
 _HOME_ALERT_COOLDOWN_S: float = 30.0
 _HOME_SPY_WATCH_COOLDOWN_S: float = 150.0
