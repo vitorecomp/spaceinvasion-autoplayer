@@ -58,6 +58,7 @@ class _EventPlanetEntry:
     norm_coords: str
     image: str = ""
     cooldown_until_ts: float = 0.0
+    last_seen_ts: float = 0.0
 
 
 @dataclass(frozen=True)

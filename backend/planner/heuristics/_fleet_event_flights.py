@@ -24,6 +24,80 @@ from backend.planner.heuristics._types import PlannedAction
 
 _EVENT_QUEUE_TOKENS: tuple[str, ...] = ("event", "santa", "treasure", "geschenk", "weihnacht", "schatztruhe")
 _RETURN_QUEUE_TOKENS: tuple[str, ...] = ("return", "rück", "rueck", "↩")
+_STALE_EVENT_AGE_SECONDS: float = 3.0 * 3600.0
+_STICKY_ORIGIN_MAX_RT_RATIO: float = 2.0
+
+
+def _parse_gsp(norm_coords: str) -> tuple[int, int, int]:
+    parts = norm_coords.split(":")
+    if len(parts) == 3 and all(p.isascii() and p.isdigit() for p in parts):
+        return int(parts[0]), int(parts[1]), int(parts[2])
+    return (99, 999, 99)
+
+
+def _cluster_and_sort_event_entries(
+    state: GameState,
+    origins: Sequence[PlanetState],
+    ctx: _FleetContext,
+    entries: Sequence[_EventPlanetEntry],
+    in_flight: set[str],
+) -> list[tuple[int, int, int, _EventPlanetEntry, list[tuple[float, PlanetState]]]]:
+    """Order active event planets by `(stale_bucket, sys_min_rt, galaxy, system, position)`."""
+    raw_scored: list[tuple[int, int, int, int, float, _EventPlanetEntry, list[tuple[float, PlanetState]]]] = []
+    sys_min_rt: dict[tuple[int, int, int], float] = {}
+    for entry in entries:
+        if entry.norm_coords in in_flight or entry.cooldown_until_ts > ctx.ref_now:
+            continue
+        by_origin = [
+            (
+                estimate_fleet_flight_seconds(
+                    p.coords, entry.norm_coords, {"s10": 1}, researches=state.researches, round_trip=True
+                ),
+                p,
+            )
+            for p in origins
+        ]
+        by_origin.sort(key=lambda item: (item[0], item[1].planet_id))
+        gal, sys_n, pos = _parse_gsp(entry.norm_coords)
+        stale_bucket = (
+            1 if (entry.last_seen_ts > 0.0 and (ctx.ref_now - entry.last_seen_ts) > _STALE_EVENT_AGE_SECONDS) else 0
+        )
+        min_rt = by_origin[0][0]
+        skey = (stale_bucket, gal, sys_n)
+        if skey not in sys_min_rt or min_rt < sys_min_rt[skey]:
+            sys_min_rt[skey] = min_rt
+        raw_scored.append((stale_bucket, gal, sys_n, pos, min_rt, entry, by_origin))
+    raw_scored.sort(key=lambda it: (it[0], sys_min_rt[(it[0], it[1], it[2])], it[1], it[2], it[3]))
+    return [(gal, sys_n, pos, entry, by_origin) for _sb, gal, sys_n, pos, _rt, entry, by_origin in raw_scored]
+
+
+def _pick_sticky_origin(
+    by_origin: Sequence[tuple[float, PlanetState]],
+    soft_s10: dict[int, int],
+    soft_free: dict[int, int],
+    preferred_pid: int | None,
+) -> tuple[float, PlanetState] | None:
+    best = next(
+        (
+            (rt_s, p)
+            for rt_s, p in by_origin
+            if soft_s10.get(p.planet_id, 0) >= 1 and soft_free.get(p.planet_id, 0) >= 1
+        ),
+        None,
+    )
+    if best is None or preferred_pid is None:
+        return best
+    sticky = next(
+        (
+            (rt_s, p)
+            for rt_s, p in by_origin
+            if p.planet_id == preferred_pid and soft_s10.get(p.planet_id, 0) >= 1 and soft_free.get(p.planet_id, 0) >= 1
+        ),
+        None,
+    )
+    if sticky is not None and sticky[0] <= best[0] * _STICKY_ORIGIN_MAX_RT_RATIO:
+        return sticky
+    return best
 
 
 def extract_in_flight_event_flight_coords(state: GameState) -> set[str]:
@@ -105,34 +179,12 @@ def plan_event_planet_flights(
     full_ev = bool(getattr(cfg, "full_events_mode", False))
     priority = "P1" if full_ev else "P2"
 
-    scored_entries: list[tuple[float, _EventPlanetEntry, list[tuple[float, PlanetState]]]] = []
-    for entry in entries:
-        if entry.norm_coords in in_flight or entry.cooldown_until_ts > ctx.ref_now:
-            continue
-        by_origin = [
-            (
-                estimate_fleet_flight_seconds(
-                    p.coords, entry.norm_coords, {"s10": 1}, researches=state.researches, round_trip=True
-                ),
-                p,
-            )
-            for p in origins
-        ]
-        by_origin.sort(key=lambda item: (item[0], item[1].planet_id))
-        scored_entries.append((by_origin[0][0], entry, by_origin))
-    scored_entries.sort(key=lambda item: (item[0], item[1].norm_coords))
-
+    clustered = _cluster_and_sort_event_entries(state, origins, ctx, entries, in_flight)
     planned: list[PlannedAction] = []
     reserved_by_pid: dict[int, int] = {}
-    for _min_rt, entry, by_origin in scored_entries:
-        chosen_exec = next(
-            (
-                (rt_s, p)
-                for rt_s, p in by_origin
-                if soft_s10.get(p.planet_id, 0) >= 1 and soft_free.get(p.planet_id, 0) >= 1
-            ),
-            None,
-        )
+    last_origin_by_sys: dict[tuple[int, int], int] = {}
+    for gal, sys_n, _pos, entry, by_origin in clustered:
+        chosen_exec = _pick_sticky_origin(by_origin, soft_s10, soft_free, last_origin_by_sys.get((gal, sys_n)))
         if chosen_exec is not None and allow_dispatch:
             rt_s, origin = chosen_exec
             pid = origin.planet_id
@@ -140,6 +192,7 @@ def plan_event_planet_flights(
             soft_free[pid] -= 1
             soft_used[pid] += 1
             reserved_by_pid[pid] = reserved_by_pid.get(pid, 0) + 1
+            last_origin_by_sys[(gal, sys_n)] = pid
             rt_txt = format_flight_duration(rt_s)
             planned.append(
                 PlannedAction(

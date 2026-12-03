@@ -42,7 +42,9 @@ from backend.runtime.bridge._event_planet_hunt import (
 from backend.runtime.bridge._event_planets import (
     EVENT_FLIGHT_ALREADY_VISITED_COOLDOWN_S,
     EVENT_FLIGHT_DEFAULT_COOLDOWN_S,
+    apply_event_planet_fields_to_item,
     count_ready_event_planets_for_ctx,
+    inject_event_planet_rows,
     record_event_flight_outcome,
     summarize_event_planets_for_ctx,
     sync_event_planets_for_ctx,
@@ -61,6 +63,7 @@ from backend.runtime.bridge._sweep_worker import choose_worker_sweep_mode_locked
 from backend.runtime.bridge._targeted_spacia_guard import galaxy_scan_config_key
 from backend.runtime.commander.payloads import action_to_command_payload
 from backend.session.client._galaxy_event import dispatch_galaxy_event_via_ui
+from backend.session.client._galaxy_event_dom import html_has_fresh_system_json, inspect_event_dom_snapshot
 from backend.session.client._state import ClientSessionState
 from backend.session.client.guards import PageGuardChecker
 from backend.session.executor import ActionExecutor, ExecutionResult
@@ -1487,3 +1490,296 @@ def test_event_planet_hunt_home_sweep_guard_and_6h_staleness_cap(pg_dsn: str, tm
         ) == (None, False, True)
     finally:
         bridge.close()
+
+
+def test_b47_event_flight_single_js_snapshot_dot_priority_freshness_and_clustering() -> None:
+    """Tests b47: single-JS read-only snapshot, Selenium fallback, `.planet-hit` priority, freshness, and clustering."""
+    from selenium.common.exceptions import ElementClickInterceptedException
+
+    # 1. Read-only single-JS-call snapshot fast path + skip redundant sync + `.planet-hit[data-planet=...]` first
+    class _FastJs2DDriver(_Fake2DGalaxyDriver):
+        def __init__(self, *, intercept_primary_dot: bool = False) -> None:
+            super().__init__(is_event_planet=True, ships_count=10, gone_after_click=False)
+            self.queried_css: list[str] = []
+            self.js_snap_calls = 0
+            self._intercept_primary = intercept_primary_dot
+            self._primary_dot = _FakeEl(
+                displayed=True,
+                on_click=(
+                    (lambda: (_ for _ in ()).throw(ElementClickInterceptedException("wrapper intercepted")))
+                    if intercept_primary_dot
+                    else self._handle_dot_click
+                ),
+            )
+            self._fallback_dot = _FakeEl(displayed=True, on_click=self._handle_dot_click)
+
+        def execute_script(self, script: str, *args: object) -> object:
+            if "location.href" in script:
+                return "https://uni.example/internalGalaxy"
+            if "_ok: true" in script:
+                self.js_snap_calls += 1
+                pos = int(args[0]) if args and isinstance(args[0], int) else 0
+                want_meta = bool(args[1]) if len(args) > 1 else False
+                out: dict[str, object] = {
+                    "_ok": True,
+                    "pageview_throttled": False,
+                    "error_text": self._err_txt.text if self._err_box.is_displayed() else "",
+                    "slots_text": self._planet_slots.text,
+                    "ships_text": self._flight_event_ships.text,
+                    "event_visible": self._flight_event.is_displayed(),
+                    "ms_visible": self._ms_ok.is_displayed(),
+                    "ms2_visible": False,
+                    "target_coords_text": "",
+                }
+                if want_meta:
+                    out["origin_coords"] = self._planet_coords.text
+                    out["fa_gal"] = self._fa_gal.attrs.get("value", "")
+                    out["fa_sun"] = self._fa_sun.attrs.get("value", "")
+                    out["event_label"] = "Santa-Flight" if self._flight_event.is_displayed() else ""
+                if pos > 0:
+                    out["json_present"] = True
+                    out["is_event_planet"] = bool(self.is_event_planet and pos == 4)
+                    out["planet_id"] = 12468 if pos == 4 else None
+                return out
+            return None
+
+        def find_elements(self, by: object, css: str) -> list[_FakeEl]:
+            self.queried_css.append(css)
+            if css == '.planet-hit[data-planet="12468"]':
+                return [self._primary_dot]
+            if css == '.planet-hit[data-planet="12468"] div[onclick*="clickPlanet"]':
+                return [self._fallback_dot]
+            return super().find_elements(by, css)
+
+    fast_drv = _FastJs2DDriver()
+    assert html_has_fresh_system_json(fast_drv.page_source, 2, 380) is True
+    assert html_has_fresh_system_json('<textarea id="json-element"></textarea>', 2, 380) is False
+
+    # Parity check between JS fast path and Selenium fallback path
+    js_snap = inspect_event_dom_snapshot(
+        fast_drv, position=4, include_meta=True, html=fast_drv.page_source, galaxy=2, system=380
+    )
+    sel_drv = _Fake2DGalaxyDriver(is_event_planet=True, ships_count=10)
+    sel_snap = inspect_event_dom_snapshot(
+        sel_drv, position=4, include_meta=True, html=sel_drv.page_source, galaxy=2, system=380
+    )
+    assert (
+        js_snap.slots,
+        js_snap.ships,
+        js_snap.json_present,
+        js_snap.is_event_planet,
+        js_snap.planet_id,
+        js_snap.fa_gal,
+        js_snap.fa_sun,
+    ) == (
+        sel_snap.slots,
+        sel_snap.ships,
+        sel_snap.json_present,
+        sel_snap.is_event_planet,
+        sel_snap.planet_id,
+        sel_snap.fa_gal,
+        sel_snap.fa_sun,
+    )
+
+    fast_drv.queried_css.clear()
+    fast_drv.js_snap_calls = 0
+    sync_calls = 0
+
+    def _count_sync() -> None:
+        nonlocal sync_calls
+        sync_calls += 1
+
+    limiter = PageViewLimiter(min_delay_range=(0.0, 0.0), max_views_per_minute=100)
+    c_state = ClientSessionState(
+        driver=fast_drv,
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=(0.0, 0.0),
+        min_nav_delay=(0.0, 0.0),
+        timeout=5.0,
+        max_limiter_wait=5.0,
+    )
+    frames = SimpleNamespace(switch_frame=lambda _name: None)
+    guards = PageGuardChecker(c_state)
+    dom = SimpleNamespace(sync_galaxy_json_textarea=_count_sync)
+    out = dispatch_galaxy_event_via_ui(
+        c_state,
+        frames,  # type: ignore[arg-type]
+        guards,
+        dom,  # type: ignore[arg-type]
+        lambda **kw: (fast_drv.page_source, kw["galaxy"], kw["system"]),
+        galaxy=2,
+        system=380,
+        position=4,
+        quantity=1,
+        priority="interactive",
+        expected_origin_coords="02:380:01",
+    )
+    assert out["started"] is True
+    assert out["confirmation_reason"] == "slots_inc"
+    assert out["slots_used"] == 2
+    assert out["remaining_probes"] == 9
+    assert fast_drv.js_snap_calls >= 4
+    # Pre-click redundant sync skipped (only 1 sync in _ensure_2d_system_ready + 1 post-click sync = 2, NOT 3)
+    assert sync_calls == 2
+    # Zero Selenium find_elements calls for snapshot/poll selectors on JS fast path!
+    forbidden_on_fast = {
+        "#planet-slots",
+        "#flight-event-ships",
+        "#flight-event",
+        "#message-error",
+        "#pageview-error",
+        "#fa-gal",
+        "#fa-sun",
+        "#planet-coords",
+        "#json-element",
+    }
+    assert forbidden_on_fast.isdisjoint(set(fast_drv.queried_css))
+    # Primary `.planet-hit[data-planet="12468"]` tried FIRST (child fallback never needed)
+    assert '.planet-hit[data-planet="12468"]' in fast_drv.queried_css
+    assert '.planet-hit[data-planet="12468"] div[onclick*="clickPlanet"]' not in fast_drv.queried_css
+
+    # Fallback child selector still works when `.planet-hit[data-planet="12468"]` is intercepted
+    fb_drv = _FastJs2DDriver(intercept_primary_dot=True)
+    fb_state = ClientSessionState(
+        driver=fb_drv,
+        detach_on_close=True,
+        page_limiter=limiter,
+        min_nav_delay_override=(0.0, 0.0),
+        min_nav_delay=(0.0, 0.0),
+        timeout=5.0,
+        max_limiter_wait=5.0,
+    )
+    out_fb = dispatch_galaxy_event_via_ui(
+        fb_state,
+        frames,  # type: ignore[arg-type]
+        PageGuardChecker(fb_state),
+        SimpleNamespace(sync_galaxy_json_textarea=lambda: None),  # type: ignore[arg-type]
+        lambda **kw: (fb_drv.page_source, kw["galaxy"], kw["system"]),
+        galaxy=2,
+        system=380,
+        position=4,
+        quantity=1,
+        priority="interactive",
+    )
+    assert out_fb["started"] is True
+    idx_primary = fb_drv.queried_css.index('.planet-hit[data-planet="12468"]')
+    idx_child = fb_drv.queried_css.index('.planet-hit[data-planet="12468"] div[onclick*="clickPlanet"]')
+    assert idx_primary < idx_child
+
+    # 2. Bridge metadata carries `event_last_seen_ts` on both inject & apply paths
+    now_ts = datetime(2026, 12, 3, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    fake_ctx = SimpleNamespace(
+        event_planets={
+            "02:064:01": {
+                "is_event_planet": True,
+                "image": "/img/planet/planet_71_small.gif",
+                "is_special_rubble": False,
+                "last_seen_ts": now_ts - 120.0,
+                "last_launched_ts": 0.0,
+                "cooldown_until_ts": 0.0,
+            }
+        },
+        galaxy_debris_amounts={},
+    )
+    injected: list[dict[str, object]] = []
+    inject_event_planet_rows(fake_ctx, injected, set(), now_ts=now_ts)  # type: ignore[arg-type]
+    assert len(injected) == 1 and injected[0]["event_last_seen_ts"] == now_ts - 120.0
+    enriched_item: dict[str, object] = {"coords": "02:064:01", "has_debris": False}
+    apply_event_planet_fields_to_item(fake_ctx, enriched_item, "02:064:01")  # type: ignore[arg-type]
+    assert enriched_item["event_last_seen_ts"] == now_ts - 120.0
+
+    # 3. Fresh > stale (>3h) ordering & same-system clustering (`02:064:01/02/03/08` grouped before `02:065` & stale `02:380:04`)
+    p_home = _make_planet(101, "02:380:01", ships={"s10": 20, "s11": 50}, buildings={"b10": 10})
+    p_near_64 = _make_planet(102, "02:064:05", ships={"s10": 20, "s11": 50}, buildings={"b10": 10})
+    state_cluster = _make_state(
+        now_ts,
+        planets=(p_home, p_near_64),
+        raid_targets=(
+            # Closer to p_home (same system!), yet stale (> 3h old) -> MUST sort AFTER fresh clusters!
+            {
+                "coords": "02:380:04",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - (4.0 * 3600.0),
+                "has_debris": False,
+            },
+            # Fresh cluster in 02:064 (interleaved positions) + neighbor fresh 02:065:01
+            {
+                "coords": "02:064:08",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - 600.0,
+                "has_debris": False,
+            },
+            {
+                "coords": "02:065:01",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - 600.0,
+                "has_debris": False,
+            },
+            {
+                "coords": "02:064:01",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - 600.0,
+                "has_debris": False,
+            },
+            {
+                "coords": "02:064:03",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - 600.0,
+                "has_debris": False,
+            },
+            {
+                "coords": "02:064:02",
+                "is_event_planet": True,
+                "event_cooldown_until_ts": 0.0,
+                "event_last_seen_ts": now_ts - 600.0,
+                "has_debris": False,
+            },
+        ),
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+    )
+    cfg = StrategyConfig(allow_galaxy_scan=True, allow_raids=True, full_events_mode=True)
+    ev_acts = [a for a in plan_actions(state_cluster, config=cfg, now_ts=now_ts) if a.kind == "EVENT_FLIGHT"]
+    ordered_coords = [a.target_name.split()[0] for a in ev_acts]
+    assert ordered_coords == [
+        "02:064:01",
+        "02:064:02",
+        "02:064:03",
+        "02:064:08",
+        "02:065:01",
+        "02:380:04",
+    ]
+
+    # 4. Same-origin sticky reuse inside multi-gift system `02:064` (even when pos 14 is closer to colony 102)
+    p_low = _make_planet(201, "02:064:01", ships={"s10": 10}, buildings={"b10": 10})
+    p_high = _make_planet(202, "02:064:15", ships={"s10": 10}, buildings={"b10": 10})
+    multi_targets = (
+        {"coords": "02:064:02", "is_event_planet": True, "event_last_seen_ts": now_ts - 60.0, "has_debris": False},
+        {"coords": "02:064:08", "is_event_planet": True, "event_last_seen_ts": now_ts - 60.0, "has_debris": False},
+        {"coords": "02:064:14", "is_event_planet": True, "event_last_seen_ts": now_ts - 60.0, "has_debris": False},
+    )
+    st_sticky = _make_state(
+        now_ts,
+        planets=(p_low, p_high),
+        raid_targets=multi_targets,
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+    )
+    sticky_acts = [a for a in plan_actions(st_sticky, config=cfg, now_ts=now_ts) if a.kind == "EVENT_FLIGHT"]
+    assert [a.target_name.split()[0] for a in sticky_acts] == ["02:064:02", "02:064:08", "02:064:14"]
+    assert [a.planet_id for a in sticky_acts] == [201, 201, 201]
+
+    # When sticky origin runs out of s10 after 2 flights, target 3 cleanly falls over to colony 202
+    p_low_2 = _make_planet(201, "02:064:01", ships={"s10": 2}, buildings={"b10": 10})
+    st_fallback = _make_state(
+        now_ts,
+        planets=(p_low_2, p_high),
+        raid_targets=multi_targets,
+        raid_stats={"christmas_event": {"gifts_seen_ts": now_ts - 60.0}},
+    )
+    fb_acts = [a for a in plan_actions(st_fallback, config=cfg, now_ts=now_ts) if a.kind == "EVENT_FLIGHT"]
+    assert [a.planet_id for a in fb_acts] == [201, 201, 202]

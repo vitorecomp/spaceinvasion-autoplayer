@@ -282,11 +282,15 @@ def _maybe_record_event_planet(
     is_ev_planet = bool(raw.get("is_event_planet", False))
     if is_ev_planet and norm_coords not in seen_event_coords:
         seen_event_coords.add(norm_coords)
+        raw_seen = (
+            raw.get("event_last_seen_ts") if raw.get("event_last_seen_ts") is not None else raw.get("last_seen_ts")
+        )
         event_planet_entries.append(
             _EventPlanetEntry(
                 norm_coords=norm_coords,
                 image=catalog.safe_key(raw.get("event_planet_image") or ""),
                 cooldown_until_ts=_safe_strategy_float(raw.get("event_cooldown_until_ts"), 0.0),
+                last_seen_ts=_safe_strategy_float(raw_seen, 0.0),
             )
         )
     return is_ev_planet
