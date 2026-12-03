@@ -129,6 +129,7 @@ def _build_attack_candidate(
         undefended=undefended,
         weighted_res=weighted_res,
         priced_rph=eff_priced,
+        is_spacia=entry.slot.is_spacia,
     )
 
 

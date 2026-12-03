@@ -47,6 +47,7 @@ class _AttackCandidate:
     hold_hub_slot_cost: tuple[float, float] | None = None
     hold_open_price: str = ""
     base_score: _BasePairScore | None = None
+    is_spacia: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,10 +83,12 @@ def eval_recycle_floor_hold(
     docked_s11: int | None,
     raids_taken: int,
     low_taken: int,
+    is_spacia: bool = False,
 ) -> float:
     """Return `recycle_floor_48h` hold threshold when a raid competes with ready harvests, else `0.0`."""
     if (
         stage0_target
+        or (bool(getattr(rules, "full_events_mode", False)) and is_spacia)
         or ctx.tutorial_fight_pending
         or res_is_zero
         or rules.recycle_floor_48h <= 0.0
@@ -174,8 +177,14 @@ def _low_yield_hold_candidate(
         docked_s11=docked_s11,
         raids_taken=raids_taken,
         low_taken=low_taken,
+        is_spacia=entry.slot.is_spacia,
     )
-    if page_hold <= 0.0 and rec_hold <= 0.0:
+    hold_op = (
+        (resolve_attack_open_price_hold(state, ctx, origin, rec, ships) or "")
+        if (page_hold <= 0.0 and rec_hold <= 0.0)
+        else ""
+    )
+    if page_hold <= 0.0 and rec_hold <= 0.0 and not hold_op:
         return None
     return _AttackCandidate(
         origin,
@@ -191,6 +200,8 @@ def _low_yield_hold_candidate(
         hold_recycle_floor=rec_hold,
         weighted_res=weighted_res,
         priced_rph=priced_rph,
+        hold_open_price=hold_op,
+        is_spacia=entry.slot.is_spacia,
     )
 
 
@@ -235,6 +246,49 @@ def _check_hub_slot_hold(
     )
 
 
+def _check_capped_cargo_hold(
+    ctx: _FleetContext,
+    rules: _RaidRules,
+    entry: _AttackEntry,
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    ships: dict[str, int],
+    *,
+    plunder_pct: int,
+    stage0_target: bool,
+    hold_tut: bool,
+    total_res: int,
+    flight_s: float,
+    rph: float,
+    weighted_res: float,
+    eff_priced: float,
+) -> _AttackCandidate | None:
+    capped = rec.is_spacia or not rec.is_inactive
+    if not (
+        not stage0_target
+        and capped
+        and ctx.pools.has_attack_fleet
+        and not ctx.tutorial_fight_pending
+        and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
+        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
+    ):
+        return None
+    return _AttackCandidate(
+        origin,
+        rec,
+        total_res,
+        flight_s,
+        rph,
+        False,
+        hold_tut,
+        ships,
+        hold_cargo_floor=rules.capped_floor,
+        weighted_res=weighted_res,
+        priced_rph=eff_priced,
+        is_spacia=entry.slot.is_spacia,
+    )
+
+
 def check_attack_holds(
     state: GameState,
     ctx: _FleetContext,
@@ -259,28 +313,24 @@ def check_attack_holds(
     stage0_target: bool = False,
 ) -> _AttackCandidate | None:
     """Return a non-executable held candidate if any Stage-0, cargo-cap, page/view/fuel, or Hub cost floor triggers."""
-    capped = rec.is_spacia or not rec.is_inactive
-    if (
-        not stage0_target
-        and capped
-        and ctx.pools.has_attack_fleet
-        and not ctx.tutorial_fight_pending
-        and too_small_for_capped_target(ships, entry.report, rules.capped_floor, plunder_percent=plunder_pct)
-        and ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now) > 0
-    ):
-        return _AttackCandidate(
-            origin,
-            rec,
-            total_res,
-            flight_s,
-            rph,
-            False,
-            hold_tut,
-            ships,
-            hold_cargo_floor=rules.capped_floor,
-            weighted_res=weighted_res,
-            priced_rph=eff_priced,
-        )
+    capped_hold = _check_capped_cargo_hold(
+        ctx,
+        rules,
+        entry,
+        origin,
+        rec,
+        ships,
+        plunder_pct=plunder_pct,
+        stage0_target=stage0_target,
+        hold_tut=hold_tut,
+        total_res=total_res,
+        flight_s=flight_s,
+        rph=rph,
+        weighted_res=weighted_res,
+        eff_priced=eff_priced,
+    )
+    if capped_hold is not None:
+        return capped_hold
     held = _low_yield_hold_candidate(
         state,
         ctx,
@@ -305,22 +355,12 @@ def check_attack_holds(
     )
     if held is not None:
         return replace(held, priced_rph=eff_priced)
-    if not ctx.tutorial_fight_pending and not entry.res.is_zero():
-        if hold_op := resolve_attack_open_price_hold(state, ctx, origin, rec, ships):
-            return _AttackCandidate(
-                origin,
-                rec,
-                total_res,
-                flight_s,
-                rph,
-                False,
-                hold_tut,
-                ships,
-                weighted_res=weighted_res,
-                priced_rph=eff_priced,
-                hold_open_price=hold_op,
-            )
-    if not stage0_target and not ctx.tutorial_fight_pending and not entry.res.is_zero():
+    if (
+        not stage0_target
+        and not ctx.tutorial_fight_pending
+        and not entry.res.is_zero()
+        and not (bool(getattr(rules, "full_events_mode", False)) and entry.slot.is_spacia)
+    ):
         return _check_hub_slot_hold(
             state,
             ctx,

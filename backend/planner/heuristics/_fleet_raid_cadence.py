@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
 
 SPACIA_CADENCE_REASON: str = SPACIA_CADENCE_HOLD_TAG.removeprefix("[Hold: ").removesuffix("]")
-_RankTuple = tuple[float, float, float, float, int, str]
+_RankTuple = tuple[int, float, float, float, float, int, str]
 
 
 @dataclass(frozen=True)
@@ -64,12 +64,14 @@ def rank_raid_candidate(
     *,
     tutorial_fight: bool = False,
     net_per_tx_h: float | None = None,
+    full_events_mode: bool = False,
 ) -> _RankTuple:
     """Rank raid pairs by descending net loot per Transmitter-hour (then priced RPH, loot, speed)."""
+    ev_pri = 0 if (full_events_mode and cand.is_spacia) else 1
     if tutorial_fight:
-        return (0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, 0.0, cand.planet.planet_id, target)
+        return (ev_pri, 0.0 if cand.undefended else 1.0, cand.flight_s, -cand.rph, 0.0, cand.planet.planet_id, target)
     primary = cand.priced_rph if net_per_tx_h is None else net_per_tx_h
-    return (-primary, -cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
+    return (ev_pri, -primary, -cand.priced_rph, -cand.weighted_res, cand.flight_s, cand.planet.planet_id, target)
 
 
 def origin_has_raid_slot(
@@ -87,6 +89,11 @@ def origin_has_raid_slot(
     used_now = ctx.used_slots_for(origin) + raids_taken.get(pid, 0)
     max_p = ctx.max_slots_for(origin)
     save_res = ctx.save_res_for(origin)
+    full_ev = bool(slots.full_events_mode)
+    if used_now >= max_p - save_res:
+        return False
+    if full_ev and (cand is None or cand.is_spacia):
+        return True
     col_res = slots.col_res_by_planet.get(pid, 0)
     if used_now >= max_p - save_res - col_res:
         return False
@@ -124,6 +131,7 @@ def _pick_unlaunched_raid_pair(
     net_txh: Mapping[tuple[int, str], float],
 ) -> _AttackCandidate:
     # A fleet that is large enough once its hulls are back is shown before one that is too small.
+    full_ev = bool(slots.full_events_mode) if slots is not None else False
     best = min(
         options,
         key=lambda o: (
@@ -133,6 +141,7 @@ def _pick_unlaunched_raid_pair(
                 target,
                 tutorial_fight=tut_fight_active,
                 net_per_tx_h=net_txh.get((o.planet.planet_id, target)),
+                full_events_mode=full_ev,
             ),
         ),
     )
@@ -215,7 +224,7 @@ def apply_cand_cadence_and_net(
         page_cost_res=cad.rules.view_price_res,
         miner_spec_level=cad.miner_spec,
     )
-    if entry.slot.is_spacia and not ctx.tutorial_fight_pending:
+    if entry.slot.is_spacia and not ctx.tutorial_fight_pending and not cad.rules.full_events_mode:
         atk_24h = ctx.bash_tracker.attacks_last_24h(entry.norm_coords, timestamp=ctx.ref_now)
         if not spacia_multi_attack_supported(
             is_spacia=True,

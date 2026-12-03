@@ -85,6 +85,29 @@ COMMANDER_FLOW_SPECS: tuple[SettingSpec, ...] = (
         ),
     ),
     SettingSpec(
+        key="full_events_mode",
+        title="Full Events Mode (Complete Fleet Priority to Events)",
+        group="runtime",
+        kind="bool",
+        default=False,
+        control="checkbox",
+        bounds_label="default: off · on | off",
+        summary=(
+            "Give complete fleet slot and dispatch priority to all fleet-dependent events: weekly rotation "
+            "(Treasure Hunt, Recycle Day / Rubblefields, Spacia Attacks, Alien waves) and active special/seasonal "
+            "events (such as Christmas gifts/flights)."
+        ),
+        mechanics_help=(
+            "Dedicates fleet slots, docked hulls, spy queues, galaxy sweep priority, and Commander dispatch order "
+            "to all fleet-dependent events — weekly rotation events (Treasure Chests / Treasure Hunt, Recycle Day / "
+            "Rubblefields past the 100-clear goal, Spacia raids and re-spies, Alien attacks and probes) as well as "
+            "active special/seasonal events (such as Christmas Event rubble/Spacia/gift flights). Non-event fleet "
+            "missions wait whenever event fleets need slots. P0 hostile escapes, standing starbase saves, P1 colony "
+            "escape reserve stationing, Bash 3+extra/24h limits, safe combat (>=1.4x), no-Recycler attacks, "
+            "shot-down/lost-battle raid blocks, CAPTCHA auto-pause, and zero-Urplasma rules remain strictly enforced."
+        ),
+    ),
+    SettingSpec(
         key="fleet_direct_planet_open",
         title="Open Fleet Page Directly on Origin Planet",
         group="runtime",

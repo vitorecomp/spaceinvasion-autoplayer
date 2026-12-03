@@ -156,6 +156,29 @@ def attach_event_rubble_stats(
     prog = _compute_rubble_progress(ctx, base_rs["event_calendar"], sp_obj, now_ts=now_ts)
     base_rs["rubble_event_progress"] = prog
     base_rs["rubble_event"] = resolve_rubblefields_event_state(base_rs, ctx.strategy_config, now_ts=now_ts)
+    from backend.runtime.bridge._christmas_state import load_christmas_event_meta
+
+    xmas = load_christmas_event_meta(ctx, now_ts=now_ts)
+    raw_gom = xmas.get("gift_o_mat")
+    gom: Mapping[str, object] = raw_gom if isinstance(raw_gom, Mapping) else {}
+    raw_th = xmas.get("treasure_hunt")
+    th: Mapping[str, object] = raw_th if isinstance(raw_th, Mapping) else {}
+    xmas_has_signal = bool(
+        coerce_finite_float(xmas.get("gifts_seen_ts"), 0.0) > 0.0
+        or coerce_finite_float(xmas.get("shop_last_seen_ts"), 0.0) > 0.0
+        or coerce_int(th.get("weekly_max"), 0) > 0
+        or str(gom.get("state") or "").strip().lower() in ("running", "ready", "idle")
+    )
+    if xmas_has_signal:
+        base_rs["christmas_event"] = {
+            "gifts_seen_ts": xmas.get("gifts_seen_ts", 0.0),
+            "shop_last_seen_ts": xmas.get("shop_last_seen_ts", 0.0),
+            "gift_o_mat": {"state": gom.get("state", "unknown")},
+            "treasure_hunt": {
+                "weekly_max": th.get("weekly_max", 0),
+                "weekly_collected": th.get("weekly_collected", 0),
+            },
+        }
     if "page_cost_economics" not in base_rs:
         base_rs["page_cost_economics"] = default_page_cost_economics()
     if "open_price_economics" not in base_rs:

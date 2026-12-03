@@ -253,7 +253,9 @@ def _finalize_fleet_and_attack_actions(
             now_ts=now_ts,
         )
     actions = hold_hostile_locked_fleet_actions(state_for_plan, actions, now_ts=now_ts)
-    actions.sort(key=lambda a: fleet_action_sort_key(a, state=state_for_plan))
+    actions.sort(
+        key=lambda a: fleet_action_sort_key(a, state=state_for_plan, full_events_mode=bool(cfg.full_events_mode))
+    )
     out = attach_save_cargo_reserves_with_research(
         state,
         attach_action_etas(state, dedupe_actions(actions)),
@@ -382,7 +384,9 @@ def plan_actions(
             now_ts=now_ts,
         )
         plan = hold_hostile_locked_fleet_actions(state_for_plan, plan, now_ts=now_ts)
-        plan.sort(key=lambda a: plan_band_sort_key(a, state=state_for_plan))
+        plan.sort(
+            key=lambda a: plan_band_sort_key(a, state=state_for_plan, full_events_mode=bool(cfg.full_events_mode))
+        )
         acts = attach_action_etas(state, dedupe_actions(plan))
         out = attach_save_cargo_reserves_with_research(
             state, acts, cfg, planned_research_rows=planned_research_rows, extra_reserves=extra_reserves, now_ts=now_ts

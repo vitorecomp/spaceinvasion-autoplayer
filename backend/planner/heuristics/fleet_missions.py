@@ -25,9 +25,9 @@ from backend.planner.heuristics._fleet_helper_builds import (
 )
 from backend.planner.heuristics._fleet_mission_tiers import gate_harvest_tier, plan_pre_harvest_tiers
 from backend.planner.heuristics._fleet_scan_plan import _plan_tutorial_recycle_result
-from backend.planner.heuristics._fleet_slots import (
-    _apply_strict_spy_slot_gating,
-    _spy_demand_planet_ids,
+from backend.planner.heuristics._fleet_slots import _spy_demand_planet_ids
+from backend.planner.heuristics._fleet_spy_hygiene import (
+    apply_strict_spy_slot_gating as _apply_strict_spy_slot_gating,
 )
 from backend.planner.heuristics._fleet_targets import _collect_target_candidates
 from backend.planner.heuristics._types import PlannedAction
@@ -62,7 +62,13 @@ def _plan_combat_and_raid_actions(
         res_spy_cfg = max(0, _safe_strategy_int(getattr(cfg, "reserved_spy_slots", 1), 1))
         spy_only_res = bool(getattr(cfg, "spy_reserved_slots_only", False))
         colony_spy_actions, spy_actions = _apply_strict_spy_slot_gating(
-            ctx, res_spy_cfg, spy_only_res, scanned.colony_spy_actions, scanned.spy_actions
+            ctx,
+            res_spy_cfg,
+            spy_only_res,
+            scanned.colony_spy_actions,
+            scanned.spy_actions,
+            full_events_mode=bool(getattr(cfg, "full_events_mode", False)),
+            cfg=cfg,
         )
         all_spy_planet_ids = _spy_demand_planet_ids(cfg, spy_actions, colony_spy_actions)
         primary_entries, stage0_entries = partition_stage0_entries(state, cfg, ctx, scanned.attack_entries)

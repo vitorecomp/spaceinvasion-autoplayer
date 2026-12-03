@@ -720,6 +720,7 @@ export interface StrategyConfigData {
   quiet_hours_galaxy_hit_budget?: number;
   gate_probation_minutes?: number;
   full_boost_enabled?: boolean;
+  full_events_mode?: boolean;
   hot_planet_solar_temp_threshold?: number;
   min_free_fields_warning?: number;
   min_colony_fields?: number;
@@ -4360,6 +4361,15 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
           "defaultValue": false
         },
         {
+          "key": "full_events_mode",
+          "id": "cfg-full_events_mode",
+          "title": "Full Events Mode (Complete Fleet Priority to Events)",
+          "boundsLabel": "default: off · on | off",
+          "description": "Dedicates fleet slots, docked hulls, spy queues, galaxy sweep priority, and Commander dispatch order to all fleet-dependent events — weekly rotation events (Treasure Chests / Treasure Hunt, Recycle Day / Rubblefields past the 100-clear goal, Spacia raids and re-spies, Alien attacks and probes) as well as active special/seasonal events (such as Christmas Event rubble/Spacia/gift flights). Non-event fleet missions wait whenever event fleets need slots. P0 hostile escapes, standing starbase saves, P1 colony escape reserve stationing, Bash 3+extra/24h limits, safe combat (>=1.4x), no-Recycler attacks, shot-down/lost-battle raid blocks, CAPTCHA auto-pause, and zero-Urplasma rules remain strictly enforced.",
+          "control": "checkbox",
+          "defaultValue": false
+        },
+        {
           "key": "fleet_direct_planet_open",
           "id": "cfg-fleet_direct_planet_open",
           "title": "Open Fleet Page Directly on Origin Planet",
@@ -4870,6 +4880,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "quiet_hours_galaxy_hit_budget",
     "gate_probation_minutes",
     "full_boost_enabled",
+    "full_events_mode",
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",
@@ -4949,6 +4960,7 @@ export const GENERATED_SETTINGS_SCHEMA: SettingsSchemaPayload = {
     "starbase_standing_save_enabled",
     "operator_alerts_enabled",
     "full_boost_enabled",
+    "full_events_mode",
     "fleet_direct_planet_open",
     "space_pass_status_enabled",
     "space_pass_auto_claim",

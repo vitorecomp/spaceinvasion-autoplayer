@@ -211,6 +211,7 @@ class StrategyConfig:
     quiet_hours_galaxy_hit_budget: int = 300
     gate_probation_minutes: int = 45
     full_boost_enabled: bool = False
+    full_events_mode: bool = False
     hot_planet_solar_temp_threshold: int = 40
     min_free_fields_warning: int = 20
     min_colony_fields: int = 300

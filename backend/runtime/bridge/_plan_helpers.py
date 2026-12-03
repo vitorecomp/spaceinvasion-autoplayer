@@ -9,14 +9,12 @@ import math
 import time
 
 from backend.core import catalog as game_data
-from backend.core.action_priority import (
-    extract_yardstick_r_hi_floor,
-    is_own_planet_high_value_recycle,
-)
+from backend.core.action_priority import extract_yardstick_r_hi_floor, is_own_planet_high_value_recycle
 from backend.core.catch_up_value import is_blast_furnace_on_throttle
 from backend.core.colony_escape_reserve import is_p1_colony_escape_reserve_station
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
+from backend.core.full_events import full_events_sort_override
 from backend.core.hostile_alerts import pick_escape_destination, plan_ready_escape_targets
 from backend.core.hub_drain import is_hub_surplus_recycler_station
 from backend.core.hub_slot_pricing import p2_value_sort_key, priced_action_rph
@@ -35,12 +33,7 @@ from backend.planner.heuristics import (
 from backend.planner.storage_truth import STORAGE_TRUTH_REASON_PREFIX
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._escape_fuel_runtime import plan_hostile_escape_preview
-from backend.runtime.bridge._helpers import (
-    BRIDGE_RUNTIME_ERRORS,
-    safe_api_float,
-    safe_api_int,
-    sanitize_json_dict,
-)
+from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, safe_api_float, safe_api_int, sanitize_json_dict
 
 _LOGGER = logging.getLogger(__name__)
 _PRIO_RANK: dict[str, int] = {"P0": 0, "P1": 1, "P2": 2, "P3": 3}
@@ -339,7 +332,9 @@ def hybrid_action_subrank(
     return (0, 0)
 
 
-def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedAction]) -> list[PlannedAction]:
+def dedupe_and_sort_hybrid_actions(
+    state: GameState, combined: list[PlannedAction], *, full_events_mode: bool = False
+) -> list[PlannedAction]:
     """Sort combined hybrid AI/fleet/throttle actions, deduplicate, and attach ETAs."""
     rs = state.raid_stats
     kinds_v = ("RECYCLE", "STATION", "ATTACK", "TRANSPORT")
@@ -347,11 +342,15 @@ def dedupe_and_sort_hybrid_actions(state: GameState, combined: list[PlannedActio
     apply_fleet_slot_or_priority_resort(
         combined,
         key=lambda a: (
-            _PRIO_RANK.get(a.priority, 9),
-            -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
-            hybrid_action_subrank(
-                a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind in kinds_v else None
-            ),
+            ov
+            if (full_events_mode and (ov := full_events_sort_override(a, state=state)) is not None)
+            else (
+                _PRIO_RANK.get(a.priority, 9),
+                -1 if a.kind == "ALERT_HOSTILE" else (0 if a.executable_now else 1),
+                hybrid_action_subrank(
+                    a, state=state, recycle_floor_rph=floors.get(a.planet_id) if a.kind in kinds_v else None
+                ),
+            )
         ),
     )
     deduped: list[PlannedAction] = []

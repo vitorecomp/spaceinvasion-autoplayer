@@ -71,6 +71,7 @@ class _RaidRules:
     resource_weights: Mapping[str, float] | None = None
     home_galaxy: int = 1
     inactive_raid_stage: str = "off"
+    full_events_mode: bool = False
 
 
 def _raid_cargo_room(state: GameState, ctx: _FleetContext) -> int:
@@ -108,4 +109,5 @@ def _raid_rules(
         resource_weights=resource_weights,
         home_galaxy=resolve_home_galaxy(state),
         inactive_raid_stage=str(getattr(cfg, "inactive_raid_stage", "off") or "off").strip().lower(),
+        full_events_mode=bool(getattr(cfg, "full_events_mode", False)),
     )

@@ -31,7 +31,7 @@ from backend.planner.heuristics._fleet_raid_prep import (
 if TYPE_CHECKING:
     from backend.planner.heuristics._fleet_slots import _SlotReservations
 
-_RankKey = tuple[float, float, float, float, int, str]
+_RankKey = tuple[int, float, float, float, float, int, str]
 
 
 @dataclass(frozen=True)
@@ -57,6 +57,7 @@ class _BasePairScore:
     large: bool
     undefended: bool
     open_price_hold: str = ""
+    is_spacia: bool = False
 
 
 def _best_tier_fleet_fast(
@@ -281,18 +282,24 @@ def select_best_open_raid(
         if not items:
             continue
         om = origins[origin_id]
+        full_ev = bool(slots.full_events_mode) if slots is not None else False
         if slots is not None:
             used_now = om.used_slots + raids_taken.get(origin_id, 0)
             col_r = slots.col_res_by_planet.get(origin_id, 0)
-            if used_now >= om.max_slots - om.save_res - col_r:
+            if used_now >= om.max_slots - om.save_res:
                 items.clear()
                 continue
-            normal_ok = used_now < om.max_slots - normal_res_by_pid[origin_id]
+            non_ev_col_ok = used_now < om.max_slots - om.save_res - col_r
+            if not full_ev and not non_ev_col_ok:
+                items.clear()
+                continue
+            normal_ok = non_ev_col_ok and used_now < om.max_slots - normal_res_by_pid[origin_id]
             rem_low = (
                 slots.free_low_slots(ctx, om.planet, dispatched_low=low_taken.get(origin_id, 0)) if normal_ok else None
             )
             low_blocked = rem_low is not None and rem_low <= 0
         else:
+            non_ev_col_ok = True
             normal_ok = True
             low_blocked = False
         idx = cursors[origin_id]
@@ -302,17 +309,23 @@ def select_best_open_raid(
             if target in chosen:
                 idx += 1
                 continue
-            if not cand.large:
-                if not normal_ok:
+            if not (full_ev and cand.is_spacia):
+                if not non_ev_col_ok:
                     idx += 1
                     continue
-                if (
-                    low_blocked
-                    and slots is not None
-                    and slots.is_low_value_for(om.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=False)
-                ):
-                    idx += 1
-                    continue
+                if not cand.large:
+                    if not normal_ok:
+                        idx += 1
+                        continue
+                    if (
+                        low_blocked
+                        and slots is not None
+                        and slots.is_low_value_for(
+                            om.planet, kind="ATTACK", priority="P2", rph=cand.rph, is_priority=False
+                        )
+                    ):
+                        idx += 1
+                        continue
             cursors[origin_id] = idx
             cand_key = (rk, origin_id)
             if best_key is None or cand_key < best_key:
@@ -376,4 +389,5 @@ def build_attack_candidate_fast(
         hold_hub_slot_cost=hold_hub_slot_cost,
         hold_open_price=hold_open_price,
         base_score=base,
+        is_spacia=base.is_spacia,
     )

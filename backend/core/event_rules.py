@@ -163,11 +163,13 @@ def resolve_rubblefields_event_state(
     rs = rs_obj if isinstance(rs_obj, Mapping) else {}
     cal_enabled = bool(getattr(config, "event_calendar_enabled", True)) if config is not None else True
     rub_enabled = bool(getattr(config, "rubble_event_enabled", True)) if config is not None else True
+    full_events = bool(getattr(config, "full_events_mode", False)) if config is not None else False
     bypass_low = bool(getattr(config, "rubble_event_bypass_low_cap", True)) if config is not None else True
     max_conc = max(0, coerce_int(getattr(config, "rubble_event_max_concurrent_slots", 0), 0)) if config else 0
 
     cal_info = active_event_from_calendar(rs.get("event_calendar"), now_ts=now_ts)
     is_rubble_week = bool(cal_enabled and rub_enabled and cal_info.get("slug") == EVENT_RUBBLEFIELDS)
+    full_events_override = bool(full_events and is_rubble_week)
 
     sp_status = rs.get("space_pass_status")
     sp_read_ts = coerce_finite_float(sp_status.get("read_ts"), 0.0) if isinstance(sp_status, Mapping) else 0.0
@@ -185,14 +187,15 @@ def resolve_rubblefields_event_state(
     else:
         effective_done = min(goal, max(sp_done, report_count_window))
     remaining = max(0, goal - effective_done) if not sp_claimed else 0
-    active = bool(is_rubble_week and not sp_claimed and remaining > 0)
+    active = bool(is_rubble_week and (full_events_override or (not sp_claimed and remaining > 0)))
     return {
         "calendar_enabled": cal_enabled,
         "enabled": rub_enabled,
         "event_active": is_rubble_week,
         "active": active,
-        "bypass_low_cap": bypass_low,
-        "max_concurrent_slots": max_conc,
+        "full_events_override": full_events_override,
+        "bypass_low_cap": True if full_events_override else bypass_low,
+        "max_concurrent_slots": 0 if full_events_override else max_conc,
         "space_pass_done": sp_done,
         "clears_since_space_pass_read": report_count_since_sp,
         "clears_in_window": report_count_window,
