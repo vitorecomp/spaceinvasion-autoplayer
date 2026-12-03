@@ -2,31 +2,23 @@
 
 from __future__ import annotations
 
-import contextlib
-from dataclasses import dataclass
-import json
-import re
-
-from selenium.webdriver.common.by import By
-
 from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
-from backend.parsing.galaxy import parse_galaxy_system_html
 from backend.session.client._galaxy_dom import GalaxyDomOps
+from backend.session.client._galaxy_event_dom import (
+    EventDomSnapshot,
+    html_has_fresh_system_json,
+    inspect_event_dom_snapshot,
+)
 from backend.session.client._galaxy_spy import (
     StepGalaxyFn,
     _click_planet_dot,
     _ensure_2d_system_ready,
     _type_input_native,
 )
-from backend.session.client._galaxy_spy_poll import (
-    _read_planet_slots,
-    _read_visible_error,
-    first_displayed,
-    read_visible_text,
-)
+from backend.session.client._galaxy_spy_poll import first_displayed
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -39,95 +31,7 @@ from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
 from backend.session.limiter import RateLimitError
 
-_INT_RE = re.compile(r"\d[\d.,]*")
-_EVENT_IMG_RE = re.compile(r"/img/planet/planet_7\d+_small\.gif", re.IGNORECASE)
 _LAUNCH_BTN_CSS = "#flight-event span.fa-space-shuttle, #flight-event [onclick*=\"startFlight('event'\"]"
-
-
-@dataclass(frozen=True)
-class _EventDomSnapshot:
-    slots: tuple[int, int] | None
-    ships: int | None
-    event_visible: bool
-    ms_visible: bool
-    ms2_visible: bool
-    target_coords_text: str
-
-
-def _read_event_ships(driver: WebDriverLike) -> int | None:
-    try:
-        els = driver.find_elements(By.CSS_SELECTOR, "#flight-event-ships")
-    except SELENIUM_NAV_ERRORS:
-        return None
-    for el in els:
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            m = _INT_RE.search(str(el.text or ""))
-            if m:
-                digits = re.sub(r"[^\d]", "", m.group(0))
-                if digits:
-                    return int(digits)
-    return None
-
-
-def _read_event_label(driver: WebDriverLike) -> str:
-    for css in ("#flight-event span.fa-space-shuttle", "#flight-event"):
-        el = first_displayed(driver, css)
-        if el is None:
-            continue
-        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-            title = str(el.get_attribute("title") or el.get_attribute("data-original-title") or "").strip()
-            if title:
-                return title
-    txt = read_visible_text(driver, "#flight-event")
-    return txt.splitlines()[0].strip()[:80] if txt else ""
-
-
-def _read_slot_event_meta(
-    driver: WebDriverLike, html: str, *, galaxy: int, system: int, position: int
-) -> tuple[bool, bool]:
-    """Return `(json_present, is_event_planet)` for `position` from `#json-element` or parsed HTML."""
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS, ValueError, TypeError):
-        for el in driver.find_elements(By.CSS_SELECTOR, "#json-element"):
-            raw = str(el.get_attribute("value") or el.text or "").strip()
-            if not raw.startswith("{"):
-                continue
-            parsed = json.loads(raw)
-            planets = parsed.get("planets") if isinstance(parsed, dict) else None
-            if not isinstance(planets, dict):
-                continue
-            row = planets.get(str(position))
-            if not isinstance(row, dict):
-                row = next(
-                    (
-                        item
-                        for item in planets.values()
-                        if isinstance(item, dict) and coerce_int(item.get("position"), 0) == position
-                    ),
-                    None,
-                )
-            if isinstance(row, dict):
-                img = str(row.get("image") or row.get("img") or "")
-                is_ev = bool(row.get("isEventPlanet") or row.get("is_event_planet") or _EVENT_IMG_RE.search(img))
-                return True, is_ev
-            return True, False
-    if html:
-        with contextlib.suppress(ValueError, TypeError, KeyError, AttributeError):
-            slots = parse_galaxy_system_html(html, galaxy=galaxy, system=system)
-            if slots:
-                matched = next((s for s in slots if s.position == position), None)
-                return True, bool(matched is not None and matched.is_event_planet)
-    return False, False
-
-
-def _capture_event_dom_snapshot(driver: WebDriverLike) -> _EventDomSnapshot:
-    return _EventDomSnapshot(
-        slots=_read_planet_slots(driver),
-        ships=_read_event_ships(driver),
-        event_visible=first_displayed(driver, "#flight-event") is not None,
-        ms_visible=first_displayed(driver, "#message-fleetstart, #message-fleetstart-mobile") is not None,
-        ms2_visible=first_displayed(driver, "#message-fleetstart-2, #message-fleetstart-2-mobile") is not None,
-        target_coords_text=read_visible_text(driver, "#target-coords, #target-coords-mobile"),
-    )
 
 
 def _poll_event_dom_outcome(
@@ -135,20 +39,19 @@ def _poll_event_dom_outcome(
     guards: PageGuardChecker,
     *,
     timeout_s: float,
-    before: _EventDomSnapshot,
+    before: EventDomSnapshot,
     qty: int,
 ) -> dict[str, object]:
     def _step() -> tuple[bool, dict[str, object] | None]:
-        if first_displayed(driver, "#pageview-error") is not None and read_visible_text(driver, "#pageview-amount"):
+        after = inspect_event_dom_snapshot(driver)
+        if after.pageview_throttled:
             guards.check_page_guards(driver.page_source or "")
             raise RateLimitError(
                 "SpaceInvasion 2D Galaxy AJAX per-minute page-view throttle hit.",
                 server_throttle=True,
             )
-        err_text = _read_visible_error(driver)
-        if err_text:
-            return True, {"supported": True, "submitted": True, "started": False, "error": err_text}
-        after = _capture_event_dom_snapshot(driver)
+        if after.error_text:
+            return True, {"supported": True, "submitted": True, "started": False, "error": after.error_text}
         slots_inc = before.slots is not None and after.slots is not None and after.slots[0] > before.slots[0]
         ships_dec = before.ships is not None and after.ships is not None and after.ships < before.ships
         banner_ok = (after.ms_visible and (not before.ms_visible or slots_inc or ships_dec)) or (
@@ -237,7 +140,7 @@ def _precheck_event_bar(
             "target_gone": target_gone,
             "target_still_event_planet": still_ev,
             "error": msg,
-            "html": driver.page_source or html,
+            "html": (html or (driver.page_source or "")) if target_gone else (driver.page_source or html),
             "galaxy": actual_gal,
             "system": actual_sys,
         }
@@ -245,8 +148,10 @@ def _precheck_event_bar(
             out["remaining_probes"] = rem
         return out
 
-    json_ok, is_ev_slot = _read_slot_event_meta(driver, html, galaxy=actual_gal, system=actual_sys, position=position)
-    if json_ok and not is_ev_slot:
+    pre_snap = inspect_event_dom_snapshot(
+        driver, position=position, include_meta=True, html=html, galaxy=actual_gal, system=actual_sys
+    )
+    if pre_snap.json_present and not pre_snap.is_event_planet:
         return (
             None,
             "",
@@ -257,21 +162,21 @@ def _precheck_event_bar(
             ),
         )
     if expected_origin_coords:
-        shown = normalize_coords(read_visible_text(driver, "#planet-coords"))
+        shown = normalize_coords(pre_snap.origin_coords)
         exp_norm = normalize_coords(expected_origin_coords)
         if shown and exp_norm and shown != exp_norm:
             return None, "", _fail(f"2D Galaxy active colony [{shown}] differs from requested [{exp_norm}]")
-    gal_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-gal")
-    sun_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-sun")
-    if (gal_inps and coerce_int(gal_inps[0].get_attribute("value"), -1) != actual_gal) or (
-        sun_inps and coerce_int(sun_inps[0].get_attribute("value"), -1) != actual_sys
+    if (pre_snap.fa_gal is not None and pre_snap.fa_gal != actual_gal) or (
+        pre_snap.fa_sun is not None and pre_snap.fa_sun != actual_sys
     ):
         return None, "", _fail(f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}")
-    if not _click_planet_dot(driver, position):
+    if not _click_planet_dot(driver, position, planet_id=pre_snap.planet_id):
         return None, "", _fail(f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable")
-    if first_displayed(driver, "#flight-event") is None:
-        return None, "", _fail("2D Galaxy #flight-event bar hidden or unavailable", still_ev=is_ev_slot)
-    ships_before = _read_event_ships(driver)
+
+    bar_snap = inspect_event_dom_snapshot(driver, include_meta=True)
+    if not bar_snap.event_visible:
+        return None, "", _fail("2D Galaxy #flight-event bar hidden or unavailable", still_ev=pre_snap.is_event_planet)
+    ships_before = bar_snap.ships
     if ships_before is not None and ships_before < quantity:
         return (
             None,
@@ -281,7 +186,7 @@ def _precheck_event_bar(
                 rem=ships_before,
             ),
         )
-    event_label = _read_event_label(driver)
+    event_label = bar_snap.event_label
     qty_el = first_displayed(driver, "#fleet-event")
     launch_btn = first_displayed(driver, _LAUNCH_BTN_CSS)
     if qty_el is None or not qty_el.is_enabled() or launch_btn is None:
@@ -345,8 +250,9 @@ def dispatch_galaxy_event_via_ui(
             "system": actual_sys,
         }
 
-    dom.sync_galaxy_json_textarea()
-    html = driver.page_source or html
+    if not html_has_fresh_system_json(html, actual_gal, actual_sys):
+        dom.sync_galaxy_json_textarea()
+        html = driver.page_source or html
     launch_btn, event_label, pre_res = _precheck_event_bar(
         driver,
         actual_gal=actual_gal,
@@ -360,7 +266,7 @@ def dispatch_galaxy_event_via_ui(
     if pre_res is not None or launch_btn is None:
         return pre_res or {}
 
-    before_snap = _capture_event_dom_snapshot(driver)
+    before_snap = inspect_event_dom_snapshot(driver)
     state.pace(priority=priority)
     frames.switch_frame("F_Hauptframe")
     try:
@@ -384,15 +290,15 @@ def dispatch_galaxy_event_via_ui(
     dom.sync_galaxy_json_textarea()
     post_html = driver.page_source or html
     guards.check_page_guards(post_html)
-    json_ok, still_ev = _read_slot_event_meta(
-        driver, post_html, galaxy=actual_gal, system=actual_sys, position=position
+    post_snap = inspect_event_dom_snapshot(
+        driver, position=position, html=post_html, galaxy=actual_gal, system=actual_sys
     )
     outcome["html"] = post_html
     outcome["galaxy"] = actual_gal
     outcome["system"] = actual_sys
     outcome["event_label"] = event_label
     outcome["target_gone"] = False
-    outcome["target_still_event_planet"] = still_ev if json_ok else True
+    outcome["target_still_event_planet"] = post_snap.is_event_planet if post_snap.json_present else True
     return outcome
 
 
