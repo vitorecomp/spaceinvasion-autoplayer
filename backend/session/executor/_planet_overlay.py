@@ -215,6 +215,12 @@ def switch_planet_with_single_retry(
         retry_src = (
             html_1 if (html_1 and has_switch_dom) else (_read_live_page_source_safe(client, page_html) or page_html)
         )
+        if (
+            verify_page_planet_id(state, menu_action, retry_src) == planet_id
+            and not find_newplanet_switch_target(retry_src, planet_id)[0]
+        ):
+            record_observed_planet(ctx, planet_id, confirmed=True)
+            return retry_src
         ctx.last_planet_switch_attempts = 2
         switched_2, html_2 = select_fn(ctx, client, planet_id, html=retry_src, require_confirm=True, max_attempts=1)
         verified_2 = verify_page_planet_id(state, menu_action, html_2 or "")
