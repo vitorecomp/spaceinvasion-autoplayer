@@ -51,7 +51,7 @@ def _plan_combat_and_raid_actions(
     """Plan Galaxy exploration sweep, Spy probe scouting, Space Rubble recycling, and scored Attack targets."""
     if state.tutorial is not None and state.tutorial.can_complete:
         return []
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         if (
             ctx := _build_fleet_context(
                 state, active, cfg, scanned_systems=scanned_systems, now_ts=now_ts, raid_stats=raid_stats

@@ -227,7 +227,7 @@ def plan_hub_raid_s3_stationing(
     rem_end_h = resolve_remaining_end_hours(state, cfg, now_ts=ref_now)
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         return _plan_hub_raid_s3_inner(
             state,
             cfg,

@@ -156,7 +156,7 @@ def plan_fleet_and_attack_actions(
     if active is None:
         return []
 
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         actions = init_fleet_escape_and_save(state_for_plan, active, cfg, existing_plan, now_ts)
         raid_cargo_acts = plan_raid_cargo_actions(
             state_for_plan,
@@ -323,7 +323,7 @@ def plan_actions(
     warn_ratio = _resolve_storage_warn_ratio(cfg, storage_warn_ratio)
     state_for_plan = replace(state, raid_stats=dict(raid_stats)) if isinstance(raid_stats, Mapping) else state
 
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
         plan, planets_to_check = _build_pre_throttle_plan(
             state_for_plan,
             warn_ratio=warn_ratio,

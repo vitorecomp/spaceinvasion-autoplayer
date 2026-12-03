@@ -124,6 +124,8 @@ def check_yellow_attack_view_price_abort_msg(
     now_ts: float,
 ) -> str | None:
     """Return a hold message when a yellow player 1-hit ATTACK falls below `view_price_res(h)`."""
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return None
     is_yellow, exp_loot = lookup_yellow_target_expected_loot(ctx, state, planned, norm_target)
     if not is_yellow:
         return None

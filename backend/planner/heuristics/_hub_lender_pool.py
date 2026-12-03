@@ -188,7 +188,7 @@ def hub_loan_locked_resources(
 
 def hub_loan_min_cargo_by_page_cost(state: GameState, cfg: StrategyConfig) -> int:
     """Return minimum loan cargo resource sum required by `est_pages['TRANSPORT'] * page_price_res`."""
-    if not bool(getattr(cfg, "flight_page_cost_enabled", True)):
+    if bool(getattr(cfg, "full_boost_enabled", False)) or not bool(getattr(cfg, "flight_page_cost_enabled", True)):
         return 0
     econ = extract_page_cost_economics(state)
     price = max(0.0, _safe_strategy_float(econ.get("page_price_res"), DEFAULT_PAGE_PRICE_RES))

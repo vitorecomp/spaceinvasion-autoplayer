@@ -86,7 +86,10 @@ def _get_or_build_raid_cache(
     origins_meta = {planet.planet_id: build_origin_meta(state, ctx, planet) for planet, _ships in origins}
     targets_meta = build_eligible_targets(cfg, ctx, rules, tbl, list(entry_of.values()))
     op_ctx = build_open_price_fast_context(
-        state, ctx, night_pricing=bool(getattr(cfg, "open_price_night_pricing", False))
+        state,
+        ctx,
+        night_pricing=bool(getattr(cfg, "open_price_night_pricing", False)),
+        full_boost=bool(getattr(cfg, "full_boost_enabled", False)),
     )
     cache = _RaidPlanCache(
         entries_ref=attack_entries,
@@ -267,7 +270,10 @@ def plan_raid_pairs(
     raids_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_used_slots or {}).items()}
     low_taken: dict[int, int] = {pid: max(0, int(cnt)) for pid, cnt in (extra_low_taken or {}).items()}
     eligible_keys = list(cache.targets)
-    with open_price_night_pricing_scope(bool(getattr(cfg, "open_price_night_pricing", False))):
+    with open_price_night_pricing_scope(
+        bool(getattr(cfg, "open_price_night_pricing", False)),
+        full_boost=bool(getattr(cfg, "full_boost_enabled", False)),
+    ):
         with_all_hulls = {
             pid: _score_origin_targets(
                 cache,

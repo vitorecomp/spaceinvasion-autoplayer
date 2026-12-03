@@ -339,6 +339,8 @@ def check_fleet_open_price_abort_msg(
     now_ts: float | None = None,
 ) -> str | None:
     """Return an abort string before `internalFleet` when `open_price` rejects `planned`."""
+    if bool(ctx.strategy_config.full_boost_enabled):
+        return None
     if planned.kind.upper() not in _PREFLIGHT_GATED_KINDS:
         return None
     is_auto = is_commander_automation_request()
@@ -350,7 +352,10 @@ def check_fleet_open_price_abort_msg(
     )
     eff_now = time.time() if now_ts is None else float(now_ts)
     eff_state = _preflight_state(ctx, state)
-    with open_price_night_pricing_scope(bool(ctx.strategy_config.open_price_night_pricing)):
+    with open_price_night_pricing_scope(
+        bool(ctx.strategy_config.open_price_night_pricing),
+        full_boost=bool(ctx.strategy_config.full_boost_enabled),
+    ):
         if is_open_price_exempt(eff_planned, state=eff_state, cmd=eff_cmd, now_ts=eff_now):
             return None
         if has_open_price_hold_marker(eff_planned.reason):
