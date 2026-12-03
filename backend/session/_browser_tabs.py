@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import random
 import time
@@ -38,6 +39,13 @@ def _element_if_visible(driver: Any, by: Any, selector: str) -> Any:
 
 def _is_portal_authenticated(driver: Any) -> bool:
     """Detect whether the BitMeUp portal or in-game view is authenticated."""
+    if (
+        _element_if_visible(driver, By.ID, "bitmeup-login") is not None
+        or _element_if_visible(driver, By.ID, "bitmeup.login.email") is not None
+        or _element_if_visible(driver, By.ID, "bitmeup.login.password") is not None
+    ):
+        return False
+
     try:
         has_shell_state = bool(
             driver.execute_script(
@@ -51,17 +59,7 @@ def _is_portal_authenticated(driver: Any) -> bool:
         return True
     if _element_if_visible(driver, By.ID, "sip-tab-universe") is not None:
         return True
-    if _element_if_visible(driver, By.ID, "F_Hauptframe") is not None:
-        return True
-
-    try:
-        current_url = (driver.current_url or "").lower()
-    except BROWSER_DOM_ERRORS:
-        current_url = ""
-    if "spaceinvasion.bitmeup.com" in current_url and "sid=" in current_url:
-        if _element_if_visible(driver, By.ID, "bitmeup-login") is None:
-            return True
-    return False
+    return _element_if_visible(driver, By.ID, "F_Hauptframe") is not None
 
 
 def is_in_game_tab(driver: Any) -> bool:
@@ -182,11 +180,26 @@ def _select_spaceinvasion_tab(driver: Any, *, allow_new_tab: bool = True) -> Non
                     _LOGGER.debug("Failed opening fresh tab: %s", exc)
 
 
+def _reset_default_content(driver: Any) -> None:
+    switch_to = getattr(driver, "switch_to", None)
+    default_fn = getattr(switch_to, "default_content", None)
+    if callable(default_fn):
+        with contextlib.suppress(*BROWSER_DOM_ERRORS):
+            default_fn()
+
+
+def _wipe_browser_cookies(driver: Any) -> None:
+    with contextlib.suppress(*BROWSER_DOM_ERRORS, AttributeError, TypeError):
+        driver.delete_all_cookies()
+
+
 __all__ = [
     "_element_if_visible",
     "_is_portal_authenticated",
+    "_reset_default_content",
     "_select_spaceinvasion_tab",
     "_type_naturally",
+    "_wipe_browser_cookies",
     "find_and_switch_game_tab",
     "is_in_game_tab",
 ]
