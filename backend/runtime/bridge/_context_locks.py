@@ -195,14 +195,32 @@ def configure_page_limiter_from_config(page_limiter: PageViewLimiter, cfg: Strat
     page_limiter.configure(max_views_per_minute=limit, min_delay_range=delay_range, reserved_interactive_views=reserve)
 
 
+class _ActionDelayExecutor(Protocol):
+    action_delay_range: tuple[float, float]
+
+
+class _ExecutorDelayContext(Protocol):
+    @property
+    def strategy_config(self) -> StrategyConfig: ...
+
+    @property
+    def live_executor(self) -> _ActionDelayExecutor | None: ...
+
+    @property
+    def dry_executor(self) -> _ActionDelayExecutor | None: ...
+
+
 def resolve_executor_action_delay_range(cfg: StrategyConfig) -> tuple[float, float]:
     """Return `(0.0, 0.0)` under Full Boost, restoring `(0.4, 0.9)` otherwise."""
     return (0.0, 0.0) if bool(cfg.full_boost_enabled) else DEFAULT_EXECUTOR_ACTION_DELAY_RANGE
 
 
-def sync_executor_action_delay_range(ctx: object, *, force: bool = False) -> None:
+def sync_executor_action_delay_range(ctx: _ExecutorDelayContext, *, force: bool = False) -> None:
     """Propagate Full Boost zero action delay (or default `(0.4, 0.9)`) to live and dry executors."""
-    cfg = getattr(ctx, "strategy_config", None)
+    try:
+        cfg = ctx.strategy_config
+    except AttributeError:
+        return
     if not isinstance(cfg, StrategyConfig):
         return
     cur_boost = bool(cfg.full_boost_enabled)
@@ -216,10 +234,18 @@ def sync_executor_action_delay_range(ctx: object, *, force: bool = False) -> Non
     if not force and prev_boost is None and not cur_boost:
         return
     delay_range = resolve_executor_action_delay_range(cfg)
-    for attr in ("live_executor", "dry_executor"):
-        executor = getattr(ctx, attr, None)
-        if executor is not None:
-            executor.action_delay_range = delay_range
+    try:
+        live_exec = ctx.live_executor
+    except AttributeError:
+        live_exec = None
+    if live_exec is not None:
+        live_exec.action_delay_range = delay_range
+    try:
+        dry_exec = ctx.dry_executor
+    except AttributeError:
+        dry_exec = None
+    if dry_exec is not None:
+        dry_exec.action_delay_range = delay_range
 
 
 __all__ = [
