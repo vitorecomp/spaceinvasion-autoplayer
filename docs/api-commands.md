@@ -22,6 +22,7 @@ Generated automatically from `CommandRegistry`.
 | `building_upgrade` | Yes | Yes | `BuildingUpgradeParams` | Activate a free (+0 Urplasma) Building Upgrade slot on internalEconomy. |
 | `buildings_eta` | No | No | `PlanetViewParams` | Compute building upgrade ETAs and Config Optimizer goals for a planet. |
 | `buy_christmas_offer` | Yes | Yes | `BuyChristmasOfferParams` | Preview or purchase one free-gift Event Shop offer on internalEventShop (dry_run defaults to true; zero Urplasma). |
+| `buy_gold_market_offer` | Yes | Yes | `BuyGoldMarketOfferParams` | Preview or purchase one Gold Market offer on internalGoldShop via #gs-overlay confirmation (dry_run defaults to true; zero Urplasma). |
 | `cancel_research` | Yes | Yes | `CancelResearchParams` | Inspect or safely cancel the currently running research (dry_run defaults to true). |
 | `claim_tutorial` | Yes | Yes | `ClaimTutorialParams` | Claim a completed SpaceInvasion tutorial step reward. |
 | `colonize` | Yes | Yes | `ColonizeParams` | Send a colony ship to settle target coordinates. |
@@ -59,6 +60,7 @@ Generated automatically from `CommandRegistry`.
 | `notifications_ack_all` | No | Yes | `NotificationsAckAllParams` | Mark active notifications in scope ('unread', 'read', 'all') as read or dismissed. |
 | `notifications_list` | No | No | `NotificationsListParams` | List persisted operator notifications (active by default) and unread count. |
 | `open_advent_door` | Yes | Yes | `OpenAdventDoorParams` | Inspect or open one free Advent Calendar door on internalHome (dry_run defaults to true). |
+| `open_gold_chests` | Yes | Yes | `OpenGoldChestsParams` | Inspect or open a batch (1, 5, or 10) of free Gold Chests on internalGoldShop (dry_run defaults to true). |
 | `operator_alert_test` | No | No | `OperatorAlertTestParams` | Send a test alert to the configured operator webhook without blocking Chrome. |
 | `page_frames` | Yes | No | `PageFramesParams` | Inspect open game-window frames without loading any page. |
 | `plan` | Yes | No | `PlanParams` | Compute prioritized next actions for the active planner mode. |
@@ -302,6 +304,16 @@ Preview or purchase one free-gift Event Shop offer on internalEventShop (dry_run
 | `amount` | `int` | No | `1` | min=1, max=50 |
 | `dry_run` | `bool` | No | `True` | — |
 | `allow_counter_trap` | `bool` | No | `False` | — |
+
+## `buy_gold_market_offer`
+
+Preview or purchase one Gold Market offer on internalGoldShop via #gs-overlay confirmation (dry_run defaults to true; zero Urplasma).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `idx` | `int` | Yes | — | min=0, max=99 |
+| `amount` | `int` | No | `1` | min=1, max=50 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `cancel_research`
 
@@ -682,6 +694,15 @@ Inspect or open one free Advent Calendar door on internalHome (dry_run defaults 
 | `dry_run` | `bool` | No | `True` | — |
 | `refresh` | `bool` | No | `False` | — |
 | `auto` | `bool` | No | `False` | — |
+
+## `open_gold_chests`
+
+Inspect or open a batch (1, 5, or 10) of free Gold Chests on internalGoldShop (dry_run defaults to true).
+
+| Parameter | Type | Required | Default | Constraints |
+| --- | --- | :---: | --- | --- |
+| `batch_size` | `int` | No | `10` | min=1, max=10 |
+| `dry_run` | `bool` | No | `True` | — |
 
 ## `operator_alert_test`
 

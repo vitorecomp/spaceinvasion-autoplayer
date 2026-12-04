@@ -14,6 +14,7 @@ from backend.core.model import PlannedAction
 from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.parsing.galaxy import parse_galaxy_system_html
 from backend.parsing.models import GalaxySlot, GameState
+from backend.session.client._galaxy_compact_dom import read_hauptframe_compact_or_full
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._dom import find_newplanet_switch_target
 from backend.session.executor._fleet_errors import is_unattackable_target_html
@@ -194,13 +195,9 @@ def _handle_quick_spy_response(
 def _read_current_hauptframe(client: BrowserClientLike) -> tuple[str, str]:
     try:
         client._switch_frame("F_Hauptframe")
-        raw_url = client.driver.execute_script("return location.href;")
-        raw_html = client.driver.page_source
+        return read_hauptframe_compact_or_full(client.driver)
     except _FRAME_INSPECT_ERRORS:
         return "", ""
-    if not isinstance(raw_url, str) or not isinstance(raw_html, str):
-        return "", ""
-    return raw_url, raw_html
 
 
 def _has_2d_galaxy_markup(html: str) -> bool:

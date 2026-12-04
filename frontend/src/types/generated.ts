@@ -1738,6 +1738,38 @@ export interface ChristmasEventStatusPayload {
   [key: string]: any;
 }
 
+export interface GoldShopOfferData {
+  name?: string;
+  cost?: number;
+  idx?: number;
+  input_id?: string;
+  tier?: number;
+  forbidden?: boolean;
+  [key: string]: any;
+}
+
+export interface GoldShopTreasureHuntData {
+  count?: number;
+  max?: number;
+  [key: string]: any;
+}
+
+export interface GoldShopStatusPayload {
+  gold_balance?: number | null;
+  gold_seen_ts?: number;
+  shop_last_seen_ts?: number;
+  unopened_chests?: number;
+  loot_batches?: number[];
+  treasure_hunt?: GoldShopTreasureHuntData;
+  offers?: GoldShopOfferData[];
+  text_excerpt?: string;
+  auto_open_last_ts?: number;
+  auto_spend_last_ts?: number;
+  last_error?: string;
+  last_error_ts?: number;
+  [key: string]: any;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1755,6 +1787,7 @@ export interface BotControlPayload {
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
   christmas_event?: ChristmasEventStatusPayload | null;
+  gold_shop?: GoldShopStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
   teleporter?: TeleporterStatusData | null;

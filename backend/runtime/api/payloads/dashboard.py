@@ -23,6 +23,7 @@ from backend.runtime.api.payloads._starbases import StarbaseStatusData as Starba
 from backend.runtime.api.payloads.alien import AlienStatusData
 from backend.runtime.api.payloads.christmas import ChristmasEventStatusPayload
 from backend.runtime.api.payloads.gate import GateLedgerEventData, GateProbationData
+from backend.runtime.api.payloads.gold_shop import GoldShopStatusPayload
 from backend.runtime.api.payloads.instances import InstanceMetaData
 from backend.runtime.api.payloads.intel import UniverseResearchMaxRow
 from backend.runtime.api.payloads.merchant import MerchantStatusData
@@ -100,6 +101,7 @@ class BotControlPayload:
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     christmas_event: ChristmasEventStatusPayload | None = field(default=None, metadata=OPT)
+    gold_shop: GoldShopStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData | None = field(default=None, metadata=OPT)

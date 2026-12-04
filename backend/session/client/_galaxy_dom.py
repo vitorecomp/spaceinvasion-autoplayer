@@ -21,6 +21,7 @@ from backend.core.page_timing import (
 )
 from backend.parsing.galaxy import extract_galaxy_universe_bounds
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
+from backend.session.client._galaxy_compact_dom import read_compact_or_full_galaxy_html
 from backend.session.client._galaxy_js import (
     CLICK_GALAXY_ARROW_JS,
     CLICK_SYSTEM_ARROW_JS,
@@ -147,9 +148,10 @@ class GalaxyDomOps:
                     rendered = True
                 if rendered:
                     with pause_nav_wait_for_dom_read():
-                        self.sync_galaxy_json_textarea()
-                        html_box[0] = self._state.driver.page_source or html_box[0]
-                        self._guards.check_page_guards(html_box[0])
+                        compact_html, _ = read_compact_or_full_galaxy_html(
+                            self._state.driver, self, self._guards, include_hits=True, require_json=True
+                        )
+                        html_box[0] = compact_html or html_box[0]
                     nav_st.poll_sleep_s = slept_box[0]
                     nav_st.succeeded = True
                     return True, html_box[0]
@@ -158,7 +160,7 @@ class GalaxyDomOps:
             html_out, _ = run_bounded_poll(
                 _step_ready,
                 timeout_s=min(3.5, max(0.2, self._state.timeout * 0.25)),
-                poll_s=0.15,
+                poll_s=0.05,
                 max_timeout_s=3.5,
                 wait_label="galaxy.ajax_ready",
                 clock_fn=client_monotonic,

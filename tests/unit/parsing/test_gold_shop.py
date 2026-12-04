@@ -139,3 +139,73 @@ def test_parse_gold_event_shop_offers_treasure_hunt_forbidden_and_redaction() ->
     assert len(st.text_excerpt) <= 1500
     assert "SHOULD_REDACT_99" not in st.text_excerpt
     assert "MYSECRET999" not in st.text_excerpt
+
+
+def test_parse_gold_shop_live_u31_chests_and_four_arg_buy_pack_without_amount_dupes() -> None:
+    """Parse live U31 chest widget (`x40`, `1/5/10`), `hunted this week`, 4-arg `buy_pack`, and no Amount dupes."""
+    live_html = (
+        "<html><body>"
+        f"{_header_html('35')}"
+        '<div class="page-content">'
+        '<div class="nachricht ecoshadow">'
+        '<img src="/img/events/gold/chest.jpeg" /> <span>x40</span>'
+        '<input type="button" value="1x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=S1&amp;autoevent=1&amp;chest=1\';" />'
+        '<input type="button" value="5x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=S1&amp;autoevent=1&amp;chest=5\';" />'
+        '<input type="button" value="10x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=S1&amp;autoevent=1&amp;chest=10\';" />'
+        "</div>"
+        '<div class="nachricht ecoshadow"><div>hunted this week: 40 / 700</div></div>'
+        '<div class="nachricht ecoshadow">'
+        "<h3>4 hours reseach time reduction</h3>"
+        '<b>5</b><img src="/img/events/gold/gold_new.png" />'
+        '<div id="gold-amount-2" style="display:none;">'
+        '<table><tr><td>Amount</td><td><input id="gold-amount-2-input" value="1" /></td></tr></table>'
+        '<input type="button" value="continue" onclick="buy_pack(\'4 hours reseach time reduction\',5, 2, \'gold-amount-2-input\');" />'
+        "</div></div>"
+        '<div class="nachricht ecoshadow">'
+        "<h3>Int. Transmitter Free Game</h3>"
+        '<b>5</b><img src="/img/events/gold/gold_new.png" />'
+        '<div id="gold-amount-3" style="display:none;">'
+        '<span>Amount</span><input id="gold-amount-3-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'Int. Transmitter Free Game\',5, 3, \'gold-amount-3-input\');" />'
+        "</div></div>"
+        '<div class="nachricht ecoshadow">'
+        "<h3>2x produktion</h3>"
+        '<b>10</b><img src="/img/events/gold/gold_new.png" />'
+        '<div id="gold-amount-4" style="display:none;">'
+        '<input id="gold-amount-4-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'2x produktion\',10, 4, \'gold-amount-4-input\');" />'
+        "</div></div>"
+        '<div class="nachricht ecoshadow">'
+        "<h3>Planet move</h3>"
+        '<b>100</b><img src="/img/events/gold/gold_new.png" />'
+        '<div id="gold-amount-5" style="display:none;">'
+        '<input id="gold-amount-5-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'Planet move\',100, 5, \'gold-amount-5-input\');" />'
+        "</div></div>"
+        '<div id="gs-overlay" style="display:none;">'
+        '<div id="gs-ov-item"></div><div id="gs-ov-price"></div>'
+        '<button type="button" class="gsov__go" onclick="gsConfirmGo();">Exchange</button>'
+        '<button type="button" class="gsov__cancel" onclick="gsCloseConfirm();">Cancel</button>'
+        "</div>"
+        "</div></body></html>"
+    )
+    st = parse_gold_event_shop(live_html)
+    assert st.page_present is True
+    assert st.gold_balance == 35
+    assert st.unopened_chests == 40
+    assert st.loot_batches == (1, 5, 10)
+    assert st.treasure_hunt_count == 40
+    assert st.treasure_hunt_max == 700
+    assert len(st.offers) == 4
+    assert all(o.cost > 0 and o.name.lower() != "amount" for o in st.offers)
+    assert st.offers[0] == GoldShopOffer(
+        name="4 hours reseach time reduction",
+        cost=5,
+        idx=2,
+        input_id="gold-amount-2-input",
+        tier=0,
+        forbidden=False,
+    )
+    assert st.offers[1].name == "Int. Transmitter Free Game" and st.offers[1].idx == 3 and not st.offers[1].forbidden
+    assert st.offers[2].name == "2x produktion" and st.offers[2].cost == 10 and not st.offers[2].forbidden
+    assert st.offers[3].name == "Planet move" and st.offers[3].forbidden is True

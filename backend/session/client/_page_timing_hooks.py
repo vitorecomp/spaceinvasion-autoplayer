@@ -207,6 +207,7 @@ def run_timed_frame_wait(
         wait_budget = min(wait_budget, max(0.05, float(max_wait_seconds)))
     recovered_timeout, skip_sleep, wait_diag = [False], [False], _fwd.init_frame_wait_diag()
     tracked_sleep, slept_box = make_poll_sleep_tracker(eff_sleep)
+    t0_clk = eff_clock()
     with nav_wait_scope(resolve_wait_page_kind(expected_action, "", frame_id), clock_fn=eff_clock) as nav_st:
 
         def _step() -> tuple[bool, str | None]:
@@ -235,7 +236,7 @@ def run_timed_frame_wait(
                     if ok_use and frame_matches_fn(expected_action, href, html):
                         pk = resolve_wait_page_kind(eff_act, href, frame_id)
                         finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_info, page_kind=pk)
-                        dt = max(0.0, page_timing_now() - t0_perf)
+                        dt = max(0.0, page_timing_now() - t0_perf, eff_clock() - t0_clk)
                         log_slow_frame_timing_if_needed(state.driver, pk, ready, allow_ok, nav_info, dt, slept_box[0])
                         return True, html
                     _fwd.note_frame_wait_html_rejected(wait_diag, ok_use, html)
@@ -316,7 +317,7 @@ def run_timed_navi_reload(
             return False, None
 
         out, timed_out = _run_tracked_poll(
-            _step, wait_budget, 0.06, "navi_reload_ready", tracked_sleep, skip_sleep=skip_sleep
+            _step, wait_budget, 0.05, "navi_reload_ready", tracked_sleep, skip_sleep=skip_sleep
         )
         if not timed_out and isinstance(out, str):
             return out
