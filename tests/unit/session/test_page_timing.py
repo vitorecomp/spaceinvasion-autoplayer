@@ -346,7 +346,7 @@ def test_navigation_timing_split_and_probe_absence_fallback(monkeypatch: pytest.
     nt_s, fb_s = samples[0], samples[1]
     assert nt_s.used_nav_timing is True
     assert nt_s.nav_to_response_s == pytest.approx(0.18)
-    assert nt_s.response_to_ready_s > 0.20
+    assert nt_s.response_to_ready_s == pytest.approx(0.12, abs=0.01)  # 0.25s poll + 0.05s sleep - 0.18s re
     assert nt_s.dom_ipc_s >= 0.03
     assert nt_s.total_s >= nt_s.nav_to_response_s + nt_s.response_to_ready_s + nt_s.dom_ipc_s + nt_s.deliberate_delay_s
 

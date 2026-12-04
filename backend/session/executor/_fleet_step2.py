@@ -59,13 +59,14 @@ def _fill_step2_cargo_or_abort(
     send_soup: BeautifulSoup | None = None,
 ) -> ExecutionResult | None:
     inputs_in_dom = has_text_cargo_inputs_in_soup(send_soup, form_css)
-    if not inputs_in_dom:
+    if not inputs_in_dom and ctx.action_delay_range != (0.0, 0.0):
         timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
     cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
         client, form_css, cargo_resources, require_visible=require_visible, send_soup=send_soup
     )
     if not cargo_ok and inputs_in_dom and supports_direct_dom_selectors(client.driver):
-        timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
+        if ctx.action_delay_range != (0.0, 0.0):
+            timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
         cargo_ok, seen_cargo_inputs = fill_transport_cargo_inputs(
             client, form_css, cargo_resources, require_visible=require_visible, send_soup=None
         )

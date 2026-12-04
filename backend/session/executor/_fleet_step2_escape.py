@@ -214,7 +214,7 @@ def fill_escape_step2_cargo(
     )
     if filtered.is_zero():
         return
-    if not is_p0_escape_fast_active():
+    if not is_p0_escape_fast_active() and ctx.action_delay_range != (0.0, 0.0):
         timed_deliberate_sleep(ctx.sleeper, 0.15, clock_fn=ctx.clock)
     try:
         cargo_ok, seen_inputs = (

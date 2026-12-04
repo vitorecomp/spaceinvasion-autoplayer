@@ -17,7 +17,6 @@ from backend.core.bounded_poll import (
     was_active_poll_deadline_triggered,
 )
 from backend.core.coercion import coerce_finite_float
-from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.page_purpose import current_requested_page
 from backend.core.page_timing import (
     active_pending_page_kind,
@@ -90,6 +89,7 @@ _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
     "internalspecs": ("tier ", "internalspecs", "planet-chooser"),
     "internaltrade": ("<form", "planet-chooser", "internaltrade"),
     "internalshop": ("internalshop", "planet-chooser", "global-urplasma"),
+    "internaleventshop": ("buy_pack(", 'name="hrobot"', 'id="robot"', "gold-amount", "planet-chooser"),
     "internaluniverse": ("uni-quests", "internaluniverse", "planet-chooser"),
     "internalsettings": ("internalsettings", "planet"),
 }
@@ -197,8 +197,8 @@ def _is_step2_interactive_usable(html_l: str) -> bool:
 
 
 def is_interactive_dom_usable(expected_action: str | None, href: str, html: str) -> bool:
-    """Return True when non-P0 `interactive` frame HTML has closing `</html>` and page anchor."""
-    if isinstance(html_l := _interactive_prep(href, html, allow_close=False), bool):
+    """Return True when non-P0 `interactive` frame HTML has closing tag (`</body>`/`</form>`/`</html>`) and anchor."""
+    if isinstance(html_l := _interactive_prep(href, html, allow_close=True), bool):
         return html_l
     act = _resolve_interactive_action(expected_action, str(href or "").lower())
     if "fleeterr" in html_l and act in ("internalfleet", "internalsendfleet", "internalsendfleetfinish"):
@@ -231,8 +231,8 @@ def frame_html_usable_after_probe(
 
 
 def resolve_wait_poll_interval() -> float:
-    """Use tighter 50ms frame polling on live P0 escapes, keeping 200ms elsewhere."""
-    return 0.05 if is_p0_escape_fast_active() else 0.2
+    """Return tight 50ms frame polling interval for all frame waits."""
+    return 0.05
 
 
 def log_slow_frame_timing_if_needed(
@@ -244,11 +244,13 @@ def log_slow_frame_timing_if_needed(
     wall_s: float,
     slept_s: float,
 ) -> None:
-    """Emit a concise breakdown when a live Chrome frame wait takes >= 1.5s."""
+    """Emit a concise breakdown when a live Chrome frame wait takes >= 1.5s (`WARNING` at >= 2.0s)."""
     if wall_s < 1.5 or not is_real_selenium_driver(driver):
         return
     nt = nav_timing if isinstance(nav_timing, Mapping) else {}
-    _LOGGER.info(
+    lvl = logging.WARNING if wall_s >= 2.0 else logging.INFO
+    _LOGGER.log(
+        lvl,
         "frame_wait.slow page=%s ready=%s allow_interactive=%s wall_ms=%d re_ms=%d di_ms=%d dc_ms=%d sleep_ms=%d",
         page_kind,
         str(ready or ""),

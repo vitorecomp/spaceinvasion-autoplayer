@@ -255,7 +255,8 @@ class ExecutorContext:
                 raw_lim = None
         limiter = raw_lim if isinstance(raw_lim, PageViewLimiter) else self.page_limiter
         p0_fast = is_p0_escape_fast_active()
-        eff_delay = (0.0, 0.0) if p0_fast else self.action_delay_range
+        zero_limiter_delay = isinstance(limiter, PageViewLimiter) and limiter.min_delay_range == (0.0, 0.0)
+        eff_delay = (0.0, 0.0) if (p0_fast or zero_limiter_delay) else self.action_delay_range
         eff_prio = "P0" if p0_fast else priority
         if isinstance(limiter, PageViewLimiter):
             max_wait = self.max_limiter_wait

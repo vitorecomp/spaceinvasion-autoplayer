@@ -673,7 +673,7 @@ def test_live_gobutton_sendfleet_and_bare_post_sendfleetfinish_accept_interactiv
         got_u = _make_client(drv_unhinted)._wait_frame_ready("F_Hauptframe", nav_token="old-tok")
     assert got_u == confirm_shell_html
     assert drv_unhinted.page_source_calls == 1
-    assert resolve_wait_poll_interval() == pytest.approx(0.2)
+    assert resolve_wait_poll_interval() == pytest.approx(0.05)
 
 
 def test_frame_ipc_polish_1945_href_fid_check_focus_clearing_and_messages_complete() -> None:

@@ -14,7 +14,7 @@ from backend.core.redaction import redact_text
 from backend.runtime.bridge._boot_probation import hydrate_boot_and_limiter_payload
 from backend.runtime.bridge._browser_restart_state import hydrate_browser_restart_state
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._context_init import BridgeConstants
+from backend.runtime.bridge._context_init import BridgeConstants, sync_executor_action_delay_range
 from backend.runtime.bridge._economy_rates import merge_economy_rates_with_heal
 from backend.runtime.bridge._escape_fuel_runtime import record_starbase_escape_abort_notification
 from backend.runtime.bridge._fresh_login import seed_initial_browser_boot_id, sync_fresh_login_disk_state
@@ -106,6 +106,7 @@ class BridgeLifecycleService:
         """Hydrate strategy config, runtime state, last game state, and auxiliary DB caches."""
         ctx, db = self._ctx, self._ctx.db
         if db is None:
+            sync_executor_action_delay_range(ctx, force=True)
             return
         ctx.rank_samples = [dict(r) for r in db.get_rank_samples() if isinstance(r, Mapping)]
         ctx.economy_rates.update(db.get_all_economy_rates())
@@ -113,6 +114,7 @@ class BridgeLifecycleService:
         ctx.throttle_timestamps.update(db.get_last_throttle_timestamps())
         ctx.throttle_events.update(db.get_last_throttle_events())
         hydrate_strategy_config_from_db(ctx, db)
+        sync_executor_action_delay_range(ctx, force=True)
         now_wall, now_mono = time.time(), time.monotonic()
         rt = db.load_runtime_state()
         rt_map = rt if isinstance(rt, Mapping) else {}
@@ -165,6 +167,7 @@ class BridgeLifecycleService:
     def persist_runtime_state(self) -> None:
         """Persist in-memory runtime control flags, cooldowns, and adaptive ledgers to PostgreSQL."""
         ctx, db = self._ctx, self._ctx.db
+        sync_executor_action_delay_range(ctx)
         if (
             db is None
             or is_universe_mismatch_blocked(ctx)
