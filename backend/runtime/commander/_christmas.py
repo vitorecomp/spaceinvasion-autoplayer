@@ -16,6 +16,7 @@ from backend.core.christmas_spend_policy import (
 from backend.core.coercion import coerce_optional_finite_float
 from backend.core.model import GameState, PlannedAction
 from backend.core.quiet_hours import is_quiet_hours_utc
+from backend.runtime.commander._gold_shop import maybe_run_gold_shop_maintenance
 from backend.runtime.commander._inbox_sweep import (
     has_higher_priority_work_for_inbox_sweep,
 )
@@ -225,7 +226,19 @@ def run_christmas_maintenance_hooks(
         logger=logger,
     ):
         return
-    maybe_auto_spend_christmas_gifts_in_batch(
+    if maybe_auto_spend_christmas_gifts_in_batch(
+        api,
+        snapshot=snapshot,
+        state=state,
+        next_action=next_action,
+        strategy_cfg=strategy_cfg,
+        control_stops=control_stops,
+        effective_live=effective_live,
+        probation_active=probation_active,
+        logger=logger,
+    ):
+        return
+    maybe_run_gold_shop_maintenance(
         api,
         snapshot=snapshot,
         state=state,

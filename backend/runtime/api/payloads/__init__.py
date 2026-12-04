@@ -84,6 +84,11 @@ from backend.runtime.api.payloads.dashboard import (
     UniverseStatusData,
 )
 from backend.runtime.api.payloads.gate import GateLedgerEventData, GateProbationData
+from backend.runtime.api.payloads.gold_shop import (
+    GoldShopOfferData,
+    GoldShopStatusPayload,
+    GoldShopTreasureHuntData,
+)
 from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
@@ -108,10 +113,7 @@ from backend.runtime.api.payloads.inventory import (
     InventoryStockRowPayload,
     InventoryStockSectionPayload,
 )
-from backend.runtime.api.payloads.merchant import (
-    MerchantStatusData,
-    MerchantTradeResponse,
-)
+from backend.runtime.api.payloads.merchant import MerchantStatusData, MerchantTradeResponse
 from backend.runtime.api.payloads.navigate import (
     HomeCheckPayload,
     MenuLinkItem,
@@ -250,6 +252,7 @@ __all__ = [
     "BrowserRestartStandingSavePayload",
     "BrowserRestartStatusData",
     "BuildingResourceRequestItem",
+    "BuyGoldMarketOfferResponse",
     "CancelResearchInspection",
     "CancelResearchResponse",
     "ChristmasEventStatusPayload",
@@ -284,6 +287,9 @@ __all__ = [
     "GateProbationData",
     "GiftOMatStatusData",
     "GlobalCollectCatalogData",
+    "GoldShopOfferData",
+    "GoldShopStatusPayload",
+    "GoldShopTreasureHuntData",
     "HealthPayload",
     "HomeCheckPayload",
     "HostileAttackHistoryItem",
