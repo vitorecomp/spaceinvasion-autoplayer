@@ -23,6 +23,7 @@ NON_TELEMETRY_META_KEYS: frozenset[str] = frozenset(
         "custom_planet_names",
         "economy_focus_loan_waits",
         "economy_focus_growth_progress",
+        "gold_shop_state",
         "hub_truth_hold",
         "hub_truth_weight_history",
         "latest_game_state",
