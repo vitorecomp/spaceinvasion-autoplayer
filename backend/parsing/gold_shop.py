@@ -13,16 +13,22 @@ from backend.parsing._common import attr_str, collapse_ws, safe_text, tag_text
 
 _AUTOEVENT_RE = re.compile(r"(?:[?&])autoevent=1(?:[&#'\";\s]|$)", re.IGNORECASE | re.ASCII)
 _EVENT_SHOP_HREF_RE = re.compile(r"(?:[?&])action=internalEventShop(?:[&#'\";\s]|$)", re.IGNORECASE | re.ASCII)
+_CHEST_BATCH_RE = re.compile(r"(?:[?&])chest=(\d+)(?:[&#'\";\s]|$)", re.IGNORECASE | re.ASCII)
+_CHEST_COUNT_RE = re.compile(r"\bx\s*([\d.,]+)\b", re.IGNORECASE | re.ASCII)
 _TREASURE_COUNTER_RE = re.compile(
-    r"treasure\s*hunt[^:]*:\s*([\d.,]+)\s*/\s*([\d.,]+)",
+    r"(?:treasure\s*hunt|hunted\s+this\s+week|woche\s+gejagt)[^:\n]*:\s*([\d.,]+)\s*/\s*([\d.,]+)",
     re.IGNORECASE | re.ASCII,
 )
 _BUY_PACK_RE = re.compile(
     r"buy_pack\(\s*(\d+)\s*,\s*(['\"])(.*?)\2\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])([^'\"]*)\6\s*\)",
     re.IGNORECASE | re.DOTALL | re.ASCII,
 )
+_BUY_PACK_4_RE = re.compile(
+    r"buy_pack\(\s*(['\"])(.*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])([^'\"]*)\5\s*\)",
+    re.IGNORECASE | re.DOTALL | re.ASCII,
+)
 _FORBIDDEN_OFFER_RE = re.compile(
-    r"\b(?:urplasma|gotoshop|payment|checkout|eur|usd)\b|[€$£]",
+    r"\b(?:urplasma|gotoshop|payment|checkout|eur|usd|planet\s*move|planeten[\s-]*umzug)\b|[€$£]",
     re.IGNORECASE | re.ASCII,
 )
 _COST_VALUE_RE = re.compile(
@@ -63,6 +69,8 @@ class GoldShopStatus:
     treasure_hunt_max: int = 0
     offers: tuple[GoldShopOffer, ...] = ()
     text_excerpt: str = ""
+    unopened_chests: int = 0
+    loot_batches: tuple[int, ...] = ()
 
 
 def _parse_locale_int(raw: str, default: int = 0) -> int:
@@ -120,12 +128,12 @@ def _page_content_root(soup: BeautifulSoup) -> Tag | None:
 
 def _has_gold_shop_markers(pc: Tag | None, raw_low: str) -> bool:
     if pc is None:
-        return "buy_pack(" in raw_low and "gold" in raw_low
+        return ("buy_pack(" in raw_low or "chest=" in raw_low) and ("gold" in raw_low or "autoevent=1" in raw_low)
     pc_html_low = str(pc).lower()
     pc_txt_low = tag_text(pc).lower()
-    if "buy_pack(" in pc_html_low:
+    if "buy_pack(" in pc_html_low or "gs-overlay" in pc_html_low or "chest.jpeg" in pc_html_low:
         return True
-    if "gold_new.png" in pc_html_low or "gold" in pc_txt_low:
+    if "gold_new.png" in pc_html_low or "gold" in pc_txt_low or "chest=" in pc_html_low:
         return bool(
             _TREASURE_COUNTER_RE.search(pc_txt_low)
             or "autoevent=1" in pc_html_low
@@ -133,6 +141,65 @@ def _has_gold_shop_markers(pc: Tag | None, raw_low: str) -> bool:
             or "event shop" in pc_txt_low
             or pc.select(".nachricht, .shop-item, .offer, .event-shop-item, button, input[type='submit']")
         )
+    return False
+
+
+def _parse_chest_widget(root: Tag) -> tuple[int, tuple[int, ...]]:
+    batches: set[int] = set()
+    for el in root.find_all(True):
+        if not isinstance(el, Tag):
+            continue
+        for attr_name in ("onclick", "href"):
+            val = attr_str(el, attr_name)
+            if "chest=" not in val or not _AUTOEVENT_RE.search(val):
+                continue
+            if (m := _CHEST_BATCH_RE.search(val)) is not None and (batch := int(m.group(1))) > 0:
+                batches.add(batch)
+
+    unopened = 0
+    for img in root.find_all("img"):
+        if not isinstance(img, Tag):
+            continue
+        src = attr_str(img, "src").lower()
+        if "chest" not in src:
+            continue
+        container: Tag | None = img.parent if isinstance(img.parent, Tag) else None
+        for _ in range(3):
+            if container is None or "buy_pack" in str(container).lower():
+                break
+            clone = BeautifulSoup(str(container), "html.parser")
+            for btn in clone.select("button, input, a, [onclick*='chest='], [href*='chest=']"):
+                btn.decompose()
+            if (cm := _CHEST_COUNT_RE.search(tag_text(clone))) is not None:
+                unopened = max(0, _parse_locale_int(cm.group(1), 0))
+                return unopened, tuple(sorted(batches))
+            container = container.parent if isinstance(container.parent, Tag) else None
+    return unopened, tuple(sorted(batches))
+
+
+def _match_buy_pack(blob: str) -> tuple[int, str, int, int, str] | None:
+    if "buy_pack" not in blob:
+        return None
+    if (m5 := _BUY_PACK_RE.search(blob)) is not None:
+        return int(m5.group(1)), m5.group(3), int(m5.group(4)), int(m5.group(5)), m5.group(7)
+    if (m4 := _BUY_PACK_4_RE.search(blob)) is not None:
+        return 0, m4.group(2), int(m4.group(3)), int(m4.group(4)), m4.group(6)
+    return None
+
+
+def _is_inside_covered_or_popup(card: Tag, covered_nodes: set[int]) -> bool:
+    if id(card) in covered_nodes:
+        return True
+    if card.select("[onclick*='buy_pack'], [href*='buy_pack'], [onclick*='chest='], [href*='chest=']"):
+        return True
+    cur: Tag | None = card
+    while isinstance(cur, Tag):
+        if id(cur) in covered_nodes:
+            return True
+        cid = attr_str(cur, "id").lower()
+        if cid == "gs-overlay" or cid.startswith("gold-amount-"):
+            return True
+        cur = cur.parent if isinstance(cur.parent, Tag) else None
     return False
 
 
@@ -145,23 +212,27 @@ def _parse_gold_shop_offers(root: Tag) -> tuple[GoldShopOffer, ...]:
         if not isinstance(el, Tag):
             continue
         oc = attr_str(el, "onclick")
-        if "buy_pack" not in oc or (m := _BUY_PACK_RE.search(oc)) is None:
+        hr = attr_str(el, "href")
+        matched = _match_buy_pack(oc) or _match_buy_pack(hr)
+        if matched is None:
             continue
-        tier, raw_name, cost, idx, input_id = int(m.group(1)), m.group(3), int(m.group(4)), int(m.group(5)), m.group(7)
+        tier, raw_name, cost, idx, input_id = matched
         name = redact_text(collapse_ws(raw_name))[:160]
         key = (tier, idx, name.lower())
-        if key in seen_packs:
+        if not name or key in seen_packs:
             continue
         seen_packs.add(key)
         row_parent = el.find_parent(["tr", "li"])
         if row_parent is None:
-            div_parent = el.find_parent("div")
-            if isinstance(div_parent, Tag):
-                pack_btns = div_parent.select("[onclick*='buy_pack']")
-                if len(pack_btns) <= 1 and not div_parent.select(".offer, .shop-item, .event-shop-item"):
-                    row_parent = div_parent
+            for cls_sel in ("div.nachricht", "div"):
+                cand = el.find_parent("div") if cls_sel == "div" else el.find_parent("div", class_="nachricht")
+                if isinstance(cand, Tag):
+                    pack_btns = cand.select("[onclick*='buy_pack'], [href*='buy_pack']")
+                    if len(pack_btns) <= 1 and not cand.select(".offer, .shop-item, .event-shop-item"):
+                        row_parent = cand
+                        break
         row_ctx = tag_text(row_parent if isinstance(row_parent, Tag) else el)
-        forbidden = bool(_FORBIDDEN_OFFER_RE.search(f"{name} {oc} {row_ctx}"))
+        forbidden = bool(_FORBIDDEN_OFFER_RE.search(f"{name} {oc} {hr} {row_ctx}"))
         offers.append(
             GoldShopOffer(
                 name=name,
@@ -173,22 +244,17 @@ def _parse_gold_shop_offers(root: Tag) -> tuple[GoldShopOffer, ...]:
             )
         )
         covered_nodes.add(id(row_parent if isinstance(row_parent, Tag) else el))
+        pop_parent = el.find_parent(id=re.compile(r"^gold-amount-"))
+        if isinstance(pop_parent, Tag):
+            covered_nodes.add(id(pop_parent))
 
     for card in root.select(".shop-item, .offer, .event-shop-item, tr"):
-        if not isinstance(card, Tag) or id(card) in covered_nodes:
+        if not isinstance(card, Tag) or _is_inside_covered_or_popup(card, covered_nodes):
             continue
         txt = tag_text(card)
         if not txt or len(txt) < 3:
             continue
-        has_action = bool(card.select("button, input[type='submit'], input[type='button'], a[onclick], a[href*='buy']"))
         m_cost = _COST_VALUE_RE.search(txt)
-        if not has_action and m_cost is None:
-            continue
-        raw_title_el = card.select_one("h2, h3, h4, .title, .name, strong, b, td")
-        raw_title = tag_text(raw_title_el) if isinstance(raw_title_el, Tag) else txt
-        name = redact_text(collapse_ws(raw_title or txt))[:160]
-        if not name:
-            continue
         cost = _parse_locale_int(m_cost.group(1), 0) if m_cost is not None else 0
         attrs_blob = " ".join(
             f"{attr_str(n, 'onclick')} {attr_str(n, 'href')}"
@@ -196,6 +262,13 @@ def _parse_gold_shop_offers(root: Tag) -> tuple[GoldShopOffer, ...]:
             if isinstance(n, Tag)
         )
         forbidden = bool(_FORBIDDEN_OFFER_RE.search(f"{txt} {attrs_blob}"))
+        if cost <= 0 and not forbidden:
+            continue
+        raw_title_el = card.select_one("h2, h3, h4, .title, .name, strong, b, td")
+        raw_title = tag_text(raw_title_el) if isinstance(raw_title_el, Tag) else txt
+        name = redact_text(collapse_ws(raw_title or txt))[:160]
+        if not name or name.lower() in {"amount", "menge"}:
+            continue
         idx_val = coerce_int(attr_str(card, "data-idx") or attr_str(card, "data-offer-id"), len(offers))
         input_tag = card.select_one("input[id]")
         input_id = redact_text(attr_str(input_tag, "id") if isinstance(input_tag, Tag) else "")[:64]
@@ -227,6 +300,7 @@ def parse_gold_event_shop(html: object) -> GoldShopStatus:
     th_m = _TREASURE_COUNTER_RE.search(pc_txt)
     th_count = _parse_locale_int(th_m.group(1), 0) if th_m is not None else 0
     th_max = _parse_locale_int(th_m.group(2), 0) if th_m is not None else 0
+    unopened_chests, loot_batches = _parse_chest_widget(scope_root)
     offers = _parse_gold_shop_offers(scope_root)
     excerpt = redact_text(collapse_ws(pc_txt))[:_MAX_EXCERPT_CHARS]
     return GoldShopStatus(
@@ -236,6 +310,8 @@ def parse_gold_event_shop(html: object) -> GoldShopStatus:
         treasure_hunt_max=th_max,
         offers=offers,
         text_excerpt=excerpt,
+        unopened_chests=unopened_chests,
+        loot_batches=loot_batches,
     )
 
 

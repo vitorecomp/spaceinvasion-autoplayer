@@ -83,6 +83,11 @@ from backend.runtime.api.payloads.dashboard import (
     UniverseStatusData,
 )
 from backend.runtime.api.payloads.gate import GateLedgerEventData, GateProbationData
+from backend.runtime.api.payloads.gold_shop import (
+    GoldShopOfferData,
+    GoldShopStatusPayload,
+    GoldShopTreasureHuntData,
+)
 from backend.runtime.api.payloads.instances import InstanceEntryData, InstanceMetaData
 from backend.runtime.api.payloads.intel import (
     ColonyAttemptCoordStats,
@@ -303,6 +308,9 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     GlobalCollectCatalogData,
     EventShopOfferData,
     ChristmasEventStatusPayload,
+    GoldShopOfferData,
+    GoldShopTreasureHuntData,
+    GoldShopStatusPayload,
     BotControlPayload,
     FleetAlertItem,
     TutorialTaskItem,
