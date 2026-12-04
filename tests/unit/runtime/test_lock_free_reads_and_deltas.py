@@ -266,6 +266,77 @@ def test_research_queue_section_delta_tracks_and_updates() -> None:
 
 
 @pytest.mark.usefixtures("pg_dsn")
+def test_advent_calendar_and_gold_shop_dashboard_and_delta_sync() -> None:
+    """`/dashboard` exposes `advent_calendar` and `gold_shop` and tracks both across versioned deltas."""
+    with ExitStack() as stack:
+        h, http = _boot_modular_harness(stack)
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        bridge.publish_snapshot()
+
+        init_resp = http.get(f"{h.base_url}/dashboard?refresh=0&versions=%7B%7D", timeout=5.0)
+        assert init_resp.status_code == 200
+        init_body = init_resp.json()
+        assert isinstance(init_body.get("advent_calendar"), dict)
+        assert isinstance(init_body.get("gold_shop"), dict)
+
+        sec_versions = dict(init_body["section_versions"])
+        assert "advent_calendar" in sec_versions
+        assert "gold_shop" in sec_versions
+
+        params: dict[str, str] = {"refresh": "0", "versions": json.dumps(sec_versions)}
+        if init_body.get("latest_minute_bucket") is not None:
+            params["since_minute_bucket"] = str(init_body["latest_minute_bucket"])
+        if init_body.get("latest_loot_hour") is not None:
+            params["since_loot_hour"] = str(init_body["latest_loot_hour"])
+
+        same_resp = http.get(f"{h.base_url}/dashboard", params=params, timeout=5.0)
+        assert same_resp.status_code == 200
+        same_body = same_resp.json()
+        assert same_body["delta"] is True
+        assert "advent_calendar" not in same_body
+        assert "gold_shop" not in same_body
+        assert "advent_calendar" in same_body["unchanged_sections"]
+        assert "gold_shop" in same_body["unchanged_sections"]
+
+        assert bridge.ctx.db is not None
+        bridge.ctx.db.save_meta_json(
+            "advent_calendar_state",
+            {
+                "calendar_present": True,
+                "opened_doors": [1, 2, 3],
+                "openable_doors": [4],
+                "last_seen_ts": GOLDEN_EPOCH,
+            },
+            ts=GOLDEN_EPOCH,
+        )
+        bridge.ctx.db.save_meta_json(
+            "gold_shop_state",
+            {
+                "gold_balance": 240,
+                "unopened_chests": 4,
+                "treasure_hunt": {"count": 68, "max": 700},
+                "shop_last_seen_ts": GOLDEN_EPOCH,
+            },
+            ts=GOLDEN_EPOCH,
+        )
+        bridge.publish_snapshot()
+
+        changed_resp = http.get(f"{h.base_url}/dashboard", params=params, timeout=5.0)
+        assert changed_resp.status_code == 200
+        changed_body = changed_resp.json()
+        assert changed_body["delta"] is True
+        assert "advent_calendar" not in changed_body["unchanged_sections"]
+        assert "gold_shop" not in changed_body["unchanged_sections"]
+        assert changed_body["advent_calendar"]["opened_doors"] == [1, 2, 3]
+        assert changed_body["advent_calendar"]["pending_door"] == 4
+        assert changed_body["gold_shop"]["gold_balance"] == 240
+        assert changed_body["gold_shop"]["treasure_hunt"] == {"count": 68, "max": 700}
+        assert changed_body["section_versions"]["advent_calendar"] != sec_versions["advent_calendar"]
+        assert changed_body["section_versions"]["gold_shop"] != sec_versions["gold_shop"]
+
+
+@pytest.mark.usefixtures("pg_dsn")
 def test_allow_galaxy_scan_false_aborts_auto_sweep_not_manual_sweep() -> None:
     """Disabling allow_galaxy_scan via update_config immediately aborts automatic sweeps, not manual ones."""
     with ExitStack() as stack:

@@ -1680,6 +1680,25 @@
     "waiting_count": 0
    }
   },
+  "advent_calendar": {
+   "calendar_present": false,
+   "daily_login_bonus_present": false,
+   "due": false,
+   "enabled": true,
+   "header_event_shop_present": false,
+   "last_error": "",
+   "last_error_ts": 0.0,
+   "last_opened_day": "",
+   "last_opened_door": null,
+   "last_opened_ts": 0.0,
+   "last_reward_text": "",
+   "last_seen_ts": 1700000000.0,
+   "last_target_coords": "",
+   "last_target_planet_id": null,
+   "openable_doors": [],
+   "opened_doors": [],
+   "pending_door": null
+  },
   "alien_status": {
    "assembled_ships": [],
    "attacks_max": null,
@@ -7506,6 +7525,23 @@
    "unscanned_systems": 397
   },
   "game_statistics": null,
+  "gold_shop": {
+   "auto_open_last_ts": 0.0,
+   "auto_spend_last_ts": 0.0,
+   "gold_balance": null,
+   "gold_seen_ts": 0.0,
+   "last_error": "",
+   "last_error_ts": 0.0,
+   "loot_batches": [],
+   "offers": [],
+   "shop_last_seen_ts": 0.0,
+   "text_excerpt": "",
+   "treasure_hunt": {
+    "count": 0,
+    "max": 0
+   },
+   "unopened_chests": 0
+  },
   "health": {
    "action_batch_interval_seconds": 120,
    "debug_port": 0,

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import ClassVar, Literal
 
 from backend.runtime.api.payloads._browser_restart import BrowserRestartStatusData as BrowserRestartStatusData
+from backend.runtime.api.payloads._events import AdventCalendarStatusPayload
 from backend.runtime.api.payloads._events import EventCalendarData as EventCalendarData
 from backend.runtime.api.payloads._events import EventCalendarEntryData as EventCalendarEntryData
 from backend.runtime.api.payloads._events import SpecialEventItem as SpecialEventItem
@@ -42,11 +43,7 @@ from backend.runtime.api.payloads.state import (
     QueueJobData,
     StrategyConfigData,
 )
-from backend.runtime.api.payloads.statistics import (
-    GameStatisticsPayload,
-    RaidStatsPayload,
-    RaidTargetPayload,
-)
+from backend.runtime.api.payloads.statistics import GameStatisticsPayload, RaidStatsPayload, RaidTargetPayload
 from backend.runtime.api.payloads.teleporter import TeleporterStatusData
 
 
@@ -102,6 +99,7 @@ class BotControlPayload:
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     christmas_event: ChristmasEventStatusPayload | None = field(default=None, metadata=OPT)
     gold_shop: GoldShopStatusPayload | None = field(default=None, metadata=OPT)
+    advent_calendar: AdventCalendarStatusPayload | None = field(default=None, metadata=OPT)
     alien_status: AlienStatusData | None = field(default=None, metadata=OPT)
     merchant_status: MerchantStatusData | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData | None = field(default=None, metadata=OPT)
@@ -376,6 +374,8 @@ class DashboardPayload:
     space_pass_status: SpacePassStatusPayload | None = field(default=None, metadata=OPT)
     specialization: SpecializationStatusData | None = field(default=None, metadata=OPT)
     christmas_event: ChristmasEventStatusPayload | None = field(default=None, metadata=OPT)
+    advent_calendar: AdventCalendarStatusPayload | None = field(default=None, metadata=OPT)
+    gold_shop: GoldShopStatusPayload | None = field(default=None, metadata=OPT)
     teleporter: TeleporterStatusData = field(default_factory=TeleporterStatusData, metadata=OPT)
     operator_alerts: OperatorAlertsStatusData | None = field(default=None, metadata=OPT)
     browser_restart: BrowserRestartStatusData | None = field(default=None, metadata=OPT)
