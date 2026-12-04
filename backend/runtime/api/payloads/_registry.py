@@ -8,6 +8,7 @@ from backend.runtime.api.payloads._browser_restart import (
     BrowserRestartStandingSavePayload,
     BrowserRestartStatusData,
 )
+from backend.runtime.api.payloads._events import AdventCalendarStatusPayload
 from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAdaptiveStatus,
     AiPlannerAdaptiveWindow24h,
@@ -311,6 +312,7 @@ PAYLOAD_MODELS: tuple[type[object], ...] = (
     GoldShopOfferData,
     GoldShopTreasureHuntData,
     GoldShopStatusPayload,
+    AdventCalendarStatusPayload,
     BotControlPayload,
     FleetAlertItem,
     TutorialTaskItem,

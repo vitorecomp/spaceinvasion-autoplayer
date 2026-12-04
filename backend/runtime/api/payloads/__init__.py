@@ -8,6 +8,7 @@ from backend.runtime.api.payloads._browser_restart import (
     BrowserRestartStandingSavePayload,
     BrowserRestartStatusData,
 )
+from backend.runtime.api.payloads._events import AdventCalendarStatusPayload
 from backend.runtime.api.payloads._registry import PAYLOAD_MODELS
 from backend.runtime.api.payloads.ai_planner import (
     AiPlannerAdaptiveStatus,
@@ -215,6 +216,7 @@ from backend.runtime.api.payloads.teleporter import (
 
 __all__ = [
     "ActionGraphTabKey",
+    "AdventCalendarStatusPayload",
     "AiPlannerAdaptiveStatus",
     "AiPlannerAdaptiveWindow24h",
     "AiPlannerAutoReplanStatus",
