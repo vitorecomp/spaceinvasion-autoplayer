@@ -343,7 +343,7 @@ describe("Events Progress view (#view-events)", () => {
     resetConsoleStore({ clearStorage: true });
   });
 
-  it("registers events in CONSOLE_PAGE_ORDER, PAGE_TITLES, and AppSidebar EVT nav item with active badge", async () => {
+  it("registers events in CONSOLE_PAGE_ORDER, PAGE_TITLES, and AppSidebar EVT nav item without nav badges", async () => {
     const agIdx = CONSOLE_PAGE_ORDER.indexOf("action-graph");
     const evtIdx = CONSOLE_PAGE_ORDER.indexOf("events");
     const rnkIdx = CONSOLE_PAGE_ORDER.indexOf("ranking");
@@ -353,11 +353,13 @@ describe("Events Progress view (#view-events)", () => {
 
     const { container } = render(<App disableInitialFetch={true} />);
     resetConsoleStore({ clearStorage: false });
-    // Hydrate via dashboard mock click or store update
-    const navBtn = container.querySelector('button.sidebar-link[data-page="events"]') as HTMLButtonElement;
+    const sidebar = container.querySelector("#app-sidebar") as HTMLElement;
+    const navBtn = sidebar.querySelector('button.sidebar-link[data-page="events"]') as HTMLButtonElement;
     expect(navBtn).not.toBeNull();
     expect(navBtn.textContent).toContain("EVT");
     expect(navBtn.textContent).toContain("Events Progress");
+    expect(sidebar.querySelector("#nav-evt-badge")).toBeNull();
+    expect(sidebar.querySelectorAll(".sidebar-nav .nav-badge")).toHaveLength(0);
 
     fireEvent.click(navBtn);
     await waitFor(() => {
@@ -370,14 +372,21 @@ describe("Events Progress view (#view-events)", () => {
     const { container } = render(<App />);
 
     await waitFor(() => {
-      const evtBadge = container.querySelector("#nav-evt-badge");
-      expect(evtBadge?.textContent).toBe("7");
-      expect(evtBadge?.classList.contains("is-ga")).toBe(true);
+      expect(container.querySelector("#api-status-text")?.textContent).toContain("ONLINE");
     });
+
+    const sidebar = container.querySelector("#app-sidebar") as HTMLElement;
+    expect(sidebar.querySelector("#nav-evt-badge")).toBeNull();
+    expect(sidebar.querySelector("#special-events-strip")).toBeNull();
+    expect(sidebar.querySelectorAll(".sidebar-nav .nav-badge")).toHaveLength(0);
 
     fireEvent.click(container.querySelector('button.sidebar-link[data-page="events"]') as HTMLButtonElement);
     await waitFor(() => {
-      expect(container.querySelector("#view-events")).not.toBeNull();
+      const viewEv = container.querySelector("#view-events");
+      expect(viewEv).not.toBeNull();
+      expect(viewEv?.querySelector("#events-full-mode-badge")?.textContent).toContain(
+        "Full Events Mode: ON"
+      );
     });
 
     const view = container.querySelector("#view-events") as HTMLElement;

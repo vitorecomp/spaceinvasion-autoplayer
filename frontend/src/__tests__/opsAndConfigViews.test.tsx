@@ -1411,17 +1411,17 @@ describe("Dashboard, Operations, Buildings, Logs, Config & ActionGraph React Vie
       expect(sidebarBanner?.textContent).toContain("Loop mode set to dry-run.");
     });
 
-    // 3. Sidebar navigation has Research & ETAs, Fleet Build, and Fleet Control with live counts
+    // 3. Sidebar navigation has Research & ETAs, Fleet Build, and Fleet Control without .nav-badge counts
     const resNav = sidebar.querySelector('[data-page="research"]')!;
     const buildNav = sidebar.querySelector('[data-page="combat"]')!;
     const fltCtrlNav = sidebar.querySelector('[data-page="fleet-control"]')!;
     expect(resNav.textContent).toContain("Research & ETAs");
-    expect(sidebar.querySelector("#nav-res-badge")?.textContent).toBe("15");
     expect(buildNav.textContent).toContain("Fleet Build");
     expect(buildNav.textContent).not.toContain("Combat & Fleet");
     expect(fltCtrlNav.textContent).toContain("Fleet Control");
-    // Only the 2 real ongoing flights count; Shipyard (40%) and Weapons factory jobs under category="fleet" are excluded
-    expect(sidebar.querySelector("#nav-flt-ctrl-badge")?.textContent).toBe("2");
+    expect(sidebar.querySelector("#nav-res-badge")).toBeNull();
+    expect(sidebar.querySelector("#nav-flt-ctrl-badge")).toBeNull();
+    expect(sidebar.querySelectorAll(".sidebar-nav .nav-badge")).toHaveLength(0);
 
     // 4. Header titles update for research, combat (Fleet Build), and fleet-control (Fleet Control)
     fireEvent.click(buildNav);
