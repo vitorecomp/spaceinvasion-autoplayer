@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 import logging
 import threading
 import time
+from typing import Protocol, runtime_checkable
 from weakref import WeakKeyDictionary
 
 from backend.core.coercion import coerce_int
@@ -24,7 +25,48 @@ _MAX_OFFERS: int = 40
 _MAX_EXCERPT_CHARS: int = 1500
 
 _GOLD_LOCK = threading.Lock()
-_GOLD_MEM: WeakKeyDictionary[BridgeContext, dict[str, object]] = WeakKeyDictionary()
+_GOLD_MEM: WeakKeyDictionary[object, dict[str, object]] = WeakKeyDictionary()
+
+
+@runtime_checkable
+class _HasDbProto(Protocol):
+    db: object
+
+
+@runtime_checkable
+class _HasSaveMetaProto(Protocol):
+    def save_meta_json(self, key: str, value: object, *, ts: float | None = None) -> object: ...
+
+
+@runtime_checkable
+class _HasLastStateProto(Protocol):
+    last_state: GameState | None
+
+
+def _ctx_db(ctx: object) -> object:
+    return ctx.db if isinstance(ctx, _HasDbProto) else None
+
+
+def _ctx_last_state(ctx: object, state: GameState | None) -> GameState | None:
+    if state is not None:
+        return state
+    return ctx.last_state if isinstance(ctx, _HasLastStateProto) else None
+
+
+def _mem_get(ctx: object) -> dict[str, object] | None:
+    try:
+        with _GOLD_LOCK:
+            return _GOLD_MEM.get(ctx)
+    except TypeError:
+        return None
+
+
+def _mem_set(ctx: object, payload: dict[str, object]) -> None:
+    try:
+        with _GOLD_LOCK:
+            _GOLD_MEM[ctx] = dict(payload)
+    except TypeError:
+        return None
 
 
 def _normalize_offer(raw: object) -> dict[str, object] | None:
@@ -76,19 +118,16 @@ def normalize_gold_shop_state(raw: object) -> dict[str, object]:
 
 def load_gold_shop_meta(ctx: BridgeContext) -> dict[str, object]:
     """Load `gold_shop_state` from PostgreSQL `meta` or per-bridge memory fallback."""
-    if ctx.db is not None:
+    if _ctx_db(ctx) is not None:
         try:
             raw = load_meta_json_cached(ctx, GOLD_SHOP_META_KEY)
             if raw is not None:
                 st = normalize_gold_shop_state(raw)
-                with _GOLD_LOCK:
-                    _GOLD_MEM[ctx] = dict(st)
+                _mem_set(ctx, st)
                 return st
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.debug("Failed loading %s meta", GOLD_SHOP_META_KEY, exc_info=True)
-    with _GOLD_LOCK:
-        cached = _GOLD_MEM.get(ctx)
-    return normalize_gold_shop_state(cached)
+    return normalize_gold_shop_state(_mem_get(ctx))
 
 
 def save_gold_shop_meta(
@@ -100,11 +139,11 @@ def save_gold_shop_meta(
     """Persist sanitized `gold_shop_state` into memory and PostgreSQL `meta`."""
     eff_ts = safe_api_float(ts, time.time()) if ts is not None else time.time()
     clean = normalize_gold_shop_state(payload)
-    with _GOLD_LOCK:
-        _GOLD_MEM[ctx] = dict(clean)
-    if ctx.db is not None and not is_universe_mismatch_blocked(ctx):
+    _mem_set(ctx, clean)
+    db = _ctx_db(ctx)
+    if isinstance(db, _HasSaveMetaProto) and not is_universe_mismatch_blocked(ctx):
         try:
-            ctx.db.save_meta_json(GOLD_SHOP_META_KEY, clean, ts=eff_ts)
+            db.save_meta_json(GOLD_SHOP_META_KEY, clean, ts=eff_ts)
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.warning("Failed persisting %s meta", GOLD_SHOP_META_KEY, exc_info=True)
     return clean
@@ -121,7 +160,7 @@ def observe_gold_header_html(
     balance = parse_header_gold_balance(html)
     if balance is None:
         return None
-    eff_now = resolve_bridge_now_wall(ctx, state if state is not None else ctx.last_state, now_ts)
+    eff_now = resolve_bridge_now_wall(ctx, _ctx_last_state(ctx, state), now_ts)
     prev = load_gold_shop_meta(ctx)
     updated = {**prev, "gold_balance": max(0, int(balance)), "gold_seen_ts": round(float(eff_now), 3)}
     changed = (
@@ -130,8 +169,7 @@ def observe_gold_header_html(
     if changed:
         return save_gold_shop_meta(ctx, updated, ts=eff_now)
     clean_mem = normalize_gold_shop_state(updated)
-    with _GOLD_LOCK:
-        _GOLD_MEM[ctx] = dict(clean_mem)
+    _mem_set(ctx, clean_mem)
     return clean_mem
 
 
@@ -147,7 +185,7 @@ def observe_gold_shop_html(
     if not parsed.page_present:
         observe_gold_header_html(ctx, html, state=state, now_ts=now_ts)
         return None
-    eff_now = resolve_bridge_now_wall(ctx, state if state is not None else ctx.last_state, now_ts)
+    eff_now = resolve_bridge_now_wall(ctx, _ctx_last_state(ctx, state), now_ts)
     prev = load_gold_shop_meta(ctx)
     bal = parsed.gold_balance if parsed.gold_balance is not None else prev.get("gold_balance")
     bal_ts = round(float(eff_now), 3) if parsed.gold_balance is not None else prev.get("gold_seen_ts", 0.0)
@@ -184,10 +222,12 @@ def observe_nav_gold_html(
     now_ts: float | None = None,
 ) -> bool:
     """Observe header Gold balance on any `navigate` page and full shop data on `internalGoldShop`."""
-    prev_bal = load_gold_shop_meta(ctx).get("gold_balance")
-    hdr = observe_gold_header_html(ctx, html, state=state, now_ts=now_ts)
     if action == "internalGoldShop":
         return observe_gold_shop_html(ctx, html, state=state, now_ts=now_ts) is not None
+    if parse_header_gold_balance(html) is None:
+        return False
+    prev_bal = load_gold_shop_meta(ctx).get("gold_balance")
+    hdr = observe_gold_header_html(ctx, html, state=state, now_ts=now_ts)
     return hdr is not None and hdr.get("gold_balance") != prev_bal
 
 
