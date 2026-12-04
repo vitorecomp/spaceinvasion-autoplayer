@@ -367,6 +367,7 @@ __all__ = [
     "By",
     "ChromeOptions",
     "ChromeService",
+    "ElementClickInterceptedException",
     "Keys",
     "NoSuchElementException",
     "WebDriverException",
