@@ -23,6 +23,7 @@ from backend.session.client._frames_inspect import (
     frame_matches_expected_action,
     read_page_frames_impl,
 )
+from backend.session.client._frames_nav_fast import try_navigate_menu_direct_url
 from backend.session.client._frames_p0_fast import (
     FRAME_PROBE_JS,
     HF_SID_JS,
@@ -31,9 +32,7 @@ from backend.session.client._frames_p0_fast import (
     mark_tracked_frame,
     recover_nav_timeout,
 )
-from backend.session.client._frames_p0_fast import (
-    normalize_sid_query as normalize_sid_query,
-)
+from backend.session.client._frames_p0_fast import normalize_sid_query as normalize_sid_query
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
 from backend.session.client._page_timing_hooks import (
     extract_probe_nav_timing,
@@ -312,16 +311,14 @@ class FrameNavigator:
             raise SpaceInvasionAuthError(f"Renderer timed out loading {expected_action}.")
 
     def navigate_menu(
-        self,
-        action: str,
-        *,
-        priority: str = "normal",
-        open_galaxy_fn: Callable[..., str] | None = None,
+        self, action: str, *, priority: str = "normal", open_galaxy_fn: Callable[..., str] | None = None
     ) -> str:
-        """Click a navigation link in `F_Navi` and wait for `F_Hauptframe` to load."""
+        """Navigate `F_Hauptframe` to `action` via direct URL on real Chrome, else click `F_Navi` link."""
         note_requested_page(action)
         if action == "internalGalaxy" and open_galaxy_fn is not None:
             return open_galaxy_fn(priority=priority)
+        if (direct_html := try_navigate_menu_direct_url(self._state, self, action, priority=priority)) is not None:
+            return direct_html
         with self._state.track_frame_nav(action, client_monotonic):
             for attempt in range(2):
                 begin_page_load(action)

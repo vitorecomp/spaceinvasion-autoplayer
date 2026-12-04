@@ -43,14 +43,6 @@ class _PendingPageLoad:
     deliberate_delay_s: float = 0.0
     used_nav_timing: bool = False
     loaded: bool = False
-    nav_trigger_started_perf: float | None = None
-    nav_trigger_started_clk: float | None = None
-    nav_trigger_clk_owner: object = None
-
-    def clear_trigger(self) -> None:
-        self.nav_trigger_started_perf = None
-        self.nav_trigger_started_clk = None
-        self.nav_trigger_clk_owner = None
 
 
 @dataclass
@@ -65,6 +57,9 @@ class _PageTimingSession:
 
 _ACTIVE_TIMING_SESSION: ContextVar[_PageTimingSession | None] = ContextVar("si_page_timing_session", default=None)
 _EXTEND_READY_WAIT: ContextVar[bool] = ContextVar("si_page_extend_ready_wait", default=False)
+_LAST_NAV_TRIGGER: ContextVar[tuple[float, float | None, object] | None] = ContextVar(
+    "si_page_last_nav_trigger", default=None
+)
 
 
 def register_timing_clock(clock_fn: Callable[[], float] | None) -> None:
@@ -111,6 +106,7 @@ def normalize_page_kind(raw: object, *, fallback: str = "unknown") -> str:
 def _emit_pending_if_loaded(sess: _PageTimingSession) -> PageLoadTimingSample | None:
     cur = sess.pending
     sess.pending = None
+    _LAST_NAV_TRIGGER.set(None)
     if cur is None or not cur.loaded:
         return None
     wall_total = max(0.0, page_timing_now() - cur.opened_at)
@@ -147,6 +143,7 @@ def page_timing_session_scope(sink: PageTimingSink | None) -> Iterator[None]:
 
 def begin_page_load(kind: object) -> None:
     """Start or transition to a page load of normalized `kind`, flushing any completed prior page."""
+    _LAST_NAV_TRIGGER.set(None)
     sess = _ACTIVE_TIMING_SESSION.get()
     if sess is None:
         return
@@ -157,7 +154,6 @@ def begin_page_load(kind: object) -> None:
         if cur.loaded:
             _emit_pending_if_loaded(sess)
         elif cur.page_kind == clean:
-            cur.clear_trigger()
             return
     sess.pending = _PendingPageLoad(page_kind=clean, opened_at=now)
 
@@ -184,26 +180,20 @@ def record_deliberate_delay(duration_s: float) -> None:
 
 
 def timed_deliberate_sleep(
-    sleep_fn: Callable[[float], object],
-    seconds: float,
-    *,
-    clock_fn: Callable[[], float] | None = None,
+    sleep_fn: Callable[[float], object], seconds: float, *, clock_fn: Callable[[], float] | None = None
 ) -> float:
     """Sleep via `sleep_fn(seconds)` while recording deliberate delay `(d)` cleanly."""
     sess = _ACTIVE_TIMING_SESSION.get()
     if sess is None or seconds <= 0.0:
         sleep_fn(seconds)
         return 0.0
-    perf0 = page_timing_now()
-    clk0 = float(clock_fn()) if clock_fn is not None else None
+    perf0, clk0 = page_timing_now(), (float(clock_fn()) if clock_fn is not None else None)
     sess.in_deliberate += 1
     try:
         sleep_fn(seconds)
     finally:
         sess.in_deliberate = max(0, sess.in_deliberate - 1)
-    wall_dt = max(0.0, page_timing_now() - perf0)
-    clk_dt = max(0.0, float(clock_fn()) - clk0) if (clock_fn is not None and clk0 is not None) else 0.0
-    elapsed = max(wall_dt, clk_dt)
+    elapsed = _elapsed_wall(perf0, clk0, clock_fn)
     record_deliberate_delay(elapsed)
     return elapsed
 
@@ -257,32 +247,40 @@ def pause_nav_wait_for_dom_read() -> Iterator[None]:
             sess.dom_paused_stack[-1] += dt
 
 
+def _elapsed_wall(t0_perf: float, t0_clk: float | None, clock_fn: Callable[[], float] | None) -> float:
+    wall_dt = max(0.0, page_timing_now() - t0_perf)
+    clk_dt = max(0.0, float(clock_fn()) - t0_clk) if (clock_fn is not None and t0_clk is not None) else 0.0
+    return max(wall_dt, clk_dt)
+
+
+def _trigger_clock_key(clock_fn: Callable[[], float] | None) -> object:
+    if clock_fn is None:
+        return None
+    owner = getattr(clock_fn, "__self__", None)
+    return owner if owner is not None else (clock_fn if _TIMING_CLOCK_FN is None else None)
+
+
 @contextmanager
 def page_nav_trigger_scope(kind: object = "", *, clock_fn: Callable[[], float] | None = None) -> Iterator[None]:
     """Bracket the navigation trigger click/`location.href` so ChromeDriver blocking counts cleanly."""
     sess = _ACTIVE_TIMING_SESSION.get()
-    if sess is None:
-        yield
-        return
-    if sess.pending is None and kind:
+    if sess is not None and sess.pending is None and kind:
         begin_page_load(kind)
-    cur = sess.pending
-    if cur is None:
-        yield
-        return
-    owner = getattr(clock_fn, "__self__", None) if clock_fn is not None else None
-    cur.nav_trigger_started_perf = page_timing_now()
-    cur.nav_trigger_clk_owner = owner
-    cur.nav_trigger_started_clk = float(clock_fn()) if (clock_fn is not None and owner is not None) else None
-    sess.in_nav_wait += 1
+    cur = sess.pending if sess is not None else None
+    clk_key = _trigger_clock_key(clock_fn)
+    trig_clk = float(clock_fn()) if (clock_fn is not None and clk_key is not None) else None
+    _LAST_NAV_TRIGGER.set((page_timing_now(), trig_clk, clk_key))
+    if sess is not None and cur is not None:
+        sess.in_nav_wait += 1
     completed = False
     try:
         yield
         completed = True
     finally:
-        sess.in_nav_wait = max(0, sess.in_nav_wait - 1)
-        if not completed and cur is not None:
-            cur.clear_trigger()
+        if sess is not None and cur is not None:
+            sess.in_nav_wait = max(0, sess.in_nav_wait - 1)
+        if not completed:
+            _LAST_NAV_TRIGGER.set(None)
 
 
 def _split_nav_and_ready(load_wall_s: float, handle: NavWaitState) -> tuple[float, float, bool]:
@@ -307,6 +305,8 @@ class NavWaitState:
     ajax_busy_elapsed_s: float | None = None
     poll_sleep_s: float = 0.0
     succeeded: bool = False
+    trigger_elapsed_s: float = 0.0
+    load_wall_s: float = 0.0
 
 
 @contextmanager
@@ -319,62 +319,60 @@ def ready_wait_extension_scope() -> Iterator[None]:
         _EXTEND_READY_WAIT.reset(tok)
 
 
+def _consume_nav_trigger(eff_extend: bool, clock_fn: Callable[[], float] | None) -> tuple[float, float | None, float]:
+    enter_perf = page_timing_now()
+    clk_key = _trigger_clock_key(clock_fn)
+    enter_clk = float(clock_fn()) if (clock_fn is not None and clk_key is not None) else None
+    trig = None if eff_extend else _LAST_NAV_TRIGGER.get()
+    if not eff_extend:
+        _LAST_NAV_TRIGGER.set(None)
+    if trig is None:
+        return enter_perf, enter_clk, 0.0
+    lt_perf, lt_clk, lt_key = trig
+    use_clk = clock_fn is not None and clk_key is not None and lt_key is clk_key and lt_clk is not None
+    t0_clk = lt_clk if use_clk else enter_clk
+    clk_dt = max(0.0, enter_clk - lt_clk) if (use_clk and enter_clk is not None and lt_clk is not None) else 0.0
+    return lt_perf, t0_clk, max(max(0.0, enter_perf - lt_perf), clk_dt)
+
+
 @contextmanager
 def nav_wait_scope(
-    default_kind: object = "",
-    *,
-    clock_fn: Callable[[], float] | None = None,
-    extend_existing: bool = False,
+    default_kind: object = "", *, clock_fn: Callable[[], float] | None = None, extend_existing: bool = False
 ) -> Iterator[NavWaitState]:
     """Track `(a)` nav-to-response + `(b)` response-to-ready across a frame/AJAX wait loop."""
-    sess = _ACTIVE_TIMING_SESSION.get()
-    eff_extend = bool(extend_existing or _EXTEND_READY_WAIT.get())
+    sess, eff_extend = _ACTIVE_TIMING_SESSION.get(), bool(extend_existing or _EXTEND_READY_WAIT.get())
     handle = NavWaitState(page_kind=normalize_page_kind(default_kind) if default_kind else "")
-    if sess is None:
-        yield handle
-        return
-    if not eff_extend and sess.pending is None and default_kind:
+    t0_perf, t0_clk, handle.trigger_elapsed_s = _consume_nav_trigger(eff_extend, clock_fn)
+    if sess is not None and not eff_extend and sess.pending is None and default_kind:
         begin_page_load(default_kind)
-    if (cur := sess.pending) is None:
-        yield handle
-        return
-    ph = ("", "unknown", "F_Hauptframe")
-    if handle.page_kind in ph and cur.page_kind not in ph:
-        handle.page_kind = cur.page_kind
-    clk_owner = getattr(clock_fn, "__self__", None) if clock_fn is not None else None
-    use_clk = clock_fn is not None and clk_owner is not None and cur.nav_trigger_clk_owner is clk_owner
-    t0_perf = (
-        cur.nav_trigger_started_perf
-        if (not eff_extend and cur.nav_trigger_started_perf is not None)
-        else page_timing_now()
-    )
-    t0_clk = (
-        cur.nav_trigger_started_clk
-        if (use_clk and cur.nav_trigger_started_clk is not None)
-        else (float(clock_fn()) if (clock_fn is not None and clk_owner is not None) else None)
-    )
-    cur.clear_trigger()
-    sess.in_nav_wait += 1
-    sess.dom_paused_stack.append(0.0)
+    cur = sess.pending if sess is not None else None
+    if sess is not None and cur is not None:
+        ph = ("", "unknown", "F_Hauptframe")
+        if handle.page_kind in ph and cur.page_kind not in ph:
+            handle.page_kind = cur.page_kind
+        sess.in_nav_wait += 1
+        sess.dom_paused_stack.append(0.0)
     try:
         yield handle
     finally:
-        paused_dom = sess.dom_paused_stack.pop() if sess.dom_paused_stack else 0.0
-        sess.in_nav_wait = max(0, sess.in_nav_wait - 1)
-        if handle.succeeded and sess.pending is cur:
-            wall_dt = max(0.0, page_timing_now() - t0_perf)
-            clk_dt = max(0.0, float(clock_fn()) - t0_clk) if (clock_fn is not None and t0_clk is not None) else 0.0
-            load_wall = max(0.0, max(wall_dt, clk_dt) - paused_dom)
-            if handle.page_kind and (cur.page_kind in ("unknown", "F_Hauptframe") or not cur.loaded):
-                cur.page_kind = normalize_page_kind(handle.page_kind, fallback=cur.page_kind)
-            if eff_extend and cur.loaded:
-                cur.response_to_ready_s += load_wall
-            else:
-                nav_s, ready_s, used_nt = _split_nav_and_ready(load_wall, handle)
-                cur.nav_to_response_s += nav_s
-                cur.response_to_ready_s += ready_s
-                cur.used_nav_timing = cur.used_nav_timing or used_nt
-                cur.loaded = True
+        paused_dom = 0.0
+        if sess is not None and cur is not None:
+            paused_dom = sess.dom_paused_stack.pop() if sess.dom_paused_stack else 0.0
+            sess.in_nav_wait = max(0, sess.in_nav_wait - 1)
+        if handle.succeeded:
+            load_wall = max(0.0, _elapsed_wall(t0_perf, t0_clk, clock_fn) - paused_dom)
+            handle.load_wall_s = load_wall
+            if sess is not None and cur is not None and sess.pending is cur:
+                if handle.page_kind and (cur.page_kind in ("unknown", "F_Hauptframe") or not cur.loaded):
+                    cur.page_kind = normalize_page_kind(handle.page_kind, fallback=cur.page_kind)
+                if eff_extend and cur.loaded:
+                    cur.response_to_ready_s += load_wall
+                else:
+                    nav_s, ready_s, used_nt = _split_nav_and_ready(load_wall, handle)
+                    cur.nav_to_response_s += nav_s
+                    cur.response_to_ready_s += ready_s
+                    cur.used_nav_timing = cur.used_nav_timing or used_nt
+                    cur.loaded = True
 
 
 __all__ = [

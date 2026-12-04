@@ -425,6 +425,15 @@ def _make_menu_nav_driver(
             if "return {" in script and "document.readyState" in script and isinstance(cur, str):
                 frames_map: dict[str, dict[str, str]] = state["frames"]  # type: ignore[assignment]
                 return {"ready": "complete", "href": frames_map[cur]["url"], "token": None}
+            if "location.href =" in script and args and isinstance(cur, str):
+                target = str(args[0])
+                q_act = urlparse(target).query
+                m_act = re.search(r"action=([A-Za-z0-9_-]+)", q_act)
+                act_name = m_act.group(1) if m_act else ""
+                frames_map = state["frames"]  # type: ignore[assignment]
+                frames_map[cur]["url"] = target
+                frames_map[cur]["html"] = f"<html><body><div>Screen: {act_name}</div></body></html>"
+                return {"ok": True, "fid": cur}
             if "frameElement" in script:
                 if not isinstance(cur, str):
                     return []
@@ -435,15 +444,6 @@ def _make_menu_nav_driver(
                 if isinstance(cur, str):
                     return state["frames"][cur]["url"]  # type: ignore[index]
                 return self.current_url
-            if "location.href =" in script and args and isinstance(cur, str):
-                target = str(args[0])
-                q_act = urlparse(target).query
-                m_act = re.search(r"action=([A-Za-z0-9_-]+)", q_act)
-                act_name = m_act.group(1) if m_act else ""
-                frames_map = state["frames"]  # type: ignore[assignment]
-                frames_map[cur]["url"] = target
-                frames_map[cur]["html"] = f"<html><body><div>Screen: {act_name}</div></body></html>"
-                return None
             return None
 
     return _Driver(), state

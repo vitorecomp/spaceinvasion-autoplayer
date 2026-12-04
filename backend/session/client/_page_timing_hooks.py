@@ -19,24 +19,13 @@ from backend.core.page_timing import (
 )
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import _frame_wait_diag as _fwd
+from backend.session.client import _frames_p0_fast as _fp0
+from backend.session.client._frames_nav_fast import finish_frame_wait_log
 from backend.session.client._frames_p0_fast import (
-    PLANETS_RELOAD_PROBE_JS,
-    can_accept_interactive_early,
-    check_frame_guards_paused,
     extract_probe_nav_timing,
-    frame_html_usable_after_probe,
-    frame_ready_for_wait,
-    is_frame_switch_recovery_error,
-    is_planets_interactive_html_usable,
-    log_slow_frame_timing_if_needed,
     make_poll_sleep_tracker,
-    mark_tracked_frame,
-    raise_frame_wait_timeout,
-    raise_if_frame_sync_budget_low,
     read_live_nav_timing,
-    resolve_interactive_wait_action,
     resolve_wait_page_kind,
-    resolve_wait_poll_interval,
     timed_client_sleep,
 )
 from backend.session.client._guards_diag import is_renderer_timeout, recover_renderer_timeout
@@ -100,16 +89,16 @@ def _probe_planets_once(
             probe: object = None
             for attempt in range(2):
                 try:
-                    probe = state.driver.execute_script(PLANETS_RELOAD_PROBE_JS)
+                    probe = state.driver.execute_script(_fp0.PLANETS_RELOAD_PROBE_JS)
                 except SELENIUM_NAV_ERRORS as exc:
-                    if not is_frame_switch_recovery_error(exc):
+                    if not _fp0.is_frame_switch_recovery_error(exc):
                         raise
-                    mark_tracked_frame(state, None)
+                    _fp0.mark_tracked_frame(state, None)
                     return None, False, None
                 if attempt == 0 and isinstance(probe, Mapping):
                     fid = probe.get("fid")
                     if isinstance(fid, str) and fid and fid != "F_planets":
-                        mark_tracked_frame(state, None)
+                        _fp0.mark_tracked_frame(state, None)
                         switch_frame_fn("F_planets")
                         continue
                 break
@@ -117,7 +106,7 @@ def _probe_planets_once(
                 pending, ready, has_json = bool(probe.get("pending")), probe.get("ready"), bool(probe.get("has_json"))
                 html_s = raw_h if isinstance(raw_h := probe.get("html"), str) else ""
                 ok_ready = ready == "complete" or (
-                    ready == "interactive" and is_planets_interactive_html_usable(has_json=has_json, html=html_s)
+                    ready == "interactive" and _fp0.is_planets_interactive_html_usable(has_json=has_json, html=html_s)
                 )
                 if not pending and ok_ready:
                     if not html_s:
@@ -168,18 +157,18 @@ def run_timed_planets_reload(
                 html_to_check, ready_with_json, nav_timing_val = _probe_planets_once(state, switch_frame_fn)
                 if html_to_check is not None:
                     r_msg = "Browser redirected to BitMeUp portal/login while reading planets overview."
-                    check_frame_guards_paused(html_to_check, check_guards_fn, check_portal_redirect_fn, r_msg)
+                    _fp0.check_frame_guards_paused(html_to_check, check_guards_fn, check_portal_redirect_fn, r_msg)
                     if ready_with_json:
                         finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_timing_val)
                         return True, html_to_check
                 return False, None
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
-                mark_tracked_frame(state, None)
+                _fp0.mark_tracked_frame(state, None)
                 raise
 
         out, timed_out = _run_tracked_poll(_step, wait_budget, 0.05, "reload_planets_frame", tracked_sleep, max_t=12.0)
         if timed_out or not isinstance(out, str) or not out:
-            mark_tracked_frame(state, None)
+            _fp0.mark_tracked_frame(state, None)
             return None
         return out
 
@@ -215,17 +204,17 @@ def run_timed_frame_wait(
             try:
                 ready, href, cur_token, nav_info = probe_with_nav_fn(frame_id)
                 p0_fast = is_p0_escape_fast_active() and frame_id == "F_Hauptframe"
-                eff_act = resolve_interactive_wait_action(expected_action, href, nav_st.page_kind)
-                allow_ok = (frame_id == "F_Hauptframe") and can_accept_interactive_early(eff_act, href)
-                is_ready = frame_ready_for_wait(
+                eff_act = _fp0.resolve_interactive_wait_action(expected_action, href, nav_st.page_kind)
+                allow_ok = (frame_id == "F_Hauptframe") and _fp0.can_accept_interactive_early(eff_act, href)
+                is_ready = _fp0.frame_ready_for_wait(
                     ready, recovered_timeout=recovered_timeout[0], p0_fast=p0_fast, allow_interactive=allow_ok
                 )
                 if _fwd.probe_frame_wait_ready(wait_diag, nav_token, cur_token, ready, href, allow_ok, is_ready):
                     with pause_nav_wait_for_dom_read():
                         html = state.driver.page_source or ""
                     r_msg = "Browser redirected to BitMeUp portal/login while waiting for game frame."
-                    check_frame_guards_paused(html, check_guards_fn, check_portal_redirect_fn, r_msg)
-                    ok_use = frame_html_usable_after_probe(
+                    _fp0.check_frame_guards_paused(html, check_guards_fn, check_portal_redirect_fn, r_msg)
+                    ok_use = _fp0.frame_html_usable_after_probe(
                         ready,
                         recovered_timeout=recovered_timeout[0],
                         p0_fast=p0_fast,
@@ -235,40 +224,45 @@ def run_timed_frame_wait(
                     )
                     if ok_use and frame_matches_fn(expected_action, href, html):
                         pk = resolve_wait_page_kind(eff_act, href, frame_id)
-                        finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_info, page_kind=pk)
-                        dt = max(0.0, page_timing_now() - t0_perf, eff_clock() - t0_clk)
-                        log_slow_frame_timing_if_needed(state.driver, pk, ready, allow_ok, nav_info, dt, slept_box[0])
+                        wait_s = max(0.0, page_timing_now() - t0_perf, eff_clock() - t0_clk)
+                        finish_frame_wait_log(state.driver, nav_st, pk, ready, allow_ok, nav_info, slept_box[0], wait_s)
                         return True, html
                     _fwd.note_frame_wait_html_rejected(wait_diag, ok_use, html)
             except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
-                mark_tracked_frame(state, None)
+                _fp0.mark_tracked_frame(state, None)
                 raise
             except SELENIUM_NAV_ERRORS as wait_exc:
-                mark_tracked_frame(state, None)
+                _fp0.mark_tracked_frame(state, None)
                 _fwd.note_frame_wait_nav_error(wait_diag, wait_exc)
                 if not is_renderer_timeout(wait_exc):
                     raise
-                raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
+                _fp0.raise_if_frame_sync_budget_low(frame_id, expected_action, wait_exc)
                 if recovered_timeout[0]:
                     msg = f"Renderer timed out waiting for frame {frame_id} ({expected_action or 'ready'})."
                     raise SpaceInvasionAuthError(msg) from wait_exc
-                recovered_timeout[0] = True
-                wait_diag["recovered_timeout"] = True
+                recovered_timeout[0] = wait_diag["recovered_timeout"] = True
                 recover_timeout_fn()
                 with pause_nav_wait_for_dom_read():
                     landed = try_landed_fn(frame_id, expected_action, nav_token=nav_token)
                 if landed is not None:
                     pk_fb = resolve_wait_page_kind(expected_action, "", frame_id)
-                    finalize_nav_wait(nav_st, slept_box=slept_box, page_kind=pk_fb)
+                    wait_s = max(0.0, page_timing_now() - t0_perf, eff_clock() - t0_clk)
+                    finish_frame_wait_log(state.driver, nav_st, pk_fb, "recovered", False, None, slept_box[0], wait_s)
                     return True, landed
                 skip_sleep[0] = True
             return False, None
 
-        poll_args = (_step, wait_budget, resolve_wait_poll_interval(), f"wait_frame_ready:{frame_id}", tracked_sleep)
+        poll_args = (
+            _step,
+            wait_budget,
+            _fp0.resolve_wait_poll_interval(),
+            f"wait_frame_ready:{frame_id}",
+            tracked_sleep,
+        )
         html_out, timed_out = _run_tracked_poll(*poll_args, clock_fn=eff_clock, skip_sleep=skip_sleep)
         if not timed_out and isinstance(html_out, str):
             return html_out
-        raise_frame_wait_timeout(frame_id, expected_action, state=state, diag=wait_diag)
+        _fp0.raise_frame_wait_timeout(frame_id, expected_action, state=state, diag=wait_diag)
 
 
 def run_timed_navi_reload(
@@ -300,16 +294,16 @@ def run_timed_navi_reload(
                                 after_html = str(driver.page_source or "")
                                 nav_timing = read_live_nav_timing(driver)
                             r_msg = "Browser redirected to BitMeUp portal/login while reloading menu frame."
-                            check_frame_guards_paused(after_html, check_guards_fn, check_portal_redirect_fn, r_msg)
+                            _fp0.check_frame_guards_paused(after_html, check_guards_fn, check_portal_redirect_fn, r_msg)
                             finalize_nav_wait(nav_st, slept_box=slept_box, nav_timing=nav_timing)
                             return True, after_html
             except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
-                mark_tracked_frame(state, None)
+                _fp0.mark_tracked_frame(state, None)
                 raise
             except SELENIUM_NAV_ERRORS as exc:
                 if is_renderer_timeout(exc):
                     if recovered_timeout[0]:
-                        mark_tracked_frame(state, None)
+                        _fp0.mark_tracked_frame(state, None)
                         raise SpaceInvasionAuthError("Renderer timed out while reloading menu frame 'Navi'.") from exc
                     recovered_timeout[0] = True
                     recover_renderer_timeout(state)
@@ -321,7 +315,7 @@ def run_timed_navi_reload(
         )
         if not timed_out and isinstance(out, str):
             return out
-        mark_tracked_frame(state, None)
+        _fp0.mark_tracked_frame(state, None)
         raise SpaceInvasionAuthError("Timed out waiting for menu frame 'Navi' reload.")
 
 
@@ -350,7 +344,7 @@ def run_timed_galaxy_step_wait(
                 status = state.driver.execute_script(wait_js)
             except SELENIUM_NAV_ERRORS:
                 try:
-                    mark_tracked_frame(state, None)
+                    _fp0.mark_tracked_frame(state, None)
                     switch_frame_fn("F_Hauptframe")
                     status = state.driver.execute_script(wait_js)
                 except SELENIUM_NAV_ERRORS:
