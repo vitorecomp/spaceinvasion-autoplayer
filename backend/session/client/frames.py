@@ -16,7 +16,7 @@ from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import note_requested_page
 from backend.core.page_timing import begin_page_load, dom_ipc_scope, nav_wait_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._frames_focus import navigate_frame_url_checked
+from backend.session.client import _frames_focus as _ff
 from backend.session.client._frames_inspect import (
     PageFramesSnapshot,
     find_menu_action_link_impl,
@@ -65,7 +65,7 @@ class FrameNavigator:
             mark_tracked_frame(self._state, None)
             with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
-                self._state.driver.switch_to.frame(self._state.driver.find_element(By.ID, frame_id))
+                _ff.switch_to_frame_fast(self._state.driver, frame_id)
             mark_tracked_frame(self._state, frame_id)
 
         self._guards.run_with_cached_shell_frame_recovery(frame_id, _switch, refresh_planets_fn=refresh_fn)
@@ -213,6 +213,8 @@ class FrameNavigator:
 
     def resolve_sid_query_impl(self) -> str:
         with dom_ipc_scope():
+            if fast_sid := _ff.try_read_shell_sid_without_switch(self._state.driver):
+                return fast_sid
             self.switch_frame("F_Navi")
             try:
                 raw_sid = self._state.driver.execute_script(
@@ -294,7 +296,7 @@ class FrameNavigator:
                 try:
                     nav_token = self.mark_frame_navigation(frame_id)
                     args = (self._state, self._state.driver, self.switch_frame, frame_id, target_url, kind_lbl)
-                    navigate_frame_url_checked(*args)
+                    _ff.navigate_frame_url_checked(*args)
                     return self.wait_frame_ready(frame_id, expected_action=expected_action, nav_token=nav_token)
                 except (RateLimitError, SpaceInvasionAuthError, SyncBudgetTimeoutError):
                     mark_tracked_frame(self._state, None)
@@ -336,7 +338,7 @@ class FrameNavigator:
                                 )
                             with page_nav_trigger_scope(action, clock_fn=client_monotonic):
                                 try:
-                                    link.click()
+                                    _ff.click_element_trusted_fast(self._state.driver, link)
                                 except ElementClickInterceptedException:
                                     self._state.driver.execute_script("arguments[0].click();", link)
                             break
@@ -380,7 +382,7 @@ class FrameNavigator:
             self._state.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", link)
         with page_nav_trigger_scope("internalDetail", clock_fn=client_monotonic):
             try:
-                link.click()
+                _ff.click_element_trusted_fast(self._state.driver, link)
             except ElementClickInterceptedException:
                 self._state.driver.execute_script("arguments[0].click();", link)
         return self.wait_frame_ready("F_Hauptframe", expected_action="internalDetail", nav_token=nav_token)

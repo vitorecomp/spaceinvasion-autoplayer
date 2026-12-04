@@ -91,6 +91,7 @@ class BrowserConfig:
     debug_host: str = DEFAULT_DEBUG_HOST
     attach: bool = False
     detach: bool = False
+    page_load_strategy: str = "normal"
 
 
 @dataclass(frozen=True)
@@ -158,21 +159,10 @@ def launch_chrome_with_debug_port(config: BrowserConfig, port: int) -> subproces
         raise ConfigurationError("Could not find google-chrome or chromium binary on PATH.")
 
     _prepare_profile_dir(config.profile_dir)
-    cmd = [
-        binary,
-        f"--remote-debugging-port={port}",
-        f"--remote-debugging-address={config.debug_host}",
-        *_chrome_common_args(config),
-        "about:blank",
-    ]
-
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=config.detach,
-    )
+    host_arg, port_arg = f"--remote-debugging-address={config.debug_host}", f"--remote-debugging-port={port}"
+    cmd = [binary, port_arg, host_arg, *_chrome_common_args(config), "about:blank"]
+    dn = subprocess.DEVNULL
+    proc = subprocess.Popen(cmd, stdin=dn, stdout=dn, stderr=dn, start_new_session=config.detach)
     wait_s = finite_bounded_timeout(config.timeout, default=25.0, min_val=10.0, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
     ready = False
 
@@ -227,6 +217,8 @@ def create_chrome_driver(config: BrowserConfig) -> Any:
     options = ChromeOptions()
     if binary := find_chrome_binary(config.chrome_binary):
         options.binary_location = binary
+    if config.page_load_strategy in ("normal", "eager", "none"):
+        options.page_load_strategy = config.page_load_strategy
     for arg in _chrome_common_args(config):
         options.add_argument(arg)
     return start_and_configure_driver(
@@ -236,19 +228,20 @@ def create_chrome_driver(config: BrowserConfig) -> Any:
 
 def open_browser_session(config: BrowserConfig) -> tuple[object, Optional[subprocess.Popen[bytes]], bool]:
     """Open or attach a Chrome WebDriver according to `config`."""
+    pls = config.page_load_strategy
+    att_kw: dict[str, Any] = {"page_load_strategy": pls} if pls in ("eager", "none") else {}
     if config.attach:
         port = config.debug_port or DEFAULT_DEBUG_PORT
         if not is_debug_port_open(port, config.debug_host):
             msg = f"No Chrome debug session is listening on {config.debug_host}:{port}. Start one first with `--debug-port {port} --detach` (or `--keep-open`)."
             raise SpaceInvasionAuthError(msg)
-        return attach_chrome_driver(port, config.timeout, config.debug_host), None, True
-
+        return attach_chrome_driver(port, config.timeout, config.debug_host, **att_kw), None, True
     if config.debug_port is not None:
         if is_debug_port_open(config.debug_port, config.debug_host):
-            return attach_chrome_driver(config.debug_port, config.timeout, config.debug_host), None, True
+            return attach_chrome_driver(config.debug_port, config.timeout, config.debug_host, **att_kw), None, True
         proc, attached = launch_chrome_with_debug_port(config, config.debug_port), False
         try:
-            drv = attach_chrome_driver(config.debug_port, config.timeout, config.debug_host)
+            drv = attach_chrome_driver(config.debug_port, config.timeout, config.debug_host, **att_kw)
             attached = True
             return drv, proc, False
         finally:
