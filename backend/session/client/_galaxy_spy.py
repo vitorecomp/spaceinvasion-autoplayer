@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-import json
-from typing import Protocol, cast
+from typing import Final, Protocol, cast
 
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
@@ -17,7 +16,17 @@ from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
 from backend.parsing.galaxy import extract_galaxy_system_coords
+from backend.session.client._galaxy_compact_dom import (
+    _HasRecordBoundsProto,
+    can_use_compact_galaxy_html,
+    parse_slot_planet_id_from_html,
+    parse_slot_planet_id_from_json,
+    probe_compact_galaxy_dom,
+    read_compact_or_full_galaxy_html,
+    synthesize_compact_galaxy_html,
+)
 from backend.session.client._galaxy_dom import GalaxyDomOps
+from backend.session.client._galaxy_event_dom import html_has_fresh_system_json
 from backend.session.client._galaxy_spy_poll import (
     capture_spy_dom_snapshot,
     first_displayed,
@@ -64,6 +73,8 @@ def _hover_driver_element(driver: WebDriverLike, el: WebElementLike) -> None:
 
 def _type_input_native(el: WebElementLike, value: str) -> bool:
     try:
+        if str(el.get_attribute("value") or "").strip() == value:
+            return True
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             el.click()
         el.clear()
@@ -78,24 +89,51 @@ def _type_input_native(el: WebElementLike, value: str) -> bool:
         return False
 
 
+# Strictly read-only planet ID lookup from `window.si.result.planets` (zero clicks/mutations/dispatch).
+_RESOLVE_PLANET_ID_JS: Final[str] = (
+    "var pos = Number(arguments[0] || 0);"
+    "if (!(pos > 0)) return null;"
+    "var pl = (window.si && window.si.result && window.si.result.planets"
+    "  && typeof window.si.result.planets === 'object') ? window.si.result.planets : null;"
+    "if (!pl) return null;"
+    "var row = null;"
+    "if (Array.isArray(pl)) {"
+    "  var cand = pl[pos - 1];"
+    "  if (cand && typeof cand === 'object' && (!cand.position || Number(cand.position) === pos)) {"
+    "    row = cand;"
+    "  } else {"
+    "    for (var i = 0; i < pl.length; i++) {"
+    "      var it = pl[i];"
+    "      if (it && typeof it === 'object' && Number(it.position || (i + 1)) === pos) { row = it; break; }"
+    "    }"
+    "  }"
+    "} else {"
+    "  row = pl[String(pos)];"
+    "  if (!row || typeof row !== 'object') {"
+    "    var ks = Object.keys(pl);"
+    "    for (var j = 0; j < ks.length; j++) {"
+    "      var obj = pl[ks[j]];"
+    "      if (obj && typeof obj === 'object' && Number(obj.position || 0) === pos) { row = obj; break; }"
+    "    }"
+    "  }"
+    "}"
+    "var pid = (row && typeof row === 'object') ? Number(row.id || 0) : 0;"
+    "return (pid > 0 && isFinite(pid)) ? pid : null;"
+)
+
+
 def _resolve_position_planet_id(driver: WebDriverLike, pos: int) -> int | None:
+    with contextlib.suppress(*SELENIUM_NAV_ERRORS, AttributeError, TypeError, ValueError):
+        js_pid = driver.execute_script(_RESOLVE_PLANET_ID_JS, int(pos))
+        pid_i = coerce_int(js_pid, 0) if isinstance(js_pid, (int, float, str)) and not isinstance(js_pid, bool) else 0
+        if pid_i > 0:
+            return int(pid_i)
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
         for el in driver.find_elements(By.CSS_SELECTOR, "#json-element"):
             raw = str(el.get_attribute("value") or el.text or "").strip()
-            if not raw.startswith("{"):
-                continue
-            parsed = json.loads(raw)
-            planets = parsed.get("planets") if isinstance(parsed, dict) else None
-            if not isinstance(planets, dict):
-                continue
-            row = planets.get(str(pos))
-            if isinstance(row, dict) and coerce_int(row.get("id"), 0) > 0:
-                return int(coerce_int(row.get("id"), 0))
-            for item in planets.values():
-                if isinstance(item, dict) and coerce_int(item.get("position"), 0) == pos:
-                    pid = coerce_int(item.get("id"), 0)
-                    if pid > 0:
-                        return int(pid)
+            pid = parse_slot_planet_id_from_json(raw, pos)
+            if pid is not None:
+                return pid
     return None
 
 
@@ -171,10 +209,23 @@ def _ensure_2d_system_ready(
     system: int,
     priority: str,
 ) -> tuple[bool, str, int, int]:
+    probe = probe_compact_galaxy_dom(driver, include_hits=True)
+    if probe is not None:
+        if (probe.max_g is not None or probe.max_s is not None) and isinstance(dom, _HasRecordBoundsProto):
+            dom.record_universe_bounds(max_galaxies=probe.max_g, max_system=probe.max_s)
+        if not probe.is_2d:
+            if probe.has_non_2d_table or "internalgalaxy" in probe.href.lower():
+                return False, (driver.page_source or ""), galaxy, system
+        elif can_use_compact_galaxy_html(probe, require_json=True):
+            if (probe.g, probe.s) == (galaxy, system):
+                return True, synthesize_compact_galaxy_html(probe), probe.g, probe.s
+            html, actual_g, actual_s = step_fn(galaxy=galaxy, system=system, pace=True, priority=priority)
+            return has_2d_galaxy_dom(driver, html), html, actual_g, actual_s
     cur_html = driver.page_source or ""
-    cur_url = ""
-    with contextlib.suppress(*SELENIUM_NAV_ERRORS):
-        cur_url = str(driver.execute_script("return location.href;") or "")
+    cur_url = probe.href if probe is not None else ""
+    if not cur_url:
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            cur_url = str(driver.execute_script("return location.href;") or "")
     if is_non_2d_galaxy_page(cur_url, cur_html, driver):
         return False, cur_html, galaxy, system
     if has_2d_galaxy_dom(driver, cur_html):
@@ -220,7 +271,12 @@ def _precheck_spy_bar(
         sun_inps and coerce_int(sun_inps[0].get_attribute("value"), -1) != actual_sys
     ):
         return None, _fail(f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}")
-    if not _click_planet_dot(driver, position):
+    planet_id = (
+        parse_slot_planet_id_from_html(html, position)
+        if html_has_fresh_system_json(html, actual_gal, actual_sys)
+        else None
+    )
+    if not _click_planet_dot(driver, position, planet_id=planet_id):
         return None, _fail(f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable")
     flight_spy_el = first_displayed(driver, "#flight-spy")
     if flight_spy_el is None:
@@ -264,7 +320,8 @@ def dispatch_galaxy_spy_via_ui(
             "system": actual_sys,
         }
 
-    dom.sync_galaxy_json_textarea()
+    if not html_has_fresh_system_json(html, actual_gal, actual_sys):
+        dom.sync_galaxy_json_textarea()
     spy_icon, err_dict = _precheck_spy_bar(
         driver,
         actual_gal=actual_gal,
@@ -297,10 +354,8 @@ def dispatch_galaxy_spy_via_ui(
 
     outcome = poll_spy_dom_outcome(driver, guards, timeout_s=state.timeout, before=before_snap, qty=quantity)
     frames.switch_frame("F_Hauptframe")
-    dom.sync_galaxy_json_textarea()
-    post_html = driver.page_source or html
-    guards.check_page_guards(post_html)
-    outcome["html"] = post_html
+    post_html, _ = read_compact_or_full_galaxy_html(driver, dom, guards, include_hits=True, require_json=True)
+    outcome["html"] = post_html or html
     outcome["galaxy"] = actual_gal
     outcome["system"] = actual_sys
     return outcome

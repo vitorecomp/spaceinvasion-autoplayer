@@ -6,6 +6,10 @@ from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
+from backend.session.client._galaxy_compact_dom import (
+    parse_slot_event_flag_from_json,
+    read_compact_or_full_galaxy_html,
+)
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_event_dom import (
     EventDomSnapshot,
@@ -102,7 +106,7 @@ def _poll_event_dom_outcome(
     res, timed_out = run_bounded_poll(
         _step,
         timeout_s=min(4.5, max(0.5, timeout_s * 0.4)),
-        poll_s=0.1,
+        poll_s=0.05,
         max_timeout_s=4.5,
         wait_label="galaxy.poll_event_dom",
         clock_fn=client_monotonic,
@@ -205,7 +209,7 @@ def _precheck_event_bar(
                 "event_label": event_label,
                 "remaining_probes": ships_before,
                 "error": "",
-                "html": driver.page_source or html,
+                "html": html or (driver.page_source or ""),
                 "galaxy": actual_gal,
                 "system": actual_sys,
             },
@@ -287,18 +291,21 @@ def dispatch_galaxy_event_via_ui(
 
     outcome = _poll_event_dom_outcome(driver, guards, timeout_s=state.timeout, before=before_snap, qty=qty_clamped)
     frames.switch_frame("F_Hauptframe")
-    dom.sync_galaxy_json_textarea()
-    post_html = driver.page_source or html
-    guards.check_page_guards(post_html)
-    post_snap = inspect_event_dom_snapshot(
-        driver, position=position, html=post_html, galaxy=actual_gal, system=actual_sys
-    )
+    post_html, post_probe = read_compact_or_full_galaxy_html(driver, dom, guards, include_hits=True, require_json=True)
+    post_html = post_html or html
+    if post_probe is not None and post_probe.raw_json:
+        json_ok, still_ev = parse_slot_event_flag_from_json(post_probe.raw_json, position)
+    else:
+        post_snap = inspect_event_dom_snapshot(
+            driver, position=position, html=post_html, galaxy=actual_gal, system=actual_sys
+        )
+        json_ok, still_ev = post_snap.json_present, post_snap.is_event_planet
     outcome["html"] = post_html
     outcome["galaxy"] = actual_gal
     outcome["system"] = actual_sys
     outcome["event_label"] = event_label
     outcome["target_gone"] = False
-    outcome["target_still_event_planet"] = post_snap.is_event_planet if post_snap.json_present else True
+    outcome["target_still_event_planet"] = still_ev if json_ok else True
     return outcome
 
 

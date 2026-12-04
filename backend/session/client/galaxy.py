@@ -13,6 +13,7 @@ from backend.core.page_purpose import current_page_purpose, note_galaxy_views, n
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
+from backend.session.client._galaxy_compact_dom import read_compact_or_full_galaxy_html
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_event import dispatch_galaxy_event_via_ui
 from backend.session.client._galaxy_js import PROBE_SI_META_JS
@@ -300,12 +301,15 @@ class GalaxyNavigator:
             return self.open_galaxy_with_coords(galaxy=eff_gal, system=sys_arg, priority=priority)
 
         self._frames.switch_frame("F_Hauptframe")
-        self._dom.sync_galaxy_json_textarea()
-        html = self._state.driver.page_source or ""
-        self._guards.check_page_guards(html)
-        self._dom.record_universe_bounds(html=html)
+        html, probe = read_compact_or_full_galaxy_html(
+            self._state.driver, self._dom, self._guards, include_hits=True, require_json=True
+        )
+        if probe is None:
+            self._dom.record_universe_bounds(html=html)
         if landed_coords is not None:
             actual_gal, actual_sys = landed_coords
+        elif probe is not None and probe.g > 0 and probe.s > 0:
+            actual_gal, actual_sys = probe.g, probe.s
         else:
             actual_gal, actual_sys = extract_galaxy_system_coords(
                 html, url=self._current_frame_url(), default=(eff_gal, sys_arg)
