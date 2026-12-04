@@ -14,7 +14,7 @@ from backend.core.redaction import redact_text
 from backend.parsing.models import GameState
 from backend.parsing.overview import parse_planets_overview_json
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._frames_p0_fast import extract_json_container_from_html
+from backend.session.client._frames_p0_fast import extract_json_container_from_html, mark_tracked_frame
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     client_monotonic,
@@ -44,9 +44,11 @@ def _settle_planets_frame_for_retry(state: ClientSessionState, frames: FrameNavi
         ready = ""
         try:
             with state.driver_lock, dom_ipc_scope():
+                mark_tracked_frame(state, None)
                 frames.switch_frame("F_planets")
                 ready = str(state.driver.execute_script("return document.readyState || '';") or "")
         except SELENIUM_NAV_ERRORS:
+            mark_tracked_frame(state, None)
             ready = ""
         if ready == "complete" or client_monotonic() >= deadline:
             return
@@ -63,9 +65,11 @@ def _check_current_planets_page_guards(
     html = ""
     try:
         with state.driver_lock, dom_ipc_scope():
+            mark_tracked_frame(state, None)
             frames.switch_frame("F_planets")
             html = str(state.driver.page_source or "")
     except SELENIUM_NAV_ERRORS:
+        mark_tracked_frame(state, None)
         html = ""
     if html:
         check_guards_fn(html)
@@ -139,6 +143,7 @@ def parse_planets_overview_with_retry(
 
     # Attempt 2: reload F_planets once if this call has not already reloaded it.
     if not already_reloaded:
+        mark_tracked_frame(state, None)
         jtxt2, m_exc2, m_html2 = load_reloaded_planets_json(
             state, reload_frame_fn=reload_frame_fn, reread_container_fn=reread_container_fn
         )

@@ -53,10 +53,13 @@ class _FakeSwitchTo:
         self._driver = driver
 
     def default_content(self) -> None:
+        self._driver.default_content_calls += 1
         self._driver.active_frame = None
 
     def frame(self, target: object) -> None:
-        self._driver.active_frame = "F_planets" if target is self._driver.planets_frame else str(target)
+        fid = "F_planets" if (target is self._driver.planets_frame or target == "F_planets") else str(target)
+        self._driver.frame_switch_calls.append(fid)
+        self._driver.active_frame = fid
 
 
 class _PlanetsFakeDriver:
@@ -72,6 +75,8 @@ class _PlanetsFakeDriver:
             attrs={"id": "F_planets", "src": "https://uni.test/indexInternal.es?action=internalPlanetsOverview&sid=s1"}
         )
         self.active_frame: str | None = None
+        self.default_content_calls = 0
+        self.frame_switch_calls: list[str] = []
         self.switch_to = _FakeSwitchTo(self)
         self.current_url = "https://uni.test/indexInternal.es?action=internalHome&sid=s1"
         self.page_source = page_source
@@ -85,6 +90,8 @@ class _PlanetsFakeDriver:
         if by == By.ID and value == "F_planets":
             return self.planets_frame
         if by == By.ID and value == "json-container":
+            if self.active_frame != "F_planets":
+                raise NoSuchElementException("top document has no #json-container")
             self.container_reads += 1
             item = self._seq.pop(0) if len(self._seq) > 1 else self._seq[0]
             if isinstance(item, Exception):
@@ -98,6 +105,8 @@ class _PlanetsFakeDriver:
         if "location.href" in script:
             return "https://uni.test/indexInternal.es?action=internalPlanetsOverview&sid=s1"
         if "document.readyState" in script:
+            if self.active_frame != "F_planets":
+                return "complete"
             self.ready_probes += 1
             return self._ready_states.pop(0) if len(self._ready_states) > 1 else self._ready_states[0]
         return ""
@@ -109,12 +118,18 @@ def _make_client(drv: _PlanetsFakeDriver) -> GameBrowserClient:
 
 
 def test_read_planets_overview_recovers_truncated_json_on_settle_reread(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Truncated `#json-container` on `refresh=False` recovers after brief settle re-read without frame reload."""
-    sleeps: list[float] = []
-    monkeypatch.setattr("backend.session.client._reader_planets_retry.client_sleep", sleeps.append)
-
+    """Truncated `#json-container` on `refresh=False` forces a real `F_planets` re-switch and recovers without reload."""
     drv = _PlanetsFakeDriver(container_sequence=[_TRUNCATED_PLANETS_JSON, _VALID_PLANETS_JSON])
     client = _make_client(drv)
+
+    sleeps: list[float] = []
+
+    def _sleep_and_drop_frame_focus(sec: float) -> None:
+        sleeps.append(sec)
+        # Simulate F_planets detaching / Chrome losing frame focus back to top document during settle.
+        drv.active_frame = None
+
+    monkeypatch.setattr("backend.session.client._reader_planets_retry.client_sleep", _sleep_and_drop_frame_focus)
 
     reload_calls = 0
 
@@ -130,30 +145,37 @@ def test_read_planets_overview_recovers_truncated_json_on_settle_reread(monkeypa
     assert st.universe_id == 31
     assert len(st.planets) == 1 and st.planets[0].planet_id == 801
     assert drv.container_reads == 2
+    assert drv.default_content_calls >= 2
+    assert drv.frame_switch_calls == ["F_planets", "F_planets"]
     assert reload_calls == 0
     assert sleeps == [pytest.approx(0.2)]
 
-    # On real Selenium drivers, settle also waits boundedly for `document.readyState == 'complete'`.
+    # On real Selenium drivers, settle clears tracked frame and re-switches F_planets on every readyState probe + reread.
+    drv_real = _PlanetsFakeDriver(
+        container_sequence=[_TRUNCATED_PLANETS_JSON, _VALID_PLANETS_JSON],
+        ready_states=["loading", "interactive", "complete"],
+    )
+    client_real = _make_client(drv_real)
+
     real_sleeps: list[float] = []
     now = [100.0]
 
     def _adv_sleep(sec: float) -> None:
         real_sleeps.append(sec)
         now[0] += sec
+        # Drop frame focus on every sleep so stale cached-frame tracking would probe top document and fail.
+        drv_real.active_frame = None
 
     monkeypatch.setattr("backend.session.client._reader_planets_retry.client_sleep", _adv_sleep)
     monkeypatch.setattr("backend.session.client._reader_planets_retry.client_monotonic", lambda: now[0])
     monkeypatch.setattr("backend.session.client._reader_planets_retry.is_real_selenium_driver", lambda _d: True)
 
-    drv_real = _PlanetsFakeDriver(
-        container_sequence=[_TRUNCATED_PLANETS_JSON, _VALID_PLANETS_JSON],
-        ready_states=["loading", "interactive", "complete"],
-    )
-    client_real = _make_client(drv_real)
     with patch("backend.session.client.reader.run_timed_planets_reload", side_effect=_forbid_reload):
         st_real = client_real.read_planets_overview(refresh=False)
     assert st_real.planets[0].planet_id == 801
     assert drv_real.ready_probes == 3
+    assert drv_real.default_content_calls >= 5
+    assert drv_real.frame_switch_calls == ["F_planets"] * 5
     assert real_sleeps == [pytest.approx(0.2), pytest.approx(0.05), pytest.approx(0.05)]
     assert reload_calls == 0
 

@@ -108,6 +108,7 @@ class StateSnapshotReader:
 
     def _reread_planets_container(self) -> ContainerReadResult:
         with self._state.driver_lock, dom_ipc_scope():
+            mark_tracked_frame(self._state, None)
             self._frames.switch_frame("F_planets")
             return self._read_json_container_locked()
 
