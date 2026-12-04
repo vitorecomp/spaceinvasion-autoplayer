@@ -197,6 +197,75 @@ def test_versioned_dashboard_delta_payload_under_50kb_when_unchanged() -> None:
 
 
 @pytest.mark.usefixtures("pg_dsn")
+def test_research_queue_section_delta_tracks_and_updates() -> None:
+    """`/dashboard` delta tracks `research_queue` in `section_versions` and ships live updates."""
+    with ExitStack() as stack:
+        h, http = _boot_modular_harness(stack)
+        bridge = h.bridge
+        assert isinstance(bridge, ModularGameApiBridge)
+        bridge.configure_snapshot_rebuild_interval(0.0)
+        bridge.views.schedule_background_rebuild(enable_auto=True)
+        h.server.planets[20001]["buildings"]["b8"] = 16
+        h.server.researches = {"r1": 13, "r2": 13, "r3": 8, "r4": 11, "r5": 14, "r6": 10}
+        plan_resp = http.post(f"{h.base_url}/command", json={"command": "plan", "dry_run": True}, timeout=15)
+        assert plan_resp.status_code == 200 and plan_resp.json()["ok"] is True
+        bridge.publish_snapshot()
+
+        init_resp = http.get(f"{h.base_url}/dashboard?refresh=0&versions=%7B%7D", timeout=5.0)
+        assert init_resp.status_code == 200
+        init_body = init_resp.json()
+        sec_versions = dict(init_body["section_versions"])
+        assert "research_queue" in sec_versions
+        init_queue = init_body.get("research_queue")
+        assert isinstance(init_queue, list) and len(init_queue) > 0
+
+        params: dict[str, str] = {"refresh": "0", "versions": json.dumps(sec_versions)}
+        if init_body.get("latest_minute_bucket") is not None:
+            params["since_minute_bucket"] = str(init_body["latest_minute_bucket"])
+        if init_body.get("latest_loot_hour") is not None:
+            params["since_loot_hour"] = str(init_body["latest_loot_hour"])
+
+        same_resp = http.get(f"{h.base_url}/dashboard", params=params, timeout=5.0)
+        assert same_resp.status_code == 200
+        same_body = same_resp.json()
+        assert same_body["delta"] is True
+        assert "research_queue" not in same_body
+        assert "research_queue" in same_body["unchanged_sections"]
+
+        upd = http.post(
+            f"{h.base_url}/command",
+            json={"command": "update_config", "config": {"allow_research": False}},
+            timeout=5.0,
+        )
+        assert upd.status_code == 200
+        assert bridge.wait_for_snapshot_rebuild(timeout_s=15.0)
+
+        changed_resp = http.get(f"{h.base_url}/dashboard", params=params, timeout=5.0)
+        assert changed_resp.status_code == 200
+        changed_body = changed_resp.json()
+        assert changed_body["delta"] is True
+        assert changed_body["research_queue"] == []
+        assert "research_queue" not in changed_body["unchanged_sections"]
+        assert changed_body["section_versions"]["research_queue"] != sec_versions["research_queue"]
+
+        params["versions"] = json.dumps(changed_body["section_versions"])
+        re_enabled = http.post(
+            f"{h.base_url}/command",
+            json={"command": "update_config", "config": {"allow_research": True}},
+            timeout=5.0,
+        )
+        assert re_enabled.status_code == 200
+        assert bridge.wait_for_snapshot_rebuild(timeout_s=15.0)
+
+        restored_resp = http.get(f"{h.base_url}/dashboard", params=params, timeout=5.0)
+        assert restored_resp.status_code == 200
+        restored_body = restored_resp.json()
+        assert isinstance(restored_body["research_queue"], list) and len(restored_body["research_queue"]) > 0
+        assert "research_queue" not in restored_body["unchanged_sections"]
+        assert restored_body["section_versions"]["research_queue"] != changed_body["section_versions"]["research_queue"]
+
+
+@pytest.mark.usefixtures("pg_dsn")
 def test_allow_galaxy_scan_false_aborts_auto_sweep_not_manual_sweep() -> None:
     """Disabling allow_galaxy_scan via update_config immediately aborts automatic sweeps, not manual ones."""
     with ExitStack() as stack:
