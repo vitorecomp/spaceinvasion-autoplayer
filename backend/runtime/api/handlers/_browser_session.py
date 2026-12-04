@@ -69,6 +69,13 @@ class BrowserCommandSession:
         self._stack = stack
         self._client: GameBrowserClient | None = None
 
+    def __enter__(self) -> BrowserCommandSession:
+        return self
+
+    def __exit__(self, exc_type: object, _exc: object, _tb: object) -> None:
+        if exc_type is not AutomationPausedAbort and not self.dry_run and self.cmd not in _READONLY_LIVE_CMDS:
+            self._bridge.ctx.last_live_command_mono = time.monotonic()
+
     def _abort_if_commander_paused(self) -> None:
         if (
             not self.dry_run
@@ -274,14 +281,9 @@ def _inspect_live_frame_meta(
 ]:
     planet_ids = {p.planet_id for p in ov.planets}
     active_pid: int | None = None
-    obs_active = False
-    fetched_home = False
-    tutorial = ov.tutorial
-    speedup = ov.speedup_factor
-    speed_bonus = ov.speed_bonus
-    newbie = ov.newbie_protection
-    queues = ov.active_queues
-    alerts = ov.fleet_alerts
+    obs_active, fetched_home = False, False
+    tutorial, speedup, speed_bonus, newbie = ov.tutorial, ov.speedup_factor, ov.speed_bonus, ov.newbie_protection
+    queues, alerts = ov.active_queues, ov.fleet_alerts
     drv = client.driver
     if drv is None:
         return active_pid, obs_active, fetched_home, tutorial, speedup, speed_bonus, newbie, queues, alerts
@@ -351,6 +353,7 @@ def run_browser_command(
                 bridge, cmd=cmd, dry_run=dry_run, force_refresh=force_refresh, now_mono=now_mono, stack=stack
             )
             session._abort_if_commander_paused()
+            stack.enter_context(session)
             return run_with_auth_url_capture(ctx, lambda: fn(session), client_getter=lambda: session._client)
 
     try:
