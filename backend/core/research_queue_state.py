@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
-from backend.core.coercion import coerce_optional_finite_float
+from backend.core.coercion import coerce_int, coerce_optional_finite_float
+
+URPLASMA_EXTRACTION_RESEARCH_ID: int = 16
 
 
 class QueueJobExpiryLike(Protocol):
@@ -139,8 +141,66 @@ def is_research_slot_busy(state: ResearchStateLike | None, *, now_ts: float | No
     )
 
 
-def resolve_active_research_remaining_seconds(state: object, *, now_ts: float | None = None) -> float | None:
-    """Return remaining seconds of the active unexpired research queue job, or `None`."""
+def is_non_reducible_research_name(name: object) -> bool:
+    """Return True when a research name is server-exempt from time-reduction items (Urplasma-extraction)."""
+    return "urplasma" in str(name or "").strip().lower()
+
+
+def _is_non_reducible_active_offer(offer: object) -> bool:
+    try:
+        is_act = bool(offer.active)  # type: ignore[attr-defined]
+    except AttributeError:
+        return False
+    if not is_act:
+        return False
+    try:
+        rid: object = offer.research_id  # type: ignore[attr-defined]
+    except AttributeError:
+        rid = None
+    if rid is not None and not isinstance(rid, bool) and coerce_int(rid, -1) == URPLASMA_EXTRACTION_RESEARCH_ID:
+        return True
+    try:
+        oname: object = offer.name  # type: ignore[attr-defined]
+    except AttributeError:
+        oname = ""
+    return is_non_reducible_research_name(oname)
+
+
+def is_research_job_time_reducible(job: QueueJobExpiryLike, *, state: object = None) -> bool:
+    """Return False for research jobs that SpaceInvasion refuses to speed up (`Urplasma-extraction`, id=16)."""
+    try:
+        raw_bid: object = job.building_id  # type: ignore[attr-defined]
+    except AttributeError:
+        raw_bid = None
+    if (
+        raw_bid is not None
+        and not isinstance(raw_bid, bool)
+        and coerce_int(raw_bid, -1) == URPLASMA_EXTRACTION_RESEARCH_ID
+    ):
+        return False
+    try:
+        raw_name: object = job.name  # type: ignore[attr-defined]
+    except AttributeError:
+        raw_name = ""
+    try:
+        raw_detail: object = job.detail  # type: ignore[attr-defined]
+    except AttributeError:
+        raw_detail = ""
+    if is_non_reducible_research_name(raw_name) or is_non_reducible_research_name(raw_detail):
+        return False
+    if not str(raw_name or "").strip() and state is not None:
+        try:
+            offers: object = state.research_offers  # type: ignore[attr-defined]
+        except AttributeError:
+            offers = None
+        if isinstance(offers, Sequence) and any(_is_non_reducible_active_offer(o) for o in offers):
+            return False
+    return True
+
+
+def _resolve_research_remaining_seconds(
+    state: object, *, now_ts: float | None = None, reducible_only: bool = False
+) -> float | None:
     try:
         queues: object = state.active_queues  # type: ignore[attr-defined]
     except AttributeError:
@@ -153,6 +213,8 @@ def resolve_active_research_remaining_seconds(state: object, *, now_ts: float | 
     for job in queues:
         if not is_research_job_active(job, ref_ts=eff_now):
             continue
+        if reducible_only and not is_research_job_time_reducible(job, state=state):
+            continue
         fin_ts = _read_optional_float_attr(job, "finish_ts")
         rem_val = _read_optional_float_attr(job, "remaining_seconds")
         rem_s: float | None = None
@@ -163,3 +225,13 @@ def resolve_active_research_remaining_seconds(state: object, *, now_ts: float | 
         if rem_s is not None and rem_s > 0.0:
             best = rem_s if best is None else max(best, rem_s)
     return best
+
+
+def resolve_active_research_remaining_seconds(state: object, *, now_ts: float | None = None) -> float | None:
+    """Return remaining seconds of the active unexpired research queue job, or `None`."""
+    return _resolve_research_remaining_seconds(state, now_ts=now_ts, reducible_only=False)
+
+
+def resolve_reducible_active_research_remaining_seconds(state: object, *, now_ts: float | None = None) -> float | None:
+    """Return remaining seconds of the active unexpired time-reducible research job, or `None`."""
+    return _resolve_research_remaining_seconds(state, now_ts=now_ts, reducible_only=True)

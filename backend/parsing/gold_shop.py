@@ -35,6 +35,13 @@ _COST_VALUE_RE = re.compile(
     r"(\d[\d.,]*)\s*(?:gold|urplasma|[€$£]|eur|usd)\b",
     re.IGNORECASE | re.ASCII,
 )
+_CHEST_LOOT_RES_RE = re.compile(
+    r"\b(?:pig\s*iron|roheisen|metal|metall|kryptonite|kryptonit|spice|gold)\s*:",
+    re.IGNORECASE | re.ASCII,
+)
+_GOLD_LOG_TS_RE = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})\s+\d{2}:\d{2}:\d{2}\b", re.ASCII)
+_GOLD_LOG_TEXT_RE = re.compile(r"\b(?:buy\s+item\s*:|item\s+gekauft\s*:|gold\s*log)\b", re.IGNORECASE | re.ASCII)
+_GOLD_LOG_HEAD_RE = re.compile(r"\bgold\s*log\b", re.IGNORECASE | re.ASCII)
 _RATE_LIMIT_MARKERS: tuple[str, ...] = ("too many requests", "zu viele anfragen", "rate limit", "please wait a moment")
 _NOISE_SELECTORS: tuple[str, ...] = (
     "script",
@@ -203,6 +210,34 @@ def _is_inside_covered_or_popup(card: Tag, covered_nodes: set[int]) -> bool:
     return False
 
 
+def _is_non_offer_banner_or_log_row(card: Tag, txt: str) -> bool:
+    """Exclude chest loot reward banners and Gold Log history rows from fallback offer matching."""
+    if len(_CHEST_LOOT_RES_RE.findall(txt)) >= 2:
+        return True
+    if _GOLD_LOG_TS_RE.search(txt) or _GOLD_LOG_TEXT_RE.search(txt):
+        return True
+    anc: Tag | None = card.parent if isinstance(card.parent, Tag) else None
+    for _ in range(4):
+        if anc is None:
+            break
+        ident = f"{attr_str(anc, 'id')} {attr_str(anc, 'class')}".lower()
+        if "gold-log" in ident or "goldlog" in ident or "gold_log" in ident:
+            return True
+        if anc.name == "table":
+            head_els = anc.select("caption, thead, th")
+            if any(_GOLD_LOG_HEAD_RE.search(tag_text(h)) for h in head_els if isinstance(h, Tag)):
+                return True
+            prev = anc.find_previous_sibling(["h1", "h2", "h3", "h4", "div", "p", "b", "strong"])
+            if isinstance(prev, Tag) and len(ptxt := tag_text(prev)) <= 60 and _GOLD_LOG_HEAD_RE.search(ptxt):
+                return True
+        elif anc.name in ("div", "section") and not anc.select("[onclick*='buy_pack'], [href*='buy_pack']"):
+            for h in anc.select("h1, h2, h3, h4, .title, strong, b"):
+                if isinstance(h, Tag) and len(htxt := tag_text(h)) <= 60 and _GOLD_LOG_HEAD_RE.search(htxt):
+                    return True
+        anc = anc.parent if isinstance(anc.parent, Tag) else None
+    return False
+
+
 def _parse_gold_shop_offers(root: Tag) -> tuple[GoldShopOffer, ...]:
     offers: list[GoldShopOffer] = []
     seen_packs: set[tuple[int, int, str]] = set()
@@ -252,7 +287,7 @@ def _parse_gold_shop_offers(root: Tag) -> tuple[GoldShopOffer, ...]:
         if not isinstance(card, Tag) or _is_inside_covered_or_popup(card, covered_nodes):
             continue
         txt = tag_text(card)
-        if not txt or len(txt) < 3:
+        if not txt or len(txt) < 3 or _is_non_offer_banner_or_log_row(card, txt):
             continue
         m_cost = _COST_VALUE_RE.search(txt)
         cost = _parse_locale_int(m_cost.group(1), 0) if m_cost is not None else 0

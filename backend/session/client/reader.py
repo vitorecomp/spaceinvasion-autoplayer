@@ -34,6 +34,7 @@ from backend.parsing.overview import (
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
+from backend.session.client import _reader_planets_retry as _rpr
 from backend.session.client._frames_p0_fast import mark_tracked_frame
 from backend.session.client._page_timing_hooks import run_timed_planets_reload
 from backend.session.client._protocols import (
@@ -42,12 +43,6 @@ from backend.session.client._protocols import (
     client_monotonic,
 )
 from backend.session.client._reader_enrich import enrich_economy, enrich_snapshot_panels, extract_selected_planet_id
-from backend.session.client._reader_planets_retry import (
-    ContainerReadResult,
-    load_reloaded_planets_json,
-    parse_planets_overview_with_retry,
-    raise_missing_planets_container,
-)
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
@@ -97,16 +92,10 @@ class StateSnapshotReader:
             priority=priority,
         )
 
-    def _read_json_container_locked(self) -> tuple[str, NoSuchElementException | None, str]:
-        try:
-            jc = self._state.driver.find_element(By.ID, "json-container")
-            json_text = jc.get_attribute("textContent") or ""
-            self._state.dom_healthy_epoch += 1
-            return json_text, None, ""
-        except NoSuchElementException as exc:
-            return "", exc, (self._state.driver.page_source or "")
+    def _read_json_container_locked(self) -> _rpr.ContainerReadResult:
+        return _rpr.read_json_container_locked(self._state)
 
-    def _reread_planets_container(self) -> ContainerReadResult:
+    def _reread_planets_container(self) -> _rpr.ContainerReadResult:
         with self._state.driver_lock, dom_ipc_scope():
             mark_tracked_frame(self._state, None)
             self._frames.switch_frame("F_planets")
@@ -121,7 +110,7 @@ class StateSnapshotReader:
         """Read `#json-container` from `F_planets`, optionally reloading the iframe first."""
         note_requested_page("F_planets")
 
-        def _read_frame_once() -> tuple[str, NoSuchElementException | None, str, str, bool, bool]:
+        def _read_frame_once() -> tuple[str, _rpr.ContainerReadError | None, str, str, bool, bool]:
             with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
                 planets_frame = self._state.driver.find_element(By.ID, "F_planets")
@@ -151,12 +140,22 @@ class StateSnapshotReader:
             return self._reload_planets_frame(frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority)
 
         if need_reload:
-            json_text, missing_exc, missing_html = load_reloaded_planets_json(
+            json_text, missing_exc, missing_html = _rpr.load_reloaded_planets_json(
                 self._state, reload_frame_fn=_reload_frame, reread_container_fn=self._reread_planets_container
             )
-        if missing_exc is not None:
-            raise_missing_planets_container(self._guards, missing_exc, missing_html)
-        return parse_planets_overview_with_retry(
+            if missing_exc is not None:
+                _rpr.raise_missing_planets_container(self._guards, missing_exc, missing_html)
+        elif missing_exc is not None:
+            json_text, need_reload = _rpr.recover_missing_planets_container(
+                self._state,
+                self._frames,
+                self._guards,
+                missing_exc=missing_exc,
+                missing_html=missing_html,
+                reread_container_fn=self._reread_planets_container,
+                reload_frame_fn=_reload_frame,
+            )
+        return _rpr.parse_planets_overview_with_retry(
             self._state,
             self._frames,
             self._guards,

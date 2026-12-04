@@ -14,7 +14,10 @@ from backend.core.christmas_event import (
     evaluate_buy_christmas_offer_guards,
 )
 from backend.core.coercion import coerce_finite_float, coerce_int
-from backend.core.research_queue_state import resolve_active_research_remaining_seconds
+from backend.core.research_queue_state import (
+    resolve_active_research_remaining_seconds,
+    resolve_reducible_active_research_remaining_seconds,
+)
 
 AUTO_SPEND_COOLDOWN_SECONDS: float = 300.0
 BUFF_RENEWAL_LEAD_SECONDS: float = 1800.0
@@ -296,4 +299,5 @@ __all__ = [
     "classify_auto_spend_offer",
     "compute_auto_spend_buff_reserves",
     "resolve_active_research_remaining_seconds",
+    "resolve_reducible_active_research_remaining_seconds",
 ]
