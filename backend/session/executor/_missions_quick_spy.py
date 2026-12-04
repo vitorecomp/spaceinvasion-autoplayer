@@ -30,7 +30,11 @@ from backend.session.executor._missions_galaxy import (
 )
 from backend.session.executor._missions_helpers import find_origin_planet
 from backend.session.executor._planet_nav import select_planet_if_needed_impl
-from backend.session.executor._planet_state import extract_selected_planet_id, record_observed_planet
+from backend.session.executor._planet_state import (
+    extract_selected_planet_id,
+    record_observed_planet,
+    skip_menu_overlay_scope,
+)
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 
@@ -80,10 +84,12 @@ def _build_quick_spy_success_result(
 ) -> ExecutionResult:
     ctx.executed_timestamps.append(ctx.clock())
     updated = call_with_interactive_priority(client.read_planets_overview, refresh=False)
+    with skip_menu_overlay_scope(True):
+        merged_state = build_updated_state_fn(client, state, action, updated, is_fleet=True)
     updated_state = build_quick_spy_updated_state(
         state,
         action,
-        build_updated_state_fn(client, state, action, updated, is_fleet=True),
+        merged_state,
         qspy,
         t_gal=t_gal,
         t_sys=t_sys,

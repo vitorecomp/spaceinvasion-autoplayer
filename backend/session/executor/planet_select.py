@@ -61,6 +61,7 @@ class PlanetSelector:
         include_buildings: bool = False,
         include_research: bool = False,
         include_shipyard: bool = False,
+        skip_menu_overlay: bool = False,
     ) -> GameState | None:
         """Build a merged `GameState` from refreshed overview + current page HTML and cached rates."""
         return build_updated_state_impl(
@@ -76,6 +77,7 @@ class PlanetSelector:
             include_buildings=include_buildings,
             include_research=include_research,
             include_shipyard=include_shipyard,
+            skip_menu_overlay=skip_menu_overlay,
         )
 
     def select_planet_if_needed(
