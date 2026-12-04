@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import logging
+import threading
 import time
 from typing import Protocol, runtime_checkable
+from weakref import WeakKeyDictionary
 
 import requests
 
@@ -23,6 +25,11 @@ from backend.runtime.commander._types import BotControlSnapshot, CommanderApiLik
 from backend.runtime.commander_client import GameApiError
 
 GOLD_SHOP_REFRESH_INTERVAL_SECONDS: float = 900.0
+GOLD_HEADER_ACTIVE_MAX_AGE_SECONDS: float = 3600.0
+
+_REFRESH_LOCK = threading.Lock()
+_LAST_REFRESH_BY_API: WeakKeyDictionary[object, float] = WeakKeyDictionary()
+_LAST_REFRESH_BY_ID: dict[int, float] = {}
 
 
 @runtime_checkable
@@ -35,6 +42,33 @@ class _GoldAutoCfgProto(Protocol):
 @runtime_checkable
 class _SpeedupStateProto(Protocol):
     speedup_factor: object
+
+
+@runtime_checkable
+class _RaidStatsStateProto(Protocol):
+    raid_stats: object
+
+
+def _get_refresh_attempt_ts(api: object) -> float:
+    with _REFRESH_LOCK:
+        try:
+            if (hit := _LAST_REFRESH_BY_API.get(api)) is not None:
+                return hit
+        except TypeError:
+            pass
+        return _LAST_REFRESH_BY_ID.get(id(api), 0.0)
+
+
+def _set_refresh_attempt_ts(api: object, ts: float) -> None:
+    with _REFRESH_LOCK:
+        try:
+            _LAST_REFRESH_BY_API[api] = ts
+            return
+        except TypeError:
+            pass
+        if len(_LAST_REFRESH_BY_ID) >= 256:
+            _LAST_REFRESH_BY_ID.clear()
+        _LAST_REFRESH_BY_ID[id(api)] = ts
 
 
 def _resolve_cfg(snapshot: BotControlSnapshot, strategy_cfg: object | None) -> tuple[bool, bool, str]:
@@ -65,27 +99,42 @@ def _read_gold_shop(api: CommanderApiLike, explicit: Mapping[str, object] | None
     return raw_gs if isinstance(raw_gs, Mapping) else None
 
 
-def _is_gold_event_active(gs: Mapping[str, object]) -> bool:
-    th = gs.get("treasure_hunt")
+def _is_gold_event_active(gs: Mapping[str, object], *, state: GameState | object, eff_now: float) -> bool:
+    if coerce_int(gs.get("unopened_chests"), 0) > 0:
+        return True
+    if isinstance(state, _RaidStatsStateProto) and isinstance(state.raid_stats, Mapping):
+        er = state.raid_stats.get("event_rubble")
+        tc = er.get("treasure_chests") if isinstance(er, Mapping) else None
+        if isinstance(tc, Mapping) and "active" in tc:
+            return bool(tc.get("active"))
+    gold_seen = coerce_finite_float(gs.get("gold_seen_ts"), 0.0)
     return (
         gs.get("gold_balance") is not None
-        or coerce_finite_float(gs.get("gold_seen_ts"), 0.0) > 0.0
-        or coerce_int(gs.get("unopened_chests"), 0) > 0
-        or (isinstance(th, Mapping) and coerce_int(th.get("max"), 0) > 0)
+        and gold_seen > 0.0
+        and (eff_now - gold_seen) <= GOLD_HEADER_ACTIVE_MAX_AGE_SECONDS
     )
 
 
 def _refresh_stale_gold_shop(
-    api: CommanderApiLike, gs: Mapping[str, object], *, eff_now: float, logger: logging.Logger
+    api: CommanderApiLike,
+    gs: Mapping[str, object],
+    *,
+    state: GameState | object,
+    eff_now: float,
+    logger: logging.Logger,
 ) -> tuple[Mapping[str, object], bool]:
     shop_seen = coerce_finite_float(gs.get("shop_last_seen_ts"), 0.0)
     last_err = coerce_finite_float(gs.get("last_error_ts"), 0.0)
-    if not _is_gold_event_active(gs):
+    if not _is_gold_event_active(gs, state=state, eff_now=eff_now):
         return gs, False
     if shop_seen > 0.0 and (eff_now - shop_seen) < GOLD_SHOP_REFRESH_INTERVAL_SECONDS:
         return gs, False
     if last_err > 0.0 and (eff_now - last_err) < AUTO_ERROR_COOLDOWN_SECONDS:
         return gs, False
+    last_try = _get_refresh_attempt_ts(api)
+    if last_try > 0.0 and (eff_now - last_try) < GOLD_SHOP_REFRESH_INTERVAL_SECONDS:
+        return gs, False
+    _set_refresh_attempt_ts(api, eff_now)
     try:
         nav_resp = api.send_command({"command": "navigate", "action": "internalGoldShop"})
     except (requests.RequestException, GameApiError) as exc:
@@ -204,7 +253,7 @@ def maybe_run_gold_shop_maintenance(
         return False
     if (gs := _read_gold_shop(api, gold_shop)) is None:
         return False
-    gs, refreshed = _refresh_stale_gold_shop(api, gs, eff_now=eff_now, logger=logger)
+    gs, refreshed = _refresh_stale_gold_shop(api, gs, state=state, eff_now=eff_now, logger=logger)
     if _try_open_chests(api, gs, eff_now=eff_now, logger=logger):
         return True
     if refreshed:
@@ -212,4 +261,8 @@ def maybe_run_gold_shop_maintenance(
     return _try_spend_gold(api, gs, state=state, allow_raids=allow_raids, eff_now=eff_now, logger=logger)
 
 
-__all__ = ["GOLD_SHOP_REFRESH_INTERVAL_SECONDS", "maybe_run_gold_shop_maintenance"]
+__all__ = [
+    "GOLD_HEADER_ACTIVE_MAX_AGE_SECONDS",
+    "GOLD_SHOP_REFRESH_INTERVAL_SECONDS",
+    "maybe_run_gold_shop_maintenance",
+]

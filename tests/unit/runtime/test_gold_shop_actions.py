@@ -27,6 +27,7 @@ from backend.db.config_store import save_strategy_config
 from backend.runtime.api import ApiRequestError
 from backend.runtime.bridge import GameApiBridge
 from backend.runtime.commander import BotControlSnapshot, run_post_tick_maintenance
+from backend.runtime.commander_client import GameApiError
 
 _BASE_TS: float = 1_796_200_000.0
 
@@ -455,11 +456,18 @@ def test_open_gold_chests_buy_market_offer_guards_and_commander(tmp_path: Path) 
             forb = br.handle_command({"command": "buy_gold_market_offer", "idx": 5, "amount": 1, "dry_run": False})
             assert forb["ok"] is False and forb["blocked_reason"] == "forbidden_offer"
 
-            # 5) Modal price mismatch cancels dialog & blocks safely
+            # 5) Modal price mismatch cancels dialog & blocks safely (numeric mismatch AND Urplasma currency trap)
             dom["clicks"] = []
             dom["override_price"] = "999"
             bad_m = br.handle_command({"command": "buy_gold_market_offer", "idx": 2, "amount": 1, "dry_run": False})
             assert bad_m["ok"] is False and bad_m["blocked_reason"] == "modal_mismatch"
+            assert "ov_cancel" in dom["clicks"]  # type: ignore[operator]
+            assert "ov_go" not in dom["clicks"]  # type: ignore[operator]
+
+            dom["clicks"] = []
+            dom["override_price"] = "15 Urplasma"
+            ur_m = br.handle_command({"command": "buy_gold_market_offer", "idx": 2, "amount": 3, "dry_run": False})
+            assert ur_m["ok"] is False and ur_m["blocked_reason"] == "modal_mismatch"
             assert "ov_cancel" in dom["clicks"]  # type: ignore[operator]
             assert "ov_go" not in dom["clicks"]  # type: ignore[operator]
     finally:
@@ -469,7 +477,7 @@ def test_open_gold_chests_buy_market_offer_guards_and_commander(tmp_path: Path) 
     sent: list[dict[str, object]] = []
     state_gold = {
         "gold_balance": 50,
-        "gold_seen_ts": _BASE_TS,
+        "gold_seen_ts": time.time(),
         "shop_last_seen_ts": 0.0,
         "unopened_chests": 10,
         "loot_batches": [1, 5, 10],
@@ -514,6 +522,81 @@ def test_open_gold_chests_buy_market_offer_guards_and_commander(tmp_path: Path) 
     )
     assert [c["command"] for c in sent] == ["navigate", "open_gold_chests"]
     assert sent[1]["batch_size"] == 10 and sent[1]["dry_run"] is False
+
+    # 7) Post-event safety: failing `navigate internalGoldShop` enforces >=900s cooldown across ticks & stale header stops spins
+    fail_calls: list[str] = []
+
+    class _FailNavApi:
+        def get_bot_control(self) -> dict[str, object]:
+            return {
+                "gold_shop": {
+                    "gold_balance": 50,
+                    "gold_seen_ts": time.time(),
+                    "shop_last_seen_ts": 0.0,
+                    "unopened_chests": 0,
+                    "treasure_hunt": {"count": 40, "max": 700},
+                    "offers": [],
+                }
+            }
+
+        def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+            fail_calls.append(str(payload.get("command")))
+            raise GameApiError("Header bar action 'internalGoldShop' not found")
+
+    fail_api = _FailNavApi()
+    for _ in range(3):
+        run_post_tick_maintenance(
+            fail_api,  # type: ignore[arg-type]
+            snapshot=snap,
+            state=_sample_state(),
+            actual_action=None,
+            actual_result=None,
+            next_action=None,
+            outcomes=[],
+            sleep_s=30.0,
+            eff_min_interval_s=5.0,
+            run_loop=True,
+            effective_live=True,
+            probation_active=False,
+            logger=logging.getLogger("test.gold.cmd.fail"),
+        )
+    assert fail_calls == ["navigate"]
+
+    stale_calls: list[str] = []
+
+    class _StalePostEventApi:
+        def get_bot_control(self) -> dict[str, object]:
+            return {
+                "gold_shop": {
+                    "gold_balance": 50,
+                    "gold_seen_ts": time.time() - 7200.0,
+                    "shop_last_seen_ts": time.time() - 7200.0,
+                    "unopened_chests": 0,
+                    "treasure_hunt": {"count": 40, "max": 700},
+                    "offers": [],
+                }
+            }
+
+        def send_command(self, payload: dict[str, object]) -> dict[str, object]:
+            stale_calls.append(str(payload.get("command")))
+            return {"ok": True}
+
+    run_post_tick_maintenance(
+        _StalePostEventApi(),  # type: ignore[arg-type]
+        snapshot=snap,
+        state=_sample_state(),
+        actual_action=None,
+        actual_result=None,
+        next_action=None,
+        outcomes=[],
+        sleep_s=30.0,
+        eff_min_interval_s=5.0,
+        run_loop=True,
+        effective_live=True,
+        probation_active=False,
+        logger=logging.getLogger("test.gold.cmd.stale"),
+    )
+    assert stale_calls == []
 
 
 def test_gold_shop_chests_and_market_headless_chrome_pure_selenium(tmp_path: Path) -> None:

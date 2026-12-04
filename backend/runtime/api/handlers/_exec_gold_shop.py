@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 from selenium.common.exceptions import WebDriverException
@@ -246,9 +247,23 @@ def _run_buy_offer_session(
                 "status": get_gold_shop_status(ctx),
             }
         )
+    raw_offers = load_gold_shop_meta(ctx).get("offers")
+    cached_offer = (
+        next((o for o in raw_offers if isinstance(o, Mapping) and coerce_int(o.get("idx"), -1) == idx), None)
+        if isinstance(raw_offers, list)
+        else None
+    )
+    exp_cost = coerce_int(cached_offer.get("cost"), 0) if cached_offer is not None else 0
+    exp_name = str(cached_offer.get("name") or "") if cached_offer is not None else ""
     try:
         res = execute_buy_gold_market_offer_impl(
-            session.get_client(), idx, amount, dry_run=False, ctx=ctx.live_executor._ctx
+            session.get_client(),
+            idx,
+            amount,
+            dry_run=False,
+            ctx=ctx.live_executor._ctx,
+            expected_cost=exp_cost if exp_cost > 0 else None,
+            expected_name=exp_name or None,
         )
     except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError):
         raise

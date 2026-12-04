@@ -238,18 +238,21 @@ def _reveal_amount_input(
         f'[data-offer-idx="{idx}"]',
         f"div.nachricht:has(#gold-amount-{idx})",
     ):
+        clicked = False
         with contextlib.suppress(*_LOOKUP_ERRS):
             if (
                 trg := next((e for e in driver.find_elements(By.CSS_SELECTOR, sel) or () if _is_safe_ctrl(e)), None)
             ) is not None:
                 safe_click(client, trg)
-                break
-    deadline = time.monotonic() + 0.9
-    while time.monotonic() <= deadline:
-        with contextlib.suppress(*_LOOKUP_ERRS):
-            if (inp := _vis()) is not None:
-                return inp
-        time.sleep(0.05)
+                clicked = True
+        if not clicked:
+            continue
+        sub_dl = time.monotonic() + 0.35
+        while time.monotonic() <= sub_dl:
+            with contextlib.suppress(*_LOOKUP_ERRS):
+                if (inp := _vis()) is not None:
+                    return inp
+            time.sleep(0.05)
     raise LookupError(f"Quantity popup input #{eff_id} remained hidden for idx={idx}.")
 
 
@@ -270,10 +273,11 @@ def _wait_and_verify_overlay(
                     item_txt = redact_text(" ".join(str(it.text or "").split()))
                     price_txt = redact_text(" ".join(str(pr.text or "").split()))
                     digits = re.sub(r"[^\d]", "", price_txt)
-                    price_ok = bool(digits) and int(digits) == total_cost
+                    safe_modal = not _FORBIDDEN_CTRL_RE.search(f"{item_txt} {price_txt}")
+                    price_ok = safe_modal and bool(digits) and int(digits) == total_cost
                     item_ok = (
-                        bool(item_txt)
-                        and not _FORBIDDEN_CTRL_RE.search(item_txt)
+                        safe_modal
+                        and bool(item_txt)
                         and (offer_name.lower() in item_txt.lower() or item_txt.lower() in offer_name.lower())
                     )
                     if not price_ok or not item_ok:
