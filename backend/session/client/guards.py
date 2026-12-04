@@ -9,6 +9,7 @@ from typing import TypeVar
 from selenium.common.exceptions import NoSuchElementException, NoSuchFrameException
 
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, emit_bounded_wait_timeout
+from backend.core.redaction import redact_text
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError, detect_antibot_challenge
 from backend.session.client._guards_diag import (
     PORTAL_HTML_MARKERS,
@@ -66,14 +67,17 @@ class PageGuardChecker:
             return
         self.check_page_guards_impl(html)
 
+    def _log_guard_warning(self, tag: str, err: BaseException, html: str) -> None:
+        if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
+            _LOGGER.warning("%s error=%s diag=%s", tag, redact_text(str(err)), self.capture_dom_diag(html))
+
     def check_page_guards_impl(self, html: str) -> None:
         issue = detect_antibot_challenge(200, html)
         if issue and self.is_antibot_visible_in_live_dom() is False:
             issue = None
         if issue:
             err_ab = AntiBotChallengeError(f"{issue}. Stopping automation; handle verification in Chrome.")
-            if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
-                _LOGGER.warning("antibot_challenge error=%s diag=%s", err_ab, self.capture_dom_diag(html))
+            self._log_guard_warning("antibot_challenge", err_ab, html)
             raise err_ab
         if is_server_rate_limit_html(html):
             cooldown = self._state.page_limiter.record_rate_limit()
@@ -84,8 +88,7 @@ class PageGuardChecker:
                 retry_after=cooldown,
                 server_throttle=True,
             )
-            if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
-                _LOGGER.warning("rate_limit_guard_triggered error=%s diag=%s", err, self.capture_dom_diag(html))
+            self._log_guard_warning("rate_limit_guard_triggered", err, html)
             raise err
 
     def _supports_coordinated_recovery(self) -> bool:
@@ -123,8 +126,7 @@ class PageGuardChecker:
                     top_issue = None
         if top_issue:
             err_top_ab = AntiBotChallengeError(f"{top_issue}. Stopping automation; handle verification in Chrome.")
-            if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
-                _LOGGER.warning("antibot_challenge error=%s diag=%s", err_top_ab, self.capture_dom_diag(top_shell_html))
+            self._log_guard_warning("antibot_challenge", err_top_ab, top_shell_html)
             raise err_top_ab
 
     def _run_coordinated_leader_recovery(
@@ -254,7 +256,7 @@ class PageGuardChecker:
             try:
                 self._state.driver.switch_to.default_content()
             except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("default_content failed during tab recovery: %s", exc)
+                _LOGGER.debug("default_content failed during tab recovery: %s", redact_text(str(exc)))
             tab_recovered = client_find_and_switch_game_tab(self._state.driver)
             if tab_recovered:
                 self._state.dom_healthy_epoch += 1
@@ -263,7 +265,7 @@ class PageGuardChecker:
                     top_html = str(self._state.driver.page_source or "")
                 except SELENIUM_NAV_ERRORS:
                     top_html = ""
-                cur_url = str(self._state.driver.current_url or "")
+                cur_url = redact_text(str(self._state.driver.current_url or ""))
         if tab_recovered:
             self._state.page_limiter.clear_throttle_recovery()
             return
