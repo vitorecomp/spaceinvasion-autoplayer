@@ -18,6 +18,7 @@ from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
 from backend.parsing.galaxy import extract_galaxy_system_coords
+from backend.session.client._frames_focus import click_element_trusted_fast
 from backend.session.client._galaxy_compact_dom import (
     CompactGalaxyProbe,
     _HasRecordBoundsProto,
@@ -161,7 +162,9 @@ def _consume_preflight_2d_probe(driver: object, *, galaxy: int, system: int) -> 
 
 def _fa_pla_matches(driver: WebDriverLike, pos: int, *, use_js: bool) -> bool:
     if use_js:
-        return coerce_int(driver.execute_script(_READ_FA_PLA_JS), -1) == pos
+        with contextlib.suppress(*SELENIUM_NAV_ERRORS):
+            return coerce_int(driver.execute_script(_READ_FA_PLA_JS), -1) == pos
+        return False
     for el in driver.find_elements(By.CSS_SELECTOR, "#fa-pla"):
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             if coerce_int(el.get_attribute("value"), -1) == pos:
@@ -190,7 +193,7 @@ def _click_planet_dot(driver: WebDriverLike, pos: int, *, planet_id: int | None 
             continue
         seen_ids.add(id(dot_el))
         try:
-            dot_el.click()
+            click_element_trusted_fast(driver, dot_el)
         except SELENIUM_NAV_ERRORS:
             continue
         if _fa_pla_matches(driver, pos, use_js=use_js):
@@ -384,7 +387,7 @@ def dispatch_galaxy_spy_via_ui(
     state.pace(priority=priority)
     frames.switch_frame("F_Hauptframe")
     try:
-        spy_icon.click()
+        click_element_trusted_fast(driver, spy_icon)
         note_galaxy_views(1)
     except SELENIUM_NAV_ERRORS as exc:
         return _spy_fail(actual_gal, actual_sys, driver.page_source or html, str(exc))

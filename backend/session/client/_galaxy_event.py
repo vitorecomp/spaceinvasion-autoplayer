@@ -12,6 +12,7 @@ from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
+from backend.session.client._frames_focus import click_element_trusted_fast
 from backend.session.client._galaxy_compact_dom import (
     parse_slot_event_flag_from_json,
     read_compact_or_full_galaxy_html,
@@ -361,7 +362,7 @@ def dispatch_galaxy_event_via_ui(
     t_pace = client_monotonic()
     frames.switch_frame("F_Hauptframe")
     try:
-        launch_btn.click()
+        click_element_trusted_fast(driver, launch_btn)
         note_galaxy_views(1)
     except SELENIUM_NAV_ERRORS as exc:
         return _event_fail(driver, html, actual_gal, actual_sys, str(exc), event_label=event_label, still_ev=True)
