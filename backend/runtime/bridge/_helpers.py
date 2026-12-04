@@ -156,7 +156,7 @@ ALLOWED_TOOL_SUBPAGES: Mapping[str, str] = MappingProxyType(
         "internalTechtree": "internalTools",
     }
 )
-ALLOWED_HEADER_BAR_ACTIONS: frozenset[str] = frozenset({"internalEventShop"})
+ALLOWED_HEADER_BAR_ACTIONS: frozenset[str] = frozenset({"internalEventShop", "internalGoldShop"})
 
 
 def find_denylisted_menu_term(action: str, link_text: str = "") -> str | None:

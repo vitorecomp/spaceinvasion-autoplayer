@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from backend.core.event_rules import EVENT_TREASURE_CHESTS, active_event_from_calendar
 from backend.core.full_events import has_active_fleet_special_event
 from backend.core.model import GameState
+from backend.core.treasure_chests_rules import resolve_treasure_chests_event_state
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._event_planets import count_ready_event_planets_for_ctx
 from backend.runtime.bridge._sweep_format import sweep_view_price_source
@@ -29,10 +30,13 @@ def _extract_event_calendar(src: object) -> Mapping[str, object] | None:
 
 
 def is_event_planet_hunt_active(ctx: BridgeContext, *, now_ts: float | None = None) -> bool:
-    """Return True when Full Events mode is on and a Gift Planet / Treasure Hunt event is active."""
+    """Return True when Full Events mode is on or Treasure Chests Space Pass chests remain needed."""
+    src = sweep_view_price_source(ctx)
+    tc_state = resolve_treasure_chests_event_state(src, ctx.strategy_config, now_ts=now_ts)
+    if bool(tc_state.get("needs_space_pass_chests")):
+        return True
     if not bool(ctx.strategy_config.full_events_mode):
         return False
-    src = sweep_view_price_source(ctx)
     if has_active_fleet_special_event(src, now_ts=now_ts):
         return True
     ev_cal = _extract_event_calendar(src)

@@ -16,6 +16,7 @@ from backend.core.model import (
     normalize_planet_type,
 )
 from backend.core.standing_save_slots import append_standing_save_relaunch_hold
+from backend.core.treasure_chests_rules import resolve_treasure_chests_event_state
 from backend.parsing import parse_station_ships_spec
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
 from backend.planner.heuristics._fleet_context import _EventPlanetEntry, _FleetContext
@@ -177,7 +178,12 @@ def plan_event_planet_flights(
     }
     allow_dispatch = bool(cfg.allow_galaxy_scan or cfg.allow_raids)
     full_ev = bool(getattr(cfg, "full_events_mode", False))
-    priority = "P1" if full_ev else "P2"
+    tc_state = resolve_treasure_chests_event_state(state, cfg, now_ts=ctx.ref_now)
+    needs_tc = bool(tc_state.get("needs_space_pass_chests", False))
+    priority = "P1" if (full_ev or needs_tc) else "P2"
+    tc_done = _safe_strategy_int(tc_state.get("space_pass_done"), 0)
+    tc_goal = _safe_strategy_int(tc_state.get("goal"), 400)
+    tc_suffix = f" [Treasure Chests {tc_done}/{tc_goal}]" if needs_tc else ""
 
     clustered = _cluster_and_sort_event_entries(state, origins, ctx, entries, in_flight)
     planned: list[PlannedAction] = []
@@ -194,6 +200,10 @@ def plan_event_planet_flights(
             reserved_by_pid[pid] = reserved_by_pid.get(pid, 0) + 1
             last_origin_by_sys[(gal, sys_n)] = pid
             rt_txt = format_flight_duration(rt_s)
+            base_reason = (
+                f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords}"
+                f" ({rt_txt} RT){tc_suffix}"
+            )
             planned.append(
                 PlannedAction(
                     priority=priority,
@@ -203,7 +213,7 @@ def plan_event_planet_flights(
                     target_id=10,
                     target_level=1,
                     target_name=f"{entry.norm_coords} (Event Planet)",
-                    reason=f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords} ({rt_txt} RT)",
+                    reason=base_reason,
                     executable_now=True,
                 )
             )
@@ -212,7 +222,9 @@ def plan_event_planet_flights(
         rt_s, origin = chosen_exec if chosen_exec is not None else by_origin[0]
         pid = origin.planet_id
         rt_txt = format_flight_duration(rt_s)
-        rsn = f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords} ({rt_txt} RT)"
+        rsn = (
+            f"Santa/Event flight: Send 1x Spy probe (s10) to event planet {entry.norm_coords} ({rt_txt} RT){tc_suffix}"
+        )
         if not allow_dispatch:
             rsn += " [Hold: allow_galaxy_scan/allow_raids disabled in Config]"
         elif soft_s10.get(pid, 0) < 1:

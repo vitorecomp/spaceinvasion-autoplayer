@@ -259,7 +259,24 @@
      "remaining": 100,
      "space_pass_done": 0
     },
-    "rule_summary": ""
+    "rule_summary": "",
+    "treasure_chests": {
+     "active": false,
+     "calendar_enabled": true,
+     "event_active": false,
+     "event_end": null,
+     "event_start": null,
+     "free_collected": false,
+     "full_events_override": false,
+     "goal": 400,
+     "needs_space_pass_chests": false,
+     "priority": "P2",
+     "remaining": 400,
+     "space_pass_done": 0,
+     "weekly_count": 0,
+     "weekly_max": 1400,
+     "weekly_remaining": 1400
+    }
    },
    "fleet_base_level": 4,
    "galaxy_scanner_level": 0,

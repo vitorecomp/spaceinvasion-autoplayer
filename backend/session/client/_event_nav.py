@@ -25,6 +25,11 @@ _FORBIDDEN_HEADER_RE = re.compile(
     r"\b(?:urplasma|buy|purchase|spend|pay|price|cost)\b|[€$£]",
     re.IGNORECASE | re.ASCII,
 )
+_AUTOEVENT_RE = re.compile(r"(?:[?&])autoevent=1(?:[&#'\";\s]|$)", re.IGNORECASE | re.ASCII)
+
+
+def _header_query_action(action: str) -> str:
+    return "internalEventShop" if action == "internalGoldShop" else action
 
 
 @runtime_checkable
@@ -59,8 +64,9 @@ def is_login_accept_overlay_blocking(driver: WebDriverLike) -> bool:
 
 def find_visible_header_action_element(driver: WebDriverLike, action: str) -> WebElementLike | None:
     """Locate the first displayed header element triggering `action=<action>` (never `urplasma`/`buy`)."""
-    exact_re = re.compile(rf"(?:[?&])action={re.escape(action)}(?:[&#'\";\s]|$)")
-    selector = f'[onclick*="action={action}"], a[href*="action={action}"]'
+    query_action = _header_query_action(action)
+    exact_re = re.compile(rf"(?:[?&])action={re.escape(query_action)}(?:[&#'\";\s]|$)")
+    selector = f'[onclick*="action={query_action}"], a[href*="action={query_action}"]'
     try:
         candidates = list(driver.find_elements(By.CSS_SELECTOR, selector) or ())
     except _LOOKUP_ERRORS:
@@ -72,6 +78,11 @@ def find_visible_header_action_element(driver: WebDriverLike, action: str) -> We
             txt = str(cand.text or "")
             combined = f"{onclick} {href}"
             if not exact_re.search(combined):
+                continue
+            has_autoevent = bool(_AUTOEVENT_RE.search(combined))
+            if action == "internalGoldShop" and not has_autoevent:
+                continue
+            if action == "internalEventShop" and has_autoevent:
                 continue
             if _FORBIDDEN_HEADER_RE.search(f"{combined} {txt}"):
                 continue
@@ -114,6 +125,7 @@ def open_header_bar_action_impl(
     ):
         raise LookupError(f"No visible header-bar trigger found for {action!r}.")
 
+    expected_action = _header_query_action(action)
     note_requested_page(action)
     for attempt in range(2):
         begin_page_load(action)
@@ -129,7 +141,9 @@ def open_header_bar_action_impl(
                 raise LookupError(f"Visible header-bar trigger for {action!r} disappeared.")
             with page_nav_trigger_scope(action, clock_fn=client_monotonic):
                 target.click()
-            return str(client._wait_frame_ready("F_Hauptframe", expected_action=action, nav_token=nav_tok) or "")
+            return str(
+                client._wait_frame_ready("F_Hauptframe", expected_action=expected_action, nav_token=nav_tok) or ""
+            )
         except (RateLimitError, AntiBotChallengeError, SpaceInvasionAuthError, LookupError):
             raise
         except SELENIUM_NAV_ERRORS as nav_exc:
@@ -137,7 +151,7 @@ def open_header_bar_action_impl(
                 raise
             with contextlib.suppress(AttributeError):
                 client._frames.recover_renderer_timeout()  # type: ignore[attr-defined]
-                landed = client._frames.try_read_landed_frame("F_Hauptframe", action, nav_token=nav_tok)  # type: ignore[attr-defined]
+                landed = client._frames.try_read_landed_frame("F_Hauptframe", expected_action, nav_token=nav_tok)  # type: ignore[attr-defined]
                 if landed is not None:
                     return str(landed)
     raise SpaceInvasionAuthError(f"Renderer timed out opening header action {action!r}.")
