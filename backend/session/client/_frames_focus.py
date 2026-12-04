@@ -5,12 +5,23 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import wraps
+import math
+import re
 import threading
 import weakref
 
+from selenium.common.exceptions import StaleElementReferenceException
+
 from backend.core.page_timing import dom_ipc_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
-from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, client_monotonic
+from backend.session.client._protocols import (
+    SELENIUM_NAV_ERRORS,
+    CdpCapableDriver,
+    WebDriverLike,
+    WebElementLike,
+    client_monotonic,
+    is_real_selenium_driver,
+)
 
 
 @dataclass(slots=True)
@@ -112,11 +123,145 @@ def mark_tracked_frame(state: object, frame_id: str | None) -> None:
             slot.frame = frame_id if (frame_id and slot.hooked) else None
 
 
+_SID_QUERY_RE: re.Pattern[str] = re.compile(r"\bsid=([0-9a-zA-Z_-]+)")
+_SID_CLEAN_RE: re.Pattern[str] = re.compile(r"(?:sid=)?([0-9a-zA-Z_-]+)", re.IGNORECASE)
+
 _FRAME_NAV_HREF_JS: str = (
     "var f = window.frameElement; var fid = f ? String(f.id || f.name || '') : '__top__'; "
     "if (fid !== arguments[1]) { return {ok: false, fid: fid || '__unnamed__'}; } "
-    "location.href = arguments[0]; return {ok: true, fid: fid};"
+    "setTimeout(() => { location.href = arguments[0]; }, 0); return {ok: true, fid: fid};"
 )
+
+_SHELL_SID_READ_JS: str = (
+    "try {"
+    "  var td = window.top && window.top.document;"
+    "  if (!td) return '';"
+    "  var nf = td.getElementById('F_Navi') || td.querySelector('iframe[name=\"Navi\"],frame[name=\"Navi\"]');"
+    "  var nw = nf && nf.contentWindow;"
+    "  if (!nw) return '';"
+    "  var m = nw.SI_TPL && nw.SI_TPL.menu && nw.SI_TPL.menu.sid;"
+    "  if (m) return String(m);"
+    "  var nd = nf.contentDocument || nw.document;"
+    "  var a = nd && nd.querySelector('a[href*=\"sid=\"]');"
+    "  if (a && a.href) return String(a.href);"
+    "  var loc = String(nw.location.href || '');"
+    "  return loc.indexOf('sid=') !== -1 ? loc : '';"
+    "} catch (_e) { return ''; }"
+)
+
+_TRUSTED_CLICK_POINT_JS: str = (
+    "var el = arguments[0];"
+    "if (!el || el.isConnected === false) return {ok: false, reason: 'detached'};"
+    "if (el.disabled === true) return {ok: false, reason: 'disabled'};"
+    "if (typeof el.scrollIntoView === 'function') el.scrollIntoView({block: 'center', inline: 'center'});"
+    "var r = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;"
+    "if (!r || !(r.width > 0 && r.height > 0)) return {ok: false, reason: 'zero_box'};"
+    "var lx = r.left + r.width / 2, ly = r.top + r.height / 2;"
+    "var hit = document.elementFromPoint(lx, ly);"
+    "if (!hit || (hit !== el && !el.contains(hit))) return {ok: false, reason: 'intercepted'};"
+    "var ox = 0, oy = 0, win = window;"
+    "try {"
+    "  for (var d = 0; d < 8 && win && win.frameElement; d++) {"
+    "    var fe = win.frameElement;"
+    "    var fr = fe.getBoundingClientRect();"
+    "    ox += fr.left + (fe.clientLeft || 0);"
+    "    oy += fr.top + (fe.clientTop || 0);"
+    "    var pwin = win.parent;"
+    "    var pw = Number((pwin && pwin.innerWidth) || 0), ph = Number((pwin && pwin.innerHeight) || 0);"
+    "    var cx = ox + lx, cy = oy + ly;"
+    "    if (pw > 0 && ph > 0 && (cx < 0 || cy < 0 || cx >= pw || cy >= ph)) return {ok: false, reason: 'offscreen'};"
+    "    var pdoc = pwin && pwin.document;"
+    "    if (pdoc && typeof pdoc.elementFromPoint === 'function') {"
+    "      var phit = pdoc.elementFromPoint(cx, cy);"
+    "      if (!phit || (phit !== fe && !(typeof fe.contains === 'function' && fe.contains(phit)))) {"
+    "        return {ok: false, reason: 'top_intercepted'};"
+    "      }"
+    "    }"
+    "    win = pwin;"
+    "  }"
+    "  var tw = Number(win.innerWidth || 0), th = Number(win.innerHeight || 0);"
+    "  var vx = ox + lx, vy = oy + ly;"
+    "  if (tw > 0 && th > 0 && (vx < 0 || vy < 0 || vx >= tw || vy >= th)) return {ok: false, reason: 'offscreen'};"
+    "  return {ok: true, x: vx, y: vy};"
+    "} catch (_e) { return {ok: false, reason: 'xorigin'}; }"
+)
+
+
+def _normalize_extracted_sid(raw: object) -> str:
+    if not isinstance(raw, str):
+        return ""
+    cleaned = raw.strip().lstrip("?&")
+    if not cleaned:
+        return ""
+    if match := _SID_QUERY_RE.search(cleaned):
+        return f"sid={match.group(1)}"
+    if full := _SID_CLEAN_RE.fullmatch(cleaned):
+        return f"sid={full.group(1)}"
+    return ""
+
+
+def is_cdp_fast_click_driver(driver: object) -> bool:
+    """Return True when `driver` is a real CDP-capable Selenium WebDriver eligible for fast trusted clicks."""
+    return is_real_selenium_driver(driver) and isinstance(driver, CdpCapableDriver)
+
+
+def try_read_shell_sid_without_switch(driver: WebDriverLike) -> str:
+    """Read `F_Navi` `sid=<token>` via `window.top` in 1 IPC without switching frames on CDP Chrome."""
+    if not is_cdp_fast_click_driver(driver):
+        return ""
+    try:
+        return _normalize_extracted_sid(driver.execute_script(_SHELL_SID_READ_JS))
+    except SELENIUM_NAV_ERRORS:
+        return ""
+
+
+def click_element_trusted_fast(driver: WebDriverLike, el: WebElementLike) -> None:
+    """Click `el` via verified viewport hit-test + CDP `Input.dispatchMouseEvent` (`isTrusted=true`), else `el.click()`."""
+    if not (is_real_selenium_driver(driver) and isinstance(driver, CdpCapableDriver)):
+        el.click()
+        return
+    try:
+        pt = driver.execute_script(_TRUSTED_CLICK_POINT_JS, el)
+    except StaleElementReferenceException:
+        raise
+    except SELENIUM_NAV_ERRORS:
+        el.click()
+        return
+    if not isinstance(pt, Mapping) or pt.get("ok") is not True:
+        el.click()
+        return
+    raw_x, raw_y = pt.get("x"), pt.get("y")
+    if (
+        isinstance(raw_x, bool)
+        or isinstance(raw_y, bool)
+        or not isinstance(raw_x, (int, float))
+        or not isinstance(raw_y, (int, float))
+    ):
+        el.click()
+        return
+    vx, vy = float(raw_x), float(raw_y)
+    if not (math.isfinite(vx) and math.isfinite(vy)):
+        el.click()
+        return
+    pressed = False
+    try:
+        driver.execute_cdp_cmd(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseMoved", "x": vx, "y": vy, "button": "none", "buttons": 0, "clickCount": 0},
+        )
+        pressed = True
+        driver.execute_cdp_cmd(
+            "Input.dispatchMouseEvent",
+            {"type": "mousePressed", "x": vx, "y": vy, "button": "left", "buttons": 1, "clickCount": 1},
+        )
+        driver.execute_cdp_cmd(
+            "Input.dispatchMouseEvent",
+            {"type": "mouseReleased", "x": vx, "y": vy, "button": "left", "buttons": 0, "clickCount": 1},
+        )
+    except SELENIUM_NAV_ERRORS:
+        if pressed:
+            raise
+        el.click()
 
 
 def navigate_frame_url_checked(
@@ -184,8 +329,11 @@ def read_target_frame_snapshot_batch(
 
 
 __all__ = [
+    "click_element_trusted_fast",
     "get_tracked_frame",
+    "is_cdp_fast_click_driver",
     "mark_tracked_frame",
     "navigate_frame_url_checked",
     "read_target_frame_snapshot_batch",
+    "try_read_shell_sid_without_switch",
 ]

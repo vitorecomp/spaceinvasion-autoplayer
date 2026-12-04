@@ -14,7 +14,14 @@ from backend.core.model import PlannedAction
 from backend.core.target_blocks import cant_be_attacked_block_seconds
 from backend.parsing.galaxy import parse_galaxy_system_html
 from backend.parsing.models import GalaxySlot, GameState
-from backend.session.client._galaxy_compact_dom import read_hauptframe_compact_or_full
+from backend.session.client._galaxy_compact_dom import (
+    CompactGalaxyProbe,
+    can_use_compact_galaxy_html,
+    probe_compact_galaxy_dom,
+    read_hauptframe_compact_or_full,
+    synthesize_compact_galaxy_html,
+)
+from backend.session.client._galaxy_spy import preflight_2d_probe_scope
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS
 from backend.session.executor._dom import find_newplanet_switch_target
 from backend.session.executor._fleet_errors import is_unattackable_target_html
@@ -64,9 +71,14 @@ class _QuickSpyDispatchClient(Protocol):
 def _is_spaceinvasion_callable(fn: object) -> bool:
     if isinstance(fn, types.MethodType):
         return fn.__func__.__module__.startswith("backend")
-    if isinstance(fn, types.FunctionType):
-        return fn.__module__.startswith("backend")
-    return False
+    return isinstance(fn, types.FunctionType) and fn.__module__.startswith("backend")
+
+
+def overview_for_2d_dispatch_update(client: BrowserClientLike, state: GameState, planet_id: int) -> object:
+    """Reuse `state` without leaving `F_Hauptframe` when `state.planets` already tracks `planet_id`."""
+    if state.planets and find_origin_planet(state, planet_id) is not None:
+        return state
+    return call_with_interactive_priority(client.read_planets_overview, refresh=False)
 
 
 def _build_quick_spy_success_result(
@@ -83,18 +95,11 @@ def _build_quick_spy_success_result(
     build_updated_state_fn: BuildUpdatedStateFn,
 ) -> ExecutionResult:
     ctx.executed_timestamps.append(ctx.clock())
-    updated = call_with_interactive_priority(client.read_planets_overview, refresh=False)
+    updated = overview_for_2d_dispatch_update(client, state, action.planet_id)
     with skip_menu_overlay_scope(True):
         merged_state = build_updated_state_fn(client, state, action, updated, is_fleet=True)
     updated_state = build_quick_spy_updated_state(
-        state,
-        action,
-        merged_state,
-        qspy,
-        t_gal=t_gal,
-        t_sys=t_sys,
-        t_pos=t_pos,
-        probe_count=probe_count,
+        state, action, merged_state, qspy, t_gal=t_gal, t_sys=t_sys, t_pos=t_pos, probe_count=probe_count
     )
     raw_max, raw_used = qspy.get("slots_max"), qspy.get("slots_used")
     obs_avail = int(raw_max) if isinstance(raw_max, int) and not isinstance(raw_max, bool) and raw_max >= 0 else None
@@ -132,13 +137,9 @@ def _handle_quick_spy_response(
     q_html = str(qspy.get("html") or "")
     if q_html:
         with contextlib.suppress(ValueError, TypeError, KeyError, AttributeError):
-            parsed_q_slots = list(
-                parse_galaxy_system_html(
-                    q_html,
-                    galaxy=catalog.safe_int(qspy.get("galaxy"), t_gal) or t_gal,
-                    system=catalog.safe_int(qspy.get("system"), t_sys) or t_sys,
-                )
-            )
+            gal_i = catalog.safe_int(qspy.get("galaxy"), t_gal) or t_gal
+            sys_i = catalog.safe_int(qspy.get("system"), t_sys) or t_sys
+            parsed_q_slots = list(parse_galaxy_system_html(q_html, galaxy=gal_i, system=sys_i))
     slots_update: list[GalaxySlot] | None = parsed_q_slots if parsed_q_slots else None
 
     if qspy.get("started"):
@@ -162,34 +163,30 @@ def _handle_quick_spy_response(
 
     q_err = str(qspy.get("error") or "").strip()
     if q_err and is_unattackable_target_html(q_err):
-        return (
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=f"Aborted: {q_err}.",
-                target_cooldown_seconds=cant_be_attacked_block_seconds(q_err),
-                target_block_reason=q_err,
-                validated=False,
-                validation_error=q_err,
-            ),
-            slots_update,
+        res_bad = ExecutionResult(
+            executed=False,
+            dry_run=False,
+            action=action,
+            message=f"Aborted: {q_err}.",
+            target_cooldown_seconds=cant_be_attacked_block_seconds(q_err),
+            target_block_reason=q_err,
+            validated=False,
+            validation_error=q_err,
         )
+        return res_bad, slots_update
 
     if bool(qspy.get("submitted", False)):
         notice_txt = q_err or "2D Galaxy spy click submitted without confirmation; skipping fleet resend."
         ctx.add_fallback_notice(notice_txt)
-        return (
-            ExecutionResult(
-                executed=False,
-                dry_run=False,
-                action=action,
-                message=f"Aborted: {q_err}." if q_err else f"Aborted: {notice_txt}.",
-                validated=True,
-                validation_error=q_err or notice_txt,
-            ),
-            slots_update,
+        res_sub = ExecutionResult(
+            executed=False,
+            dry_run=False,
+            action=action,
+            message=f"Aborted: {q_err}." if q_err else f"Aborted: {notice_txt}.",
+            validated=True,
+            validation_error=q_err or notice_txt,
         )
+        return res_sub, slots_update
 
     if qspy.get("supported", True) is not False or q_err:
         ctx.add_fallback_notice(
@@ -198,29 +195,37 @@ def _handle_quick_spy_response(
     return None, slots_update
 
 
-def _read_current_hauptframe(client: BrowserClientLike) -> tuple[str, str]:
+def read_2d_hauptframe_preflight(
+    client: BrowserClientLike, *, include_hits: bool = True
+) -> tuple[str, str, CompactGalaxyProbe | None]:
+    """Switch once to `F_Hauptframe` and probe 2D Galaxy so `dispatch_galaxy_*` can reuse clean 2D probes."""
     try:
         client._switch_frame("F_Hauptframe")
-        return read_hauptframe_compact_or_full(client.driver)
+        probe = probe_compact_galaxy_dom(client.driver, include_hits=include_hits)
+        if probe is not None:
+            if can_use_compact_galaxy_html(probe, require_json=True):
+                return probe.href, synthesize_compact_galaxy_html(probe), probe
+            if probe.is_2d and can_use_compact_galaxy_html(probe, require_json=False):
+                return probe.href, synthesize_compact_galaxy_html(probe), None
+            raw_html = client.driver.page_source
+            return (probe.href, raw_html, None) if isinstance(raw_html, str) else ("", "", None)
+        url, html = read_hauptframe_compact_or_full(client.driver)
+        return url, html, None
     except _FRAME_INSPECT_ERRORS:
-        return "", ""
+        return "", "", None
 
 
 def _has_2d_galaxy_markup(html: str) -> bool:
     low = (html or "").lower()
     return any(
-        tok in low for tok in ('id="flight-spy"', "id='flight-spy'", 'id="galaxy-bar"', "id='galaxy-bar'", "planet-hit")
+        t in low for t in ('id="flight-spy"', "id='flight-spy'", 'id="galaxy-bar"', "id='galaxy-bar'", "planet-hit")
     )
 
 
 def _is_non_2d_galaxy_frame(url: str, html: str) -> bool:
-    if not url and not html:
+    if (not url and not html) or _has_2d_galaxy_markup(html):
         return False
-    if _has_2d_galaxy_markup(html):
-        return False
-    low_u = url.lower()
-    low_h = html.lower()
-    return "internalgalaxy" in low_u or ("p_galaxy" in low_h and "<table" in low_h)
+    return "internalgalaxy" in url.lower() or ("p_galaxy" in html.lower() and "<table" in html.lower())
 
 
 def _has_confirmed_2d_coords(cur_html: str, state: GameState, planet_id: int) -> bool | None:
@@ -290,7 +295,7 @@ def ensure_planet_for_spy_preflight(
     active_planet_confirmed: bool,
 ) -> bool:
     """Switch off-origin colony on current header (or `internalHome`) BEFORE opening preflight `internalGalaxy`."""
-    cur_url, cur_html = _read_current_hauptframe(client)
+    cur_url, cur_html, _ = read_2d_hauptframe_preflight(client, include_hits=False)
     if _already_on_target_planet(
         ctx, state, action.planet_id, cur_html=cur_html, active_planet_confirmed=active_planet_confirmed
     ):
@@ -308,7 +313,7 @@ def ensure_planet_for_spy_preflight(
     return _try_switch_current_header(ctx, client, action.planet_id, cur_html=home_html)
 
 
-def _prepare_planet_for_quick_spy(
+def prepare_planet_for_2d_dispatch(
     ctx: ExecutorContext,
     client: BrowserClientLike,
     state: GameState,
@@ -317,24 +322,22 @@ def _prepare_planet_for_quick_spy(
     cur_html: str,
     active_planet_confirmed: bool,
     navigate_and_select_fn: NavigateAndSelectFn,
-) -> ExecutionResult | None:
+) -> tuple[bool, ExecutionResult | None]:
+    """Ensure `action.planet_id` is active; return `(stayed_on_planet, abort_res)`."""
     if _already_on_target_planet(
         ctx, state, action.planet_id, cur_html=cur_html, active_planet_confirmed=active_planet_confirmed
     ):
-        return None
+        return True, None
     if _try_switch_current_header(ctx, client, action.planet_id, cur_html=cur_html):
-        return None
+        return False, None
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
     if mismatch_pid is not None:
-        return mismatch_abort_result(action, mismatch_pid)
-
+        return False, mismatch_abort_result(action, mismatch_pid)
     navigate_and_select_fn(
         client, state, "internalHome", action.planet_id, active_planet_confirmed=active_planet_confirmed
     )
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
-    if mismatch_pid is not None:
-        return mismatch_abort_result(action, mismatch_pid)
-    return None
+    return (False, mismatch_abort_result(action, mismatch_pid)) if mismatch_pid is not None else (False, None)
 
 
 def try_quick_galaxy_spy(
@@ -349,20 +352,19 @@ def try_quick_galaxy_spy(
     build_updated_state_fn: BuildUpdatedStateFn,
 ) -> tuple[ExecutionResult | None, list[GalaxySlot] | None]:
     """Attempt 2D Galaxy quick-spy via visible `#galaxy-bar` -> `#flight-spy`; return `(result, parsed_slots)`."""
-    tname_s = safe_str(action.target_name)
-    reason_s = safe_str(action.reason)
+    tname_s, reason_s = safe_str(action.target_name), safe_str(action.reason)
     m_coords = _TARGET_COORDS_RE.search(tname_s)
-    if not (m_coords is not None and isinstance(client, _QuickSpyDispatchClient)):
+    if (
+        m_coords is None
+        or not isinstance(client, _QuickSpyDispatchClient)
+        or not _is_spaceinvasion_callable(client.dispatch_galaxy_spy)
+    ):
         return None, None
-    if not _is_spaceinvasion_callable(client.dispatch_galaxy_spy):
-        return None, None
-
-    cur_url, cur_html = _read_current_hauptframe(client)
+    cur_url, cur_html, cur_probe = read_2d_hauptframe_preflight(client)
     if _is_non_2d_galaxy_frame(cur_url, cur_html):
         return None, None
-
     t_gal, t_sys, t_pos = int(m_coords.group(1)), int(m_coords.group(2)), int(m_coords.group(3))
-    abort_res = _prepare_planet_for_quick_spy(
+    stayed, abort_res = prepare_planet_for_2d_dispatch(
         ctx,
         client,
         state,
@@ -373,16 +375,11 @@ def try_quick_galaxy_spy(
     )
     if abort_res is not None:
         return abort_res, None
-
     is_ast = bool(_ASTEROID_MARKER_RE.search(f"{tname_s} {reason_s}"))
-    qspy = client.dispatch_galaxy_spy(
-        galaxy=t_gal,
-        system=t_sys,
-        position=t_pos,
-        quantity=probe_count,
-        is_asteroid=is_ast,
-        priority="interactive",
-    )
+    with preflight_2d_probe_scope(client.driver, cur_probe if stayed else None, cur_html):
+        qspy = client.dispatch_galaxy_spy(
+            galaxy=t_gal, system=t_sys, position=t_pos, quantity=probe_count, is_asteroid=is_ast, priority="interactive"
+        )
     if not isinstance(qspy, Mapping):
         return None, None
     return _handle_quick_spy_response(

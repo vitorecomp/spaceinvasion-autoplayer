@@ -83,8 +83,8 @@ EOF
   websockify --web=/usr/share/novnc 0.0.0.0:7900 127.0.0.1:5900 >/dev/null 2>&1 &
   WEBSOCKIFY_PID=$!
 
-  # Forward container CDP 0.0.0.0:9222 -> local Chromium 127.0.0.1:9223
-  socat TCP-LISTEN:9222,fork,reuseaddr,bind=0.0.0.0 TCP:127.0.0.1:9223 &
+  # Forward container CDP 0.0.0.0:9222 -> local Chromium 127.0.0.1:9223 (TCP_NODELAY avoids 40ms Nagle/Delayed-ACK stalls)
+  socat TCP-LISTEN:9222,fork,reuseaddr,nodelay,bind=0.0.0.0 TCP:127.0.0.1:9223,nodelay &
   SOCAT_PID=$!
 
   CHROMIUM_BIN="/usr/lib/chromium/chromium"
