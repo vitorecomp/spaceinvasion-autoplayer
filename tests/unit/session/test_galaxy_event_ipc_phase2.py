@@ -636,7 +636,7 @@ def test_event_flight_deduplicates_before_snapshot_and_logs_slow_phases(
     # 1. Prefilled value=="1" -> 2 event-DOM snapshot probes before launch (no duplicate before launch)
     drv_pre = _ProbeDriver(mode="event", prefilled_qty="1")
     cs1, fr1, gd1, dom1 = _make_session(drv_pre)
-    stamps_fast = iter([10.0, 10.2, 10.3, 10.4, 10.45, 10.5, 10.6])
+    stamps_fast = iter([10.0, 10.2, 10.21, 10.26, 10.3, 10.35, 10.4, 10.45, 10.5, 10.6])
     monkeypatch.setattr("backend.session.client._galaxy_event.client_monotonic", lambda: next(stamps_fast))
     with caplog.at_level(logging.INFO, logger="backend.session.client._galaxy_event"):
         out_fast = dispatch_galaxy_event_via_ui(
@@ -659,7 +659,7 @@ def test_event_flight_deduplicates_before_snapshot_and_logs_slow_phases(
     caplog.clear()
     drv_edit = _ProbeDriver(mode="event", prefilled_qty="3")
     cs2, fr2, gd2, dom2 = _make_session(drv_edit)
-    stamps_info = iter([100.0, 101.0, 101.5, 101.7, 102.0, 104.7, 105.5])
+    stamps_info = iter([100.0, 101.0, 101.1, 101.4, 101.5, 101.55, 101.7, 102.0, 104.7, 105.5])
     monkeypatch.setattr("backend.session.client._galaxy_event.client_monotonic", lambda: next(stamps_info))
     with caplog.at_level(logging.INFO, logger="backend.session.client._galaxy_event"):
         out_info = dispatch_galaxy_event_via_ui(
@@ -680,14 +680,14 @@ def test_event_flight_deduplicates_before_snapshot_and_logs_slow_phases(
     assert len(info_recs) == 1 and info_recs[0].levelno == logging.INFO
     assert (
         "event_flight.slow target=02:064:04 total_ms=5500 ensure2d_ms=1000 precheck_ms=500 "
-        "click_ms=200 poll_ms=3000 post_probe_ms=800 compact=True hits_trunc=False"
+        "dot_ms=300 pace_ms=50 click_ms=150 poll_ms=3000 post_probe_ms=800 compact=True hits_trunc=False"
     ) == info_recs[0].message
 
     # 3. >= 8.0s with hits_truncated fallback -> WARNING log with compact=False hits_trunc=True
     caplog.clear()
     drv_warn = _ProbeDriver(mode="event", prefilled_qty="1", hits_truncated=True)
     cs3, fr3, gd3, dom3 = _make_session(drv_warn)
-    stamps_warn = iter([200.0, 202.0, 203.0, 203.2, 204.0, 207.2, 209.2])
+    stamps_warn = iter([200.0, 202.0, 202.1, 202.7, 203.0, 203.04, 203.2, 204.0, 207.2, 209.2])
     monkeypatch.setattr("backend.session.client._galaxy_event.client_monotonic", lambda: next(stamps_warn))
     with caplog.at_level(logging.INFO, logger="backend.session.client._galaxy_event"):
         out_warn = dispatch_galaxy_event_via_ui(
@@ -706,7 +706,7 @@ def test_event_flight_deduplicates_before_snapshot_and_logs_slow_phases(
     assert len(warn_recs) == 1 and warn_recs[0].levelno == logging.WARNING
     assert (
         "event_flight.slow target=02:064:04 total_ms=9200 ensure2d_ms=2000 precheck_ms=1000 "
-        "click_ms=200 poll_ms=4000 post_probe_ms=2000 compact=False hits_trunc=True"
+        "dot_ms=600 pace_ms=40 click_ms=160 poll_ms=4000 post_probe_ms=2000 compact=False hits_trunc=True"
     ) == warn_recs[0].message
 
 
