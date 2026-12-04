@@ -23,6 +23,7 @@ import {
   DashboardResourceReadout,
   type DashboardResourceReadoutProps,
 } from "./DashboardResourceReadout";
+import { ResearchQueueTable } from "../research/ResearchQueueTable";
 
 function reserveBundleTotal(b?: PadReserveResourcesData | null): number {
   if (!b) return 0;
@@ -104,6 +105,7 @@ export function countTelemetryDetailEntries(props: DashboardTelemetryDetailsProp
   if (props.padReserve) count += 1;
   if (props.browserRestart) count += 1;
   if (props.urplasma) count += 1;
+  if (props.researchQueue && props.researchQueue.length > 0) count += 1;
   return count;
 }
 
@@ -155,7 +157,16 @@ export const DashboardTelemetryModal: React.FC<DashboardTelemetryModalProps> = (
   const urBalText = urplasma?.balance != null ? `${fmtInt(urplasma.balance)} UP` : "— UP";
   const urGlobalText =
     urplasma?.global_balance != null ? ` / global ${fmtInt(urplasma.global_balance)} UP` : "";
-  const rqPreview = (researchQueue ?? [])
+  const rqList = Array.isArray(researchQueue) ? researchQueue : [];
+  const rqRunningCount = rqList.filter((q) => q.state === "running").length;
+  const rqQueuedCount = rqList.length - rqRunningCount;
+  const rqCountLabel =
+    rqList.length === 0
+      ? "0 items"
+      : rqRunningCount > 0
+        ? `${rqRunningCount} running · ${rqQueuedCount} queued`
+        : `${rqList.length} ${rqList.length === 1 ? "item" : "items"}`;
+  const rqPreview = rqList
     .slice(0, 3)
     .map((q) => `#${q.position} ${q.research_name} Lv.${q.target_level} [${q.state}]`)
     .join(" → ");
@@ -392,6 +403,24 @@ export const DashboardTelemetryModal: React.FC<DashboardTelemetryModalProps> = (
             ) : (
               <p className="dash-telemetry-empty muted">No runtime telemetry available yet.</p>
             )}
+          </section>
+
+          <section
+            className="dash-telemetry-modal-section"
+            id="dash-telemetry-research-queue"
+            aria-label="Research queue"
+          >
+            <div className="dash-telemetry-section-head tabular">
+              <span>RESEARCH QUEUE</span>
+              <span>{rqCountLabel}</span>
+            </div>
+            <ResearchQueueTable
+              queue={rqList}
+              tableId="dash-telemetry-research-queue-table"
+              wrapClassName="table-wrap dash-telemetry-rq-wrap"
+              emptyMessage="No research queue items planned yet."
+              emptyClassName="dash-telemetry-empty muted"
+            />
           </section>
         </div>
       </div>

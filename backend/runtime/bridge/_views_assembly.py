@@ -59,7 +59,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
         "galaxy_sweep hostile_attack_history universe_research_max current_hourly_production "
         "loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta planet_economies "
         "furnace_toggles_24h commander_flow combat ranking db_summary planner_status custom_planet_names "
-        "browser_restart boost_prep"
+        "browser_restart boost_prep research_queue"
     ).split()
 )
 

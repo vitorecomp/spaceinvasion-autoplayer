@@ -1321,4 +1321,57 @@ describe("Persistent Console Store (useSyncExternalStore + localStorage)", () =>
       vi.unstubAllGlobals();
     }
   });
+
+  it("preserves unchanged research_queue and applies updated research_queue across dashboard delta merges", () => {
+    const prevDash: DashboardPayload = {
+      ...SAMPLE_DASHBOARD,
+      section_versions: { bot_control: "bc1", research_queue: "rq_v1" },
+      research_queue: [
+        {
+          position: 1,
+          research_key: "r5",
+          target_id: 5,
+          research_name: "Diffusion engine",
+          target_level: 9,
+          lab_seconds: 3600,
+          cost: { pig_iron: 0, metal: 64000, kryptonite: 48000, spice: 16000 },
+          entry_class: "B",
+          state: "next",
+          reason: "Ready",
+        },
+      ],
+    };
+
+    const unchangedDelta = mergeDashboardDeltaResponse(prevDash, {
+      ok: true,
+      delta: true,
+      unchanged_sections: ["bot_control", "research_queue"],
+      section_versions: { bot_control: "bc1", research_queue: "rq_v1" },
+    });
+    expect(unchangedDelta.research_queue).toEqual(prevDash.research_queue);
+
+    const updatedQueue = [
+      {
+        position: 1,
+        research_key: "r16",
+        target_id: 16,
+        research_name: "Urplasma extraction",
+        target_level: 1,
+        lab_seconds: 93600,
+        cost: { pig_iron: 0, metal: 0, kryptonite: 0, spice: 0 },
+        entry_class: "U",
+        state: "running",
+        reason: "Active Urplasma run",
+      },
+    ];
+    const changedDelta = mergeDashboardDeltaResponse(unchangedDelta, {
+      ok: true,
+      delta: true,
+      unchanged_sections: ["bot_control"],
+      section_versions: { bot_control: "bc1", research_queue: "rq_v2" },
+      research_queue: updatedQueue,
+    });
+    expect(changedDelta.research_queue).toEqual(updatedQueue);
+    expect(changedDelta.section_versions?.research_queue).toBe("rq_v2");
+  });
 });

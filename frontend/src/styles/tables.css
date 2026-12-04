@@ -168,6 +168,30 @@ tbody tr:hover {
   padding: 16px 12px;
 }
 
+.rq-table tbody tr.rq-row-running {
+  background: var(--surface-mint-tint);
+}
+
+.rq-table tbody tr.rq-row-running:hover {
+  background: var(--surface-mint-tint);
+}
+
+.rq-table tbody tr.rq-row-running td:first-child {
+  box-shadow: inset 2px 0 0 var(--mint);
+}
+
+.rq-state-running {
+  color: var(--mint);
+  font-weight: 700;
+}
+
+.dash-telemetry-rq-wrap {
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--line-dim);
+  border-radius: var(--radius);
+}
+
 .status-word {
   font-family: var(--font-mono);
   font-size: 0.86rem;
