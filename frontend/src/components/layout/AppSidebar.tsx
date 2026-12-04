@@ -16,6 +16,7 @@ import { useActivePage,
   useUiPrefs,
 } from "../../store";
 import { deriveSpecialEventsForDashboard } from "../../features/dashboard/dashboardDerivations";
+import { countActiveEvents } from "../../features/events/eventsHelpers";
 import { isOngoingFleetFlight } from "../../features/operations/planActions";
 import { PageKey } from "../../types/api";
 import { FeedbackBanner } from "./FeedbackBanner";
@@ -236,6 +237,7 @@ export const AppSidebar: React.FC = () => {
     [dashboard?.universe_status?.event_calendar, effNowSec]
   );
   const hasActiveSpecialEvent = specialEvents.some((ev) => ev.active);
+  const activeEventsCount = countActiveEvents(dashboard, effNowSec);
 
   const navItems: Array<{ page: PageKey; code: string; title: string; badgeId?: string; badgeText?: string; badgeExtraCls?: string }> = [
     { page: "dashboard", code: "DSH", title: "Dashboard" },
@@ -251,6 +253,7 @@ export const AppSidebar: React.FC = () => {
     { page: "recyclers", code: "REC", title: "Recyclers & Inbox", badgeId: "nav-rec-badge", badgeText: String(recCnt) },
     { page: "operations", code: "OPS", title: "Operations Queue", badgeId: "nav-queue-count", badgeText: String(planCount) },
     { page: "action-graph", code: "DAG", title: "Action Graph", badgeId: "nav-graph-badge", badgeText: isAiPlanner ? "AI" : "PRI", badgeExtraCls: isAiPlanner ? " is-ga" : "" },
+    { page: "events", code: "EVT", title: "Events Progress", badgeId: "nav-evt-badge", badgeText: String(activeEventsCount), badgeExtraCls: activeEventsCount > 0 ? " is-ga" : "" },
     { page: "ranking", code: "RNK", title: "Ranking Evolution", badgeId: "nav-rank-badge", badgeText: rankBadgeTxt },
     { page: "config", code: "CFG", title: "Strategy Config" },
   ];

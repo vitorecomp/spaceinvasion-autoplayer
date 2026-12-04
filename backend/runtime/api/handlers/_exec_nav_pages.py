@@ -30,7 +30,7 @@ from backend.runtime.api.handlers._exec_nav_frames import (
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._advent_state import observe_advent_home_html
 from backend.runtime.bridge._christmas_state import observe_christmas_header_html, observe_event_shop_html
-from backend.runtime.bridge._gold_shop_state import observe_nav_gold_html
+from backend.runtime.bridge._gold_shop_state import get_gold_shop_status, observe_nav_gold_html
 from backend.runtime.bridge._helpers import (
     ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_TOOL_SUBPAGES,
@@ -164,6 +164,8 @@ def _detect_nav_observed_planet(bridge: BrowserBridgeFacade, action: str, html: 
     observe_christmas_header_html(ctx, html)
     if observe_nav_gold_html(ctx, action, html):
         bridge.refresh_bot_control_status_snapshot()
+        if ctx.snapshot_publisher.current() is not None:
+            bridge.publish_section_snapshot({"gold_shop": get_gold_shop_status(ctx)})
     if action == "internalHome":
         low_h = html.lower()
         if not is_server_rate_limit_html(html) and "bitmeup-login" not in low_h and "sip-tab-universe" not in low_h:

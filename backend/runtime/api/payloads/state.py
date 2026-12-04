@@ -22,6 +22,7 @@ PageKey = Literal[
     "recyclers",
     "operations",
     "action-graph",
+    "events",
     "ranking",
     "config",
 ]
@@ -44,6 +45,7 @@ PAGE_TITLES: Final[dict[PageKey, str]] = {
     "recyclers": "RECYCLERS // RUBBLE & INBOX",
     "operations": "OPERATIONS // PRIORITY QUEUE",
     "action-graph": "ACTION GRAPH // SEQUENCE & DAG",
+    "events": "OPS // EVENTS PROGRESS",
     "ranking": "RANKING // EVOLUTION & AZ",
     "config": "STRATEGY // CONFIG BUCKETS",
 }

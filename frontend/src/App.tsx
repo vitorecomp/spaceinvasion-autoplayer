@@ -9,6 +9,7 @@ import { NotificationCenterModal } from "./components/modals/NotificationCenterM
 import { DashboardView } from "./features/dashboard";
 import { OperationsView } from "./features/operations";
 import { ActionGraphView } from "./features/action-graph";
+import { EventsView } from "./features/events";
 import { BuildingsView } from "./features/buildings";
 import { ResearchView } from "./features/research";
 import { CombatView } from "./features/combat";
@@ -27,6 +28,7 @@ export const CONSOLE_PAGE_ORDER: readonly PageKey[] = [
   "dashboard",
   "operations",
   "action-graph",
+  "events",
   "buildings",
   "research",
   "combat",
@@ -58,6 +60,9 @@ const ActivePageStage: React.FC<{ onPageRender?: React.ProfilerOnRenderCallback 
       break;
     case "action-graph":
       pageNode = <ActionGraphView />;
+      break;
+    case "events":
+      pageNode = <EventsView />;
       break;
     case "buildings":
       pageNode = <BuildingsView />;

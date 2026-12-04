@@ -25,7 +25,9 @@ from backend.core.open_price import default_open_price_economics
 from backend.core.page_cost import default_page_cost_economics
 from backend.db.queries._rubble_event import query_rubble_event_clears_since
 from backend.planner.heuristics import summarize_hub_convoy, summarize_hub_lender, summarize_raid_cargo
+from backend.runtime.bridge._advent_state import get_advent_calendar_status
 from backend.runtime.bridge._context import BridgeContext
+from backend.runtime.bridge._gold_shop_state import get_gold_shop_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
 
 _LOGGER = logging.getLogger(__name__)
@@ -208,8 +210,17 @@ def attach_combat_planner_summaries(
     combat["event_rubble"] = summarize_event_rubble(state, cfg, now_ts=eff_now)
 
 
+def assemble_dashboard_event_statuses(ctx: BridgeContext) -> dict[str, object]:
+    """Return read-only Advent Calendar and Gold Shop status payloads for `/dashboard`."""
+    return {
+        "advent_calendar": get_advent_calendar_status(ctx),
+        "gold_shop": get_gold_shop_status(ctx),
+    }
+
+
 __all__ = [
     "RUBBLE_EVENT_SPACE_PASS_RECHECK_SECONDS",
+    "assemble_dashboard_event_statuses",
     "attach_combat_planner_summaries",
     "attach_event_rubble_stats",
     "is_rubble_space_pass_recheck_due",

@@ -215,6 +215,8 @@ function sanitizeUiPrefs(raw: unknown): UiPrefs {
     raw.agParamTab === "scope" || raw.agParamTab === "core"
       ? raw.agParamTab
       : DEFAULT_UI_PREFS.agParamTab;
+  prefs.eventsTab =
+    typeof raw.eventsTab === "string" ? raw.eventsTab : DEFAULT_UI_PREFS.eventsTab;
   prefs.sectorFilter =
     typeof raw.sectorFilter === "string" && raw.sectorFilter
       ? raw.sectorFilter

@@ -37,6 +37,7 @@ export interface UiPrefs {
   agActiveTab: ActionGraphTabKey;
   agEdgeFilter: "all" | "deps";
   agParamTab: "core" | "scope";
+  eventsTab: string;
   sectorFilter: string;
   sectorGalaxy: number;
   espTab: "targets" | "reports";
@@ -66,6 +67,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = Object.freeze({
   agActiveTab: "heuristics",
   agEdgeFilter: "all",
   agParamTab: "core",
+  eventsTab: "",
   sectorFilter: "all",
   sectorGalaxy: 0,
   espTab: "targets",

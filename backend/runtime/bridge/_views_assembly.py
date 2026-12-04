@@ -16,7 +16,7 @@ from backend.runtime.bridge._boost_prep import get_boost_prep_dashboard_summary
 from backend.runtime.bridge._christmas_state import get_christmas_event_status
 from backend.runtime.bridge._commander_flow import get_commander_flow_summary
 from backend.runtime.bridge._context import BridgeContext
-from backend.runtime.bridge._event_calendar import attach_combat_planner_summaries
+from backend.runtime.bridge._event_calendar import assemble_dashboard_event_statuses, attach_combat_planner_summaries
 from backend.runtime.bridge._gate_probation import build_bot_control_probation_fields
 from backend.runtime.bridge._helpers import SERVER_BOOT_ID, sanitize_finite_json, sanitize_json_dict
 from backend.runtime.bridge._helpers_sig import compute_ui_assets_state, dashboard_state_sig, freeze_sig_tree
@@ -55,7 +55,7 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
         "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
         "building_upgrades synth_status universe_status urplasma game_statistics starbases pad_reserve "
-        "space_pass_status specialization christmas_event merchant_status teleporter operator_alerts latest_gate "
+        "space_pass_status specialization christmas_event advent_calendar gold_shop merchant_status teleporter operator_alerts latest_gate "
         "galaxy_sweep hostile_attack_history universe_research_max current_hourly_production "
         "loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta planet_economies "
         "furnace_toggles_24h commander_flow combat ranking db_summary planner_status custom_planet_names "
@@ -131,6 +131,7 @@ def _assemble_dashboard_envelope(
         "space_pass_status": sp_status,
         "specialization": get_specialization_dashboard_status(ctx),
         "christmas_event": get_christmas_event_status(ctx),
+        **assemble_dashboard_event_statuses(ctx),
         "teleporter": get_teleporter_status(ctx),
         "operator_alerts": get_operator_alerts_status(ctx),
         "browser_restart": build_browser_restart_status(ctx, mem_only=bool(ctx.lock.locked()), latch_if_blocked=False),

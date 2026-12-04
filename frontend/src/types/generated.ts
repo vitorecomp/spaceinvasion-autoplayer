@@ -16,6 +16,7 @@ export type PageKey =
   | "recyclers"
   | "operations"
   | "action-graph"
+  | "events"
   | "ranking"
   | "config";
 
@@ -33,6 +34,7 @@ export const PAGE_TITLES: Record<PageKey, string> = {
   recyclers: "RECYCLERS // RUBBLE & INBOX",
   operations: "OPERATIONS // PRIORITY QUEUE",
   "action-graph": "ACTION GRAPH // SEQUENCE & DAG",
+  events: "OPS // EVENTS PROGRESS",
   ranking: "RANKING // EVOLUTION & AZ",
   config: "STRATEGY // CONFIG BUCKETS",
 };
@@ -1770,6 +1772,27 @@ export interface GoldShopStatusPayload {
   [key: string]: any;
 }
 
+export interface AdventCalendarStatusPayload {
+  enabled?: boolean;
+  calendar_present?: boolean;
+  openable_doors?: number[];
+  opened_doors?: number[];
+  pending_door?: number | null;
+  due?: boolean;
+  header_event_shop_present?: boolean;
+  daily_login_bonus_present?: boolean;
+  last_opened_door?: number | null;
+  last_opened_day?: string;
+  last_opened_ts?: number;
+  last_reward_text?: string;
+  last_target_planet_id?: number | null;
+  last_target_coords?: string;
+  last_seen_ts?: number;
+  last_error?: string;
+  last_error_ts?: number;
+  [key: string]: any;
+}
+
 export interface BotControlPayload {
   paused?: boolean;
   mode_override?: string | null;
@@ -1788,6 +1811,7 @@ export interface BotControlPayload {
   specialization?: SpecializationStatusData | null;
   christmas_event?: ChristmasEventStatusPayload | null;
   gold_shop?: GoldShopStatusPayload | null;
+  advent_calendar?: AdventCalendarStatusPayload | null;
   alien_status?: AlienStatusData | null;
   merchant_status?: MerchantStatusData | null;
   teleporter?: TeleporterStatusData | null;
@@ -2478,6 +2502,8 @@ export interface DashboardPayload {
   space_pass_status?: SpacePassStatusPayload | null;
   specialization?: SpecializationStatusData | null;
   christmas_event?: ChristmasEventStatusPayload | null;
+  advent_calendar?: AdventCalendarStatusPayload | null;
+  gold_shop?: GoldShopStatusPayload | null;
   teleporter?: TeleporterStatusData;
   operator_alerts?: OperatorAlertsStatusData | null;
   browser_restart?: BrowserRestartStatusData | null;
