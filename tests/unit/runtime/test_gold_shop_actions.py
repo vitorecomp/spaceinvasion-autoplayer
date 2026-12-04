@@ -650,6 +650,30 @@ def _live_u31_buy_pack_html(*, gold: int, chests: int, modal_override_script: st
         "<a href=\"javascript:buy_pack('Planet move',100, 5);\">"
         "<table><tr><td><b>100</b></td></tr></table></a>"
         "</td></tr></tbody></table></font></div>"
+        '<div class="nachricht">'
+        '<font size="4"><table width="100%" class="noshadow"><tbody><tr>'
+        '<td> 4 Stunden Forschungszeitverkürzung </td><td width="2px"></td>'
+        '<td align="right">'
+        '<div style="position:relative;">'
+        '<div style="display:none;" id="gold-amount-7">'
+        '<input id="gold-amount-7-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'4 Stunden Forschungszeitverkürzung\',5, 7, \'gold-amount-7-input\');" />'
+        "</div></div>"
+        "<a href=\"javascript:buy_pack('4 Stunden Forschungszeitverkürzung',5, 7);\">"
+        "<table><tr><td><b>5</b></td></tr></table></a>"
+        "</td></tr></tbody></table></font></div>"
+        '<div class="nachricht">'
+        '<font size="4"><table width="100%" class="noshadow"><tbody><tr>'
+        '<td> Paket 5 </td><td width="2px"></td>'
+        '<td align="right">'
+        '<div style="position:relative;">'
+        '<div style="display:none;" id="gold-amount-9">'
+        '<input id="gold-amount-9-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'Paket 5\',5, 9, \'gold-amount-9-input\');" />'
+        "</div></div>"
+        "<a href=\"javascript:buy_pack('Paket 5€',5, 9);\">"
+        "<table><tr><td><b>5</b></td></tr></table></a>"
+        "</td></tr></tbody></table></font></div>"
         '<div id="gs-overlay" style="display:none;">'
         '<div id="gs-ov-item"></div><div id="gs-ov-price"></div>'
         '<button type="button" class="gsov__go" onclick="gsConfirmGo();">Exchange</button>'
@@ -666,8 +690,10 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
         "chests": 0,
         "pop_2_visible": False,
         "pop_3_visible": False,
+        "pop_7_visible": False,
         "inp_2_val": "1",
         "inp_3_val": "1",
+        "inp_7_val": "1",
         "overlay_visible": False,
         "clicks": [],
     }
@@ -676,22 +702,32 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
         def is_displayed(self) -> bool:
             if self._kind in {"inp_3", "cont_3"}:
                 return bool(self._dom.get("pop_3_visible", False))
+            if self._kind in {"inp_7", "cont_7"}:
+                return bool(self._dom.get("pop_7_visible", False))
             return super().is_displayed()
 
         def get_attribute(self, name: str) -> str:
             if self._kind == "inp_3" and name == "value":
                 return str(self._dom.get("inp_3_val", "1"))
+            if self._kind == "inp_7" and name == "value":
+                return str(self._dom.get("inp_7_val", "1"))
             return super().get_attribute(name)
 
         def clear(self) -> None:
             if self._kind == "inp_3":
                 self._dom["inp_3_val"] = ""
                 return
+            if self._kind == "inp_7":
+                self._dom["inp_7_val"] = ""
+                return
             super().clear()
 
         def send_keys(self, val: str) -> None:
             if self._kind == "inp_3":
                 self._dom["inp_3_val"] = str(val)
+                return
+            if self._kind == "inp_7":
+                self._dom["inp_7_val"] = str(val)
                 return
             super().send_keys(val)
 
@@ -707,6 +743,15 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
                     clicks.append(self._kind)
                 self._dom["pop_3_visible"] = True
                 return
+            if self._kind == "trig_de_7":
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                self._dom["pop_7_visible"] = True
+                return
+            if self._kind == "trig_eur_9":
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                return
             if self._kind == "cont_3":
                 if isinstance(clicks, list):
                     clicks.append(self._kind)
@@ -716,13 +761,24 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
                 self._dom["modal_price"] = str(5 * amt)
                 self._dom["active_idx"] = 3
                 return
-            if self._kind == "ov_go" and self._dom.get("active_idx") == 3:
+            if self._kind == "cont_7":
                 if isinstance(clicks, list):
                     clicks.append(self._kind)
-                amt = int(str(self._dom.get("inp_3_val") or "1"))
+                amt = int(str(self._dom.get("inp_7_val") or "1"))
+                self._dom["overlay_visible"] = True
+                self._dom["modal_item"] = "4 Stunden Forschungszeitverkürzung"
+                self._dom["modal_price"] = str(5 * amt)
+                self._dom["active_idx"] = 7
+                return
+            if self._kind == "ov_go" and self._dom.get("active_idx") in {3, 7}:
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                key = "inp_7_val" if self._dom.get("active_idx") == 7 else "inp_3_val"
+                pop_key = "pop_7_visible" if self._dom.get("active_idx") == 7 else "pop_3_visible"
+                amt = int(str(self._dom.get(key) or "1"))
                 self._dom["gold"] = max(0, int(self._dom["gold"]) - 5 * amt)  # type: ignore[arg-type]
                 self._dom["overlay_visible"] = False
-                self._dom["pop_3_visible"] = False
+                self._dom[pop_key] = False
                 return
             super().click()
 
@@ -792,12 +848,66 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
                 ]
             if selector == "button.gsov__go":
                 return [_BuyPackEl(self._dom, kind="ov_go", attrs={"class": "gsov__go"}, text="Exchange")]
+            if selector == 'div.nachricht:has(#gold-amount-7) a[href*="buy_pack("]':
+                # Chrome encodes UTF-8 non-ASCII chars in a.href; currency decoys must still be refused.
+                return [
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_eur_9",
+                        attrs={"href": "javascript:buy_pack('Paket 5%E2%82%AC',5, 7);"},
+                        text="5",
+                    ),
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_de_7",
+                        attrs={"href": "javascript:buy_pack('4 Stunden Forschungszeitverk%C3%BCrzung',5, 7);"},
+                        text="5",
+                    ),
+                ]
+            if selector == "#gold-amount-7-input":
+                return [_BuyPackEl(self._dom, kind="inp_7", attrs={"id": "gold-amount-7-input"})]
+            if "gold-amount-7" in selector and "continue" in selector:
+                return [
+                    _BuyPackEl(
+                        self._dom,
+                        kind="cont_7",
+                        attrs={
+                            "value": "continue",
+                            "onclick": "buy_pack('4 Stunden Forschungszeitverkürzung',5, 7, 'gold-amount-7-input');",
+                        },
+                    )
+                ]
+            if selector == 'div.nachricht:has(#gold-amount-9) a[href*="buy_pack("]':
+                return [
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_eur_9",
+                        attrs={"href": "javascript:buy_pack('Paket 5%E2%82%AC',5, 9);"},
+                        text="5",
+                    ),
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_eur_9",
+                        attrs={"href": "javascript:buy_pack('Paket 5%C2%A3',5, 9);"},
+                        text="5",
+                    ),
+                ]
+            if selector == "#gold-amount-9-input":
+                return [_BuyPackEl(self._dom, kind="inp_9", attrs={"id": "gold-amount-9-input"}, displayed=False)]
             if selector == "div.nachricht:has(#gold-amount-2)":
                 # Clicking outer div.nachricht does NOT open popup (reproduces production bug if hit).
                 return [_BuyPackEl(self._dom, kind="outer_div_noop", attrs={}, text="4 hours reseach time reduction")]
             if "buy_pack" in selector and "continue" not in selector:
                 return []
-            if selector in {'[onclick*="gold-amount-2"]', '[href*="gold-amount-2"]', '[data-offer-idx="2"]'}:
+            if selector in {
+                '[onclick*="gold-amount-2"]',
+                '[href*="gold-amount-2"]',
+                '[data-offer-idx="2"]',
+                '[onclick*="gold-amount-9"]',
+                '[href*="gold-amount-9"]',
+                '[data-offer-idx="9"]',
+                "div.nachricht:has(#gold-amount-9)",
+            }:
                 return []
             return super().find_elements(_by, selector)
 
@@ -847,6 +957,18 @@ def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(
             dom["clicks"] = []
             mismatch = br.handle_command({"command": "buy_gold_market_offer", "idx": 2, "amount": 1, "dry_run": False})
             assert mismatch["ok"] is False
+            assert dom["clicks"] == ["header_gold"]
+
+            # 4) Percent-encoded UTF-8 (`%C3%BC`) reveal works; percent-encoded currency (`%E2%82%AC` / `%C2%A3`) is refused
+            dom["clicks"] = []
+            res7 = br.handle_command({"command": "buy_gold_market_offer", "idx": 7, "amount": 1, "dry_run": False})
+            assert res7["ok"] is True and res7["total_cost"] == 5
+            assert res7["gold_before"] == 25 and res7["gold_after"] == 20
+            assert dom["clicks"] == ["header_gold", "trig_de_7", "cont_7", "ov_go"]
+
+            dom["clicks"] = []
+            eur_res = br.handle_command({"command": "buy_gold_market_offer", "idx": 9, "amount": 1, "dry_run": False})
+            assert eur_res["ok"] is False
             assert dom["clicks"] == ["header_gold"]
     finally:
         br.close()
@@ -1019,6 +1141,21 @@ def test_gold_shop_chests_and_market_headless_chrome_pure_selenium(tmp_path: Pat
                 assert ur_res["ok"] is False and ur_res["blocked_reason"] == "modal_mismatch"
                 assert int(state_box["gold"]) == 65  # type: ignore[call-overload]
                 assert driver.execute_script("return document.getElementById('gs-overlay').style.display;") == "none"
+
+                # Real Chrome encodes `ü` -> `%C3%BC` and `€` -> `%E2%82%AC` in a.href:
+                # German non-ASCII offer (idx=7) must succeed; currency offer (idx=9) must be refused.
+                state_box["trap_urplasma"] = False
+                de_res = br.handle_command(
+                    {"command": "buy_gold_market_offer", "idx": 7, "amount": 1, "dry_run": False}
+                )
+                assert de_res["ok"] is True and de_res["total_cost"] == 5
+                assert de_res["gold_before"] == 65 and de_res["gold_after"] == 60
+
+                eur_chrome_res = br.handle_command(
+                    {"command": "buy_gold_market_offer", "idx": 9, "amount": 1, "dry_run": False}
+                )
+                assert eur_chrome_res["ok"] is False
+                assert int(state_box["gold"]) == 60  # type: ignore[call-overload]
         finally:
             br.close()
     finally:

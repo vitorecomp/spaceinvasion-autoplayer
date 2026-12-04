@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import re
+from urllib.parse import unquote
 
 from selenium.webdriver.common.by import By
 
@@ -28,12 +29,15 @@ def is_forbidden_ctrl_text(text: str) -> bool:
 
 def is_safe_ctrl(el: WebElementLike) -> bool:
     """Return True iff element has non-empty safe label/action attributes and is displayed."""
-    blob = " ".join(str(el.get_attribute(k) or "") for k in ("value", "onclick", "href")) + f" {el.text or ''}"
+    href_raw = str(el.get_attribute("href") or "")
+    href_dec = unquote(href_raw) if "%" in href_raw else href_raw
+    parts = [str(el.get_attribute(k) or "") for k in ("value", "onclick")] + [href_raw, href_dec, str(el.text or "")]
+    blob = " ".join(parts)
     return bool(blob.strip()) and not _FORBIDDEN_CTRL_RE.search(blob) and bool(el.is_displayed())
 
 
 def _matches_buy_pack_trigger_blob(blob: str, *, idx: int, cost: int, expected_name: str) -> bool:
-    if "buy_pack" not in blob:
+    if "buy_pack" not in blob.lower():
         return False
     # Reject 4-arg (Gold Shop) / 5-arg (tiered) calls carrying an input_id (`continue` buttons).
     if _BP4_RE.search(blob) or _BP5_RE.search(blob):
@@ -58,12 +62,12 @@ def is_buy_pack_reveal_trigger(el: WebElementLike, *, idx: int, cost: int, offer
     if not is_safe_ctrl(el):
         return False
     expected_name = redact_text(" ".join(offer_name.split()))[:160].lower() if offer_name else ""
-    return any(
-        _matches_buy_pack_trigger_blob(
-            str(el.get_attribute(attr) or ""), idx=idx, cost=cost, expected_name=expected_name
-        )
-        for attr in ("href", "onclick")
-    )
+    for attr in ("href", "onclick"):
+        raw = str(el.get_attribute(attr) or "")
+        val = unquote(raw) if attr == "href" and "%" in raw else raw
+        if _matches_buy_pack_trigger_blob(val, idx=idx, cost=cost, expected_name=expected_name):
+            return True
+    return False
 
 
 def find_buy_pack_reveal_trigger(
