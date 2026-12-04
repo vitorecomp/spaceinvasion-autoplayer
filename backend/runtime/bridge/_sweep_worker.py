@@ -24,6 +24,7 @@ from backend.runtime.bridge._restart_priority import should_defer_auto_sweep_wor
 from backend.runtime.bridge._shutdown import is_shutting_down, raise_if_shutting_down
 from backend.runtime.bridge._sweep_format import (
     check_sweep_view_price_deferral,
+    invalidate_sweep_value_cache,
     sweep_debris_backlog_status_for_ctx,
     sweep_value_decision_for_ctx,
     sweep_view_price_source,
@@ -279,6 +280,19 @@ def choose_worker_sweep_mode_locked(
     return cand_mode, cand_manual, False
 
 
+def _is_worker_precheck_blocked(ctx: BridgeContext) -> bool:
+    """Return True when cheap in-memory guards block worker sweep polling before `ctx.lock`."""
+    bc = ctx.bot_control
+    return (
+        bool(bc.get("paused"))
+        or bool(bc.get("captcha_blocked"))
+        or bool(bc.get("login_blocked"))
+        or bc.get("mode_override") == "dry-run"
+        or is_planet_switch_hold_active(ctx)
+        or ctx.rate_limit_remaining() > 0.0
+    )
+
+
 def run_galaxy_sweep_worker_loop(
     ctx: BridgeContext,
     *,
@@ -301,47 +315,55 @@ def run_galaxy_sweep_worker_loop(
             mono_now >= next_idle_probe_mono
             and not ctx.browser_restart.in_progress
             and not should_defer_auto_sweep_worker(ctx)
+            and not _is_worker_precheck_blocked(ctx)
         ):
-            with browser_lock_context("galaxy_sweep_poll"), ctx.lock:
-                now_ts = time.time()
-                sw = get_state_fn(now_ts=now_ts, include_smart=False)
-                p0_urg, _ = has_p0_escape_fn()
-                cmd_idle_ok = (mono_now - ctx.last_live_command_mono) >= 3.0
-                manual_home = bool(sw.get("home_manual_active"))
-                manual_uni = bool(sw.get("universe_manual_active"))
-                tut_scan_hold = _tutorial_fleet_scan_pending(ctx) and not (manual_home or manual_uni)
-                sv_status = sweep_value_decision_for_ctx(ctx, now_ts=now_ts)
-                sv_decision = str(sv_status.get("decision") or "")
-                if sv_decision and sv_decision != last_logged_decision and not (manual_home or manual_uni):
-                    last_logged_decision = sv_decision
-                    _LOGGER.info("sweep-value %s", sv_decision)
-                scan_permitted = (
-                    (bool(ctx.strategy_config.allow_galaxy_scan) and not tut_scan_hold) or manual_home or manual_uni
-                )
+            now_ts = time.time()
+            sw = get_state_fn(now_ts=now_ts, include_smart=False)
+            manual_home = bool(sw.get("home_manual_active"))
+            manual_uni = bool(sw.get("universe_manual_active"))
+            is_manual_any = manual_home or manual_uni
+            cmd_idle_ok = (mono_now - ctx.last_live_command_mono) >= 3.0
+            if is_manual_any or cmd_idle_ok:
+                tut_scan_hold = _tutorial_fleet_scan_pending(ctx) and not is_manual_any
+                scan_permitted = (bool(ctx.strategy_config.allow_galaxy_scan) and not tut_scan_hold) or is_manual_any
+                if not is_manual_any:
+                    sv_decision = str(sweep_value_decision_for_ctx(ctx, now_ts=now_ts).get("decision") or "")
+                    if sv_decision and sv_decision != last_logged_decision:
+                        last_logged_decision = sv_decision
+                        _LOGGER.info("sweep-value %s", sv_decision)
                 if (
                     scan_permitted
-                    and not bool(ctx.bot_control.get("paused"))
-                    and not bool(ctx.bot_control.get("captcha_blocked"))
-                    and not bool(ctx.bot_control.get("login_blocked"))
-                    and not is_planet_switch_hold_active(ctx)
-                    and not should_defer_auto_sweep_worker(ctx)
-                    and ctx.bot_control.get("mode_override") != "dry-run"
-                    and not p0_urg
-                    and cmd_idle_ok
-                    and ctx.rate_limit_remaining() <= 0.0
+                    and (is_manual_any or not ctx.lock.locked())
+                    and not has_p0_escape_fn()[0]
                     and ctx.is_browser_port_open()
                 ):
-                    chosen_mode, is_manual_cycle, should_backoff = choose_worker_sweep_mode_locked(
-                        ctx,
-                        sw,
-                        now_ts=now_ts,
-                        manual_home=manual_home,
-                        manual_uni=manual_uni,
-                        has_p0_p1_ready_fn=has_p0_p1_ready_fn,
-                    )
-                    if should_backoff:
-                        pending_block = manual_home or manual_uni or bool(sw.get("home_pages_done"))
-                        next_idle_probe_mono = mono_now + (4.0 if pending_block else 20.0)
+                    with browser_lock_context("galaxy_sweep_poll"), ctx.lock:
+                        now_ts = time.time()
+                        lock_mono = time.monotonic()
+                        lock_idle_ok = is_manual_any or ((lock_mono - ctx.last_live_command_mono) >= 3.0)
+                        lock_scan_ok = is_manual_any or (
+                            bool(ctx.strategy_config.allow_galaxy_scan) and not _tutorial_fleet_scan_pending(ctx)
+                        )
+                        if (
+                            lock_scan_ok
+                            and not _is_worker_precheck_blocked(ctx)
+                            and not should_defer_auto_sweep_worker(ctx)
+                            and not has_p0_escape_fn()[0]
+                            and lock_idle_ok
+                        ):
+                            chosen_mode, is_manual_cycle, should_backoff = choose_worker_sweep_mode_locked(
+                                ctx,
+                                sw,
+                                now_ts=now_ts,
+                                manual_home=manual_home,
+                                manual_uni=manual_uni,
+                                has_p0_p1_ready_fn=has_p0_p1_ready_fn,
+                            )
+                            if should_backoff:
+                                pending_block = is_manual_any or bool(sw.get("home_pages_done"))
+                                next_idle_probe_mono = lock_mono + (4.0 if pending_block else 20.0)
+                            elif chosen_mode is None:
+                                next_idle_probe_mono = lock_mono + 4.0
         if chosen_mode is not None:
             next_idle_probe_mono = 0.0
             try:
@@ -355,5 +377,7 @@ def run_galaxy_sweep_worker_loop(
                 _LOGGER.warning("Automatic galaxy sweep (%s) failed", chosen_mode, exc_info=True)
                 if ctx.log_dir is not None:
                     append_crash_debug_log(component="api_server.galaxy_sweep_worker", event="sweep_error", error=exc)
+            finally:
+                invalidate_sweep_value_cache(ctx)
         if ctx.sweep_stop_event.wait(random.uniform(2.0, 5.0)):
             break
