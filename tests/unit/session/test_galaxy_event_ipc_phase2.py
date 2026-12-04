@@ -15,6 +15,7 @@ from selenium.webdriver.common.by import By
 from backend.core.model import EnergyBalance, GameState, PlannedAction, PlanetState, Resources
 from backend.parsing.galaxy import parse_galaxy_system_html
 from backend.session.client._galaxy_compact_dom import (
+    can_use_compact_galaxy_html,
     probe_compact_galaxy_dom,
     read_compact_or_full_galaxy_html,
     synthesize_compact_galaxy_html,
@@ -441,7 +442,10 @@ const bySel = {
   '#json-element': { value: rawJson, textContent: rawJson },
 };
 const document = {
-  body: { textContent: 'galaxy ready' },
+  body: {
+    textContent:
+      "galaxy ready You've made more than  page views at last minute. Sicherheitsprüfung Confirm that you are not a bot"
+  },
   querySelectorAll(sel) {
     if (sel === 'div.planet-hit') return hitEls;
     if (sel.includes('fa-angle-double-right')) return [];
@@ -704,3 +708,103 @@ def test_event_flight_deduplicates_before_snapshot_and_logs_slow_phases(
         "event_flight.slow target=02:064:04 total_ms=9200 ensure2d_ms=2000 precheck_ms=1000 "
         "click_ms=200 poll_ms=4000 post_probe_ms=2000 compact=False hits_trunc=True"
     ) == warn_recs[0].message
+
+
+def test_hidden_pageview_modal_and_hidden_captcha_do_not_false_trigger_compact_probe() -> None:
+    """Hidden `#pageview-error`/`#si-captcha-gate` keep compact probe active; positive throttle & visible gates fall back."""
+    drv = _ProbeDriver()
+    probe_compact_galaxy_dom(drv, include_hits=False)  # type: ignore[arg-type]
+    compact_js = next(s for s in drv.scripts if "hits_truncated" in s)
+    raw_json = _sample_json()
+
+    node_harness = """
+const fs = require('fs');
+const [probeJs, rawJson] = JSON.parse(fs.readFileSync(0, 'utf8'));
+function runCase(cfg) {
+  const pvEl = {
+    nodeType: 1, hidden: !cfg.pvVis, style: { display: cfg.pvVis ? 'block' : 'none', visibility: 'visible' },
+    getAttribute: () => null, parentElement: null,
+    getBoundingClientRect: () => ({ width: cfg.pvVis ? 100 : 0, height: cfg.pvVis ? 20 : 0 }),
+    getClientRects: () => (cfg.pvVis ? [{}] : []),
+    textContent: "You've made more than " + cfg.pvAmt + " page views at last minute."
+  };
+  const amtEl = {
+    nodeType: 1, hidden: !cfg.pvVis, style: { display: cfg.pvVis ? 'inline' : 'none', visibility: 'visible' },
+    getAttribute: () => null, parentElement: pvEl,
+    getBoundingClientRect: () => ({ width: cfg.pvVis ? 20 : 0, height: cfg.pvVis ? 10 : 0 }),
+    getClientRects: () => (cfg.pvVis ? [{}] : []),
+    textContent: cfg.pvAmt
+  };
+  const capEl = {
+    nodeType: 1, hidden: !cfg.capVis, style: { display: cfg.capVis ? 'block' : 'none', visibility: 'visible' },
+    getAttribute: () => null, parentElement: null,
+    getBoundingClientRect: () => ({ width: cfg.capVis ? 200 : 0, height: cfg.capVis ? 100 : 0 }),
+    getClientRects: () => (cfg.capVis ? [{}] : []),
+    textContent: 'Sicherheitsprüfung Confirm that you are not a bot'
+  };
+  const bySel = {
+    '#galaxy-bar': cfg.is2d ? { textContent: '' } : null,
+    '#fa-gal': { value: '2' },
+    '#fa-sun': { value: '64' },
+    '#planet-coords': { textContent: '02:064:01' },
+    '#json-element': { value: rawJson, textContent: rawJson },
+  };
+  const document = {
+    title: '',
+    body: { textContent: cfg.bodyText },
+    querySelectorAll(sel) {
+      if (sel === '#pageview-error') return [pvEl];
+      if (sel === '#pageview-amount') return [amtEl];
+      if (sel === '#si-captcha-gate') return [capEl];
+      return [];
+    },
+    querySelector(sel) {
+      if (sel.indexOf('#galaxy-bar') !== -1) return bySel['#galaxy-bar'];
+      return bySel[sel] || null;
+    },
+  };
+  const window = { getComputedStyle: (el) => el.style || { display: 'block', visibility: 'visible' }, SI_TPL: { galaxy: {} } };
+  const location = { href: 'https://uni.example/game.php?action=internalGalaxy&galaxy=2&system=64' };
+  return Function('document', 'window', 'location', 'arguments', probeJs)(document, window, location, [false]);
+}
+const hiddenBody = "You've made more than  page views at last minute. Sicherheitsprüfung Confirm that you are not a bot";
+process.stdout.write(JSON.stringify({
+  hidden2d: runCase({ is2d: true, pvVis: false, pvAmt: '', capVis: false, bodyText: hiddenBody }),
+  visThrottle: runCase({ is2d: true, pvVis: true, pvAmt: '300', capVis: false, bodyText: "You've made more than 300 page views at last minute." }),
+  textThrottle: runCase({ is2d: true, pvVis: false, pvAmt: '', capVis: false, bodyText: 'You have made more than 300 page views in the last minute.' }),
+  visCap2d: runCase({ is2d: true, pvVis: false, pvAmt: '', capVis: true, bodyText: hiddenBody }),
+  interstitialCap: runCase({ is2d: false, pvVis: false, pvAmt: '', capVis: false, bodyText: 'Please confirm that you are not a bot.' }),
+}));
+"""
+    proc = subprocess.run(
+        ["node", "-e", node_harness],
+        input=json.dumps([compact_js, raw_json]),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cases = json.loads(proc.stdout)
+
+    p_hidden = probe_compact_galaxy_dom(
+        SimpleNamespace(execute_script=lambda _js, *_a: cases["hidden2d"]),  # type: ignore[arg-type]
+        include_hits=False,
+    )
+    assert p_hidden is not None
+    assert p_hidden.throttled is False and p_hidden.captcha_visible is False
+    assert can_use_compact_galaxy_html(p_hidden, require_json=True) is True
+
+    for key in ("visThrottle", "textThrottle"):
+        p_thr = probe_compact_galaxy_dom(
+            SimpleNamespace(execute_script=lambda _js, *_a, raw=cases[key]: raw),  # type: ignore[arg-type]
+            include_hits=False,
+        )
+        assert p_thr is not None and p_thr.throttled is True
+        assert can_use_compact_galaxy_html(p_thr, require_json=True) is False
+
+    for key in ("visCap2d", "interstitialCap"):
+        p_cap = probe_compact_galaxy_dom(
+            SimpleNamespace(execute_script=lambda _js, *_a, raw=cases[key]: raw),  # type: ignore[arg-type]
+            include_hits=False,
+        )
+        assert p_cap is not None and p_cap.captcha_visible is True
+        assert can_use_compact_galaxy_html(p_cap, require_json=True) is False
