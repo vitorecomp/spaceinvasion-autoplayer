@@ -1,4 +1,4 @@
-"""Unit tests for b58: socat TCP_NODELAY, async setTimeout nav trigger, zero-switch SID, index frame switch, and CDP trusted click."""
+"""Unit tests for b58: socat TCP_NODELAY, async setTimeout nav trigger, zero-switch SID, safe ID frame switch, and CDP trusted click."""
 
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ from backend.session.client import GameBrowserClient, PageViewLimiter
 from backend.session.client._frames_focus import (
     click_element_trusted_fast,
     get_tracked_frame,
+    is_cdp_fast_click_driver,
     navigate_frame_url_checked,
-    switch_to_frame_fast,
     try_read_shell_sid_without_switch,
 )
 
@@ -349,49 +349,51 @@ def test_shell_sid_read_without_frame_switch_and_fallback() -> None:
     drv_fb = _CdpChromeFake(sid="fb77", shell_sid_ok=False)
     cli_fb = GameBrowserClient(drv_fb, page_limiter=lim, min_nav_delay=(0.0, 0.0), timeout=2.0)  # type: ignore[arg-type]
     assert cli_fb._frames.resolve_sid_query() == "sid=fb77"
-    assert ("frame_idx", 0) in drv_fb.switch_calls
+    assert ("frame_el", "F_Navi") in drv_fb.switch_calls
 
 
-def test_switch_to_frame_fast_uses_integer_index_and_falls_back() -> None:
-    """`switch_to_frame_fast` switches via integer `window.frames` index on CDP Chrome and falls back on miss/non-CDP."""
-    drv = _CdpChromeFake()
-    switch_to_frame_fast(drv, "F_Hauptframe")  # type: ignore[arg-type]
-    assert drv.switch_calls == [("frame_idx", 2)]
+def test_switch_frame_uses_element_id_immune_to_injected_cmp_iframes() -> None:
+    """`switch_frame` ALWAYS resolves via `find_element(By.ID, frame_id)`, never integer index (`googlefcLoaded` guard)."""
+    drv = _CdpChromeFake(sid="tok58")
+    # Simulate dynamically injected Google Funding Choices / CMP iframes shifting integer frame indices!
+    drv.frames = {
+        "googlefcLoaded": {"href": "about:blank", "html": "<html></html>"},
+        "googlefcPresent": {"href": "about:blank", "html": "<html></html>"},
+        "__tcfapiLocator": {"href": "about:blank", "html": "<html></html>"},
+        **drv.frames,
+    }
+    lim = PageViewLimiter(max_views_per_minute=10_000, min_delay_range=(0.0, 0.0))
+    cli = GameBrowserClient(drv, page_limiter=lim, min_nav_delay=(0.0, 0.0), timeout=2.0)  # type: ignore[arg-type]
+    html = cli.navigate_menu("internalHome")
+    assert "internalHome direct" in html
     assert drv.current_frame == "F_Hauptframe"
-
-    # Non-int / bool / -1 index falls back cleanly to find_element(By.ID, frame_id)
-    for bad_idx in (-1, True, None, "bad"):
-        drv.switch_calls.clear()
-        drv.current_frame = None
-        drv.frame_index_override = bad_idx
-        switch_to_frame_fast(drv, "F_Navi")  # type: ignore[arg-type]
-        assert drv.switch_calls == [("frame_el", "F_Navi")]
-
-    # Non-CDP driver goes straight to find_element(By.ID, frame_id)
-    non_cdp = _NonCdpFake()
-    switch_to_frame_fast(non_cdp, "F_Hauptframe")  # type: ignore[arg-type]
-    assert len(non_cdp.switch_calls) == 1
-    assert isinstance(non_cdp.switch_calls[0], _FakeEl)
+    assert all(kind != "frame_idx" for kind, _val in drv.switch_calls)
+    assert ("frame_el", "F_Hauptframe") in drv.switch_calls
+    assert is_cdp_fast_click_driver(drv) is True
+    assert is_cdp_fast_click_driver(_NonCdpFake()) is False
 
 
 def test_click_element_trusted_fast_cdp_mouse_sequence_and_safe_fallbacks() -> None:
     """`click_element_trusted_fast` dispatches 3-step trusted CDP mouse events and falls back safely without double-click."""
-    # 1. Happy path: 1 JS hit-test + 3 CDP mouse events, zero native el.click()
+    # 1. Happy path: 1 JS hit-test (including parent/top document elementFromPoint guard) + 3 CDP mouse events
     drv = _CdpChromeFake()
     el = _FakeEl(eid="btn")
     click_element_trusted_fast(drv, el)  # type: ignore[arg-type]
     assert el.native_clicks == 0
     assert [p["type"] for _c, p in drv.cdp_calls] == ["mouseMoved", "mousePressed", "mouseReleased"]
     assert all(p["x"] == 120.5 and p["y"] == 240.25 for _c, p in drv.cdp_calls)
+    hit_scripts = [s for s in drv.exec_scripts if "elementFromPoint" in s]
+    assert hit_scripts and "top_intercepted" in hit_scripts[0] and "pdoc.elementFromPoint" in hit_scripts[0]
 
     # 2. Non-CDP driver calls native el.click() directly
     el_non = _FakeEl(eid="btn")
     click_element_trusted_fast(_NonCdpFake(), el_non)  # type: ignore[arg-type]
     assert el_non.native_clicks == 1
 
-    # 3. Non-ok hit-test (intercepted, zero_box, disabled, offscreen, xorigin) or bad coords fall back to el.click()
+    # 3. Non-ok hit-test (intercepted, top_intercepted, zero_box, disabled, offscreen, xorigin) or bad coords fall back
     for bad_pt in (
         {"ok": False, "reason": "intercepted"},
+        {"ok": False, "reason": "top_intercepted"},
         {"ok": False, "reason": "zero_box"},
         {"ok": False, "reason": "offscreen"},
         {"ok": False, "reason": "disabled"},

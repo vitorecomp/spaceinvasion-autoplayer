@@ -65,7 +65,7 @@ class FrameNavigator:
             mark_tracked_frame(self._state, None)
             with self._state.driver_lock, dom_ipc_scope():
                 self._state.driver.switch_to.default_content()
-                _ff.switch_to_frame_fast(self._state.driver, frame_id)
+                self._state.driver.switch_to.frame(self._state.driver.find_element(By.ID, frame_id))
             mark_tracked_frame(self._state, frame_id)
 
         self._guards.run_with_cached_shell_frame_recovery(frame_id, _switch, refresh_planets_fn=refresh_fn)

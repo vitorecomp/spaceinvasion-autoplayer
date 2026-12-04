@@ -11,7 +11,6 @@ import threading
 import weakref
 
 from selenium.common.exceptions import StaleElementReferenceException
-from selenium.webdriver.common.by import By
 
 from backend.core.page_timing import dom_ipc_scope, page_nav_trigger_scope
 from backend.session.auth import SpaceInvasionAuthError
@@ -133,16 +132,6 @@ _FRAME_NAV_HREF_JS: str = (
     "setTimeout(() => { location.href = arguments[0]; }, 0); return {ok: true, fid: fid};"
 )
 
-_FIND_FRAME_INDEX_JS: str = (
-    "try {"
-    "  var el = document.getElementById(arguments[0]);"
-    "  if (!el || !el.contentWindow) return -1;"
-    "  var frs = window.frames;"
-    "  for (var i = 0; i < frs.length; i++) { if (frs[i] === el.contentWindow) return i; }"
-    "  return -1;"
-    "} catch (_e) { return -1; }"
-)
-
 _SHELL_SID_READ_JS: str = (
     "try {"
     "  var td = window.top && window.top.document;"
@@ -177,7 +166,18 @@ _TRUSTED_CLICK_POINT_JS: str = (
     "    var fr = fe.getBoundingClientRect();"
     "    ox += fr.left + (fe.clientLeft || 0);"
     "    oy += fr.top + (fe.clientTop || 0);"
-    "    win = win.parent;"
+    "    var pwin = win.parent;"
+    "    var pw = Number((pwin && pwin.innerWidth) || 0), ph = Number((pwin && pwin.innerHeight) || 0);"
+    "    var cx = ox + lx, cy = oy + ly;"
+    "    if (pw > 0 && ph > 0 && (cx < 0 || cy < 0 || cx >= pw || cy >= ph)) return {ok: false, reason: 'offscreen'};"
+    "    var pdoc = pwin && pwin.document;"
+    "    if (pdoc && typeof pdoc.elementFromPoint === 'function') {"
+    "      var phit = pdoc.elementFromPoint(cx, cy);"
+    "      if (!phit || (phit !== fe && !(typeof fe.contains === 'function' && fe.contains(phit)))) {"
+    "        return {ok: false, reason: 'top_intercepted'};"
+    "      }"
+    "    }"
+    "    win = pwin;"
     "  }"
     "  var tw = Number(win.innerWidth || 0), th = Number(win.innerHeight || 0);"
     "  var vx = ox + lx, vy = oy + ly;"
@@ -200,27 +200,19 @@ def _normalize_extracted_sid(raw: object) -> str:
     return ""
 
 
+def is_cdp_fast_click_driver(driver: object) -> bool:
+    """Return True when `driver` is a real CDP-capable Selenium WebDriver eligible for fast trusted clicks."""
+    return is_real_selenium_driver(driver) and isinstance(driver, CdpCapableDriver)
+
+
 def try_read_shell_sid_without_switch(driver: WebDriverLike) -> str:
     """Read `F_Navi` `sid=<token>` via `window.top` in 1 IPC without switching frames on CDP Chrome."""
-    if not (is_real_selenium_driver(driver) and isinstance(driver, CdpCapableDriver)):
+    if not is_cdp_fast_click_driver(driver):
         return ""
     try:
         return _normalize_extracted_sid(driver.execute_script(_SHELL_SID_READ_JS))
     except SELENIUM_NAV_ERRORS:
         return ""
-
-
-def switch_to_frame_fast(driver: WebDriverLike, frame_id: str) -> None:
-    """Switch from `default_content` into top-level `frame_id` via integer index on CDP Chrome, else by ID."""
-    if is_real_selenium_driver(driver) and isinstance(driver, CdpCapableDriver):
-        try:
-            idx = driver.execute_script(_FIND_FRAME_INDEX_JS, frame_id)
-            if isinstance(idx, int) and not isinstance(idx, bool) and idx >= 0:
-                driver.switch_to.frame(idx)
-                return
-        except SELENIUM_NAV_ERRORS:
-            pass
-    driver.switch_to.frame(driver.find_element(By.ID, frame_id))
 
 
 def click_element_trusted_fast(driver: WebDriverLike, el: WebElementLike) -> None:
@@ -339,9 +331,9 @@ def read_target_frame_snapshot_batch(
 __all__ = [
     "click_element_trusted_fast",
     "get_tracked_frame",
+    "is_cdp_fast_click_driver",
     "mark_tracked_frame",
     "navigate_frame_url_checked",
     "read_target_frame_snapshot_batch",
-    "switch_to_frame_fast",
     "try_read_shell_sid_without_switch",
 ]
