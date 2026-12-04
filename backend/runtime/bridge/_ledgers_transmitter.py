@@ -19,6 +19,7 @@ from backend.parsing._transmitter_extras import (
     parse_transmitter_history_rows,
 )
 from backend.parsing.account_pages import parse_transmitter_page
+from backend.runtime.bridge._advent_state import load_advent_meta, sync_daily_login_bonus_present
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import safe_api_float
 from backend.runtime.bridge._stacking_check import maybe_detect_transmitter_multi_prod
@@ -55,16 +56,43 @@ def attach_transmitter_execution_state(ctx: BridgeContext, state: GameState) -> 
     return replace(state, raid_stats=extra_rs)
 
 
+def _apply_advent_daily_bonus_sync(
+    ctx: BridgeContext,
+    status: dict[str, object],
+    *,
+    eff_now: float,
+) -> dict[str, object]:
+    today = str(status.get("today_day_key") or "").strip()
+    col_day = str(status.get("daily_bonus_collected_day") or "").strip()
+    if not today or col_day == today or bool(status.get("daily_bonus_available", False)):
+        return status
+    try:
+        bot_ctrl: object = ctx.bot_control
+    except AttributeError:
+        bot_ctrl = None
+    bc_val = bot_ctrl.get("daily_login_bonus_present") if isinstance(bot_ctrl, Mapping) else None
+    adv_present = bool(load_advent_meta(ctx, now_ts=eff_now).get("daily_login_bonus_present"))
+    if bc_val is True or (bc_val is not False and adv_present):
+        status["daily_bonus_available"] = True
+        status["daily_bonus_available_day"] = today
+        cd_until = safe_api_float(status.get("failure_cooldown_until_ts"), 0.0)
+        if cd_until <= 0.0 or eff_now >= cd_until:
+            status["due"] = True
+    return status
+
+
 def get_transmitter_status(ctx: BridgeContext, *, now_ts: float | None = None) -> dict[str, object]:
     """Return daily Interdimensional Transmitter and login-bonus status with gift-hold math."""
     eff_now = safe_api_float(now_ts, time.time()) if now_ts is not None else time.time()
     deadline = _deadline_from_ctx(ctx)
     boot_recheck = not ctx.transmitter_boot_page_synced
     if ctx.db is not None:
-        return dict(ctx.db.get_transmitter_status(now_ts=eff_now, deadline_utc=deadline, boot_recheck=boot_recheck))
-    return build_transmitter_status(
-        ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline, boot_recheck=boot_recheck
-    )
+        st = dict(ctx.db.get_transmitter_status(now_ts=eff_now, deadline_utc=deadline, boot_recheck=boot_recheck))
+    else:
+        st = build_transmitter_status(
+            ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline, boot_recheck=boot_recheck
+        )
+    return _apply_advent_daily_bonus_sync(ctx, st, eff_now=eff_now)
 
 
 def record_transmitter_state(
@@ -130,7 +158,9 @@ def record_transmitter_state(
             )
         )
         maybe_detect_transmitter_multi_prod(ctx, reward=reward, history_entries=history_entries, ts=eff_now)
-        return res_st
+        if daily_bonus_collected is True:
+            sync_daily_login_bonus_present(ctx, False, ts=eff_now, force_bot_control=True)
+        return _apply_advent_daily_bonus_sync(ctx, res_st, eff_now=eff_now)
     _, payload = build_transmitter_record_payload(
         ctx.transmitter_state_mem,
         activated=activated,
@@ -157,7 +187,10 @@ def record_transmitter_state(
     )
     ctx.transmitter_state_mem.clear()
     ctx.transmitter_state_mem.update(payload)
-    return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline)
+    if daily_bonus_collected is True:
+        sync_daily_login_bonus_present(ctx, False, ts=eff_now, force_bot_control=True)
+    mem_st = build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline)
+    return _apply_advent_daily_bonus_sync(ctx, mem_st, eff_now=eff_now)
 
 
 def record_transmitter_failure(
@@ -218,7 +251,7 @@ def note_daily_login_bonus_seen(
     eff_now = round(safe_api_float(ts, time.time()) if ts is not None else time.time(), 3)
     deadline = _deadline_from_ctx(ctx)
     if ctx.db is not None:
-        return dict(
+        res_st = dict(
             ctx.db.note_daily_login_bonus_seen(
                 present=present,
                 login_streak_day=login_streak_day,
@@ -227,18 +260,24 @@ def note_daily_login_bonus_seen(
                 deadline_utc=deadline,
             )
         )
-    _, changed, payload = apply_daily_bonus_seen_payload(
-        ctx.transmitter_state_mem,
-        present=present,
-        login_streak_day=login_streak_day,
-        yield_multiplier=yield_multiplier,
-        ts=eff_now,
-        deadline_utc=deadline,
-    )
-    if changed:
-        ctx.transmitter_state_mem.clear()
-        ctx.transmitter_state_mem.update(payload)
-    return build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline)
+    else:
+        _, changed, payload = apply_daily_bonus_seen_payload(
+            ctx.transmitter_state_mem,
+            present=present,
+            login_streak_day=login_streak_day,
+            yield_multiplier=yield_multiplier,
+            ts=eff_now,
+            deadline_utc=deadline,
+        )
+        if changed:
+            ctx.transmitter_state_mem.clear()
+            ctx.transmitter_state_mem.update(payload)
+        res_st = build_transmitter_status(ctx.transmitter_state_mem, now_ts=eff_now, deadline_utc=deadline)
+    if not present:
+        sync_daily_login_bonus_present(ctx, False, ts=eff_now)
+    elif bool(res_st.get("daily_bonus_available", False)):
+        sync_daily_login_bonus_present(ctx, True, ts=eff_now)
+    return _apply_advent_daily_bonus_sync(ctx, res_st, eff_now=eff_now)
 
 
 def observe_transmitter_html(

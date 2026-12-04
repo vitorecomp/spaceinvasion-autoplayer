@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, MutableMapping, Sequence
 import logging
 import time
 from typing import Protocol, runtime_checkable
@@ -53,6 +53,24 @@ def load_advent_meta(ctx: BridgeContext, *, now_ts: float | None = None) -> dict
     return normalize_advent_state(_ADVENT_MEM.get(ctx), now_ts=now_ts)
 
 
+def _sync_bot_control_daily_bonus_flag(
+    ctx: BridgeContext,
+    present: bool,
+    *,
+    force_clear: bool = False,
+) -> None:
+    try:
+        bot_ctrl: object = ctx.bot_control
+    except AttributeError:
+        bot_ctrl = None
+    if not isinstance(bot_ctrl, MutableMapping):
+        return
+    if present:
+        bot_ctrl["daily_login_bonus_present"] = True
+    elif force_clear or "daily_login_bonus_present" in bot_ctrl:
+        bot_ctrl["daily_login_bonus_present"] = False
+
+
 def save_advent_meta(
     ctx: BridgeContext, payload: Mapping[str, object], *, ts: float | None = None
 ) -> dict[str, object]:
@@ -60,12 +78,30 @@ def save_advent_meta(
     eff_ts = safe_api_float(ts, time.time()) if ts is not None else time.time()
     clean = normalize_advent_state(payload, now_ts=eff_ts)
     _ADVENT_MEM[ctx] = dict(clean)
+    _sync_bot_control_daily_bonus_flag(ctx, bool(clean.get("daily_login_bonus_present", False)))
     if ctx.db is not None and not is_universe_mismatch_blocked(ctx):
         try:
             ctx.db.save_meta_json(ADVENT_META_KEY, clean, ts=eff_ts)
         except BRIDGE_RUNTIME_ERRORS:
             _LOGGER.warning("Failed persisting %s meta", ADVENT_META_KEY, exc_info=True)
     return clean
+
+
+def sync_daily_login_bonus_present(
+    ctx: BridgeContext,
+    present: bool,
+    *,
+    ts: float | None = None,
+    force_bot_control: bool = False,
+) -> dict[str, object]:
+    """Immediately sync `daily_login_bonus_present` in `ctx.bot_control` and `advent` meta."""
+    eff_flag = bool(present)
+    prev = load_advent_meta(ctx, now_ts=ts)
+    was_adv = bool(prev.get("daily_login_bonus_present"))
+    _sync_bot_control_daily_bonus_flag(ctx, eff_flag, force_clear=(force_bot_control or was_adv))
+    if was_adv != eff_flag:
+        return save_advent_meta(ctx, {**prev, "daily_login_bonus_present": eff_flag}, ts=ts)
+    return prev
 
 
 def observe_advent_calendar_status(
@@ -80,6 +116,7 @@ def observe_advent_calendar_status(
         return None
     eff_now = resolve_bridge_now_wall(ctx, state if state is not None else ctx.last_state, now_ts)
     prev = load_advent_meta(ctx, now_ts=eff_now)
+    was_adv = bool(prev.get("daily_login_bonus_present"))
     day_s = server_day_key(eff_now)
     opened = _opened_door_set(prev)
     raw_prev_vis = prev.get("visible_doors")
@@ -113,9 +150,13 @@ def observe_advent_calendar_status(
         or safe_api_float(prev.get("last_seen_ts"), 0.0) <= 0.0
     )
     if changed:
+        _sync_bot_control_daily_bonus_flag(ctx, bool(cal.daily_login_bonus_present), force_clear=was_adv)
         return save_advent_meta(ctx, updated, ts=eff_now)
     clean_mem = normalize_advent_state(updated, now_ts=eff_now)
     _ADVENT_MEM[ctx] = clean_mem
+    _sync_bot_control_daily_bonus_flag(
+        ctx, bool(clean_mem.get("daily_login_bonus_present", False)), force_clear=was_adv
+    )
     return clean_mem
 
 
@@ -215,4 +256,5 @@ __all__ = [
     "observe_advent_client_snapshot",
     "observe_advent_home_html",
     "save_advent_meta",
+    "sync_daily_login_bonus_present",
 ]

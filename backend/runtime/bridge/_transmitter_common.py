@@ -60,10 +60,13 @@ def _compute_due_today(
     recheck_after_ts: float,
     boot_recheck: bool,
     eff_now: float = 0.0,
+    bonus_col_day: str = "",
 ) -> bool:
     cooldown_until = _safe_float(data.get("failure_cooldown_until_ts"), 0.0)
     if cooldown_until > 0.0 and eff_now > 0.0 and eff_now < cooldown_until:
         return False
+    if bonus_avail and bonus_col_day != today:
+        return True
     last_chk_ts = _safe_float(data.get("last_checked_ts"), 0.0)
     legacy_untracked = last_chk_day == today and "recent_activation_timestamps" not in data
     needs_page_recheck = (
@@ -129,6 +132,7 @@ def build_transmitter_status(
         recheck_after_ts=recheck_after_ts,
         boot_recheck=boot_recheck,
         eff_now=eff_now,
+        bonus_col_day=bonus_col_day,
     )
     return {
         "today_day_key": today,

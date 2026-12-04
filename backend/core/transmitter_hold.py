@@ -325,11 +325,14 @@ def resolve_today_yield_multiplier(
 
 
 def transmitter_action_priority(status: Mapping[str, object] | None) -> str:
-    """Return `P1` when releasing multiplier/deadline gift spins or post-claim/boot recheck, else `P2`."""
-    if not isinstance(status, Mapping) or not bool(status.get("due", False)) or bool(status.get("hold_active", False)):
+    """Return `P1` when daily bonus is claimable, releasing multiplier/deadline spins, or recheck."""
+    if not isinstance(status, Mapping) or not bool(status.get("due", False)):
         return "P2"
-    free_rem = status.get("free_spins_remaining")
-    spend_rem = status.get("spendable_spins")
+    if bool(status.get("daily_bonus_available", False)):
+        return "P1"
+    if bool(status.get("hold_active", False)):
+        return "P2"
+    free_rem, spend_rem = status.get("free_spins_remaining"), status.get("spendable_spins")
     disp = spend_rem if isinstance(spend_rem, int) and not isinstance(spend_rem, bool) else free_rem
     disp_i = coerce_int(disp, 0) if isinstance(disp, int) and not isinstance(disp, bool) else 0
     mult_val = coerce_int(status.get("yield_multiplier"), 1)
@@ -339,8 +342,7 @@ def transmitter_action_priority(status: Mapping[str, object] | None) -> str:
         return "P1"
     today_key = str(status.get("today_day_key") or "").strip()
     last_act = str(status.get("last_activated_day") or "").strip()
-    acts_today = coerce_int(status.get("activations_today"), 0)
-    if today_key and (last_act == today_key or acts_today > 0) and disp_i <= 0:
+    if today_key and (last_act == today_key or coerce_int(status.get("activations_today"), 0) > 0) and disp_i <= 0:
         return "P1"
     return "P2"
 
