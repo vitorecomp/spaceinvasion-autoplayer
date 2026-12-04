@@ -48,7 +48,7 @@ EVENT_RULES: dict[str, EventRuleSpec] = {
         slug=EVENT_TREASURE_CHESTS,
         label="Treasure Chests",
         treasure_hunt_mode=True,
-        summary="Telemetry-only weekly tracking (no probe rule change).",
+        summary="P1 event-flight & G2 hunt until 400 Gold chests Space Pass completes; tracks 1,400/week.",
     ),
     EVENT_ALIEN_ATTACK: EventRuleSpec(
         slug=EVENT_ALIEN_ATTACK,
@@ -215,12 +215,15 @@ def summarize_event_rubble(
     now_ts: float | None = None,
 ) -> dict[str, object]:
     """Summarize active event week, dispatch rule state, and Rubblefields progress for dashboard/telemetry."""
+    from backend.core.treasure_chests_rules import resolve_treasure_chests_event_state  # lazy import avoids cycle
+
     rs_obj = getattr(state_or_stats, "raid_stats", state_or_stats)
     rs = rs_obj if isinstance(rs_obj, Mapping) else {}
     cal_info = active_event_from_calendar(rs.get("event_calendar"), now_ts=now_ts)
     slug = str(cal_info.get("slug") or "") or None
     rule = EVENT_RULES.get(slug) if slug else None
     rubble_state = resolve_rubblefields_event_state(rs, config, now_ts=now_ts)
+    treasure_state = resolve_treasure_chests_event_state(rs, config, now_ts=now_ts)
     return {
         "active_event": slug,
         "active_name": cal_info.get("name"),
@@ -229,6 +232,7 @@ def summarize_event_rubble(
         "has_boost": bool(cal_info.get("has_boost", False)),
         "rule_summary": rule.summary if rule is not None else "",
         "rubblefields": rubble_state,
+        "treasure_chests": treasure_state,
     }
 
 
