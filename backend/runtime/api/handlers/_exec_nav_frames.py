@@ -23,6 +23,7 @@ from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._advent_state import observe_advent_home_html
 from backend.runtime.bridge._christmas_state import observe_christmas_header_html
+from backend.runtime.bridge._gold_shop_state import observe_gold_header_html
 from backend.runtime.bridge._helpers import (
     ALLOWED_HEADER_BAR_ACTIONS,
     ALLOWED_MENU_ACTIONS,
@@ -252,6 +253,7 @@ def _refresh_home_state_locked(
     record_tutorial_escape_capture(ctx, tut_cap)
     observe_advent_home_html(ctx, ret_html)
     observe_christmas_header_html(ctx, ret_html)
+    observe_gold_header_html(ctx, ret_html)
     home_orig = home_origin_coords(ret_html, ())
     now_wall = time.time()
     home_pid, h_spd, h_newbie, h_q, h_al = parse_home_metadata(ret_html, origin_coords=home_orig, now_ts=now_wall)
@@ -296,6 +298,7 @@ def cmd_home_check(bridge: BrowserBridgeFacade, _params: HomeCheckParams) -> dic
                 raise SpaceInvasionAuthError("Home check returned an invalid or logged-out internalHome page.")
             updated = _refresh_home_state_locked(bridge, ret_html, tut_cap=tut_cap)
         ctx.invalidate_dashboard_cache()
+        bridge.refresh_bot_control_status_snapshot()
         alerts_out = [sanitize_json_dict(asdict(fa)) for fa in (updated.fleet_alerts or ())]
         queues_out = [sanitize_json_dict(asdict(qj)) for qj in (updated.active_queues or ())]
         has_attack = any(is_hostile_attack_alert(fa) for fa in (updated.fleet_alerts or ()))

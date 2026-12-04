@@ -26,6 +26,7 @@ from backend.runtime.bridge._escape_recall import (
     serialize_escape_recall_payload,
     sync_escape_recall_on_home_record,
 )
+from backend.runtime.bridge._gold_shop_state import observe_gold_header_html
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, sanitize_json_dict
 from backend.runtime.bridge._hostile_lifecycle import (
     HL_LOCK,
@@ -210,6 +211,7 @@ def apply_home_html_refresh(
     tut_home = parse_tutorial_from_home(home_html)
     observe_advent_home_html(ctx, home_html)
     observe_christmas_header_html(ctx, home_html)
+    observe_gold_header_html(ctx, home_html)
     p_ids = {p.planet_id for p in base_state.planets}
     updated = replace(
         base_state,
