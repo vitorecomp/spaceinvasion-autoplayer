@@ -599,8 +599,261 @@ def test_open_gold_chests_buy_market_offer_guards_and_commander(tmp_path: Path) 
     assert stale_calls == []
 
 
+def _live_u31_buy_pack_html(*, gold: int, chests: int, modal_override_script: str = "") -> str:
+    return (
+        "<html><body>"
+        '<div class="header-wrapper">'
+        '<a href="indexInternal.es?action=internalEventShop&amp;autoevent=1&amp;sid=SEC1"> Gold </a>'
+        '<div id="pump"><a href="indexInternal.es?action=internalEventShop&amp;autoevent=1&amp;sid=SEC1">'
+        f"<b>{gold}</b></a></div></div>"
+        '<div class="page-content">'
+        '<div class="nachricht ecoshadow">'
+        f'<img src="/img/events/gold/chest.jpeg" /> <span>x{chests}</span>'
+        '<input type="button" value="1x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=SEC1&amp;autoevent=1&amp;chest=1\';" />'
+        '<input type="button" value="5x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=SEC1&amp;autoevent=1&amp;chest=5\';" />'
+        '<input type="button" value="10x loot" onclick="location.href=\'indexInternal.es?action=internalEventShop&amp;sid=SEC1&amp;autoevent=1&amp;chest=10\';" />'
+        "</div>"
+        '<div class="nachricht ecoshadow"><div>hunted this week: 40 / 700</div></div>'
+        '<div class="nachricht" onclick="window.__nachrichtClicks = (window.__nachrichtClicks||0)+1;">'
+        '<font size="4"><table width="100%" class="noshadow"><tbody><tr>'
+        '<td> 4 hours reseach time reduction </td><td width="2px"></td>'
+        '<td align="right">'
+        '<div style="position:relative;">'
+        '<div style="display:none;" id="gold-amount-2">'
+        '<input id="gold-amount-2-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'4 hours reseach time reduction\',5, 2, \'gold-amount-2-input\');" />'
+        "</div></div>"
+        "<a href=\"javascript:buy_pack('4 hours reseach time reduction',5, 2);\">"
+        "<table><tr><td><b>5</b></td></tr></table></a>"
+        "</td></tr></tbody></table></font></div>"
+        '<div class="nachricht">'
+        '<font size="4"><table width="100%" class="noshadow"><tbody><tr>'
+        '<td> Int. Transmitter Free Game </td><td width="2px"></td>'
+        '<td align="right">'
+        '<div style="position:relative;">'
+        '<div style="display:none;" id="gold-amount-3">'
+        '<input id="gold-amount-3-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'Int. Transmitter Free Game\',5, 3, \'gold-amount-3-input\');" />'
+        "</div></div>"
+        "<a href=\"javascript:buy_pack('Int. Transmitter Free Game',5, 3);\">"
+        "<table><tr><td><b>5</b></td></tr></table></a>"
+        "</td></tr></tbody></table></font></div>"
+        '<div class="nachricht">'
+        '<font size="4"><table width="100%" class="noshadow"><tbody><tr>'
+        '<td> Planet move </td><td width="2px"></td>'
+        '<td align="right">'
+        '<div style="position:relative;">'
+        '<div style="display:none;" id="gold-amount-5">'
+        '<input id="gold-amount-5-input" value="1" />'
+        '<input type="button" value="continue" onclick="buy_pack(\'Planet move\',100, 5, \'gold-amount-5-input\');" />'
+        "</div></div>"
+        "<a href=\"javascript:buy_pack('Planet move',100, 5);\">"
+        "<table><tr><td><b>100</b></td></tr></table></a>"
+        "</td></tr></tbody></table></font></div>"
+        '<div id="gs-overlay" style="display:none;">'
+        '<div id="gs-ov-item"></div><div id="gs-ov-price"></div>'
+        '<button type="button" class="gsov__go" onclick="gsConfirmGo();">Exchange</button>'
+        '<button type="button" class="gsov__cancel" onclick="gsCloseConfirm();">Cancel</button>'
+        f"</div></div>{modal_override_script}</body></html>"
+    )
+
+
+def test_buy_gold_market_offer_clicks_buy_pack_anchor_trigger_and_refuses_traps(tmp_path: Path) -> None:
+    """Fake driver using live BitMeUp `buy_pack` 3-arg & 4-arg triggers reveals popup without `div.nachricht`."""
+    dom: dict[str, object] = {
+        "page": "gold_shop",
+        "gold": 40,
+        "chests": 0,
+        "pop_2_visible": False,
+        "pop_3_visible": False,
+        "inp_2_val": "1",
+        "inp_3_val": "1",
+        "overlay_visible": False,
+        "clicks": [],
+    }
+
+    class _BuyPackEl(_FakeEl):
+        def is_displayed(self) -> bool:
+            if self._kind in {"inp_3", "cont_3"}:
+                return bool(self._dom.get("pop_3_visible", False))
+            return super().is_displayed()
+
+        def get_attribute(self, name: str) -> str:
+            if self._kind == "inp_3" and name == "value":
+                return str(self._dom.get("inp_3_val", "1"))
+            return super().get_attribute(name)
+
+        def clear(self) -> None:
+            if self._kind == "inp_3":
+                self._dom["inp_3_val"] = ""
+                return
+            super().clear()
+
+        def send_keys(self, val: str) -> None:
+            if self._kind == "inp_3":
+                self._dom["inp_3_val"] = str(val)
+                return
+            super().send_keys(val)
+
+        def click(self) -> None:
+            clicks = self._dom.setdefault("clicks", [])
+            if self._kind == "trig_a_2":
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                self._dom["pop_2_visible"] = True
+                return
+            if self._kind == "trig_tier_3":
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                self._dom["pop_3_visible"] = True
+                return
+            if self._kind == "cont_3":
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                amt = int(str(self._dom.get("inp_3_val") or "1"))
+                self._dom["overlay_visible"] = True
+                self._dom["modal_item"] = "Int. Transmitter Free Game"
+                self._dom["modal_price"] = str(5 * amt)
+                self._dom["active_idx"] = 3
+                return
+            if self._kind == "ov_go" and self._dom.get("active_idx") == 3:
+                if isinstance(clicks, list):
+                    clicks.append(self._kind)
+                amt = int(str(self._dom.get("inp_3_val") or "1"))
+                self._dom["gold"] = max(0, int(self._dom["gold"]) - 5 * amt)  # type: ignore[arg-type]
+                self._dom["overlay_visible"] = False
+                self._dom["pop_3_visible"] = False
+                return
+            super().click()
+
+    class _LiveDomFakeDriver(_FakeGoldDriver):
+        @property
+        def page_source(self) -> str:
+            return _live_u31_buy_pack_html(
+                gold=int(self._dom.get("gold", 0)),  # type: ignore[call-overload]
+                chests=int(self._dom.get("chests", 0)),  # type: ignore[call-overload]
+            )
+
+        def find_elements(self, _by: object, selector: str) -> list[_FakeEl]:
+            if selector == 'div.nachricht:has(#gold-amount-2) a[href*="buy_pack("]':
+                return [
+                    # Wrong cost decoy and Planet move decoy must both be skipped.
+                    _BuyPackEl(
+                        self._dom,
+                        kind="wrong_cost",
+                        attrs={"href": "javascript:buy_pack('4 hours reseach time reduction',99, 2);"},
+                        text="99",
+                    ),
+                    _BuyPackEl(
+                        self._dom,
+                        kind="forb_trig",
+                        attrs={"href": "javascript:buy_pack('Planet move',100, 5);"},
+                        text="100",
+                    ),
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_a_2",
+                        attrs={"href": "javascript:buy_pack('4 hours reseach time reduction',5, 2);"},
+                        text="5",
+                    ),
+                ]
+            if selector == 'a[href*="buy_pack("], [onclick*="buy_pack("]':
+                # Simulate :has(...) returning nothing for idx=3 (e.g. non-nachricht wrapper),
+                # falling back to page-wide search with 4-arg tiered trigger + hidden continue buttons.
+                return [
+                    _BuyPackEl(
+                        self._dom,
+                        kind="cont_3_hidden",
+                        attrs={
+                            "value": "continue",
+                            "onclick": "buy_pack(1, 'Int. Transmitter Free Game',5, 3, 'gold-amount-3-input');",
+                        },
+                        displayed=False,
+                    ),
+                    _BuyPackEl(
+                        self._dom,
+                        kind="trig_tier_3",
+                        attrs={"onclick": "buy_pack(1, 'Int. Transmitter Free Game', 5, 3);"},
+                        text="5",
+                    ),
+                ]
+            if selector == "#gold-amount-3-input":
+                return [_BuyPackEl(self._dom, kind="inp_3", attrs={"id": "gold-amount-3-input"})]
+            if "gold-amount-3" in selector and "continue" in selector:
+                return [
+                    _BuyPackEl(
+                        self._dom,
+                        kind="cont_3",
+                        attrs={
+                            "value": "continue",
+                            "onclick": "buy_pack(1, 'Int. Transmitter Free Game',5, 3, 'gold-amount-3-input');",
+                        },
+                    )
+                ]
+            if selector == "button.gsov__go":
+                return [_BuyPackEl(self._dom, kind="ov_go", attrs={"class": "gsov__go"}, text="Exchange")]
+            if selector == "div.nachricht:has(#gold-amount-2)":
+                # Clicking outer div.nachricht does NOT open popup (reproduces production bug if hit).
+                return [_BuyPackEl(self._dom, kind="outer_div_noop", attrs={}, text="4 hours reseach time reduction")]
+            if "buy_pack" in selector and "continue" not in selector:
+                return []
+            if selector in {'[onclick*="gold-amount-2"]', '[href*="gold-amount-2"]', '[data-offer-idx="2"]'}:
+                return []
+            return super().find_elements(_by, selector)
+
+    cli = _FakeGoldClient(dom)
+    cli.driver = _LiveDomFakeDriver(dom)
+    cfg_path = tmp_path / "cfg_live_dom.json"
+    save_strategy_config(StrategyConfig(planner_mode="priority", max_planets=3), cfg_path)
+    br = GameApiBridge(
+        debug_port=9222,
+        db_path=str(tmp_path / "gs_live_dom.db"),
+        log_dir=tmp_path / "logs",
+        config_path=cfg_path,
+        client_factory=lambda _p: cli,
+    )
+    try:
+        br.state_cache.record_state(_sample_state(), fetched_home=True)
+        with patch.object(br.ctx, "is_browser_port_open", return_value=True):
+            # 1) Exact 3-arg `<a href="javascript:buy_pack(..., 5, 2);">` reveal trigger works
+            res2 = br.handle_command({"command": "buy_gold_market_offer", "idx": 2, "amount": 2, "dry_run": False})
+            assert res2["ok"] is True and res2["total_cost"] == 10
+            assert res2["gold_before"] == 40 and res2["gold_after"] == 30
+            assert dom["clicks"] == ["header_gold", "trig_a_2", "cont_2", "ov_go"]
+
+            # 2) Page-wide 4-arg tiered trigger works when `:has()` selectors miss
+            dom["clicks"] = []
+            res3 = br.handle_command({"command": "buy_gold_market_offer", "idx": 3, "amount": 1, "dry_run": False})
+            assert res3["ok"] is True and res3["total_cost"] == 5
+            assert res3["gold_before"] == 30 and res3["gold_after"] == 25
+            assert dom["clicks"] == ["header_gold", "trig_tier_3", "cont_3", "ov_go"]
+
+            # 3) Forbidden Planet move and cost mismatch are refused before clicking any trigger
+            dom["clicks"] = []
+            forb = br.handle_command({"command": "buy_gold_market_offer", "idx": 5, "amount": 1, "dry_run": False})
+            assert forb["ok"] is False and forb["blocked_reason"] == "forbidden_offer"
+            assert dom["clicks"] == ["header_gold"]
+
+            # Cached offer cost=5 vs drifted live page cost=99 refuses cleanly without clicking trigger
+            class _DriftCostFakeDriver(_LiveDomFakeDriver):
+                @property
+                def page_source(self) -> str:
+                    return super().page_source.replace(
+                        "buy_pack('4 hours reseach time reduction',5, 2",
+                        "buy_pack('4 hours reseach time reduction',99, 2",
+                    )
+
+            cli.driver = _DriftCostFakeDriver(dom)
+            dom["clicks"] = []
+            mismatch = br.handle_command({"command": "buy_gold_market_offer", "idx": 2, "amount": 1, "dry_run": False})
+            assert mismatch["ok"] is False
+            assert dom["clicks"] == ["header_gold"]
+    finally:
+        br.close()
+
+
 def test_gold_shop_chests_and_market_headless_chrome_pure_selenium(tmp_path: Path) -> None:
-    """Exercise real headless Chrome DOM clicks for `chest=10` and `#gold-amount-2` + `#gs-overlay` modal."""
+    """Exercise real headless Chrome DOM clicks on live `buy_pack` 3-arg anchor + `#gold-amount-2` + `#gs-overlay`."""
     chrome_bin = shutil.which("google-chrome") or shutil.which("chromium")
     cached_drivers = sorted((Path.home() / ".cache" / "selenium" / "chromedriver").glob("**/chromedriver"))
     if not chrome_bin or not cached_drivers:
@@ -611,38 +864,53 @@ def test_gold_shop_chests_and_market_headless_chrome_pure_selenium(tmp_path: Pat
     from selenium.webdriver.chrome.options import Options
     from selenium.webdriver.chrome.service import Service
 
-    state_box = {"gold": 25, "chests": 20}
+    state_box: dict[str, object] = {"gold": 25, "chests": 20, "trap_urplasma": False, "override_cost_2": 5}
 
     def _render_html() -> str:
+        price_expr = "(window.__trapUrplasma ? ((cost*amt)+' Urplasma') : String(cost*amt))"
         js = (
             "<script>"
-            "function revealOffer(i){var e=document.getElementById('gold-amount-'+i);if(e)e.style.display='block';}"
+            f"window.__trapUrplasma = {'true' if state_box['trap_urplasma'] else 'false'};"
+            "window.__buyPackClicks = 0;"
             "function buy_pack(name,cost,idx,inpId){"
+            "if(!inpId){"
+            "window.__buyPackClicks++;"
+            "var pop=document.getElementById('gold-amount-'+idx);"
+            "if(pop)pop.style.display='block';"
+            "return;"
+            "}"
             "var amt=parseInt(document.getElementById(inpId).value,10)||1;"
             "window.__pendingGoldUrl='/indexInternal.es?action=internalEventShop&autoevent=1&buy='+idx+'&c='+(cost*amt);"
             "document.getElementById('gs-ov-item').textContent=name;"
-            "document.getElementById('gs-ov-price').textContent=String(cost*amt);"
+            f"document.getElementById('gs-ov-price').textContent={price_expr};"
             "document.getElementById('gs-overlay').style.display='block';"
             "}"
             "function gsConfirmGo(){if(window.__pendingGoldUrl)window.location.href=window.__pendingGoldUrl;}"
             "function gsCloseConfirm(){document.getElementById('gs-overlay').style.display='none';}"
             "</script>"
         )
-        raw = _gold_shop_html(gold=state_box["gold"], chests=state_box["chests"])
-        raw = raw.replace('id="gold-amount-2">', 'id="gold-amount-2" style="display:none;">')
-        raw = raw.replace('data-offer-idx="2">', 'data-offer-idx="2" onclick="revealOffer(2);">')
-        raw = raw.replace('id="gs-overlay">', 'id="gs-overlay" style="display:none;">')
-        return raw.replace("</body>", js + "</body>")
+        html = _live_u31_buy_pack_html(
+            gold=int(state_box["gold"]),  # type: ignore[call-overload]
+            chests=int(state_box["chests"]),  # type: ignore[call-overload]
+            modal_override_script=js,
+        )
+        c2 = int(state_box["override_cost_2"])  # type: ignore[call-overload]
+        if c2 != 5:
+            html = html.replace(
+                "buy_pack('4 hours reseach time reduction',5, 2",
+                f"buy_pack('4 hours reseach time reduction',{c2}, 2",
+            )
+        return html
 
     class _Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             qs = parse_qs(urlparse(self.path).query)
             if "chest" in qs:
                 b = int(qs["chest"][0])
-                state_box["chests"] = max(0, state_box["chests"] - b)
-                state_box["gold"] += 5 * b
+                state_box["chests"] = max(0, int(state_box["chests"]) - b)  # type: ignore[call-overload]
+                state_box["gold"] = int(state_box["gold"]) + 5 * b  # type: ignore[call-overload]
             if "buy" in qs:
-                state_box["gold"] = max(0, state_box["gold"] - int(qs["c"][0]))
+                state_box["gold"] = max(0, int(state_box["gold"]) - int(qs["c"][0]))  # type: ignore[call-overload]
             body = _render_html().encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -730,6 +998,27 @@ def test_gold_shop_chests_and_market_headless_chrome_pure_selenium(tmp_path: Pat
                 assert b_res["ok"] is True and b_res["total_cost"] == 10
                 assert b_res["gold_before"] == 75 and b_res["gold_after"] == 65
                 assert b_res["modal_item"] == "4 hours reseach time reduction" and b_res["modal_price"] == "10"
+
+                # Forbidden Planet move & drifted server cost (cached=5 vs live=99) must still refuse safely
+                forb_res = br.handle_command(
+                    {"command": "buy_gold_market_offer", "idx": 5, "amount": 1, "dry_run": False}
+                )
+                assert forb_res["ok"] is False and forb_res["blocked_reason"] == "forbidden_offer"
+                state_box["override_cost_2"] = 99
+                mismatch_res = br.handle_command(
+                    {"command": "buy_gold_market_offer", "idx": 2, "amount": 1, "dry_run": False}
+                )
+                assert mismatch_res["ok"] is False and int(state_box["gold"]) == 65  # type: ignore[call-overload]
+                state_box["override_cost_2"] = 5
+
+                # Urplasma modal trap must cancel modal and refuse without deducting Gold
+                state_box["trap_urplasma"] = True
+                ur_res = br.handle_command(
+                    {"command": "buy_gold_market_offer", "idx": 2, "amount": 2, "dry_run": False}
+                )
+                assert ur_res["ok"] is False and ur_res["blocked_reason"] == "modal_mismatch"
+                assert int(state_box["gold"]) == 65  # type: ignore[call-overload]
+                assert driver.execute_script("return document.getElementById('gs-overlay').style.display;") == "none"
         finally:
             br.close()
     finally:
