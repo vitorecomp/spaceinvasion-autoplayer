@@ -29,13 +29,12 @@ from backend.parsing.overview import (
     home_origin_coords,
     parse_home_metadata,
     parse_menu_status,
-    parse_planets_overview_json,
     parse_unread_banner_count,
 )
 from backend.parsing.speed_bonus import parse_speed_bonus
 from backend.parsing.tutorial import parse_tutorial_from_home
 from backend.session.auth import SpaceInvasionAuthError, detect_antibot_challenge
-from backend.session.client._frames_p0_fast import extract_json_container_from_html, mark_tracked_frame
+from backend.session.client._frames_p0_fast import mark_tracked_frame
 from backend.session.client._page_timing_hooks import run_timed_planets_reload
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
@@ -43,6 +42,12 @@ from backend.session.client._protocols import (
     client_monotonic,
 )
 from backend.session.client._reader_enrich import enrich_economy, enrich_snapshot_panels, extract_selected_planet_id
+from backend.session.client._reader_planets_retry import (
+    ContainerReadResult,
+    load_reloaded_planets_json,
+    parse_planets_overview_with_retry,
+    raise_missing_planets_container,
+)
 from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
@@ -101,6 +106,12 @@ class StateSnapshotReader:
         except NoSuchElementException as exc:
             return "", exc, (self._state.driver.page_source or "")
 
+    def _reread_planets_container(self) -> ContainerReadResult:
+        with self._state.driver_lock, dom_ipc_scope():
+            mark_tracked_frame(self._state, None)
+            self._frames.switch_frame("F_planets")
+            return self._read_json_container_locked()
+
     def read_planets_overview(self, *, refresh: bool = False, priority: str = "normal") -> GameState:
         if self._state.hooks is not None:
             return cast(GameState, self._state.hooks.read_planets_overview(refresh=refresh, priority=priority))
@@ -136,30 +147,24 @@ class StateSnapshotReader:
             )
         )
 
-        if need_reload:
-            reloaded_html = self._reload_planets_frame(
-                frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority
-            )
-            extracted = extract_json_container_from_html(reloaded_html)
-            if extracted:
-                json_text, missing_exc, missing_html = extracted, None, ""
-                with self._state.driver_lock:
-                    self._state.dom_healthy_epoch += 1
-            else:
-                with self._state.driver_lock, dom_ipc_scope():
-                    self._frames.switch_frame("F_planets")
-                    json_text, missing_exc, missing_html = self._read_json_container_locked()
+        def _reload_frame() -> str | None:
+            return self._reload_planets_frame(frame_src=frame_src, wrong_frame_page=wrong_frame_page, priority=priority)
 
-        if missing_exc is not None:
-            self._guards.check_page_guards(missing_html)
-            self._guards.check_portal_redirect(
-                missing_html,
-                context_msg="Browser redirected to BitMeUp portal/login while reading planets overview.",
+        if need_reload:
+            json_text, missing_exc, missing_html = load_reloaded_planets_json(
+                self._state, reload_frame_fn=_reload_frame, reread_container_fn=self._reread_planets_container
             )
-            raise SpaceInvasionAuthError(
-                "SpaceInvasion session expired (missing #json-container in F_planets)."
-            ) from missing_exc
-        return parse_planets_overview_json(json_text)
+        if missing_exc is not None:
+            raise_missing_planets_container(self._guards, missing_exc, missing_html)
+        return parse_planets_overview_with_retry(
+            self._state,
+            self._frames,
+            self._guards,
+            json_text=json_text,
+            already_reloaded=need_reload,
+            reread_container_fn=self._reread_planets_container,
+            reload_frame_fn=_reload_frame,
+        )
 
     def read_menu_status(self) -> tuple[dict[str, int], int | None, int | None]:
         if self._state.hooks is not None:
