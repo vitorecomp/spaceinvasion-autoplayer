@@ -240,11 +240,12 @@ export const ChristmasTab: React.FC<{
           <EventsKpiCard
             label="Active Buffs"
             value={
-              fasterRem
-                ? `Flights ${fmtCountdownOrDash(fasterRem)}`
-                : farmerRem
-                  ? `Farmer ${fmtCountdownOrDash(farmerRem)}`
-                  : "None"
+              [
+                fasterRem ? `Flights ${fmtCountdownOrDash(fasterRem)}` : "",
+                farmerRem ? `Farmer ${fmtCountdownOrDash(farmerRem)}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ") || "None"
             }
           />
         </div>

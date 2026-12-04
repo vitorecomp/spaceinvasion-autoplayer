@@ -56,8 +56,16 @@ export const EventsView: React.FC = () => {
     setInspectingGoldShop(true);
     try {
       showFeedback("Inspecting Gold Shop (read-only)...", "ok");
-      const res = await apiCommand<{ message?: string }>({ command: "inspect_gold_shop" });
-      showFeedback(res?.message || "Gold Shop inspected.", "ok");
+      const res = await apiCommand<{ html_bytes?: number }>({
+        command: "navigate",
+        action: "internalGoldShop",
+      });
+      showFeedback(
+        res?.html_bytes
+          ? `Gold Shop inspected (${res.html_bytes.toLocaleString()} bytes).`
+          : "Gold Shop inspected.",
+        "ok"
+      );
       await loadDashboard({ refresh: false, preserveConfig: true, force: true });
     } catch (err: any) {
       showFeedback(

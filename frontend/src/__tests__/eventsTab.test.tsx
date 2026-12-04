@@ -5,7 +5,7 @@ import { App, CONSOLE_PAGE_ORDER } from "../App";
 import { resetConsoleStore, setConsoleStorePersistenceForTests } from "../store";
 import { PAGE_TITLES, type DashboardPayload } from "../types/api";
 
-const NOW_SEC = 1_796_200_000;
+const NOW_SEC = Math.floor(Date.now() / 1000);
 
 function makeFullEventsDashboard(): DashboardPayload {
   return {
@@ -101,6 +101,8 @@ function makeFullEventsDashboard(): DashboardPayload {
       gifts: { green: 40, blue: 22, yellow: 11, red: 5 },
       gifts_seen_ts: NOW_SEC - 45,
       shop_last_seen_ts: NOW_SEC - 120,
+      faster_flights_until_ts: NOW_SEC + 1800,
+      inactive_farmer_until_ts: NOW_SEC + 3600,
       gift_o_mat: {
         state: "running",
         ready_ts: NOW_SEC + 900,
@@ -292,22 +294,41 @@ function makeFullEventsDashboard(): DashboardPayload {
   } as unknown as DashboardPayload;
 }
 
+let dispatchedCommands: Array<Record<string, unknown>> = [];
+
 describe("Events Progress view (#view-events)", () => {
   beforeEach(() => {
+    dispatchedCommands = [];
     setConsoleStorePersistenceForTests(false);
     resetConsoleStore({ clearStorage: true });
     vi.restoreAllMocks();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => {
+      vi.fn(async (url: string, init?: RequestInit) => {
         const u = String(url);
+        if (u === "/command" && typeof init?.body === "string") {
+          dispatchedCommands.push(JSON.parse(init.body) as Record<string, unknown>);
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              command: "navigate",
+              action: "internalGoldShop",
+              allowed_by: "allowlist",
+              html_bytes: 2048,
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }
+          );
+        }
         if (u.startsWith("/dashboard")) {
           return new Response(JSON.stringify(makeFullEventsDashboard()), {
             status: 200,
             headers: { "Content-Type": "application/json" },
           });
         }
-        return new Response(JSON.stringify({ ok: true, message: "Gold shop inspected" }), {
+        return new Response(JSON.stringify({ ok: true }), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
@@ -372,19 +393,30 @@ describe("Events Progress view (#view-events)", () => {
       }
     }
 
-    // 1. Treasure Chests tab
+    // 1. Treasure Chests tab + Inspect Gold Shop command contract
     expect(view.querySelector("#events-pane-treasure_chests")).not.toBeNull();
     expect(view.textContent).toContain("68/700");
     expect(view.textContent).toContain("FORBIDDEN");
     expect(view.textContent).toContain("Planet Move Voucher");
-    expect(view.querySelector("#btn-events-inspect-gold-shop")).not.toBeNull();
+    const inspectBtn = view.querySelector("#btn-events-inspect-gold-shop") as HTMLButtonElement;
+    expect(inspectBtn).not.toBeNull();
+    fireEvent.click(inspectBtn);
+    await waitFor(() => {
+      expect(dispatchedCommands).toContainEqual({
+        command: "navigate",
+        action: "internalGoldShop",
+      });
+    });
 
-    // 2. Christmas tab
+    // 2. Christmas tab + simultaneous active buffs
     fireEvent.click(view.querySelector("#events-tab-christmas") as HTMLButtonElement);
     expect(view.querySelector("#events-pane-christmas")).not.toBeNull();
     expect(view.textContent).toContain("9/1,400");
     expect(view.textContent).toContain("Global Gift Tree");
     expect(view.textContent).toContain("Research Accelerator");
+    expect(view.textContent).toContain("Flights ");
+    expect(view.textContent).toContain("Farmer ");
+    expect(view.textContent).toContain(" · ");
 
     // 3. Advent 24-door grid tab
     fireEvent.click(view.querySelector("#events-tab-advent") as HTMLButtonElement);
