@@ -62,18 +62,8 @@ HF_SID_JS: str = (
     "var oc=document.querySelector('[onclick*=\"sid=\"]');return oc?String(oc.getAttribute('onclick')||''):'';"
 )
 _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
-    "internalsendfleetfinish": (
-        "success",
-        "fleeterr",
-        "internalfleet",
-        "internalsendfleet",
-        "<form",
-        "</table>",
-        "si_tpl.headerload",
-        "planet-chooser",
-        "sp-own-",
-        "error-box",
-        "info-box",
+    "internalsendfleetfinish": tuple(
+        "success fleeterr internalfleet internalsendfleet <form </table> si_tpl.headerload planet-chooser sp-own- error-box info-box".split()
     ),
     "internalhome": ("fadata", "si_tpl.headerload", "fleetactions", "planet-chooser", "sp-own-", "active factor"),
     "internalweaponfactory": ("internalbuilditem", "buildship", 'name="ship', "name='ship", "type=ship"),
@@ -96,18 +86,8 @@ _INTERACTIVE_ANCHORS: dict[str, tuple[str, ...]] = {
 _NEEDS_FORM = frozenset({"internalfleet", "internalsendfleet", "internalweaponfactory"})
 _EARLY_OK = frozenset(_INTERACTIVE_ANCHORS) | _NEEDS_FORM
 _STEP2_LAUNCH_TOKENS = ("submit", 'id="gobutton"', "id='gobutton'", "fleet-start-button", "startfleet(")
-_STEP2_FORM_TOKENS = (
-    "internalsendfleet",
-    "step=launch",
-    'name="mission"',
-    "name='mission'",
-    'id="send_fleet_form"',
-    'name="todo"',
-    "name='todo'",
-    "gofleet(",
-    'id="fleet"',
-    'name="fleet"',
-    "name='fleet'",
+_STEP2_FORM_TOKENS = tuple(
+    'internalsendfleet step=launch name="mission" name=\'mission\' id="send_fleet_form" name="todo" name=\'todo\' gofleet( id="fleet" name="fleet" name=\'fleet\''.split()
 )
 _STEP2_BLOCK_TOKENS = ("error-box", "(forbidden)", "(verboten)")
 _EARLY_FINISH = frozenset("indexinternal.es internalsendfleet internalsendfleetfinish internalfleet".split())
@@ -243,19 +223,27 @@ def log_slow_frame_timing_if_needed(
     nav_timing: Mapping[str, object] | None,
     wall_s: float,
     slept_s: float,
+    *,
+    trig_s: float = 0.0,
+    wait_s: float | None = None,
 ) -> None:
-    """Emit a concise breakdown when a live Chrome frame wait takes >= 1.5s (`WARNING` at >= 2.0s)."""
-    if wall_s < 1.5 or not is_real_selenium_driver(driver):
+    """Emit a concise breakdown when a live Chrome load (`trig_s + wait_s`) takes >= 1.5s (`WARNING` at >= 2.0s)."""
+    trig = max(0.0, float(trig_s))
+    wait = max(0.0, float(wall_s) - trig) if wait_s is None else max(0.0, float(wait_s))
+    total = max(float(wall_s), trig + wait)
+    if total < 1.5 or not is_real_selenium_driver(driver):
         return
     nt = nav_timing if isinstance(nav_timing, Mapping) else {}
-    lvl = logging.WARNING if wall_s >= 2.0 else logging.INFO
+    lvl = logging.WARNING if total >= 2.0 else logging.INFO
     _LOGGER.log(
         lvl,
-        "frame_wait.slow page=%s ready=%s allow_interactive=%s wall_ms=%d re_ms=%d di_ms=%d dc_ms=%d sleep_ms=%d",
+        "frame_wait.slow page=%s ready=%s allow_interactive=%s wall_ms=%d trig_ms=%d wait_ms=%d re_ms=%d di_ms=%d dc_ms=%d sleep_ms=%d",
         page_kind,
         str(ready or ""),
         allow_interactive,
-        int(round(wall_s * 1000)),
+        int(round(total * 1000)),
+        int(round(trig * 1000)),
+        int(round(wait * 1000)),
         int(round(coerce_finite_float(nt.get("re"), 0.0))),
         int(round(coerce_finite_float(nt.get("di"), 0.0))),
         int(round(coerce_finite_float(nt.get("dc"), 0.0))),
