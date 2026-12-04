@@ -23,6 +23,7 @@ from selenium.webdriver.remote.webelement import WebElement
 
 from backend.core import catalog
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
+from backend.session.client._frames_focus import click_element_trusted_fast, is_cdp_fast_click_driver
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebElementLike,
@@ -48,11 +49,12 @@ def mark_frame_nav(client: BrowserClientLike, frame_id: str = "F_Hauptframe", *,
 
 
 def safe_click(client: BrowserClientLike, el: WebElementLike, *, already_scrolled: bool = False) -> None:
-    if not already_scrolled:
+    use_fast = is_cdp_fast_click_driver(client.driver)
+    if not already_scrolled and not use_fast:
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             client.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
     try:
-        el.click()
+        click_element_trusted_fast(client.driver, el) if use_fast else el.click()
     except ElementClickInterceptedException:
         client.driver.execute_script("arguments[0].click();", el)
 
@@ -71,7 +73,10 @@ def timed_nav_safe_click(
 
 
 def click_visible_element(client: BrowserClientLike, el: WebElementLike) -> None:
-    """Scroll `el` into view if needed and click it using only ordinary WebDriver click."""
+    """Scroll `el` into view if needed and click it via trusted CDP mouse events or ordinary WebDriver click."""
+    if is_cdp_fast_click_driver(client.driver):
+        click_element_trusted_fast(client.driver, el)
+        return
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
         client.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", el)
     el.click()
