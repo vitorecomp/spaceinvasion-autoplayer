@@ -11,6 +11,7 @@ from selenium.webdriver.common.by import By
 from backend.core.coercion import cap_json_int, coerce_int
 from backend.core.page_purpose import current_page_purpose, note_galaxy_views, note_requested_page
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope
+from backend.core.redaction import redact_text
 from backend.parsing.galaxy import extract_galaxy_system_coords
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._galaxy_compact_dom import read_compact_or_full_galaxy_html
@@ -57,6 +58,16 @@ class GalaxyNavigator:
         except SELENIUM_NAV_ERRORS:
             return ""
 
+    def _read_navi_p_galaxy_js(self) -> str | None:
+        try:
+            self._frames.switch_frame("F_Navi")
+            raw = self._state.driver.execute_script(
+                "return (typeof window.p_galaxy === 'function') ? String(window.p_galaxy) : null;"
+            )
+            return redact_text(str(raw)) if raw is not None else None
+        except SELENIUM_NAV_ERRORS as exc:
+            return redact_text(f"<err:{exc}>")
+
     def _load_galaxy_page(self, gal_arg: int | None, sys_arg: int | None) -> str:
         note_requested_page(
             f"internalGalaxy({gal_arg}:{sys_arg})"
@@ -65,15 +76,6 @@ class GalaxyNavigator:
         )
         sid_query = self._frames.resolve_sid_query()
         if sid_query:
-            p_gal_js: object = None
-            if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
-                try:
-                    self._frames.switch_frame("F_Navi")
-                    p_gal_js = self._state.driver.execute_script(
-                        "return (typeof window.p_galaxy === 'function') ? String(window.p_galaxy) : null;"
-                    )
-                except SELENIUM_NAV_ERRORS as exc:
-                    p_gal_js = f"<err:{exc}>"
             params = ["action=internalGalaxy", sid_query]
             if gal_arg is not None:
                 params.append(f"galaxy={gal_arg}")
@@ -89,12 +91,14 @@ class GalaxyNavigator:
                 return self._frames.open_frame_url_with_retry(target_url, expected_action="internalGalaxy")
             except _GALAXY_LOAD_ERRORS as exc:
                 if self._state.detach_on_close and is_real_selenium_driver(self._state.driver):
+                    diag = self._guards.capture_dom_diag()
+                    p_gal_js = self._read_navi_p_galaxy_js()
                     _LOGGER.warning(
                         "open_galaxy_failed target_url=%s p_galaxy_js=%s error=%s diag=%s",
-                        target_url,
+                        redact_text(target_url),
                         p_gal_js,
-                        exc,
-                        self._guards.capture_dom_diag(),
+                        redact_text(str(exc)),
+                        diag,
                     )
                 raise
 
@@ -121,7 +125,7 @@ class GalaxyNavigator:
                 )
                 return True, obs_max_g
         except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("2D Galaxy metadata probe failed: %s", exc)
+            _LOGGER.debug("2D Galaxy metadata probe failed: %s", redact_text(str(exc)))
         return False, obs_max_g
 
     def open_galaxy_with_coords(
