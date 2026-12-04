@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup, Tag
 from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 
+from backend.core.redaction import redact_text
 from backend.session._browser_driver import is_fatal_driver_error
 from backend.session.auth import SpaceInvasionAuthError
 from backend.session.client._protocols import (
@@ -105,22 +106,22 @@ def recover_renderer_timeout(state: ClientSessionState) -> None:
     try:
         _try_set_script_timeout(driver, 3.0)
     except SELENIUM_NAV_ERRORS as exc:
-        _LOGGER.debug("Failed to lower script timeout during renderer recovery: %s", exc)
+        _LOGGER.debug("Failed to lower script timeout during renderer recovery: %s", redact_text(str(exc)))
     try:
         try:
             driver.execute_script("try { window.stop(); } catch (e) {}")
         except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("window.stop() in current frame failed: %s", exc)
+            _LOGGER.debug("window.stop() in current frame failed: %s", redact_text(str(exc)))
         try:
             driver.switch_to.default_content()
             driver.execute_script("try { window.stop(); } catch (e) {}")
         except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("window.stop() in default_content failed: %s", exc)
+            _LOGGER.debug("window.stop() in default_content failed: %s", redact_text(str(exc)))
     finally:
         try:
             _try_set_script_timeout(driver, restore_timeout)
         except SELENIUM_NAV_ERRORS as exc:
-            _LOGGER.debug("Failed to restore script timeout: %s", exc)
+            _LOGGER.debug("Failed to restore script timeout: %s", redact_text(str(exc)))
     client_sleep(0.25)
 
 
@@ -132,7 +133,7 @@ def is_antibot_visible_in_live_dom(state: ClientSessionState) -> bool | None:
         res = state.driver.execute_script(_ANTIBOT_VISIBILITY_JS)
         return res if isinstance(res, bool) else None
     except SELENIUM_NAV_ERRORS as exc:
-        _LOGGER.debug("Live DOM antibot visibility check failed: %s", exc)
+        _LOGGER.debug("Live DOM antibot visibility check failed: %s", redact_text(str(exc)))
         return None
 
 
@@ -156,34 +157,34 @@ def _extract_visible_text_preview(cleaned_html: str) -> tuple[str, str]:
 
 
 def capture_dom_diag(state: ClientSessionState, html: str = "") -> dict[str, object]:
-    """Collect bounded diagnostic metadata for anti-bot and rate-limit warnings."""
+    """Collect bounded, secret-redacted diagnostic metadata for anti-bot and rate-limit warnings."""
     diag: dict[str, object] = {
         "page_views_last_60s": state.page_limiter.views_last_60s(),
         "rate_limit_remaining": state.page_limiter.rate_limit_remaining(),
     }
     try:
-        diag["top_url"] = str(state.driver.current_url or "")
+        diag["top_url"] = redact_text(str(state.driver.current_url or ""))
     except SELENIUM_NAV_ERRORS as exc:
-        diag["top_url_err"] = str(exc)
+        diag["top_url_err"] = redact_text(str(exc))
     try:
         handles = state.driver.window_handles
         diag["window_handles_count"] = len(handles) if isinstance(handles, (list, tuple)) else None
     except _NAV_OR_ATTR_ERRORS as exc:
-        _LOGGER.debug("Failed reading window_handles in dom diag: %s", exc)
+        _LOGGER.debug("Failed reading window_handles in dom diag: %s", redact_text(str(exc)))
     try:
-        diag["frame_href"] = str(state.driver.execute_script("return String(location.href || '');") or "")
+        diag["frame_href"] = redact_text(str(state.driver.execute_script("return String(location.href || '');") or ""))
     except SELENIUM_NAV_ERRORS as exc:
-        _LOGGER.debug("Failed reading frame_href in dom diag: %s", exc)
+        _LOGGER.debug("Failed reading frame_href in dom diag: %s", redact_text(str(exc)))
     if html:
         cleaned = _EMPTY_PAGEVIEW_MODAL_RE.sub("", html)
         low = cleaned.lower()
         idx_m = low.find("made more than")
         idx_p = low.find("page views")
         diag["html_len"] = len(html)
-        diag["matched_made_more_than"] = cleaned[max(0, idx_m - 160) : idx_m + 320] if idx_m >= 0 else None
-        diag["matched_page_views"] = cleaned[max(0, idx_p - 160) : idx_p + 320] if idx_p >= 0 else None
+        diag["matched_made_more_than"] = redact_text(cleaned[max(0, idx_m - 160) : idx_m + 320]) if idx_m >= 0 else None
+        diag["matched_page_views"] = redact_text(cleaned[max(0, idx_p - 160) : idx_p + 320]) if idx_p >= 0 else None
         key, preview = _extract_visible_text_preview(cleaned)
-        diag[key] = preview
+        diag[key] = redact_text(preview)
     return diag
 
 
@@ -209,7 +210,7 @@ def dom_recovered_before_record(state: ClientSessionState, dom_epoch_seen: int) 
             try:
                 state.driver.switch_to.default_content()
             except SELENIUM_NAV_ERRORS as exc:
-                _LOGGER.debug("default_content cleanup failed after DOM re-check: %s", exc)
+                _LOGGER.debug("default_content cleanup failed after DOM re-check: %s", redact_text(str(exc)))
 
 
 def probe_game_shell(
