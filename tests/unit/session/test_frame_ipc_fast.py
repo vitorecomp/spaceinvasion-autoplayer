@@ -218,6 +218,13 @@ class _SeleniumLikeFakeDriver:
                 "fid": self.current_frame or "__top__",
                 "nav": {"rs": 4.0, "re": 9.0, "di": 11.0, "dc": 15.0},
             }
+        if "location.href = arguments[0]" in script and args:
+            fid = self.current_frame or "F_Hauptframe"
+            if len(args) >= 2 and fid != str(args[1]):
+                return {"ok": False, "fid": fid}
+            self.frames[fid]["href"] = str(args[0])
+            self.nav_token = None
+            return {"ok": True, "fid": fid}
         if "location.href" in script:
             if self.current_frame:
                 return self.frames[self.current_frame]["href"]

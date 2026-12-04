@@ -20,7 +20,7 @@ _JSON_ELEMENT_BODY_RE = re.compile(
     r"""<(?P<tag>textarea|script|div)\b[^>]*\bid\s*=\s*["']json-element["'][^>]*>(.*?)</(?P=tag)>""",
     re.IGNORECASE | re.DOTALL,
 )
-_MAX_HITS_HTML_CHARS: int = 65_536
+_MAX_HITS_HTML_CHARS: int = 262_144
 
 
 class _GalaxyDomSyncProto(Protocol):
@@ -68,8 +68,7 @@ _COMPACT_GALAXY_PROBE_JS: Final[str] = (
     "}"
     "function txtOf(el) {"
     "  if (!el) return '';"
-    "  var raw = (typeof el.innerText === 'string' && el.innerText !== '') ? el.innerText : (el.textContent || '');"
-    "  return String(raw).trim();"
+    "  return String(el.textContent || '').trim();"
     "}"
     "var href = String(location.href || '');"
     "var is2d = Boolean(document.querySelector('#flight-spy, #galaxy-bar, .planet-hit'));"
@@ -82,13 +81,13 @@ _COMPACT_GALAXY_PROBE_JS: Final[str] = (
     "}"
     "var titleLow = String(document.title || '').toLowerCase();"
     "if (titleLow.indexOf('just a moment') !== -1 || titleLow.indexOf('attention required!') !== -1) capVis = true;"
-    "var bodyLow = (document.body && document.body.innerText ? document.body.innerText : '').toLowerCase();"
-    "if (!capVis && (bodyLow.indexOf('sicherheitsprüfung') !== -1 || bodyLow.indexOf('sicherheitspruefung') !== -1"
+    "var bodyLow = (document.body && document.body.textContent ? document.body.textContent : '').toLowerCase();"
+    "if (!capVis && !is2d && (bodyLow.indexOf('sicherheitsprüfung') !== -1 || bodyLow.indexOf('sicherheitspruefung') !== -1"
     "  || bodyLow.indexOf('confirm that you are not a bot') !== -1 || bodyLow.indexOf('dass du kein bot bist') !== -1"
     "  || bodyLow.indexOf('checking your browser') !== -1)) capVis = true;"
     "var pvErr = firstVis('#pageview-error');"
     "var pvAmt = pvErr ? txtOf(firstVis('#pageview-amount')) : '';"
-    "var throttled = Boolean((pvErr && pvAmt) || (bodyLow.indexOf('made more than') !== -1 && bodyLow.indexOf('page views') !== -1));"
+    "var throttled = Boolean((pvErr && pvAmt) || /made\\s+more\\s+than\\s+[1-9]\\d*\\s+page\\s+views/.test(bodyLow));"
     "var portalRedirect = Boolean(firstVis('#bitmeup-login, #sip-tab-universe')"
     "  || (window.SI_TPL && window.SI_TPL.startPortal));"
     "var g = 0, s = 0, maxG = null, maxS = null, rawJson = '';"
@@ -147,11 +146,15 @@ _COMPACT_GALAXY_PROBE_JS: Final[str] = (
     "var hitsTruncated = false;"
     "if (includeHits && is2d && !capVis && !throttled && !portalRedirect) {"
     "  var hits = document.querySelectorAll('div.planet-hit');"
-    "  var parts = [];"
-    "  var totalLen = 0;"
+    "  var parts = [], totalLen = 0;"
     "  for (var hi = 0; hi < hits.length; hi++) {"
-    "    var oh = String(hits[hi].outerHTML || '');"
-    "    if (totalLen + oh.length > 65536) { hitsHtml = ''; parts = []; hitsTruncated = true; break; }"
+    "    var hitEl = hits[hi], oh = String(hitEl.outerHTML || '');"
+    "    if (oh.length > 2048 && hitEl.querySelector && hitEl.querySelector('svg,canvas,script,style')) {"
+    "      var cl = hitEl.cloneNode(true), rm = cl.querySelectorAll('svg,canvas,script,style');"
+    "      for (var ri = 0; ri < rm.length; ri++) rm[ri].parentNode && rm[ri].parentNode.removeChild(rm[ri]);"
+    "      oh = String(cl.outerHTML || '');"
+    "    }"
+    "    if (totalLen + oh.length > 262144) { hitsHtml = ''; parts = []; hitsTruncated = true; break; }"
     "    parts.push(oh);"
     "    totalLen += oh.length;"
     "  }"
@@ -342,6 +345,7 @@ def read_compact_or_full_galaxy_html(
     *,
     include_hits: bool = False,
     require_json: bool = True,
+    probe_meta: dict[str, bool] | None = None,
 ) -> tuple[str, CompactGalaxyProbe | None]:
     """Return compact synthesized 2D Galaxy HTML when clean, else fall back to `sync` + `page_source` + guards."""
     probe = probe_compact_galaxy_dom(driver, include_hits=include_hits)
@@ -351,7 +355,11 @@ def read_compact_or_full_galaxy_html(
         and isinstance(dom, _HasRecordBoundsProto)
     ):
         dom.record_universe_bounds(max_galaxies=probe.max_g, max_system=probe.max_s)
-    if can_use_compact_galaxy_html(probe, require_json=require_json) and probe is not None:
+    usable = can_use_compact_galaxy_html(probe, require_json=require_json) and probe is not None
+    if probe_meta is not None:
+        probe_meta["compact"] = usable
+        probe_meta["hits_trunc"] = bool(probe is not None and probe.hits_truncated)
+    if usable and probe is not None:
         return synthesize_compact_galaxy_html(probe), probe
     dom.sync_galaxy_json_textarea()
     full_html = driver.page_source or ""

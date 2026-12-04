@@ -16,6 +16,7 @@ from backend.combat.sweep_value import (
     evaluate_debris_backlog_coverage,
     evaluate_sweep_age_floor,
 )
+from backend.core.config import StrategyConfig
 from backend.core.page_cost import should_defer_sweep_by_view_price
 from backend.core.quiet_hours import is_quiet_hours_utc
 from backend.runtime.bridge._context import BridgeContext
@@ -26,10 +27,22 @@ from backend.runtime.bridge._intel_sectors import owned_sweep_galaxies_for_ctx
 from backend.runtime.bridge._lifecycle_gates import get_last_gate_cleared_ts
 
 _GAL_SYS_RE = re.compile(r"(\d{1,2})\s*:\s*(\d{1,3})", re.ASCII)
+_SWEEP_VALUE_TTL_SECONDS: float = 15.0
 _BACKLOG_CACHE_LOCK = threading.Lock()
 _SWEEP_BACKLOG_CACHE: WeakKeyDictionary[
     BridgeContext, tuple[tuple[object, ...], dict[str, dict[str, int]], dict[str, object]]
 ] = WeakKeyDictionary()
+_SWEEP_VALUE_CACHE_LOCK = threading.Lock()
+_SWEEP_VALUE_CACHE: WeakKeyDictionary[
+    BridgeContext,
+    tuple[tuple[object, ...], StrategyConfig, dict[str, dict[str, int]], float, float, dict[str, object]],
+] = WeakKeyDictionary()
+
+
+def invalidate_sweep_value_cache(ctx: BridgeContext) -> None:
+    """Clear the short-TTL cached `sweep-value` decision for `ctx` (e.g. after sweep progress)."""
+    with _SWEEP_VALUE_CACHE_LOCK:
+        _SWEEP_VALUE_CACHE.pop(ctx, None)
 
 
 def _copy_debris_map(deb_map: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
@@ -232,21 +245,21 @@ def sweep_debris_backlog_status_for_ctx(
     return res
 
 
-def sweep_value_decision_for_ctx(
+def _compute_sweep_value_raw(
     ctx: BridgeContext,
-    *,
-    now_ts: float | None = None,
-    mem_only: bool = False,
-    use_cached_inputs: bool = False,
-    sanitize: bool = True,
+    eff_now: float,
+    mem_only: bool,
+    use_cached_inputs: bool,
+    cleared_ts: float,
+    prob_rem: float,
+    quiet_active: bool,
+    age_info: tuple[bool, int, int],
+    vp_info: tuple[bool, str],
 ) -> dict[str, object]:
-    """Build operator-facing live `sweep-value` status and pause reason for `/bot_status` and logs."""
-    eff_now = float(now_ts) if now_ts is not None else time.time()
     cfg = ctx.strategy_config
     boost = bool(cfg.full_boost_enabled)
-    cleared_ts = get_last_gate_cleared_ts(ctx)
-    prob_rem = post_gate_sweep_cooldown_remaining(ctx, last_gate_cleared_ts=cleared_ts, now_ts=eff_now)
-    quiet_active = (not boost) and is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
+    rubble_on, floor_min, eff_max_age_min = age_info
+    vp_deferred, vp_reason = vp_info
     views_since = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts, mem_only=mem_only)
     gate_braked = (not boost) and views_since >= AUTO_SWEEP_GATE_VIEW_BRAKE
     backlog = sweep_debris_backlog_status_for_ctx(
@@ -255,29 +268,13 @@ def sweep_value_decision_for_ctx(
     backlog_paused = bool(backlog.get("paused"))
     backlog_days = float(safe_api_float(backlog.get("backlog_days"), 0.0))
     threshold_days = float(safe_api_float(backlog.get("threshold_days"), 2.5))
-    total_s11 = safe_api_int(backlog.get("total_recyclers"), 0)
-    daily_cap = safe_api_int(backlog.get("daily_capacity_res"), 0)
-    known_res = safe_api_int(backlog.get("known_debris_res"), 0)
-    fields = safe_api_int(backlog.get("field_count"), 0)
-
-    src = sweep_view_price_source(ctx)
-    age_info = evaluate_sweep_age_floor(src, cfg, now_ts=eff_now)
-    rubble_on = bool(age_info.get("rubble_event_active"))
-    floor_min = safe_api_int(age_info.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES)
-    eff_max_age_min = max(floor_min, safe_api_int(age_info.get("effective_max_age_minutes"), floor_min))
-    vp_deferred, vp_reason = (
-        (False, "")
-        if boost
-        else should_defer_sweep_by_view_price(
-            src,
-            cfg,
-            block_systems=400,
-            base_max_age_minutes=max(60, floor_min),
-            now_ts=eff_now,
-        )
+    total_s11, daily_cap = (
+        safe_api_int(backlog.get("total_recyclers"), 0),
+        safe_api_int(backlog.get("daily_capacity_res"), 0),
     )
-
-    if not bool(cfg.allow_galaxy_scan):
+    known_res, fields = safe_api_int(backlog.get("known_debris_res"), 0), safe_api_int(backlog.get("field_count"), 0)
+    allow_scan = bool(cfg.allow_galaxy_scan)
+    if not allow_scan:
         decision = "disabled: allow_galaxy_scan=false"
     elif prob_rem > 0.0:
         decision = f"paused: post-gate probation ({round(prob_rem)}s remaining)"
@@ -294,19 +291,11 @@ def sweep_value_decision_for_ctx(
         decision = f"paused: {vp_reason}"
     else:
         decision = f"active: nearest-first (>={eff_max_age_min}m floor, {backlog_days:.2f}d backlog, {views_since}/{AUTO_SWEEP_GATE_VIEW_BRAKE} views)"
-
-    paused = (
-        not bool(cfg.allow_galaxy_scan)
-        or prob_rem > 0.0
-        or quiet_active
-        or gate_braked
-        or backlog_paused
-        or vp_deferred
-    )
-    raw_out: dict[str, object] = {
+    paused = (not allow_scan) or prob_rem > 0.0 or quiet_active or gate_braked or backlog_paused or vp_deferred
+    return {
         "decision": decision,
         "paused": paused,
-        "allow_galaxy_scan": bool(cfg.allow_galaxy_scan),
+        "allow_galaxy_scan": allow_scan,
         "backlog_paused": backlog_paused,
         "backlog_days": round(backlog_days, 2),
         "threshold_days": round(threshold_days, 2),
@@ -324,6 +313,72 @@ def sweep_value_decision_for_ctx(
         "post_gate_probation_remaining_s": round(prob_rem, 1),
         "view_price_deferred": vp_deferred,
     }
+
+
+def sweep_value_decision_for_ctx(
+    ctx: BridgeContext,
+    *,
+    now_ts: float | None = None,
+    mem_only: bool = False,
+    use_cached_inputs: bool = False,
+    sanitize: bool = True,
+) -> dict[str, object]:
+    """Build operator-facing live `sweep-value` status and pause reason for `/bot_status` and logs."""
+    eff_now, mono_now = (float(now_ts) if now_ts is not None else time.time()), time.monotonic()
+    cfg = ctx.strategy_config
+    boost = bool(cfg.full_boost_enabled)
+    cleared_ts = get_last_gate_cleared_ts(ctx)
+    prob_rem = post_gate_sweep_cooldown_remaining(ctx, last_gate_cleared_ts=cleared_ts, now_ts=eff_now)
+    quiet_active = (not boost) and is_quiet_hours_utc(cfg.operator_quiet_hours_utc, now_ts=eff_now)
+    src = sweep_view_price_source(ctx)
+    age_raw = evaluate_sweep_age_floor(src, cfg, now_ts=eff_now)
+    floor_min = safe_api_int(age_raw.get("floor_minutes"), RUBBLE_OFF_MIN_AGE_MINUTES)
+    age_info = (
+        bool(age_raw.get("rubble_event_active")),
+        floor_min,
+        max(floor_min, safe_api_int(age_raw.get("effective_max_age_minutes"), floor_min)),
+    )
+    vp_info = (
+        (False, "")
+        if boost
+        else should_defer_sweep_by_view_price(
+            src, cfg, block_systems=400, base_max_age_minutes=max(60, floor_min), now_ts=eff_now
+        )
+    )
+    st = ctx.last_state
+    mem_views = resolve_galaxy_views_since_gate(ctx, last_cleared_ts=cleared_ts, mem_only=True)
+    cache_key: tuple[object, ...] = (
+        bool(mem_only),
+        bool(use_cached_inputs),
+        cleared_ts,
+        quiet_active,
+        round(prob_rem, 1) if prob_rem > 0.0 else 0.0,
+        mem_views,
+        age_info,
+        vp_info,
+        id(st),
+        float(st.timestamp) if st is not None else 0.0,
+        len(ctx.scanned_systems),
+        len(ctx.raid_targets),
+        ctx.db_total_changes_token() if not mem_only else None,
+    )
+    deb_cur = ctx.galaxy_debris_amounts
+    with _SWEEP_VALUE_CACHE_LOCK:
+        cached = _SWEEP_VALUE_CACHE.get(ctx)
+    if (
+        cached is not None
+        and cached[0] == cache_key
+        and cached[1] == cfg
+        and cached[2] == deb_cur
+        and 0.0 <= (eff_now - cached[3]) < _SWEEP_VALUE_TTL_SECONDS
+        and 0.0 <= (mono_now - cached[4]) < _SWEEP_VALUE_TTL_SECONDS
+    ):
+        return sanitize_json_dict(cached[5]) if sanitize else dict(cached[5])
+    raw_out = _compute_sweep_value_raw(
+        ctx, eff_now, mem_only, use_cached_inputs, cleared_ts, prob_rem, quiet_active, age_info, vp_info
+    )
+    with _SWEEP_VALUE_CACHE_LOCK:
+        _SWEEP_VALUE_CACHE[ctx] = (cache_key, cfg, _copy_debris_map(deb_cur), eff_now, mono_now, dict(raw_out))
     return sanitize_json_dict(raw_out) if sanitize else raw_out
 
 
@@ -332,6 +387,7 @@ __all__ = [
     "check_sweep_view_price_deferral",
     "compute_inter_page_wait",
     "count_scanned_in_galaxy",
+    "invalidate_sweep_value_cache",
     "make_coverage_plan",
     "make_sample_targets",
     "scaled_sweep_max_age_seconds",

@@ -1412,4 +1412,181 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       expect(container.querySelector("#dash-fleet-modal .dash-fleet-slots")?.textContent).toBe("2/4 SLOTS");
     });
   });
+
+  it("renders RESEARCH QUEUE section directly below runtime telemetry in the telemetry modal without removing existing cards", async () => {
+    const dashWithQueue = createBaseDashboard({
+      latest_gate: {
+        ts: Math.floor(Date.now() / 1000) - 60,
+        kind: "gate_detected",
+        source: "bridge",
+        message: "Turnstile check",
+        command_kind: "plan",
+      },
+      commander_flow: {
+        actions_per_hour: 12.0,
+        raids_per_hour: 3.0,
+        actions_24h: 240,
+        raids_24h: 60,
+        running_hours_24h: 20.0,
+      },
+      urplasma: {
+        balance: 50,
+        global_balance: 180,
+        runs_completed: 2,
+        urplasma_earned: 20,
+        target_share: 0.3,
+        realized_share: 0.25,
+        lab_decision_line: "Running Urplasma extraction (+10 UP)",
+        next_label: "Diffusion engine Lv.9",
+      },
+      research_queue: [
+        {
+          position: 1,
+          research_key: "r16",
+          target_id: 16,
+          research_name: "Urplasma extraction",
+          target_level: 1,
+          lab_seconds: 93600,
+          cost: { pig_iron: 0, metal: 0, kryptonite: 0, spice: 0 },
+          entry_class: "U",
+          state: "running",
+          reason: "Active Urplasma run",
+        },
+        {
+          position: 2,
+          research_key: "r5",
+          target_id: 5,
+          research_name: "Diffusion engine",
+          target_level: 9,
+          lab_seconds: 3600,
+          cost: { pig_iron: 0, metal: 64000, kryptonite: 48000, spice: 16000 },
+          entry_class: "B",
+          state: "next",
+          reason: "Top V/h research",
+        },
+        {
+          position: 3,
+          research_key: "r1",
+          target_id: 1,
+          research_name: "Mining technology",
+          target_level: 15,
+          lab_seconds: 7200,
+          cost: { pig_iron: 120000, metal: 60000, kryptonite: 0, spice: 0 },
+          entry_class: "B",
+          state: "waiting_resources",
+          reason: "Need Metal",
+        },
+      ],
+    });
+
+    const { container, unmount } = render(
+      <SeededConsole page="dashboard" dashboard={dashWithQueue}>
+        <DashboardView />
+      </SeededConsole>
+    );
+
+    await openTelemetryModal(container);
+    const modal = container.querySelector("#dash-telemetry-modal") as HTMLElement;
+    expect(modal).not.toBeNull();
+
+    // Existing sections and cards stay completely intact
+    expect(modal.querySelector("#dash-latest-gate")).not.toBeNull();
+    expect(modal.querySelector("#dash-commander-flow")).not.toBeNull();
+    expect(modal.querySelector("#dash-urplasma")).not.toBeNull();
+    expect(modal.querySelector("#dash-urplasma")?.textContent).toContain("Urplasma extraction Lv.1 [running]");
+    expect(modal.querySelectorAll("[data-resource-track]").length).toBe(4);
+
+    // Research queue section is positioned right after RUNTIME & AUTOMATION TELEMETRY
+    const sections = Array.from(modal.querySelectorAll(".dash-telemetry-modal-body > .dash-telemetry-modal-section"));
+    expect(sections.map((el) => el.getAttribute("aria-label"))).toEqual([
+      "Resources and hourly net flow",
+      "Runtime and automation telemetry",
+      "Research queue",
+    ]);
+
+    const rqSection = modal.querySelector("#dash-telemetry-research-queue") as HTMLElement;
+    expect(rqSection).not.toBeNull();
+    const rqHead = rqSection.querySelector(".dash-telemetry-section-head") as HTMLElement;
+    expect(rqHead.textContent).toContain("RESEARCH QUEUE");
+    expect(rqHead.textContent).toContain("1 running · 2 queued");
+
+    const rqTable = rqSection.querySelector("#dash-telemetry-research-queue-table") as HTMLTableElement;
+    expect(rqTable).not.toBeNull();
+    expect(rqTable.closest(".table-wrap")).not.toBeNull();
+    expect(Array.from(rqTable.querySelectorAll("thead th")).map((th) => th.textContent)).toEqual([
+      "#",
+      "Cls",
+      "Research → Level",
+      "Lab Time",
+      "Cost",
+      "State",
+      "Reason",
+    ]);
+
+    const rows = Array.from(rqTable.querySelectorAll("tbody tr"));
+    expect(rows).toHaveLength(3);
+    expect(rows[0].classList.contains("rq-row-running")).toBe(true);
+    expect(rows[0].querySelector(".rq-state-running")?.textContent).toBe("running");
+    expect(rows[0].textContent).toContain("Urplasma extraction → Lv.1");
+    expect(rows[0].textContent).toContain("0 res");
+    expect(rows[1].classList.contains("rq-row-running")).toBe(false);
+    expect(rows[1].textContent).toContain("Diffusion engine → Lv.9");
+    expect(rows[1].textContent).toContain("M 64,000 · K 48,000 · S 16,000");
+    expect(rows[2].textContent).toContain("Mining technology → Lv.15");
+    expect(rows[2].textContent).toContain("Need Metal");
+    unmount();
+
+    // Non-running queue reports total item count
+    const dashQueuedOnly = createBaseDashboard({
+      research_queue: [
+        {
+          position: 1,
+          research_key: "r5",
+          target_id: 5,
+          research_name: "Diffusion engine",
+          target_level: 9,
+          lab_seconds: 3600,
+          cost: { pig_iron: 0, metal: 64000, kryptonite: 48000, spice: 16000 },
+          entry_class: "B",
+          state: "next",
+          reason: "Top V/h research",
+        },
+        {
+          position: 2,
+          research_key: "r4",
+          target_id: 4,
+          research_name: "Rocket engine",
+          target_level: 8,
+          lab_seconds: 1800,
+          cost: { pig_iron: 20000, metal: 10000, kryptonite: 0, spice: 0 },
+          entry_class: "A",
+          state: "blocked",
+          reason: "Unlock prerequisite",
+        },
+      ],
+    });
+    const queuedView = render(
+      <SeededConsole page="dashboard" dashboard={dashQueuedOnly}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await openTelemetryModal(queuedView.container);
+    const queuedHead = queuedView.container.querySelector("#dash-telemetry-research-queue .dash-telemetry-section-head");
+    expect(queuedHead?.textContent).toContain("2 items");
+    queuedView.unmount();
+
+    // Empty state when research_queue is empty or missing
+    const dashEmptyQueue = createBaseDashboard({ research_queue: [] });
+    const emptyView = render(
+      <SeededConsole page="dashboard" dashboard={dashEmptyQueue}>
+        <DashboardView />
+      </SeededConsole>
+    );
+    await openTelemetryModal(emptyView.container);
+    const emptySection = emptyView.container.querySelector("#dash-telemetry-research-queue") as HTMLElement;
+    expect(emptySection.textContent).toContain("RESEARCH QUEUE");
+    expect(emptySection.textContent).toContain("0 items");
+    expect(emptySection.textContent).toContain("No research queue items planned yet.");
+    expect(emptySection.querySelector("#dash-telemetry-research-queue-table")).toBeNull();
+  });
 });

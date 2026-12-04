@@ -21,6 +21,7 @@ from backend.session.executor._missions_quick_spy import (
     _prepare_planet_for_quick_spy,
     _read_current_hauptframe,
 )
+from backend.session.executor._planet_state import skip_menu_overlay_scope
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 from backend.session.executor._types import ExecutionResult, call_with_interactive_priority, safe_str
 
@@ -224,10 +225,12 @@ def _finalize_event_flight_result(
     if ev_res.get("started"):
         ctx.executed_timestamps.append(ctx.clock())
         updated = call_with_interactive_priority(client.read_planets_overview, refresh=False)
+        with skip_menu_overlay_scope(True):
+            merged_state = build_updated_state_fn(client, state, action, updated, is_fleet=True)
         updated_state = _build_event_flight_updated_state(
             state,
             action,
-            build_updated_state_fn(client, state, action, updated, is_fleet=True),
+            merged_state,
             ev_res,
             t_gal=t_gal,
             t_sys=t_sys,

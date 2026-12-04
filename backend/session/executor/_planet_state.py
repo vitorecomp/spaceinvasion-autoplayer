@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import contextlib
+from contextvars import ContextVar
 from dataclasses import replace
 import time
 from typing import Protocol, cast
@@ -210,22 +211,39 @@ def navigate_settings_with_fallback(client: BrowserClientLike) -> str:
         return html if isinstance(html, str) else ""
 
 
+_SKIP_MENU_OVERLAY: ContextVar[bool] = ContextVar("si_skip_menu_overlay", default=False)
+
+
+@contextlib.contextmanager
+def skip_menu_overlay_scope(enabled: bool = True) -> Iterator[None]:
+    """Temporarily enable or disable skipping `F_Navi` menu overlay reads in this context."""
+    tok = _SKIP_MENU_OVERLAY.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _SKIP_MENU_OVERLAY.reset(tok)
+
+
 def _read_menu_status_overlay(
     client: BrowserClientLike,
     prev_state: GameState | None,
+    *,
+    skip_menu_overlay: bool = False,
 ) -> tuple[dict[str, int], int | None, int | None]:
     unread: dict[str, int] = dict(prev_state.unread_messages) if prev_state is not None else {}
-    account_points = prev_state.account_points if prev_state is not None else None
-    account_rank = prev_state.account_rank if prev_state is not None else None
+    pts = prev_state.account_points if prev_state is not None else None
+    rank = prev_state.account_rank if prev_state is not None else None
+    if skip_menu_overlay or is_p0_escape_fast_active() or _SKIP_MENU_OVERLAY.get():
+        return unread, pts, rank
     with contextlib.suppress(AttributeError, *SELENIUM_NAV_ERRORS):
         menu_res = cast(HasReadMenuStatus, client).read_menu_status()
         if isinstance(menu_res, tuple) and len(menu_res) == 3 and isinstance(menu_res[0], dict):
             unread = dict(menu_res[0])
             if menu_res[1] is not None:
-                account_points = menu_res[1]
+                pts = menu_res[1]
             if menu_res[2] is not None:
-                account_rank = menu_res[2]
-    return unread, account_points, account_rank
+                rank = menu_res[2]
+    return unread, pts, rank
 
 
 def _resolve_active_planet_id(
@@ -262,19 +280,6 @@ def _apply_economy_rates_cache(
             planets[i] = replace(planet, economy_rates=dict(rates))
 
 
-def _resolve_menu_overlay_for_update(
-    client: BrowserClientLike,
-    prev_state: GameState | None,
-) -> tuple[dict[str, int], int | None, int | None]:
-    if is_p0_escape_fast_active():
-        return (
-            dict(prev_state.unread_messages) if prev_state is not None else {},
-            prev_state.account_points if prev_state is not None else None,
-            prev_state.account_rank if prev_state is not None else None,
-        )
-    return _read_menu_status_overlay(client, prev_state)
-
-
 def build_updated_state_impl(
     ctx: ExecutorContext,
     last_economy_rates: Mapping[int, dict[str, int]],
@@ -289,14 +294,16 @@ def build_updated_state_impl(
     include_buildings: bool = False,
     include_research: bool = False,
     include_shipyard: bool = False,
+    skip_menu_overlay: bool = False,
 ) -> GameState | None:
     """Merge refreshed overview with current page offers, queues, menu status, and cached rates."""
     if not isinstance(updated_overview, GameState):
         return None
     planets = list(updated_overview.planets)
     planet_ids = {p.planet_id for p in planets}
-    unread, account_points, account_rank = _resolve_menu_overlay_for_update(client, prev_state)
-
+    unread, account_points, account_rank = _read_menu_status_overlay(
+        client, prev_state, skip_menu_overlay=skip_menu_overlay
+    )
     tutorial = prev_state.tutorial if prev_state is not None else None
     speedup = prev_state.speedup_factor if prev_state is not None else None
     speed_bonus = prev_state.speed_bonus if prev_state is not None else None
@@ -304,36 +311,23 @@ def build_updated_state_impl(
     merged_queues = list(prev_state.active_queues) if prev_state is not None else []
     alerts = prev_state.fleet_alerts if prev_state is not None else ()
     research_offers = prev_state.research_offers if prev_state is not None else ()
-
     parsed_pid: int | None = None
     eff_now = time.time()
-    is_valid_home = bool(is_home and page_html)
-    if is_valid_home:
+    if is_home and page_html:
         home_orig = home_origin_coords(page_html, planets, fallback_planet_id=extract_selected_planet_id(page_html))
         home_pid, h_speedup, h_newbie, h_queues, h_alerts = parse_home_metadata(
-            page_html,
-            origin_coords=home_orig,
-            now_ts=eff_now,
+            page_html, origin_coords=home_orig, now_ts=eff_now
         )
         parsed_pid = home_pid
-        if h_speedup is not None:
-            speedup = h_speedup
+        speedup = h_speedup if h_speedup is not None else speedup
         h_speed_bonus = parse_speed_bonus(page_html)
-        if h_speed_bonus is not None:
-            speed_bonus = h_speed_bonus
-        newbie = bool(h_newbie)
-        merged_queues = list(h_queues)
-        alerts = h_alerts
+        speed_bonus = h_speed_bonus if h_speed_bonus is not None else speed_bonus
+        newbie, merged_queues, alerts = bool(h_newbie), list(h_queues), h_alerts
         tutorial = parse_tutorial_from_home(page_html)
     else:
         from backend.core.hostile_alerts import merge_hostile_attack_alerts
 
-        alerts = merge_hostile_attack_alerts(
-            (),
-            prev_state.fleet_alerts if prev_state is not None else (),
-            fetched_home=False,
-            now_ts=eff_now,
-        )
+        alerts = merge_hostile_attack_alerts((), alerts, fetched_home=False, now_ts=eff_now)
         if not is_fleet and page_html:
             parsed_pid = extract_selected_planet_id(page_html)
 
