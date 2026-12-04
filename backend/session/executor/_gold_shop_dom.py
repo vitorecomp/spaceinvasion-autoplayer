@@ -109,9 +109,26 @@ def find_buy_pack_continue(driver: WebDriverLike, *, idx: int, cost: int) -> Web
     return None
 
 
+def format_gold_deduction_error(
+    expected: int,
+    actual: int | None,
+    excerpt: str,
+    *,
+    fallback_html: str = "",
+) -> str:
+    """Format Gold deduction mismatch error with a compact redacted page excerpt hint if present."""
+    base = f"Gold deduction failed: expected {expected}, got {actual}."
+    raw_hint = str(excerpt or "").strip()
+    if not raw_hint and fallback_html:
+        raw_hint = re.sub(r"<[^>]+>", " ", fallback_html)
+    hint = redact_text(" ".join(raw_hint.split()))[:200]
+    return f"{base} Page hint: {hint}" if hint else base
+
+
 __all__ = [
     "find_buy_pack_continue",
     "find_buy_pack_reveal_trigger",
+    "format_gold_deduction_error",
     "is_buy_pack_reveal_trigger",
     "is_forbidden_ctrl_text",
     "is_safe_ctrl",

@@ -7,7 +7,8 @@ import json
 import logging
 from typing import NoReturn
 
-from selenium.common.exceptions import NoSuchElementException
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, WebDriverException
+from selenium.webdriver.common.by import By
 
 from backend.core.page_timing import dom_ipc_scope
 from backend.core.redaction import redact_text
@@ -31,7 +32,45 @@ _PLANETS_READY_MAX_WAIT_SECONDS: float = 0.8
 _PLANETS_READY_POLL_SECONDS: float = 0.05
 _PORTAL_REDIRECT_MSG = "Browser redirected to BitMeUp portal/login while reading planets overview."
 
-type ContainerReadResult = tuple[str, NoSuchElementException | None, str]
+_READ_JSON_CONTAINER_JS: str = (
+    "var e = document.getElementById('json-container'); return e ? String(e.textContent || '') : null;"
+)
+
+type ContainerReadError = NoSuchElementException | StaleElementReferenceException
+type ContainerReadResult = tuple[str, ContainerReadError | None, str]
+
+
+def _safe_page_source(state: ClientSessionState) -> str:
+    try:
+        return str(state.driver.page_source or "")
+    except SELENIUM_NAV_ERRORS:
+        return ""
+
+
+def read_json_container_locked(state: ClientSessionState) -> ContainerReadResult:
+    """Read `#json-container` atomically via JS on real Selenium drivers, else via WebElement with stale guard."""
+    if is_real_selenium_driver(state.driver):
+        try:
+            raw = state.driver.execute_script(_READ_JSON_CONTAINER_JS)
+        except (NoSuchElementException, StaleElementReferenceException) as exc:
+            return "", exc, _safe_page_source(state)
+        except WebDriverException as exc:
+            low = str(exc or "").lower()
+            if "execution context" in low or "cannot find context" in low:
+                return "", StaleElementReferenceException(str(exc)), _safe_page_source(state)
+            raise
+        if isinstance(raw, str) and raw:
+            state.dom_healthy_epoch += 1
+            return raw, None, ""
+        if raw is None:
+            return "", NoSuchElementException("missing #json-container in F_planets"), _safe_page_source(state)
+    try:
+        jc = state.driver.find_element(By.ID, "json-container")
+        json_text = str(jc.get_attribute("textContent") or "")
+        state.dom_healthy_epoch += 1
+        return json_text, None, ""
+    except (NoSuchElementException, StaleElementReferenceException) as exc:
+        return "", exc, _safe_page_source(state)
 
 
 def _settle_planets_frame_for_retry(state: ClientSessionState, frames: FrameNavigator) -> None:
@@ -83,7 +122,7 @@ def _raise_redacted_parse_error(exc: ValueError) -> NoReturn:
 
 
 def raise_missing_planets_container(
-    guards: PageGuardChecker, missing_exc: NoSuchElementException, missing_html: str
+    guards: PageGuardChecker, missing_exc: ContainerReadError, missing_html: str
 ) -> NoReturn:
     """Run anti-bot and portal-redirect checks before raising session expiry on missing `#json-container`."""
     guards.check_page_guards(missing_html)
@@ -91,6 +130,41 @@ def raise_missing_planets_container(
     raise SpaceInvasionAuthError(
         "SpaceInvasion session expired (missing #json-container in F_planets)."
     ) from missing_exc
+
+
+def recover_missing_planets_container(
+    state: ClientSessionState,
+    frames: FrameNavigator,
+    guards: PageGuardChecker,
+    *,
+    missing_exc: ContainerReadError,
+    missing_html: str,
+    reread_container_fn: Callable[[], ContainerReadResult],
+    reload_frame_fn: Callable[[], str | None],
+) -> tuple[str, bool]:
+    """Recover transient mid-reload missing/stale `#json-container` on `refresh=False` without swallowing guards."""
+    _ = missing_exc
+    guards.check_page_guards(missing_html)
+    guards.check_portal_redirect(missing_html, context_msg=_PORTAL_REDIRECT_MSG)
+
+    _settle_planets_frame_for_retry(state, frames)
+    jtxt1, m_exc1, m_html1 = reread_container_fn()
+    if m_exc1 is None:
+        _LOGGER.info("Recovered missing/stale #json-container in F_planets after brief settle re-read.")
+        return jtxt1, False
+
+    guards.check_page_guards(m_html1)
+    guards.check_portal_redirect(m_html1, context_msg=_PORTAL_REDIRECT_MSG)
+
+    mark_tracked_frame(state, None)
+    jtxt2, m_exc2, m_html2 = load_reloaded_planets_json(
+        state, reload_frame_fn=reload_frame_fn, reread_container_fn=reread_container_fn
+    )
+    if m_exc2 is None:
+        _LOGGER.warning("Recovered missing/stale #json-container in F_planets after fallback F_planets reload.")
+        return jtxt2, True
+
+    raise_missing_planets_container(guards, m_exc2, m_html2 or missing_html)
 
 
 def load_reloaded_planets_json(
@@ -168,8 +242,11 @@ def parse_planets_overview_with_retry(
 
 
 __all__ = [
+    "ContainerReadError",
     "ContainerReadResult",
     "load_reloaded_planets_json",
     "parse_planets_overview_with_retry",
     "raise_missing_planets_container",
+    "read_json_container_locked",
+    "recover_missing_planets_container",
 ]
