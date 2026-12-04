@@ -15,6 +15,15 @@ from backend.db.dsn import (
     resolve_database_config,
 )
 from backend.db.session import DEFAULT_MAX_OVERFLOW, DEFAULT_POOL_SIZE
+from backend.runtime.bridge._context_locks import (
+    DEFAULT_EXECUTOR_ACTION_DELAY_RANGE as DEFAULT_EXECUTOR_ACTION_DELAY_RANGE,
+)
+from backend.runtime.bridge._context_locks import (
+    resolve_executor_action_delay_range as resolve_executor_action_delay_range,
+)
+from backend.runtime.bridge._context_locks import (
+    sync_executor_action_delay_range as sync_executor_action_delay_range,
+)
 from backend.runtime.bridge._db_gateway import RuntimeDatabaseGateway
 from backend.runtime.bridge._helpers import REPO_ROOT_DIR, safe_hourly_budget, safe_limiter_wait
 from backend.runtime.postgres_ctl import (
@@ -325,12 +334,14 @@ def build_action_executors(
     """Construct paired live and dry-run `ActionExecutor` instances."""
     enforce_hourly = max_actions_per_hour_override is not None
     budget = resolve_executor_hourly_budget(cfg, max_actions_per_hour_override=max_actions_per_hour_override)
+    delay_range = resolve_executor_action_delay_range(cfg)
 
     def _make(dry: bool) -> ActionExecutor:
         return ActionExecutor(
             dry_run=dry,
             max_actions_per_hour=budget,
             enforce_hourly_cap=enforce_hourly,
+            action_delay_range=delay_range,
             allow_fleetsave=cfg.allow_fleetsave,
             allow_raids=cfg.allow_raids,
             allow_colonize=cfg.allow_colonize,

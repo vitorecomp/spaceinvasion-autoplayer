@@ -62,7 +62,8 @@ def submit_tutorial_complete_dom(
                 if not tut_div.is_displayed():
                     try:
                         safe_click(client, client.driver.find_element(By.ID, "tutorial.show"))
-                        timed_deliberate_sleep(ctx.sleeper, 0.3, clock_fn=ctx.clock)
+                        if ctx.action_delay_range != (0.0, 0.0):
+                            timed_deliberate_sleep(ctx.sleeper, 0.3, clock_fn=ctx.clock)
                     except (NoSuchElementException, ElementNotInteractableException, WebDriverException):
                         client.driver.execute_script("arguments[0].style.display='block';", tut_div)
 

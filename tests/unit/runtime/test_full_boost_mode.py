@@ -405,6 +405,8 @@ def test_update_config_immediate_propagation_persistence_and_restore(pg_dsn: str
     try:
         assert bridge.ctx.page_limiter.max_views_per_minute == 24
         assert bridge.ctx.live_executor.max_actions_per_hour == 60
+        assert bridge.ctx.live_executor.action_delay_range == (0.4, 0.9)
+        assert bridge.ctx.dry_executor.action_delay_range == (0.4, 0.9)
         bridge.ctx.page_limiter.activate_resume_ramp(duration_seconds=300.0)
         bridge.ctx.sweep_wake_event.clear()
 
@@ -415,12 +417,16 @@ def test_update_config_immediate_propagation_persistence_and_restore(pg_dsn: str
         assert bridge.ctx.page_limiter.min_delay_range == (0.0, 0.0)
         assert bridge.ctx.page_limiter.resume_ramp_remaining() == 0.0
         assert bridge.ctx.live_executor.max_actions_per_hour == 100_000
+        assert bridge.ctx.live_executor.action_delay_range == (0.0, 0.0)
+        assert bridge.ctx.dry_executor.action_delay_range == (0.0, 0.0)
         assert bridge.ctx.sweep_wake_event.is_set() is True
         assert load_strategy_config(tmp_path / "strategy.json").full_boost_enabled is True
 
         # Apply profile must preserve full_boost_enabled=True
         prof_resp = bridge.handle_command({"command": "apply_profile", "profile": "safe"})
         assert prof_resp["config"]["full_boost_enabled"] is True
+        assert bridge.ctx.live_executor.action_delay_range == (0.0, 0.0)
+        assert bridge.ctx.dry_executor.action_delay_range == (0.0, 0.0)
 
         # Turn OFF restores normal pacing & hourly cap
         off_resp = bridge.handle_command({"command": "update_config", "config": {"full_boost_enabled": False}})
@@ -428,6 +434,8 @@ def test_update_config_immediate_propagation_persistence_and_restore(pg_dsn: str
         assert bridge.ctx.page_limiter.max_views_per_minute == 24
         assert bridge.ctx.page_limiter.min_delay_range == (0.9, 1.8)
         assert bridge.ctx.live_executor.max_actions_per_hour == 60
+        assert bridge.ctx.live_executor.action_delay_range == (0.4, 0.9)
+        assert bridge.ctx.dry_executor.action_delay_range == (0.4, 0.9)
     finally:
         bridge.close()
 
@@ -442,7 +450,7 @@ def test_commander_cadence_streak_max_actions_and_inbox_sweep_in_full_boost() ->
     )
     cfg_off = StrategyConfig(full_boost_enabled=False, action_batch_interval_seconds=120, tick_build_streak_max=2)
 
-    assert resolve_wake_bounds(cfg_on, has_cli_interval=False, cli_interval_s=0.0) == (5.0, 30.0)
+    assert resolve_wake_bounds(cfg_on, has_cli_interval=False, cli_interval_s=0.0) == (1.0, 30.0)
     assert resolve_wake_bounds(cfg_on, has_cli_interval=True, cli_interval_s=45.0) == (45.0, 900.0)
     assert resolve_wake_bounds(cfg_off, has_cli_interval=False, cli_interval_s=0.0) == (120.0, 900.0)
 
@@ -517,7 +525,7 @@ def test_commander_cadence_streak_max_actions_and_inbox_sweep_in_full_boost() ->
     assert rc == 0
     assert captured["max_actions"] == 25
     assert captured["quiet_hours_active"] is False
-    assert captured["eff_min_interval_s"] == 5.0
+    assert captured["eff_min_interval_s"] == 1.0
     assert captured["eff_max_idle_s"] == 30.0
 
 
@@ -564,6 +572,8 @@ def test_full_boost_persists_cleared_ramp_across_reload_and_avoids_cold_boot_cau
         assert bridge2.ctx.page_limiter.stats()["cautious_startup"] is False
         assert bridge2.ctx.page_limiter.rate_limit_remaining() > 0.0
         assert bridge2.ctx.live_executor.max_actions_per_hour == 100_000
+        assert bridge2.ctx.live_executor.action_delay_range == (0.0, 0.0)
+        assert bridge2.ctx.dry_executor.action_delay_range == (0.0, 0.0)
 
         # 3. Stale/cold DB payload & legacy persisted resume ramp must NOT re-arm cautious/ramp when boosted
         now_wall = 1_800_000_000.0
