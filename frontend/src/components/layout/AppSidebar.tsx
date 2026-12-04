@@ -1,23 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React from "react";
 import {
   feedbackKindForError,
-  safeFiniteNumber } from "../../api/httpClient";
-import { useActivePage,
+  safeFiniteNumber,
+} from "../../api/httpClient";
+import {
+  useActivePage,
   useApiStatus,
-  useAtkData,
-  useColonyData,
   useConsoleActions,
   useDashboard,
-  useEspData,
-  useNowEpochSec,
-  useRecData,
-  useSectorsData,
-  useShipLogData,
   useUiPrefs,
 } from "../../store";
-import { deriveSpecialEventsForDashboard } from "../../features/dashboard/dashboardDerivations";
-import { countActiveEvents } from "../../features/events/eventsHelpers";
-import { isOngoingFleetFlight } from "../../features/operations/planActions";
 import { PageKey } from "../../types/api";
 import { FeedbackBanner } from "./FeedbackBanner";
 import { resolveApiPortLabel, resolveNovncPortLabel } from "../../utils/instanceMeta";
@@ -26,14 +18,6 @@ export const AppSidebar: React.FC = () => {
   const dashboard = useDashboard();
   const activePage = useActivePage();
   const uiPrefs = useUiPrefs();
-  const nowEpochSec = useNowEpochSec();
-  const [specialEventsExpanded, setSpecialEventsExpanded] = useState(false);
-  const sectorsData = useSectorsData();
-  const espData = useEspData();
-  const colonyData = useColonyData();
-  const atkData = useAtkData();
-  const shipLogData = useShipLogData();
-  const recData = useRecData();
   const { apiOnline, reconnectAttempts } = useApiStatus();
   const {
     setActivePage,
@@ -85,72 +69,6 @@ export const AppSidebar: React.FC = () => {
   const botCtrl = dashboard?.bot_control || {};
   const paused = Boolean(botCtrl.paused);
 
-  const cfgMode = String(
-    dashboard?.config?.planner_mode ||
-      dashboard?.planner_mode ||
-      dashboard?.effective_planner_mode ||
-      "priority"
-  ).toLowerCase();
-  const isAiPlanner = cfgMode === "ai_planner" || cfgMode === "ga_nn";
-
-  const counts = dashboard?.db_summary?.counts || {};
-  const secCnt = Math.max(
-    0,
-    Math.round(
-      safeFiniteNumber(
-        sectorsData?.summary?.total_scanned_all_galaxies ??
-          dashboard?.galaxy_sweep?.universe_explored_systems ??
-          dashboard?.galaxy_sweep?.explored_systems ??
-          counts.galaxy_scans ??
-          0,
-        0
-      ) ?? 0
-    )
-  );
-  const spyCnt = Math.max(
-    0,
-    Math.round(
-      safeFiniteNumber(
-        espData?.summary?.spied_targets ?? counts.spy_reports ?? counts.spy_targets ?? 0,
-        0
-      ) ?? 0
-    )
-  );
-  const colCnt = Math.max(
-    0,
-    Math.round(
-      safeFiniteNumber(
-        colonyData
-          ? colonyData.qualified_count ?? colonyData.probed_count ?? 0
-          : counts.galaxy_slots ?? 0,
-        0
-      ) ?? 0
-    )
-  );
-  const atkCnt = Math.max(
-    0,
-    Math.round(
-      safeFiniteNumber(atkData?.summary?.total_battles ?? counts.battle_reports ?? 0, 0) ?? 0
-    )
-  );
-  const recCnt = Math.max(
-    0,
-    Math.round(
-      safeFiniteNumber(recData?.summary?.total_runs ?? counts.recycle_reports ?? 0, 0) ?? 0
-    )
-  );
-
-  const planCount = Array.isArray(dashboard?.plan) ? dashboard!.plan!.length : 0;
-
-  const rnkCur = dashboard?.ranking?.current || {};
-  const srvRank = safeFiniteNumber(rnkCur.server_rank, null);
-  const rankBadgeTxt =
-    rnkCur.server_rank != null
-      ? srvRank !== null
-        ? `#${srvRank}`
-        : "#—"
-      : rnkCur.attack_zone?.label || "#—";
-
   const onEnsureSession = async () => {
     if (dashboard?.bot_control?.captcha_blocked || dashboard?.bot_control?.login_blocked) {
       showFeedback(
@@ -201,60 +119,22 @@ export const AppSidebar: React.FC = () => {
     }
   };
 
-  const resCount =
-    Array.isArray(dashboard?.buildings_eta?.researches) &&
-    dashboard.buildings_eta.researches.length > 0
-      ? dashboard.buildings_eta.researches.length
-      : 15;
-  const activeFlightCount = Array.isArray(gs.active_queues)
-    ? gs.active_queues.filter((q) => isOngoingFleetFlight(q)).length
-    : 0;
-  const ownedShipTotal = Array.isArray(gs.planets)
-    ? gs.planets.reduce((acc, p) => {
-        const shipsObj = p?.ships && typeof p.ships === "object" ? p.ships : {};
-        const pSum = Object.values(shipsObj).reduce<number>(
-          (s, v) => s + Math.max(0, Math.round(safeFiniteNumber(v, 0) ?? 0)),
-          0
-        );
-        return acc + pSum;
-      }, 0)
-    : 0;
-  const shpCnt =
-    shipLogData?.summary != null
-      ? Math.max(
-          0,
-          Math.round(
-            (safeFiniteNumber(shipLogData.summary.built_events, 0) ?? 0) +
-              (safeFiniteNumber(shipLogData.summary.lost_events, 0) ?? 0)
-          )
-        )
-      : ownedShipTotal;
-
-  const effNowSec =
-    nowEpochSec != null && nowEpochSec > 0 ? nowEpochSec : Math.floor(Date.now() / 1000);
-  const specialEvents = useMemo(
-    () => deriveSpecialEventsForDashboard(dashboard?.universe_status?.event_calendar, effNowSec),
-    [dashboard?.universe_status?.event_calendar, effNowSec]
-  );
-  const hasActiveSpecialEvent = specialEvents.some((ev) => ev.active);
-  const activeEventsCount = countActiveEvents(dashboard, effNowSec);
-
-  const navItems: Array<{ page: PageKey; code: string; title: string; badgeId?: string; badgeText?: string; badgeExtraCls?: string }> = [
+  const navItems: Array<{ page: PageKey; code: string; title: string }> = [
     { page: "dashboard", code: "DSH", title: "Dashboard" },
-    { page: "buildings", code: "BLD", title: "Buildings & ETAs", badgeId: "nav-bld-badge", badgeText: "21" },
-    { page: "research", code: "RES", title: "Research & ETAs", badgeId: "nav-res-badge", badgeText: String(resCount) },
-    { page: "combat", code: "CMB", title: "Fleet Build", badgeId: "nav-cmb-badge", badgeText: "1:1" },
-    { page: "fleet-control", code: "FLT", title: "Fleet Control", badgeId: "nav-flt-ctrl-badge", badgeText: String(activeFlightCount) },
-    { page: "ship-log", code: "SHP", title: "Ships Built & Lost", badgeId: "nav-shp-badge", badgeText: String(shpCnt) },
-    { page: "sectors", code: "SEC", title: "Scanned Sectors", badgeId: "nav-sec-badge", badgeText: String(secCnt) },
-    { page: "espionage", code: "SPY", title: "Espionage Intel", badgeId: "nav-spy-badge", badgeText: String(spyCnt) },
-    { page: "colonies", code: "COL", title: "Possible Colonies", badgeId: "nav-col-badge", badgeText: String(colCnt) },
-    { page: "attacks", code: "ATK", title: "Attack Results", badgeId: "nav-atk-badge", badgeText: String(atkCnt) },
-    { page: "recyclers", code: "REC", title: "Recyclers & Inbox", badgeId: "nav-rec-badge", badgeText: String(recCnt) },
-    { page: "operations", code: "OPS", title: "Operations Queue", badgeId: "nav-queue-count", badgeText: String(planCount) },
-    { page: "action-graph", code: "DAG", title: "Action Graph", badgeId: "nav-graph-badge", badgeText: isAiPlanner ? "AI" : "PRI", badgeExtraCls: isAiPlanner ? " is-ga" : "" },
-    { page: "events", code: "EVT", title: "Events Progress", badgeId: "nav-evt-badge", badgeText: String(activeEventsCount), badgeExtraCls: activeEventsCount > 0 ? " is-ga" : "" },
-    { page: "ranking", code: "RNK", title: "Ranking Evolution", badgeId: "nav-rank-badge", badgeText: rankBadgeTxt },
+    { page: "buildings", code: "BLD", title: "Buildings & ETAs" },
+    { page: "research", code: "RES", title: "Research & ETAs" },
+    { page: "combat", code: "CMB", title: "Fleet Build" },
+    { page: "fleet-control", code: "FLT", title: "Fleet Control" },
+    { page: "ship-log", code: "SHP", title: "Ships Built & Lost" },
+    { page: "sectors", code: "SEC", title: "Scanned Sectors" },
+    { page: "espionage", code: "SPY", title: "Espionage Intel" },
+    { page: "colonies", code: "COL", title: "Possible Colonies" },
+    { page: "attacks", code: "ATK", title: "Attack Results" },
+    { page: "recyclers", code: "REC", title: "Recyclers & Inbox" },
+    { page: "operations", code: "OPS", title: "Operations Queue" },
+    { page: "action-graph", code: "DAG", title: "Action Graph" },
+    { page: "events", code: "EVT", title: "Events Progress" },
+    { page: "ranking", code: "RNK", title: "Ranking Evolution" },
     { page: "config", code: "CFG", title: "Strategy Config" },
   ];
 
@@ -341,14 +221,6 @@ export const AppSidebar: React.FC = () => {
               >
                 <span className="nav-code tabular">{item.code}</span>
                 <span className="nav-title">{item.title}</span>
-                {item.badgeId ? (
-                  <span
-                    className={`nav-badge tabular${item.badgeExtraCls || ""}`}
-                    id={item.badgeId}
-                  >
-                    {item.badgeText}
-                  </span>
-                ) : null}
               </button>
             );
           })}
@@ -369,45 +241,6 @@ export const AppSidebar: React.FC = () => {
         </section>
 
         <div className="sidebar-bottom">
-          {specialEvents.length > 0 ? (
-            <button
-              type="button"
-              className={`special-events-banner sidebar-special-events${specialEventsExpanded ? " is-expanded" : ""}`}
-              id="special-events-strip"
-              aria-expanded={specialEventsExpanded ? "true" : "false"}
-              title={
-                specialEventsExpanded
-                  ? "Click to collapse special event notification"
-                  : "Click to view full special event notification"
-              }
-              onClick={() => setSpecialEventsExpanded((v) => !v)}
-            >
-              <span className="sidebar-special-events-head">
-                <span className="module-code tabular special-events-badge" id="special-events-badge">
-                  {hasActiveSpecialEvent ? "SPECIAL EVENT · ACTIVE" : "SPECIAL EVENT"}
-                </span>
-                <span className="sidebar-special-events-caret" aria-hidden="true">
-                  {specialEventsExpanded ? "▴" : "▾"}
-                </span>
-              </span>
-              <span
-                id="special-events-list"
-                className="special-events-copy tabular"
-                hidden={!specialEventsExpanded}
-              >
-                {specialEvents
-                  .map((ev) => (ev.datesLabel ? `${ev.name} (${ev.datesLabel})` : ev.name))
-                  .join(" · ")}
-              </span>
-              <span
-                className="special-events-note tabular"
-                id="special-events-note"
-                hidden={!specialEventsExpanded}
-              >
-                No bot action taken
-              </span>
-            </button>
-          ) : null}
           <FeedbackBanner />
           <div className="sidebar-foot tabular">
             <span>WIN // VIEWS</span>

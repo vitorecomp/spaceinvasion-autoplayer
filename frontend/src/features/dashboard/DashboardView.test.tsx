@@ -661,7 +661,7 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     expect(viewWithout.container.querySelector("#dash-end-date")).toBeNull();
   });
 
-  it("renders special non-rotation events banner on Dashboard and hides past or rotation-only calendars", async () => {
+  it("omits #special-events-strip from sidebar and Dashboard even when active special events exist", async () => {
     const nowSec = Math.floor(Date.now() / 1000);
     const fmtIsoOffset = (deltaDays: number) =>
       new Date((nowSec + deltaDays * 86400) * 1000).toISOString().slice(0, 10);
@@ -716,32 +716,15 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
     );
 
     await waitFor(() => {
-      expect(container.querySelector("#view-dashboard #special-events-strip")).toBeNull();
-      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLButtonElement;
-      expect(strip).not.toBeNull();
-      expect(strip.getAttribute("aria-expanded")).toBe("false");
-      expect((container.querySelector("#special-events-list") as HTMLElement).hidden).toBe(true);
-      expect((container.querySelector("#special-events-note") as HTMLElement).hidden).toBe(true);
-      expect(container.querySelector("#special-events-badge")?.textContent).toContain(
-        "SPECIAL EVENT · ACTIVE"
-      );
+      expect(container.querySelector("#app-sidebar")).not.toBeNull();
+      expect(container.querySelector("#view-dashboard")).not.toBeNull();
     });
-
-    // Clicking the compact sidebar pill reveals the full notification details
-    fireEvent.click(container.querySelector("#app-sidebar #special-events-strip")!);
-    await waitFor(() => {
-      const strip = container.querySelector("#app-sidebar #special-events-strip") as HTMLButtonElement;
-      expect(strip.getAttribute("aria-expanded")).toBe("true");
-      const listEl = container.querySelector("#special-events-list") as HTMLElement;
-      const noteEl = container.querySelector("#special-events-note") as HTMLElement;
-      expect(listEl.hidden).toBe(false);
-      expect(noteEl.hidden).toBe(false);
-      expect(listEl.textContent).toContain(
-        `Alien-Galaxy Invasion (${upcomingStart} to ${upcomingEnd})`
-      );
-      expect(listEl.textContent).not.toContain("Old Past Event");
-      expect(noteEl.textContent).toContain("No bot action taken");
-    });
+    expect(container.querySelector("#special-events-strip")).toBeNull();
+    expect(container.querySelector("#special-events-badge")).toBeNull();
+    expect(container.querySelector("#special-events-list")).toBeNull();
+    expect(container.querySelector("#special-events-note")).toBeNull();
+    expect(container.querySelector("#app-sidebar #special-events-strip")).toBeNull();
+    expect(container.querySelector("#view-dashboard #special-events-strip")).toBeNull();
     unmount();
 
     const dashRotationOnly = createBaseDashboard({
@@ -766,8 +749,10 @@ describe("DashboardView ETA rendering, Blast Furnace controls, Sim actions, queu
       </SeededConsole>
     );
     await waitFor(() => {
-      expect(rotContainer.querySelector("#special-events-strip")).toBeNull();
+      expect(rotContainer.querySelector("#app-sidebar")).not.toBeNull();
+      expect(rotContainer.querySelector("#view-dashboard")).not.toBeNull();
     });
+    expect(rotContainer.querySelector("#special-events-strip")).toBeNull();
   });
 
   it("renders #dash-space-pass-hold card inside the telemetry modal with reason, latest_claim_utc, and capacity note", async () => {
