@@ -11,7 +11,7 @@ from weakref import WeakKeyDictionary
 
 import requests
 
-from backend.core.christmas_spend_policy import resolve_active_research_remaining_seconds
+from backend.core.christmas_spend_policy import resolve_reducible_active_research_remaining_seconds
 from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_finite_float
 from backend.core.gold_shop_spend_policy import (
     AUTO_ERROR_COOLDOWN_SECONDS,
@@ -180,7 +180,7 @@ def _try_spend_gold(
     logger: logging.Logger,
 ) -> bool:
     sp_val = coerce_optional_finite_float(state.speedup_factor) if isinstance(state, _SpeedupStateProto) else None
-    rem_res = resolve_active_research_remaining_seconds(state, now_ts=eff_now)
+    rem_res = resolve_reducible_active_research_remaining_seconds(state, now_ts=eff_now)
     decision = choose_gold_market_auto_spend(
         gs,
         enabled=True,

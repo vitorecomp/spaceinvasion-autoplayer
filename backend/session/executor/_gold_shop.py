@@ -21,6 +21,7 @@ from backend.session.executor._dom import mark_frame_nav, safe_click
 from backend.session.executor._gold_shop_dom import (
     find_buy_pack_continue,
     find_buy_pack_reveal_trigger,
+    format_gold_deduction_error,
     is_forbidden_ctrl_text,
     is_safe_ctrl,
 )
@@ -362,7 +363,11 @@ def execute_buy_gold_market_offer_impl(
         raise RateLimitError("Rate limit page returned after Gold Market confirmation.", retry_after=30.0)
     after_st = parse_gold_event_shop(after_html)
     if not after_st.page_present or after_st.gold_balance != before_gold - total_cost:
-        raise RuntimeError(f"Gold deduction failed: expected {before_gold - total_cost}, got {after_st.gold_balance}.")
+        raise RuntimeError(
+            format_gold_deduction_error(
+                before_gold - total_cost, after_st.gold_balance, after_st.text_excerpt, fallback_html=after_html
+            )
+        )
     return BuyGoldOfferExecResult(
         False,
         True,

@@ -11,6 +11,8 @@ import logging
 import time
 from typing import Protocol, cast
 
+from selenium.common.exceptions import StaleElementReferenceException
+
 from backend.core import catalog
 from backend.core.coercion import coerce_int
 from backend.core.hostile_fast import is_p0_escape_fast_active
@@ -160,12 +162,14 @@ def read_overview_from_action_page(
         return read_planets_overview_safe(client, refresh=True)
     try:
         cached = read_planets_overview_safe(client, refresh=False)
-    except (json.JSONDecodeError, ValueError) as exc:
+    except (json.JSONDecodeError, ValueError, StaleElementReferenceException) as exc:
         if not isinstance(prev_state, GameState):
             raise
+        kind = "stale DOM read" if isinstance(exc, StaleElementReferenceException) else "JSON decode"
         _LOGGER.warning(
-            "Transient F_planets overview JSON decode failure after confirmed action; "
+            "Transient F_planets overview %s failure after confirmed action; "
             "falling back to prev_state + header overlay (planet_id=%s): %s",
+            kind,
             planet_id,
             redact_text(str(exc)),
         )

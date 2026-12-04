@@ -11,7 +11,7 @@ import requests
 
 from backend.core.christmas_spend_policy import (
     choose_christmas_shop_auto_spend,
-    resolve_active_research_remaining_seconds,
+    resolve_reducible_active_research_remaining_seconds,
 )
 from backend.core.coercion import coerce_optional_finite_float
 from backend.core.model import GameState, PlannedAction
@@ -162,7 +162,7 @@ def maybe_auto_spend_christmas_gifts_in_batch(
     raw_rs = state.raid_stats if isinstance(state, _RaidStatsStateProto) else None
     raw_stacking = raw_rs.get("economy_stacking_state") if isinstance(raw_rs, Mapping) else None
     stacking_state = raw_stacking if isinstance(raw_stacking, Mapping) else None
-    rem_res = resolve_active_research_remaining_seconds(state, now_ts=eff_now)
+    rem_res = resolve_reducible_active_research_remaining_seconds(state, now_ts=eff_now)
     decision = choose_christmas_shop_auto_spend(
         ch,
         enabled=enabled,
