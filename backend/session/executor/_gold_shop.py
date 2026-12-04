@@ -18,15 +18,15 @@ from backend.session.client import RateLimitError, is_server_rate_limit_html
 from backend.session.client._event_nav import open_header_bar_action_impl
 from backend.session.client._protocols import SELENIUM_NAV_ERRORS, WebDriverLike, WebElementLike
 from backend.session.executor._dom import mark_frame_nav, safe_click
+from backend.session.executor._gold_shop_dom import (
+    find_buy_pack_continue,
+    find_buy_pack_reveal_trigger,
+    is_forbidden_ctrl_text,
+    is_safe_ctrl,
+)
 from backend.session.executor._planet_state import pace_client_action
 from backend.session.executor._protocols import BrowserClientLike, ExecutorContext
 
-_FORBIDDEN_CTRL_RE = re.compile(
-    r"\b(?:urplasma|gotoshop|globalcollect|payment|checkout|eur|usd|planet\s*move|planeten[\s-]*umzug)\b|[€$£]",
-    re.IGNORECASE | re.ASCII,
-)
-_BP4_RE = re.compile(r"buy_pack\(\s*(['\"])(.*?)\1\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(['\"])([^'\"]*)\5\s*\)", re.I | re.S)
-_BP5_RE = re.compile(r"buy_pack\(\s*(\d+)\s*,\s*(['\"])(.*?)\2\s*,\s*(\d+)\s*,\s*(\d+)\s*,", re.I | re.S)
 _LOOKUP_ERRS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
 
 
@@ -76,11 +76,6 @@ class BuyGoldOfferExecResult:
     before_offer: GoldShopOffer
     before_status: GoldShopStatus
     after_status: GoldShopStatus
-
-
-def _is_safe_ctrl(el: WebElementLike) -> bool:
-    blob = " ".join(str(el.get_attribute(k) or "") for k in ("value", "onclick", "href")) + f" {el.text or ''}"
-    return bool(blob.strip()) and not _FORBIDDEN_CTRL_RE.search(blob) and bool(el.is_displayed())
 
 
 def _open_gold_shop(client: BrowserClientLike) -> tuple[str, GoldShopStatus]:
@@ -154,7 +149,7 @@ def execute_open_gold_chests_impl(
         (
             e
             for e in driver.find_elements(By.CSS_SELECTOR, css) or ()
-            if _is_safe_ctrl(e) and b_re.search(f"{e.get_attribute('onclick') or ''} {e.get_attribute('href') or ''}")
+            if is_safe_ctrl(e) and b_re.search(f"{e.get_attribute('onclick') or ''} {e.get_attribute('href') or ''}")
         ),
         None,
     )
@@ -201,27 +196,14 @@ def execute_open_gold_chests_impl(
     )
 
 
-def _find_buy_pack_continue(driver: WebDriverLike, *, idx: int, cost: int) -> WebElementLike | None:
-    for css in (
-        f'#gold-amount-{idx} input[value="continue"]',
-        f'#gold-amount-{idx} [onclick*="buy_pack"]',
-        '[onclick*="buy_pack"]',
-    ):
-        for el in driver.find_elements(By.CSS_SELECTOR, css) or ():
-            oc = str(el.get_attribute("onclick") or "")
-            m4, m5 = _BP4_RE.search(oc), _BP5_RE.search(oc)
-            ok = (
-                (int(m4.group(3)) == cost and int(m4.group(4)) == idx)
-                if m4
-                else (m5 is not None and int(m5.group(4)) == cost and int(m5.group(5)) == idx)
-            )
-            if ok and _is_safe_ctrl(el):
-                return el
-    return None
-
-
 def _reveal_amount_input(
-    client: BrowserClientLike, driver: WebDriverLike, *, idx: int, input_id: str
+    client: BrowserClientLike,
+    driver: WebDriverLike,
+    *,
+    idx: int,
+    cost: int,
+    input_id: str,
+    offer_name: str = "",
 ) -> WebElementLike:
     eff_id = input_id or f"gold-amount-{idx}-input"
 
@@ -230,7 +212,26 @@ def _reveal_amount_input(
             (e for e in driver.find_elements(By.CSS_SELECTOR, f"#{eff_id}") or () if bool(e.is_displayed())), None
         )
 
+    def _click_and_poll_visible(trg: WebElementLike) -> WebElementLike | None:
+        clicked = False
+        with contextlib.suppress(*_LOOKUP_ERRS):
+            safe_click(client, trg)
+            clicked = True
+        if not clicked:
+            return None
+        sub_dl = time.monotonic() + 1.0
+        while time.monotonic() <= sub_dl:
+            with contextlib.suppress(*_LOOKUP_ERRS):
+                if (inp := _vis()) is not None:
+                    return inp
+            time.sleep(0.05)
+        return None
+
     if (inp := _vis()) is not None:
+        return inp
+    if (
+        buy_pack_trg := find_buy_pack_reveal_trigger(driver, idx=idx, cost=cost, offer_name=offer_name)
+    ) is not None and (inp := _click_and_poll_visible(buy_pack_trg)) is not None:
         return inp
     for sel in (
         f'[onclick*="gold-amount-{idx}"]',
@@ -238,21 +239,14 @@ def _reveal_amount_input(
         f'[data-offer-idx="{idx}"]',
         f"div.nachricht:has(#gold-amount-{idx})",
     ):
-        clicked = False
+        legacy_trg: WebElementLike | None = None
         with contextlib.suppress(*_LOOKUP_ERRS):
-            if (
-                trg := next((e for e in driver.find_elements(By.CSS_SELECTOR, sel) or () if _is_safe_ctrl(e)), None)
-            ) is not None:
-                safe_click(client, trg)
-                clicked = True
-        if not clicked:
-            continue
-        sub_dl = time.monotonic() + 0.35
-        while time.monotonic() <= sub_dl:
-            with contextlib.suppress(*_LOOKUP_ERRS):
-                if (inp := _vis()) is not None:
-                    return inp
-            time.sleep(0.05)
+            legacy_trg = next(
+                (e for e in driver.find_elements(By.CSS_SELECTOR, sel) or () if is_safe_ctrl(e)),
+                None,
+            )
+        if legacy_trg is not None and (inp := _click_and_poll_visible(legacy_trg)) is not None:
+            return inp
     raise LookupError(f"Quantity popup input #{eff_id} remained hidden for idx={idx}.")
 
 
@@ -266,14 +260,14 @@ def _wait_and_verify_overlay(
                 it = next((e for e in driver.find_elements(By.CSS_SELECTOR, "#gs-ov-item") or ()), None)
                 pr = next((e for e in driver.find_elements(By.CSS_SELECTOR, "#gs-ov-price") or ()), None)
                 go = next(
-                    (e for e in driver.find_elements(By.CSS_SELECTOR, "button.gsov__go") or () if _is_safe_ctrl(e)),
+                    (e for e in driver.find_elements(By.CSS_SELECTOR, "button.gsov__go") or () if is_safe_ctrl(e)),
                     None,
                 )
                 if it is not None and pr is not None and go is not None:
                     item_txt = redact_text(" ".join(str(it.text or "").split()))
                     price_txt = redact_text(" ".join(str(pr.text or "").split()))
                     digits = re.sub(r"[^\d]", "", price_txt)
-                    safe_modal = not _FORBIDDEN_CTRL_RE.search(f"{item_txt} {price_txt}")
+                    safe_modal = not is_forbidden_ctrl_text(f"{item_txt} {price_txt}")
                     price_ok = safe_modal and bool(digits) and int(digits) == total_cost
                     item_ok = (
                         safe_modal
@@ -348,12 +342,12 @@ def execute_buy_gold_market_offer_impl(
             before_st,
             before_st,
         )
-    inp = _reveal_amount_input(client, driver, idx=idx, input_id=offer.input_id)
+    inp = _reveal_amount_input(client, driver, idx=idx, cost=offer.cost, input_id=offer.input_id, offer_name=offer.name)
     inp.clear()
     inp.send_keys(str(amount))
     if str(inp.get_attribute("value") or "").strip() != str(amount):
         raise RuntimeError(f"Failed setting Gold offer quantity input for idx={idx} to {amount}.")
-    if (cont_btn := _find_buy_pack_continue(driver, idx=idx, cost=offer.cost)) is None:
+    if (cont_btn := find_buy_pack_continue(driver, idx=idx, cost=offer.cost)) is None:
         raise LookupError(f"Visible buy_pack continue button not found inside #gold-amount-{idx}.")
     safe_click(client, cont_btn)
     go_btn, modal_item, modal_price = _wait_and_verify_overlay(driver, offer_name=offer.name, total_cost=total_cost)
