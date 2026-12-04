@@ -6,6 +6,8 @@ from collections.abc import Iterator, Mapping
 import contextlib
 from contextvars import ContextVar
 from dataclasses import replace
+import json
+import logging
 import time
 from typing import Protocol, cast
 
@@ -15,6 +17,7 @@ from backend.core.hostile_fast import is_p0_escape_fast_active
 from backend.core.model import PlannedAction, normalize_planet_type
 from backend.core.page_timing import begin_page_load, page_nav_trigger_scope, timed_deliberate_sleep
 from backend.core.planet_switch_hold import MISMATCH_CASE_SWITCH_FAILED
+from backend.core.redaction import redact_text
 from backend.parsing._header import (
     apply_action_page_offers_and_queues,
     apply_header_overlay_to_state,
@@ -45,6 +48,7 @@ def as_planned_action(action: ActionInput) -> PlannedAction:
     return action if isinstance(action, PlannedAction) else coerce_planned_action(action)
 
 
+_LOGGER = logging.getLogger(__name__)
 _SECURITY_ERR_TOKENS: tuple[str, ...] = ("captcha", "antibot", "ratelimit", "auth")
 _OPTIONAL_CALL_ERRORS: tuple[type[BaseException], ...] = (AttributeError, *SELENIUM_NAV_ERRORS)
 
@@ -154,7 +158,18 @@ def read_overview_from_action_page(
     header_res = parse_header_resources(page_html)
     if header_res is None:
         return read_planets_overview_safe(client, refresh=True)
-    cached = read_planets_overview_safe(client, refresh=False)
+    try:
+        cached = read_planets_overview_safe(client, refresh=False)
+    except (json.JSONDecodeError, ValueError) as exc:
+        if not isinstance(prev_state, GameState):
+            raise
+        _LOGGER.warning(
+            "Transient F_planets overview JSON decode failure after confirmed action; "
+            "falling back to prev_state + header overlay (planet_id=%s): %s",
+            planet_id,
+            redact_text(str(exc)),
+        )
+        cached = None
     base = cached if isinstance(cached, GameState) else prev_state
     if not isinstance(base, GameState):
         return cached
