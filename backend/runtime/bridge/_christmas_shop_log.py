@@ -17,6 +17,7 @@ from backend.runtime.bridge._christmas_state import (
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, sanitize_json_dict
 from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
+from backend.runtime.bridge._shop_purchase_counts import invalidate_shop_purchase_counts
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 
 _LOGGER = logging.getLogger(__name__)
@@ -136,6 +137,7 @@ def emit_buy_purchase_telemetry(
         details={"tier": tier, "idx": idx, "amount": amount, "total_cost": total_cost, "color": color},
         ts=eff_now,
     )
+    invalidate_shop_purchase_counts(ctx)
     if ctx.db is not None and not is_universe_mismatch_blocked(ctx):
         try:
             ctx.db.record_action(

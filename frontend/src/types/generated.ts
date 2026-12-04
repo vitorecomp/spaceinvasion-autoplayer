@@ -1716,6 +1716,9 @@ export interface EventShopOfferData {
   cost?: number;
   idx?: number;
   input_id?: string;
+  bought_count?: number;
+  bought_orders?: number;
+  bought_cost?: number;
   [key: string]: any;
 }
 
@@ -1747,6 +1750,9 @@ export interface GoldShopOfferData {
   input_id?: string;
   tier?: number;
   forbidden?: boolean;
+  bought_count?: number;
+  bought_orders?: number;
+  bought_gold?: number;
   [key: string]: any;
 }
 

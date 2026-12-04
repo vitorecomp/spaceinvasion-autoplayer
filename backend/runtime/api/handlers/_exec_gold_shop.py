@@ -32,6 +32,10 @@ from backend.runtime.bridge._helpers import (
 )
 from backend.runtime.bridge._hostile_lifecycle import resolve_bridge_now_wall
 from backend.runtime.bridge._ledgers_plan_eval import record_runtime_event
+from backend.runtime.bridge._shop_purchase_counts import (
+    get_enriched_gold_shop_status,
+    invalidate_shop_purchase_counts,
+)
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
 from backend.session.client import RateLimitError
@@ -327,8 +331,11 @@ def _finalize_buy_offer(
         ts=eff_now,
         detail=detail,
     )
+    invalidate_shop_purchase_counts(ctx)
     ctx.invalidate_dashboard_cache()
     bridge.refresh_bot_control_status_snapshot()
+    if ctx.snapshot_publisher.current() is not None:
+        bridge.publish_section_snapshot({"gold_shop": get_enriched_gold_shop_status(ctx)})
     return sanitize_json_dict(
         {
             "ok": True,

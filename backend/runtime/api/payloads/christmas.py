@@ -70,6 +70,9 @@ class EventShopOfferData:
     cost: int = field(default=0, metadata=OPT)
     idx: int = field(default=0, metadata=OPT)
     input_id: str = field(default="", metadata=OPT)
+    bought_count: int = field(default=0, metadata=OPT)
+    bought_orders: int = field(default=0, metadata=OPT)
+    bought_cost: int = field(default=0, metadata=OPT)
 
 
 @dataclass(frozen=True)

@@ -10,6 +10,8 @@ import {
   fmtCountdownOrDash,
   fmtTsWithAge,
   formatCalendarWindowText,
+  formatOfferBoughtCell,
+  formatOfferBoughtTitle,
   formatSpacePassTaskStatus,
   getEffectiveAdventCalendar,
   getEffectiveGoldShop,
@@ -42,6 +44,14 @@ export const TreasureChestsTab: React.FC<{
   const unopened = gold?.unopened_chests ?? 0;
   const batches = Array.isArray(gold?.loot_batches) ? gold!.loot_batches! : [];
   const offers = Array.isArray(gold?.offers) ? gold!.offers! : [];
+  const totalGoldBought = offers.reduce(
+    (sum, o) => sum + (isForbiddenGoldOffer(o) ? 0 : Math.max(0, o?.bought_count ?? 0)),
+    0
+  );
+  const totalGoldSpent = offers.reduce(
+    (sum, o) => sum + (isForbiddenGoldOffer(o) ? 0 : Math.max(0, o?.bought_gold ?? 0)),
+    0
+  );
   const isActive = Boolean(calEntry?.active || unopened > 0 || huntMax > 0);
 
   return (
@@ -102,7 +112,11 @@ export const TreasureChestsTab: React.FC<{
       <section className="ev-card">
         <div className="ev-card-head">
           <h3>Gold Market Offers</h3>
-          <span className="module-meta tabular">{offers.length} offer(s)</span>
+          <span className="module-meta tabular">
+            {totalGoldBought > 0
+              ? `${offers.length} offer(s) · ${fmtInt(totalGoldBought)} bought (${fmtInt(totalGoldSpent)} Gold)`
+              : `${offers.length} offer(s)`}
+          </span>
         </div>
         {offers.length === 0 ? (
           <p className="muted">No Gold Market offers cached yet. Click Inspect Gold Shop to refresh.</p>
@@ -114,6 +128,7 @@ export const TreasureChestsTab: React.FC<{
                   <th>Name</th>
                   <th className="col-right">Gold Cost</th>
                   <th className="col-right">Affordable</th>
+                  <th className="col-right">Bought</th>
                   <th>Policy</th>
                 </tr>
               </thead>
@@ -123,11 +138,20 @@ export const TreasureChestsTab: React.FC<{
                   const cost = Math.max(0, offer.cost ?? 0);
                   const affordable =
                     goldBal != null && cost > 0 ? Math.floor(goldBal / cost) : null;
+                  const bCount = forbidden ? 0 : offer.bought_count;
+                  const bOrders = forbidden ? 0 : offer.bought_orders;
+                  const bGold = forbidden ? 0 : offer.bought_gold;
                   return (
                     <tr key={`${offer.idx ?? idx}-${offer.name}`}>
                       <td>{offer.name || "—"}</td>
                       <td className="col-right">{fmtInt(cost)}</td>
                       <td className="col-right">{affordable != null ? fmtInt(affordable) : "—"}</td>
+                      <td
+                        className="col-right"
+                        title={formatOfferBoughtTitle(bCount, bOrders, bGold, "Gold", { forbidden })}
+                      >
+                        {formatOfferBoughtCell(bCount, bOrders, { forbidden })}
+                      </td>
                       <td>
                         {forbidden ? (
                           <EventsBadge label="FORBIDDEN" tone="red" />
@@ -181,6 +205,10 @@ export const ChristmasTab: React.FC<{
   const th = xmas?.treasure_hunt;
   const gc = xmas?.global_collect;
   const offers = Array.isArray(xmas?.offers) ? xmas!.offers! : [];
+  const totalXmasBought = offers.reduce(
+    (sum, o) => sum + Math.max(0, o?.bought_count ?? 0),
+    0
+  );
 
   const giftStockForColor = (tierColor: string | undefined): number | null => {
     const c = String(tierColor || "").trim().toLowerCase();
@@ -277,7 +305,11 @@ export const ChristmasTab: React.FC<{
       <section className="ev-card">
         <div className="ev-card-head">
           <h3>Christmas Shop Offers</h3>
-          <span className="module-meta tabular">{offers.length} offer(s)</span>
+          <span className="module-meta tabular">
+            {totalXmasBought > 0
+              ? `${offers.length} offer(s) · ${fmtInt(totalXmasBought)} bought`
+              : `${offers.length} offer(s)`}
+          </span>
         </div>
         {offers.length === 0 ? (
           <p className="muted">No Christmas Event Shop offers loaded yet.</p>
@@ -290,6 +322,7 @@ export const ChristmasTab: React.FC<{
                   <th>Offer</th>
                   <th className="col-right">Cost</th>
                   <th className="col-right">Affordable / Stock</th>
+                  <th className="col-right">Bought</th>
                 </tr>
               </thead>
               <tbody>
@@ -306,6 +339,7 @@ export const ChristmasTab: React.FC<{
                         : color.toLowerCase() === "blue"
                           ? "cyan"
                           : "mint";
+                  const costUnit = color ? `${color.toLowerCase()} gift(s)` : "gift(s)";
                   return (
                     <tr key={`${offer.idx ?? idx}-${offer.name}`}>
                       <td>
@@ -320,6 +354,17 @@ export const ChristmasTab: React.FC<{
                         {afford !== null && stock !== null
                           ? `${fmtInt(afford)} (${fmtInt(stock)} stock)`
                           : "—"}
+                      </td>
+                      <td
+                        className="col-right"
+                        title={formatOfferBoughtTitle(
+                          offer.bought_count,
+                          offer.bought_orders,
+                          offer.bought_cost,
+                          costUnit
+                        )}
+                      >
+                        {formatOfferBoughtCell(offer.bought_count, offer.bought_orders)}
                       </td>
                     </tr>
                   );
