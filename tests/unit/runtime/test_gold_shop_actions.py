@@ -373,16 +373,57 @@ def test_gold_shop_spend_policy_rules_and_cooldowns() -> None:
         reason="active_research_cut_4h",
     )
 
-    # 2h remaining -> falls back to TX Free Game (batch capped at 10)
+    # 2h remaining (or None) -> default hold_for_research_reduction=True BANKS Gold instead of draining to IDT
+    assert (
+        choose_gold_market_auto_spend(
+            {"gold_balance": 100, "offers": offers},
+            enabled=True,
+            allow_raids=False,
+            speedup_factor=10.0,
+            active_research_remaining_seconds=2.0 * 3600.0,
+            now_ts=1000.0,
+        )
+        is None
+    )
+    assert (
+        choose_gold_market_auto_spend(
+            {"gold_balance": 100, "offers": offers},
+            enabled=True,
+            allow_raids=False,
+            speedup_factor=10.0,
+            active_research_remaining_seconds=None,
+            now_ts=1000.0,
+        )
+        is None
+    )
+
+    # Explicit hold_for_research_reduction=False OR catalog without research-cut offers -> TX Free Game fallback (cap 10)
     d2 = choose_gold_market_auto_spend(
         {"gold_balance": 100, "offers": offers},
         enabled=True,
         allow_raids=False,
         speedup_factor=10.0,
         active_research_remaining_seconds=2.0 * 3600.0,
+        hold_for_research_reduction=False,
         now_ts=1000.0,
     )
     assert d2 is not None and d2.idx == 3 and d2.amount == 10 and d2.category == "transmitter_free_game"
+
+    d2_no_res_offer = choose_gold_market_auto_spend(
+        {"gold_balance": 100, "offers": offers[1:]},
+        enabled=True,
+        allow_raids=False,
+        speedup_factor=10.0,
+        active_research_remaining_seconds=None,
+        hold_for_research_reduction=True,
+        now_ts=1000.0,
+    )
+    assert (
+        d2_no_res_offer is not None
+        and d2_no_res_offer.idx == 3
+        and d2_no_res_offer.amount == 10
+        and d2_no_res_offer.category == "transmitter_free_game"
+    )
 
     # Never 2x produktion even when no research/TX exists
     assert (

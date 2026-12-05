@@ -144,10 +144,11 @@ def choose_gold_market_auto_spend(
     allow_raids: bool = False,
     speedup_factor: float | None = None,
     active_research_remaining_seconds: float | None = None,
+    hold_for_research_reduction: bool = True,
     now_ts: float | None = None,
     cooldown_seconds: float = AUTO_SPEND_COOLDOWN_SECONDS,
 ) -> GoldMarketSpendDecision | None:
-    """Choose EV-optimal Gold Market spend (`4h research cut` -> `Int. Transmitter Free Game`), or `None`."""
+    """Choose EV-optimal Gold Market spend (`4h research cut`, or hold when research cuts exist; optional IDT fallback)."""
     del allow_raids, speedup_factor
     if not enabled or not isinstance(gold_shop_state, Mapping):
         return None
@@ -170,6 +171,7 @@ def choose_gold_market_auto_spend(
     if not offers:
         return None
 
+    has_research_cut_offer = any(o.kind == "research_cut" and o.cut_hours > 0 for o in offers)
     rem_s = coerce_finite_float(active_research_remaining_seconds, 0.0)
     for o in offers:
         if o.kind != "research_cut" or o.cut_hours <= 0:
@@ -189,6 +191,9 @@ def choose_gold_market_auto_spend(
                 category="research_reduction",
                 reason=f"active_research_cut_{o.cut_hours}h",
             )
+
+    if hold_for_research_reduction and has_research_cut_offer:
+        return None
 
     for o in offers:
         if o.kind != "transmitter":
