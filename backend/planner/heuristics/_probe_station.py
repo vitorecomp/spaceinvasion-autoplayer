@@ -10,7 +10,7 @@ from backend.combat.flight import estimate_fleet_flight_seconds, normalize_coord
 from backend.combat.slot_yardstick import SlotYardstickSnapshot
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.config import StrategyConfig
-from backend.core.coords import extract_coords_from_text
+from backend.core.coords import extract_coords_from_text, extract_coords_parts
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.hub_drain import PROBE_STATION_TAG
 from backend.core.model import GameState, PlanetState, PlannedAction, is_in_flight_fleet_job, is_undersized_fresh_colony
@@ -30,7 +30,7 @@ PROBE_STATION_SEED_TARGET: int = 20
 PROBE_STATION_MAX_COLONIES: int = 3
 _MIN_FREE_SLOTS: int = 2
 _MAX_DEPLOYS_PER_TICK: int = 2
-_S10_STATION_RE = re.compile(r"\b(\d{1,9})\s*(?:x\s*s10|Espionage\s+probes?)\b", re.IGNORECASE | re.ASCII)
+_S10_STATION_RE = re.compile(r"\b(\d{1,9})\s*(?:x\s*)?(?:s10|(?:Espionage|Spy)\s+probes?)\b", re.IGNORECASE | re.ASCII)
 
 
 def _inbound_station_s10_by_coords(state: GameState) -> dict[str, int]:
@@ -53,6 +53,29 @@ def _inbound_station_s10_by_coords(state: GameState) -> dict[str, int]:
     return out
 
 
+def _is_raid_colony(planet: PlanetState) -> bool:
+    return _norm_planet_type(planet) == "raid" or "[rk]" in _safe_strategy_str(planet.name).lower()
+
+
+def _probe_covered_galaxies(
+    state: GameState,
+    donor: PlanetState,
+    inbound_map: dict[str, int],
+    locked_pids: AbstractSet[int],
+) -> set[int]:
+    covered: set[int] = set()
+    for p in state.planets or ():
+        if p.planet_id in locked_pids or _norm_planet_type(p) == "asteroid":
+            continue
+        norm_p = normalize_coords(_safe_strategy_str(p.coords))
+        if (parts := extract_coords_parts(norm_p)) is None:
+            continue
+        docked_s10 = max(0, _safe_strategy_int((p.ships or {}).get("s10", 0), 0))
+        if p.planet_id == donor.planet_id or (docked_s10 + inbound_map.get(norm_p, 0)) >= PROBE_STATION_SEED_MIN:
+            covered.add(parts[0])
+    return covered
+
+
 def _collect_probe_station_candidates(
     state: GameState,
     cfg: StrategyConfig,
@@ -64,24 +87,33 @@ def _collect_probe_station_candidates(
     yardstick: SlotYardstickSnapshot | None,
     rem_end_h: float | None,
     ref_now: float,
-) -> tuple[int, list[tuple[float, int, float, PlanetState, int]]]:
+) -> tuple[int, list[tuple[float, int, float, PlanetState, int]], list[tuple[float, int, float, PlanetState, int]]]:
     inbound_map = _inbound_station_s10_by_coords(state)
+    covered_galaxies = _probe_covered_galaxies(state, donor, inbound_map, locked_pids)
     min_fields = max(0, _safe_strategy_int(getattr(cfg, "min_colony_fields", 0), 0))
+    specs = getattr(state, "specs", None)
     already_seeded = 0
-    candidates: list[tuple[float, int, float, PlanetState, int]] = []
+    normal_cands: list[tuple[float, int, float, PlanetState, int]] = []
+    raid_cands: list[tuple[float, int, float, PlanetState, int]] = []
     for p in state.planets or ():
         if p.planet_id == donor.planet_id or p.planet_id in locked_pids:
             continue
-        if _norm_planet_type(p) in ("raid", "asteroid") or "[rk]" in _safe_strategy_str(p.name).lower():
+        if _norm_planet_type(p) == "asteroid":
             continue
-        if is_undersized_fresh_colony(p, state, min_fields):
+        is_raid = _is_raid_colony(p)
+        if not is_raid and is_undersized_fresh_colony(p, state, min_fields):
             continue
         docked = max(0, _safe_strategy_int((p.ships or {}).get("s10", 0), 0))
         norm_p = normalize_coords(_safe_strategy_str(p.coords))
         inbound = inbound_map.get(norm_p, 0)
         if docked + inbound >= PROBE_STATION_SEED_MIN:
-            already_seeded += 1
+            if not is_raid:
+                already_seeded += 1
             continue
+        if is_raid:
+            p_parts = extract_coords_parts(norm_p)
+            if p_parts is not None and p_parts[0] in covered_galaxies:
+                continue
         if (
             inbound > 0
             or p.planet_id in exclude_dest_pids
@@ -95,17 +127,24 @@ def _collect_probe_station_candidates(
         ):
             continue
         free_slots = colony_actual_free_slots(state, p, cfg, yardstick=yardstick)
-        if free_slots < _MIN_FREE_SLOTS:
+        if free_slots < (1 if is_raid else _MIN_FREE_SLOTS):
             continue
         flight_s = estimate_fleet_flight_seconds(
-            donor.coords, norm_p, {"s10": PROBE_STATION_SEED_TARGET}, researches=state.researches, round_trip=False
+            donor.coords,
+            norm_p,
+            {"s10": PROBE_STATION_SEED_TARGET},
+            researches=state.researches,
+            round_trip=False,
+            specs=specs,
         )
         if not arrives_before_end(flight_s, rem_end_h, round_trip=False):
             continue
         fsh = colony_free_slot_hours(state, p, cfg, yardstick=yardstick)
-        candidates.append((-fsh, -free_slots, flight_s, p, max(0, PROBE_STATION_SEED_TARGET - docked)))
-    candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3].planet_id))
-    return already_seeded, candidates
+        entry = (-fsh, -free_slots, flight_s, p, max(0, PROBE_STATION_SEED_TARGET - docked))
+        (raid_cands if is_raid else normal_cands).append(entry)
+    normal_cands.sort(key=lambda item: (item[0], item[1], item[2], item[3].planet_id))
+    raid_cands.sort(key=lambda item: (item[0], item[1], item[2], item[3].planet_id))
+    return already_seeded, normal_cands, raid_cands
 
 
 def plan_probe_stationing(
@@ -154,7 +193,7 @@ def plan_probe_stationing(
     if surplus < PROBE_STATION_SEED_MIN:
         return []
 
-    already_seeded, candidates = _collect_probe_station_candidates(
+    already_seeded, normal_cands, raid_cands = _collect_probe_station_candidates(
         state,
         cfg,
         donor,
@@ -165,12 +204,16 @@ def plan_probe_stationing(
         rem_end_h=rem_end_h,
         ref_now=ref_now,
     )
-    remaining = max(0, PROBE_STATION_MAX_COLONIES - already_seeded)
-    if remaining <= 0 or not candidates:
+    remaining_normal = max(0, PROBE_STATION_MAX_COLONIES - already_seeded)
+    picked = raid_cands[:_MAX_DEPLOYS_PER_TICK]
+    slots_left = _MAX_DEPLOYS_PER_TICK - len(picked)
+    if slots_left > 0 and remaining_normal > 0:
+        picked.extend(normal_cands[: min(remaining_normal, slots_left)])
+    if not picked:
         return []
     out: list[PlannedAction] = []
     with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
-        for _nfsh, _nfree, _fs, dest, need_qty in candidates[: min(remaining, _MAX_DEPLOYS_PER_TICK)]:
+        for _nfsh, _nfree, _fs, dest, need_qty in picked:
             qty = min(need_qty, surplus)
             if qty < PROBE_STATION_SEED_MIN:
                 continue

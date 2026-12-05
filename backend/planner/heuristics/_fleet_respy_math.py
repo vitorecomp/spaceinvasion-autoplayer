@@ -8,6 +8,7 @@ import math
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import ship_effective_speed
 from backend.combat.simulator import unit_combat_score
+from backend.combat.specs import fleeter_fuel_multiplier, fleeter_inactive_speed_multiplier
 from backend.core.catalog import SHIP_SLUG_BY_KEY, cap_json_int, resolve_unit, safe_finite_float, safe_int
 from backend.core.coords import extract_coords_parts, flight_distance_parts, flight_time_factor_parts
 from backend.core.escape_fuel import ESCAPE_FUEL_DISTANCE_DIVISOR
@@ -29,15 +30,20 @@ def fleet_stats_local(ships: Mapping[str, int], tbl: _RaidShipTable) -> tuple[fl
 
 
 def build_unweighted_ship_table(
-    researches: Mapping[str, object] | None, *, plunder_pct: int, safety_margin: float, allow_starbases: bool
+    researches: Mapping[str, object] | None,
+    *,
+    plunder_pct: int,
+    safety_margin: float,
+    allow_starbases: bool,
+    specs: Mapping[str, object] | None = None,
 ) -> _RaidShipTable:
-    """Precompute unweighted per-ship cargo, speed, combat power, stealth, and fuel for `researches`."""
+    """Precompute unweighted per-ship cargo, speed, combat power, stealth, and fuel for `researches` & `specs`."""
     res = researches if isinstance(researches, Mapping) else {}
     atk, shd, dfn = (max(0, safe_int(res.get(k, 0), 0)) for k in ("r8", "r9", "r10"))
     cargo, speed, sqrt_speed, power, stealth, base_fuel = {}, {}, {}, {}, {}, {}
     for key, slug in SHIP_SLUG_BY_KEY.items():
         cargo[key] = fleet_cargo_capacity({key: 1})
-        spd = ship_effective_speed(key, res)
+        spd = ship_effective_speed(key, res, specs=specs)
         speed[key], sqrt_speed[key] = spd, (math.sqrt(spd) if spd > 0.0 else _SQRT_3000)
         power[key], stealth[key] = unit_combat_score("ships", {key: 1}, atk_lvl=atk, shd_lvl=shd, def_lvl=dfn)
         info = resolve_unit("ships", slug)
@@ -55,6 +61,8 @@ def build_unweighted_ship_table(
         power=power,
         stealth=stealth,
         base_fuel=base_fuel,
+        inactive_sqrt_mult=math.sqrt(fleeter_inactive_speed_multiplier(specs)),
+        fuel_multiplier=fleeter_fuel_multiplier(specs),
     )
 
 
@@ -90,11 +98,12 @@ def estimate_fuel_parts(
     fd_div = (
         flight_distance_parts(orig_parts, dest_parts) if (orig_ok and dest_ok) else 1000.0
     ) / ESCAPE_FUEL_DISTANCE_DIVISOR
+    f_mult = tbl.fuel_multiplier
     if len(ships) == 1:
         sk, qty = next(iter(ships.items()))
         if qty <= 0 or sk == "s9" or (bf := tbl.base_fuel.get(sk, 0)) <= 0:
             return 0
-        total = float(qty) * float(bf) * fd_div
+        total = float(qty) * float(bf) * fd_div * f_mult
         return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
     v_fleet = 0.0
     for sk, qty in ships.items():
@@ -109,6 +118,7 @@ def estimate_fuel_parts(
         if qty > 0 and sk != "s9" and (bf := tbl.base_fuel.get(sk, 0)) > 0:
             eff = spd if (spd := tbl.speed.get(sk, 0.0)) > 0.0 else 1.0
             total += float(qty) * float(bf) * fd_div * (v_fleet / eff)
+    total *= f_mult
     return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
 
 

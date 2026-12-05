@@ -142,7 +142,11 @@ def _low_yield_hold_candidate(
     if tutorial_fight_pending or entry.res.is_zero():
         return None
     fuel_spice = estimate_escape_fuel_spice(
-        ships, origin_coords=origin.coords, dest_coords=entry.norm_coords, researches=state.researches
+        ships,
+        origin_coords=origin.coords,
+        dest_coords=entry.norm_coords,
+        researches=state.researches,
+        specs=getattr(state, "specs", None),
     )
     fuel_cost = (
         weighted_resource_value(Resources(spice=fuel_spice), rules.resource_weights)

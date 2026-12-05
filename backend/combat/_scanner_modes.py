@@ -8,6 +8,9 @@ import time
 from typing import Any
 
 from backend.combat._scanner_sectors import format_age_short
+from backend.combat._scanner_stage0 import (
+    select_stage0_inactive_refresh_sectors as select_stage0_inactive_refresh_sectors,
+)
 from backend.combat._scanner_walk import order_sectors_for_smooth_walk
 from backend.core.catalog import safe_finite_float
 from backend.core.coercion import coerce_int
@@ -177,6 +180,20 @@ def _collect_scanned_ts_map(
     return out
 
 
+def _resolve_anchor_galaxies(
+    home_galaxy: int,
+    owned_galaxies: Sequence[int] | None,
+    *,
+    max_galaxies: int = 14,
+) -> tuple[int, ...]:
+    anchors: list[int] = [home_galaxy]
+    for raw_g in owned_galaxies or ():
+        gi = coerce_int(raw_g, 0)
+        if 1 <= gi <= max_galaxies and gi not in anchors:
+            anchors.append(gi)
+    return tuple(anchors)
+
+
 def _build_strategic_candidate(
     skey: str,
     gal: int,
@@ -184,6 +201,7 @@ def _build_strategic_candidate(
     sec_map: Mapping[str, Any] | None,
     *,
     home_galaxy: int,
+    owned_galaxies: Sequence[int] | None = None,
     fallback_spacia: int,
     fallback_ts: float,
     min_spacia: int,
@@ -192,7 +210,9 @@ def _build_strategic_candidate(
 ) -> dict[str, Any] | None:
     if gal == home_galaxy:
         return None
-    if max_galaxy_delta is not None and abs(gal - home_galaxy) > max(0, coerce_int(max_galaxy_delta, 1)):
+    anchors = _resolve_anchor_galaxies(home_galaxy, owned_galaxies)
+    gal_dist = min(abs(gal - ag) for ag in anchors)
+    if max_galaxy_delta is not None and gal_dist > max(0, coerce_int(max_galaxy_delta, 1)):
         return None
     spacia_cnt = max(
         fallback_spacia,
@@ -213,7 +233,6 @@ def _build_strategic_candidate(
     free_cnt = (
         max(0, coerce_int(sec_map.get("free_count"), 16 - occ_cnt)) if sec_map is not None else max(0, 16 - occ_cnt)
     )
-    gal_dist = abs(gal - home_galaxy)
     score = round(spacia_cnt * (age_s / 3600.0), 2)
     return {
         "sector": skey,
@@ -246,12 +265,14 @@ def _collect_eligible_strategic_candidates(
     sc_ts_map: Mapping[str, float],
     *,
     eff_home: int,
+    owned_galaxies: Sequence[int] | None = None,
     eff_min_spacia: int,
     eff_max_g: int,
     n_sys: int,
     eff_now: float,
     max_galaxy_delta: int | None = None,
 ) -> list[dict[str, Any]]:
+    anchors = _resolve_anchor_galaxies(eff_home, owned_galaxies, max_galaxies=eff_max_g)
     eligible: list[dict[str, Any]] = []
     for raw_key in set(sectors_map.keys()) | set(rt_spacia.keys()):
         match = _GAL_SYS_RE.search(str(raw_key))
@@ -268,6 +289,7 @@ def _collect_eligible_strategic_candidates(
             sys_num,
             sec_raw if isinstance(sec_raw, Mapping) else None,
             home_galaxy=eff_home,
+            owned_galaxies=anchors,
             fallback_spacia=rt_spacia.get(skey, 0),
             fallback_ts=max(rt_ts.get(skey, 0.0), sc_ts_map.get(skey, 0.0)),
             min_spacia=eff_min_spacia,
@@ -293,6 +315,7 @@ def _collect_eligible_strategic_candidates(
 def select_strategic_spacia_sectors(
     *,
     home_galaxy: int,
+    owned_galaxies: Sequence[int] | None = None,
     sector_intel: Mapping[str, Any] | None = None,
     scanned_systems: Mapping[Any, Any] | Iterable[Any] | None = None,
     raid_targets: Sequence[Mapping[str, Any]] | None = None,
@@ -310,6 +333,7 @@ def select_strategic_spacia_sectors(
     eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
     n_sys = max(1, coerce_int(systems_per_galaxy, 400))
     eff_home = max(1, min(eff_max_g, coerce_int(home_galaxy, 1)))
+    anchors = _resolve_anchor_galaxies(eff_home, owned_galaxies, max_galaxies=eff_max_g)
     eff_budget = max(0, min(400, coerce_int(budget, 50)))
     eff_min_spacia = max(1, min(16, coerce_int(min_spacia, 2)))
     eff_min_iv = max(0.0, safe_finite_float(min_interval_seconds, 3600.0))
@@ -325,6 +349,7 @@ def select_strategic_spacia_sectors(
         rt_ts,
         _collect_scanned_ts_map(scanned_systems),
         eff_home=eff_home,
+        owned_galaxies=anchors,
         eff_min_spacia=eff_min_spacia,
         eff_max_g=eff_max_g,
         n_sys=n_sys,
@@ -351,12 +376,15 @@ def select_strategic_spacia_sectors(
         "reason",
     )
     fallback_galaxies = [
-        g for g in range(1, eff_max_g + 1) if g != eff_home and (eff_delta is None or abs(g - eff_home) <= eff_delta)
+        g
+        for g in range(1, eff_max_g + 1)
+        if g != eff_home and (eff_delta is None or min(abs(g - ag) for ag in anchors) <= eff_delta)
     ]
     return {
         "phase": "targeted_refresh",
         "scan_phase": "strategic_spacia",
         "home_galaxy": eff_home,
+        "owned_galaxies": list(anchors),
         "galaxies": list(dict.fromkeys(int(it["galaxy"]) for it in selected)) or fallback_galaxies,
         "eligible_count": len(eligible),
         "due_count": len(due),
@@ -368,133 +396,4 @@ def select_strategic_spacia_sectors(
     }
 
 
-def _collect_stage0_systems_from_raid_targets(
-    raid_targets: Sequence[Mapping[str, Any]] | None,
-    *,
-    home_galaxy: int,
-    n_sys: int,
-) -> list[dict[str, Any]]:
-    by_sys: dict[int, dict[str, Any]] = {}
-    for row in raid_targets or ():
-        if not isinstance(row, Mapping):
-            continue
-        if bool(row.get("is_spacia")) or bool(row.get("is_own_planet")):
-            continue
-        col = str(row.get("status_color") or "").strip().lower()
-        is_inact = bool(row.get("is_inactive")) or col == "yellow"
-        if not is_inact or (col and col != "yellow"):
-            continue
-        raw_c = str(row.get("coords") or row.get("target_coords") or "")
-        match = _GAL_SYS_RE.search(raw_c)
-        if not match:
-            continue
-        gal, sys_num = coerce_int(match.group(1), 0), coerce_int(match.group(2), 0)
-        if gal != home_galaxy or not (1 <= sys_num <= n_sys):
-            continue
-        ts_v = safe_finite_float(row.get("last_scanned_ts"), 0.0)
-        bucket = by_sys.get(sys_num)
-        if bucket is None:
-            by_sys[sys_num] = {
-                "galaxy": home_galaxy,
-                "system": sys_num,
-                "sector": f"{home_galaxy:02d}:{sys_num:03d}",
-                "last_scanned_ts": ts_v,
-                "inactive_count": 1,
-            }
-        else:
-            bucket["last_scanned_ts"] = max(float(bucket["last_scanned_ts"]), ts_v)
-            bucket["inactive_count"] = int(bucket["inactive_count"]) + 1
-    return [by_sys[s] for s in sorted(by_sys)]
-
-
-def select_stage0_inactive_refresh_sectors(
-    *,
-    home_galaxy: int,
-    stage0_systems: Sequence[Mapping[str, Any]] | None = None,
-    scanned_systems: Mapping[Any, Any] | Iterable[Any] | None = None,
-    raid_targets: Sequence[Mapping[str, Any]] | None = None,
-    budget: int = 42,
-    min_interval_seconds: float = 12.0 * 3600.0,
-    current_cursor: tuple[int, int] | None = None,
-    smooth_walk: bool = True,
-    max_galaxies: int = 14,
-    systems_per_galaxy: int = 400,
-    now_ts: float | None = None,
-) -> dict[str, Any]:
-    """Select ONLY known home-galaxy yellow inactive systems due for targeted Stage-0 refresh (no blind sweeps)."""
-    eff_max_g = max(1, min(14, coerce_int(max_galaxies, 14)))
-    n_sys = max(1, coerce_int(systems_per_galaxy, 400))
-    eff_home = max(1, min(eff_max_g, coerce_int(home_galaxy, 1)))
-    eff_budget = max(0, min(400, coerce_int(budget, 42)))
-    eff_min_iv = max(60.0, safe_finite_float(min_interval_seconds, 12.0 * 3600.0))
-    eff_now = safe_finite_float(now_ts, 0.0) or time.time()
-    sc_ts_map = _collect_scanned_ts_map(scanned_systems)
-
-    raw_list: Sequence[Mapping[str, Any]] = (
-        stage0_systems
-        if stage0_systems is not None
-        else _collect_stage0_systems_from_raid_targets(raid_targets, home_galaxy=eff_home, n_sys=n_sys)
-    )
-    by_sys: dict[int, dict[str, Any]] = {}
-    for row in raw_list:
-        if not isinstance(row, Mapping):
-            continue
-        gal = coerce_int(row.get("galaxy"), eff_home)
-        sys_num = coerce_int(row.get("system"), 0)
-        if gal != eff_home or not (1 <= sys_num <= n_sys):
-            continue
-        skey = f"{eff_home:02d}:{sys_num:03d}"
-        last_ts = max(safe_finite_float(row.get("last_scanned_ts"), 0.0), sc_ts_map.get(skey, 0.0))
-        age_s = max(0.0, eff_now - last_ts) if last_ts > 0.0 else eff_min_iv * 2.0
-        cnt = max(1, coerce_int(row.get("inactive_count"), 1))
-        prev = by_sys.get(sys_num)
-        if prev is not None:
-            cnt = max(cnt, int(prev["inactive_count"]))
-            age_s = max(age_s, float(prev["age_seconds"]))
-        by_sys[sys_num] = {
-            "sector": skey,
-            "galaxy": eff_home,
-            "system": sys_num,
-            "phase": "targeted_refresh",
-            "inactive_count": cnt,
-            "age_seconds": round(age_s, 1),
-            "score": round(float(cnt) * (age_s / 3600.0), 2),
-            "distance": 0,
-            "direct_raid_count": cnt,
-            "owner_affinity_raid_count": 0,
-            "reason": f"Stage-0 G{eff_home} inactive x{cnt}, age {format_age_short(age_s)}",
-        }
-    eligible = sorted(
-        by_sys.values(),
-        key=lambda it: (-int(it["inactive_count"]), -float(it["age_seconds"]), int(it["system"])),
-    )
-    due = [it for it in eligible if float(it["age_seconds"]) >= eff_min_iv]
-    picked = due[:eff_budget] if eff_budget > 0 else []
-    if smooth_walk and len(picked) > 1:
-        selected = order_sectors_for_smooth_walk(picked, current_cursor=current_cursor, systems_per_galaxy=n_sys)
-    else:
-        selected = list(picked)
-    sample_keys = (
-        "sector",
-        "galaxy",
-        "system",
-        "phase",
-        "score",
-        "distance",
-        "direct_raid_count",
-        "owner_affinity_raid_count",
-        "reason",
-    )
-    return {
-        "phase": "targeted_refresh",
-        "scan_phase": "inactive_stage0",
-        "home_galaxy": eff_home,
-        "galaxies": [eff_home] if selected else [],
-        "eligible_count": len(eligible),
-        "due_count": len(due),
-        "exploratory_count": 0,
-        "refresh_count": len(selected),
-        "selected_sectors": selected,
-        "eligible_sectors": eligible,
-        "sample_targets": [{k: it[k] for k in sample_keys} for it in picked[:5]],
-    }
+select_strategic_scan_targets = select_strategic_spacia_sectors

@@ -66,6 +66,8 @@ def _best_tier_fleet_fast(
     target: _TargetFastMeta,
     factor: float,
     tbl: _RaidShipTable,
+    *,
+    inact_sqrt: float = 1.0,
 ) -> tuple[dict[str, int], float, int, int]:
     full_fleet: dict[str, int] = {}
     left = target.loot
@@ -85,7 +87,7 @@ def _best_tier_fleet_fast(
             if spd > 0.0 and (slowest_spd == 0.0 or spd < slowest_spd):
                 slowest_spd = spd
                 slowest_sqrt = tbl.sqrt_speed[key]
-    seconds = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slowest_sqrt)), 2)
+    seconds = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (slowest_sqrt * inact_sqrt))), 2)
     weights = tbl.weights
     avail = target.avail
     loot = target.loot
@@ -130,8 +132,11 @@ def select_cargo_fleet_fast(
     best: dict[str, int] = {}
     best_per_second = 0.0
     best_cap = 0
+    inact_sqrt = tbl.inactive_sqrt_mult if (target.is_inactive and not target.is_spacia) else 1.0
     for count in range(1, len(fastest_first) + 1):
-        fleet, per_second, cap, left = _best_tier_fleet_fast(fastest_first[:count], pool.cargo, target, factor, tbl)
+        fleet, per_second, cap, left = _best_tier_fleet_fast(
+            fastest_first[:count], pool.cargo, target, factor, tbl, inact_sqrt=inact_sqrt
+        )
         if per_second > best_per_second * (1.0 + 1e-9) or (
             best and abs(per_second - best_per_second) <= best_per_second * 1e-9 and cap < best_cap
         ):
@@ -158,16 +163,15 @@ def estimate_fuel_fast(
         else 1000.0
     )
     fd_div = fd / ESCAPE_FUEL_DISTANCE_DIVISOR
+    f_mult = tbl.fuel_multiplier
     if hulls_fuel_factors is not None:
-        total = 0.0
-        for qb, ratio in hulls_fuel_factors:
-            total += qb * fd_div * ratio
+        total = sum(qb * fd_div * ratio for qb, ratio in hulls_fuel_factors) * f_mult
         return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
     if len(ships) == 1:
         sk, qty = next(iter(ships.items()))
         if qty <= 0 or sk == "s9" or (bf := tbl.base_fuel.get(sk, 0)) <= 0:
             return 0
-        total = float(qty) * float(bf) * fd_div
+        total = float(qty) * float(bf) * fd_div * f_mult
         return int(cap_json_int(math.ceil(total))) if (math.isfinite(total) and total > 0.0) else 0
     v_fleet = 0.0
     for sk, qty in ships.items():
@@ -189,6 +193,7 @@ def estimate_fuel_fast(
         spd = tbl.speed.get(sk, 0.0)
         eff_spd = spd if spd > 0.0 else 1.0
         total += float(qty) * float(bf) * fd_div * (v_fleet / eff_spd)
+    total *= f_mult
     if not math.isfinite(total) or total <= 0.0:
         return 0
     return int(cap_json_int(math.ceil(total)))

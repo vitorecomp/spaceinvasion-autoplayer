@@ -91,10 +91,14 @@ def _best_fleet_for_tier(
     *,
     researches: Mapping[str, int] | None,
     resource_weights: Mapping[str, float] | None,
+    specs: Mapping[str, object] | None = None,
+    is_inactive: bool = False,
 ) -> tuple[dict[str, int], float, int]:
     """Return `(fleet, weighted_loot_per_second, fleet_cap)` for speed tier `types`."""
     full_fleet = _cargo_hulls_for(types, cargo, loot)
-    seconds = estimate_fleet_flight_seconds(origin_coords, target_coords, full_fleet, researches=researches)
+    seconds = estimate_fleet_flight_seconds(
+        origin_coords, target_coords, full_fleet, researches=researches, specs=specs, is_inactive=is_inactive
+    )
     if resource_weights is None or not full_fleet or loot > _RATE_CEILING:
         cap = fleet_cargo_capacity(full_fleet)
         eff_cap = min(cap, _RATE_CEILING)
@@ -137,6 +141,8 @@ def select_raid_fleet(
     plunder_percent: int = BASE_PLUNDER_PERCENT,
     allow_starbases: bool = False,
     resource_weights: Mapping[str, float] | None = None,
+    specs: Mapping[str, object] | None = None,
+    is_inactive: bool = False,
 ) -> dict[str, int]:
     """Return the docked raid hulls that bring most (weighted) loot per hour from `report`.
 
@@ -157,7 +163,9 @@ def select_raid_fleet(
     ):
         return hulls
     cargo = {key: hulls[key] for key in RAID_CARGO_HULL_KEYS if key in hulls}
-    fastest_first = sorted(cargo, key=lambda key: (-ship_effective_speed(key, researches), key))
+    fastest_first = sorted(
+        cargo, key=lambda key: (-ship_effective_speed(key, researches, specs=specs, is_inactive=is_inactive), key)
+    )
     best: dict[str, int] = {}
     best_per_second = 0.0
     best_cap = 0
@@ -171,6 +179,8 @@ def select_raid_fleet(
             target_coords,
             researches=researches,
             resource_weights=resource_weights,
+            specs=specs,
+            is_inactive=is_inactive,
         )
         if per_second > best_per_second * (1.0 + 1e-9) or (
             best and abs(per_second - best_per_second) <= best_per_second * 1e-9 and cap < best_cap

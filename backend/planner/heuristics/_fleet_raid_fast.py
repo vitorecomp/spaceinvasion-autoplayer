@@ -194,6 +194,7 @@ def _compute_base_pair(
     if target.stage0_target and pool.hulls.get("s3", 0) <= 0:
         return None
     factor = flight_time_factor_parts(origin.coords_parts, target.slot_parts)
+    inact_m = tbl.inactive_sqrt_mult if (target.is_inactive and not target.is_spacia) else 1.0
     hulls_def = target.def_ship_power + max(0.0, target.def_turret_power - pool.hulls_stealth * 0.5)
     using_all = target.loot <= 0 or hulls_def > 0.0
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0:
@@ -205,7 +206,7 @@ def _compute_base_pair(
             fast_sqrt = pool.fastest_cargo_sqrt
         else:
             fast_sqrt = pool.hulls_sqrt_speed
-        min_fs = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / fast_sqrt)), 2)
+        min_fs = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (fast_sqrt * inact_m))), 2)
         if estimate_resource_per_hour(target.max_weighted_res, min_fs) < rules.min_rph - 1e-6:
             return None
     if target.stage0_target:
@@ -246,7 +247,7 @@ def _compute_base_pair(
     if loot_sp_eq < target.min_loot_req:
         return None
     weighted_res = _weighted_tuple(loot_t, tbl.weights)
-    flight_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2)
+    flight_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (slow_sqrt * inact_m))), 2)
     rph = estimate_resource_per_hour(weighted_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
         return None
