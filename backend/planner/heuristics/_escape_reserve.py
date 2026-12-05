@@ -5,8 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
-from backend.combat.flight import estimate_fleet_flight_seconds, format_flight_duration, format_station_ships_spec
-from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
 from backend.core.colony_escape_reserve import (
     COLONY_ESCAPE_RESERVE_BATCH_MAX,
@@ -21,17 +19,16 @@ from backend.core.colony_escape_reserve import (
     transmitter_unit_cost,
 )
 from backend.core.config import StrategyConfig
-from backend.core.coords import normalize_coords
 from backend.core.hostile_alerts import is_hostile_attack_alert, resolve_hostile_locked_planet_ids
 from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.shipyard_ledger import clamp_planet_ship_order_before_end, simulate_planet_shipyard_queue
 from backend.planner._starbase_counts import BLACK_HOLE_KEY, BLACK_HOLE_REQUIRED_LEVEL, program_unlock_active
 from backend.planner._starbase_prices import STARBASE_RECIPE
 from backend.planner.heuristics._cargo_helpers import _max_affordable_units
+from backend.planner.heuristics._colony_s3_rebalance import plan_colony_s3_rebalance_actions
 from backend.planner.heuristics._common import _safe_strategy_int, _safe_strategy_str
-from backend.planner.heuristics._end_date import arrives_before_end
 from backend.planner.heuristics._escape_convoy_sizing import (
-    allocate_escape_and_cargo_stationing,
+    build_hub_escape_station_actions,
     compute_colony_waiting_cargo_needs,
     compute_unbacked_escape_deficits,
 )
@@ -304,18 +301,14 @@ def plan_colony_escape_station_actions(
     if rem_end_h is not None and rem_end_h <= 0.0:
         return []
     plan = compute_colony_escape_reserves(state, cfg, now_ts=ref_now)
-    if not plan.enabled or plan.hub_planet_id is None or (plan.hub_staged_s3 <= 0 and plan.hub_idle_surplus_s3 <= 0):
+    if not plan.enabled or plan.hub_planet_id is None:
         return []
 
     by_pid = {p.planet_id: p for p in (state.planets or ())}
     hub = by_pid.get(plan.hub_planet_id)
-    if hub is None or max(0, _safe_strategy_int(hub.resources.spice, 0)) < 200:
+    if hub is None:
         return []
     locked_pids = resolve_hostile_locked_planet_ids(state, now_ts=ref_now)
-    if hub.planet_id in locked_pids:
-        return []
-
-    hub_docked = max(0, _safe_strategy_int(hub.ships.get("s3", 0), 0))
     waiting_by_pid, extra_cargo_by_pid, hub_p1_s3 = compute_colony_waiting_cargo_needs(
         state,
         cfg,
@@ -325,56 +318,44 @@ def plan_colony_escape_station_actions(
         p1_transports=p1_transports,
         now_ts=ref_now,
     )
-    hub_raid_s3 = max(0, _safe_strategy_int((raid_s3_by_pid or {}).get(hub.planet_id, 0), 0))
-    eligible = [e for e in plan.entries if e.planet_id not in locked_pids and e.coords]
-    ordered_pids, esc_alloc, cargo_alloc = allocate_escape_and_cargo_stationing(
-        eligible,
-        plan=plan,
-        hub_docked_s3=hub_docked,
-        hub_committed_s3=max(0, hub_p1_s3) + hub_raid_s3,
-        waiting_by_pid=waiting_by_pid,
-        extra_cargo_by_pid=extra_cargo_by_pid,
-    )
-    entry_by_pid = {e.planet_id: e for e in eligible}
     out: list[PlannedAction] = []
-    for pid in ordered_pids:
-        entry = entry_by_pid[pid]
-        q1, q2 = esc_alloc.get(pid, 0), cargo_alloc.get(pid, 0)
-        if (qty := q1 + q2) <= 0:
-            continue
-        flight_s = estimate_fleet_flight_seconds(
-            hub.coords, entry.coords, {"s3": qty}, researches=state.researches, round_trip=False
-        )
-        if not arrives_before_end(flight_s, rem_end_h, round_trip=False):
-            continue
-        ships_spec = format_station_ships_spec({"s3": qty})
-        dur_txt = format_flight_duration(flight_s) if flight_s > 0.0 else "in-system"
-        w_mks = waiting_by_pid.get(pid, 0)
-        w_note = f", +{q2} cargo s3 for {catalog.fmt_compact_int(w_mks)} waiting" if q2 > 0 else ""
-        detail_note = (
-            f"deficit {entry.deficit}/{entry.target}{w_note}"
-            if q1 > 0
-            else f"+{q2} cargo s3 for {catalog.fmt_compact_int(w_mks)} waiting"
-        )
-        under_alert = any(
-            (is_hostile_attack_alert(fa) or bool(getattr(fa, "hostile", False)))
-            and normalize_coords(getattr(fa, "target_coords", "")) == entry.coords
-            for fa in (state.fleet_alerts or ())
-        )
-        escape_cap_mks = max(0, entry.docked_s3 + entry.inbound_station_s3) * max(1, plan.cap_per_s3)
-        prio = "P1" if (q1 > 0 and (under_alert or entry.cur_mks > escape_cap_mks)) else "P2"
-        out.append(
-            PlannedAction(
-                priority=prio,
-                kind="STATION",
-                planet_id=hub.planet_id,
-                planet_coords=_safe_strategy_str(hub.coords),
-                target_id=entry.planet_id,
-                target_name=f"Station -> {entry.coords} {ships_spec}",
-                reason=f"{COLONY_ESCAPE_RESERVE_TAG} Station {qty}x s3 -> [{entry.coords}] ({entry.name}; {detail_note}, {dur_txt} one-way)",
-                executable_now=True,
+    if (
+        (plan.hub_staged_s3 > 0 or plan.hub_idle_surplus_s3 > 0)
+        and max(0, _safe_strategy_int(hub.resources.spice, 0)) >= 200
+        and hub.planet_id not in locked_pids
+    ):
+        hub_raid_s3 = max(0, _safe_strategy_int((raid_s3_by_pid or {}).get(hub.planet_id, 0), 0))
+        eligible = [e for e in plan.entries if e.planet_id not in locked_pids and e.coords]
+        out.extend(
+            build_hub_escape_station_actions(
+                state,
+                plan,
+                hub,
+                eligible,
+                waiting_by_pid=waiting_by_pid,
+                extra_cargo_by_pid=extra_cargo_by_pid,
+                hub_committed_s3=max(0, hub_p1_s3) + hub_raid_s3,
+                rem_end_h=rem_end_h,
             )
         )
+    rebalance_actions = plan_colony_s3_rebalance_actions(
+        state,
+        cfg,
+        plan,
+        hub=hub,
+        waiting_by_pid=waiting_by_pid,
+        extra_cargo_by_pid=extra_cargo_by_pid,
+        hub_p1_s3=hub_p1_s3,
+        existing_plan=existing_plan,
+        priority_resource_need=priority_resource_need,
+        p1_transports=p1_transports,
+        raid_s3_by_pid=raid_s3_by_pid,
+        locked_pids=locked_pids,
+        exclude_dest_pids={int(a.target_id) for a in out if a.target_id is not None},
+        rem_end_h=rem_end_h,
+        ref_now=ref_now,
+    )
+    out.extend(rebalance_actions)
     return out
 
 
