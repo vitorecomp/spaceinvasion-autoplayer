@@ -13,7 +13,14 @@ from backend.core.redaction import redact_text
 from backend.session import _browser_tabs as _bt
 from backend.session import _browser_universe as _bu
 from backend.session import auth as _a
-from backend.session._browser_driver import BROWSER_DOM_ERRORS, By, _finite_bounded_timeout
+from backend.session._browser_driver import (
+    BROWSER_DOM_ERRORS,
+    By,
+    Keys,
+    NoSuchElementException,
+    StaleElementReferenceException,
+    _finite_bounded_timeout,
+)
 from backend.session._browser_universe import BrowserConfigLike
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,14 +49,80 @@ def is_clean_login_form_visible(driver: Any) -> bool:
     return bool(vis(driver, By.ID, "bitmeup.login.email") and vis(driver, By.ID, "bitmeup.login.password"))
 
 
+def read_visible_login_error(driver: Any) -> str:
+    """Return normalized visible `#form.error.login` text, or `""` if absent/detached."""
+    err = _bt.element_if_visible(driver, By.ID, "form.error.login")
+    if err is None:
+        return ""
+    try:
+        return " ".join(str(err.text or "").split())
+    except BROWSER_DOM_ERRORS:
+        return ""
+
+
 def assert_no_login_blocker(driver: Any, cfg: BrowserConfigLike, gate: _GateFn) -> None:
     """Raise immediately on CAPTCHA/Turnstile, 2FA prompt, or login rejection so refreshes never bypass gates."""
     _bu._handle_antibot_or_raise(driver, cfg, gate)
-    if _bt._element_if_visible(driver, By.ID, "2fa-bitmeup-code") is not None:
+    if _bt.element_if_visible(driver, By.ID, "2fa-bitmeup-code") is not None:
         raise _a.TwoFactorRequiredError(_TFA_MSG)
-    if (err := _bt._element_if_visible(driver, By.ID, "form.error.login")) is not None:
-        if txt := " ".join(str(err.text or "").split()):
-            raise _a.LoginRejectedError(txt)
+    if txt := read_visible_login_error(driver):
+        raise _a.LoginRejectedError(txt)
+
+
+def _is_authed_or_in_game(driver: Any) -> bool:
+    return bool(_bt.is_in_game_tab(driver) or _bt._is_portal_authenticated(driver))
+
+
+def _submit_login_step(driver: Any, creds: _a.Credentials, cfg: BrowserConfigLike, gate: _GateFn) -> bool:
+    """Fill credentials and submit once; returns True if submitted/navigated, False to retry on clean form."""
+    email_el = driver.find_element(By.ID, "bitmeup.login.email")
+    pass_el = driver.find_element(By.ID, "bitmeup.login.password")
+    _bt._type_naturally(email_el, creds.email, cfg.typing_delay_range)
+    _bt._type_naturally(pass_el, creds.password, cfg.typing_delay_range)
+    stay_el = _bt.element_if_visible(driver, By.ID, "slideLoggedIn")
+    if stay_el is not None:
+        try:
+            if stay_el.is_selected() != creds.stay_logged_in:
+                stay_el.click()
+        except StaleElementReferenceException:
+            if _is_authed_or_in_game(driver):
+                return True
+            assert_no_login_blocker(driver, cfg, gate)
+            stay_el = _bt.element_if_visible(driver, By.ID, "slideLoggedIn")
+            if stay_el is not None and stay_el.is_selected() != creds.stay_logged_in:
+                stay_el.click()
+    submit_btn = _bt.element_if_visible(driver, By.CSS_SELECTOR, ".loginbutton")
+    try:
+        if submit_btn is not None:
+            submit_btn.click()
+        else:
+            pass_el.send_keys(Keys.RETURN)
+    except StaleElementReferenceException:
+        assert_no_login_blocker(driver, cfg, gate)
+        return _is_authed_or_in_game(driver) or not is_clean_login_form_visible(driver)
+    return True
+
+
+def fill_and_submit_login_form(
+    driver: Any,
+    creds: _a.Credentials,
+    cfg: BrowserConfigLike,
+    wait_for_manual_gate: _GateFn = None,
+) -> None:
+    """Fill and submit the BitMeUp login form, surviving at most one transient stale-DOM re-render."""
+    for attempt in range(2):
+        try:
+            if _submit_login_step(driver, creds, cfg, wait_for_manual_gate):
+                return
+        except (StaleElementReferenceException, NoSuchElementException):
+            if _is_authed_or_in_game(driver):
+                return
+            assert_no_login_blocker(driver, cfg, wait_for_manual_gate)
+            if attempt >= 1 or not is_clean_login_form_visible(driver):
+                raise
+        else:
+            if attempt >= 1:
+                raise _a.SpaceInvasionAuthError("BitMeUp login submit element stayed stale after retry.")
 
 
 def _terminal(drv: Any, cfg: BrowserConfigLike, gate: _GateFn) -> Optional[bool]:
@@ -254,6 +327,7 @@ def enter_universe_with_refresh(
 
 __all__ = (
     "MAX_STUCK_LOGIN_REFRESHES assert_no_login_blocker enter_universe_with_refresh "
-    "extract_portal_universes_with_refresh is_clean_login_form_visible reload_stuck_login_page "
-    "submit_login_and_wait_with_refresh wait_for_landing_ready_with_refresh"
+    "extract_portal_universes_with_refresh fill_and_submit_login_form is_clean_login_form_visible "
+    "read_visible_login_error reload_stuck_login_page submit_login_and_wait_with_refresh "
+    "wait_for_landing_ready_with_refresh"
 ).split()
