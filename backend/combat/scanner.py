@@ -25,6 +25,9 @@ from backend.combat._scanner_modes import (
     select_stage0_inactive_refresh_sectors as select_stage0_inactive_refresh_sectors,
 )
 from backend.combat._scanner_modes import (
+    select_strategic_scan_targets as select_strategic_scan_targets,
+)
+from backend.combat._scanner_modes import (
     select_strategic_spacia_sectors as select_strategic_spacia_sectors,
 )
 from backend.combat._scanner_modes import (
@@ -34,6 +37,12 @@ from backend.combat._scanner_modes import (
     serpentine_index_of as serpentine_index_of,
 )
 from backend.combat._scanner_sectors import score_galaxy_scan_sectors as score_galaxy_scan_sectors
+from backend.combat._scanner_stage0 import (
+    collect_sweep_coords as collect_sweep_coords,
+)
+from backend.combat._scanner_stage0 import (
+    collect_sweep_galaxies as collect_sweep_galaxies,
+)
 from backend.combat._scanner_walk import order_sectors_for_smooth_walk as order_sectors_for_smooth_walk
 from backend.core.config import StrategyConfig
 from backend.core.coords import ARROW_NAV_MAX_DISTANCE as ARROW_NAV_MAX_DISTANCE

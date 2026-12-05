@@ -252,7 +252,11 @@ def resolve_station_ships(
     reserved_s3: int = 0,
 ) -> tuple[dict[str, int], ExecutionResult | None]:
     """Validate destination type, parse requested station ship counts, and check Spice fuel."""
-    if str(dest.planet_type or "normal").strip().lower() == "raid":
+    tname_s = safe_str(action.target_name)
+    reason_s = safe_str(action.reason)
+    req_ships = parse_station_ships_spec(tname_s) or parse_station_ships_spec(reason_s)
+    is_raid_dest = str(dest.planet_type or "normal").strip().lower() == "raid"
+    if is_raid_dest and not (req_ships and set(req_ships) == {"s10"}):
         return (
             {},
             ExecutionResult(
@@ -262,8 +266,6 @@ def resolve_station_ships(
                 message=f"Aborted: cannot Station ships to raid colony [{dest.coords}].",
             ),
         )
-    tname_s = safe_str(action.target_name)
-    req_ships = parse_station_ships_spec(tname_s) or parse_station_ships_spec(safe_str(action.reason))
     if not req_ships:
         return (
             {},

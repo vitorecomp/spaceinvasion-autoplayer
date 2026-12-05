@@ -64,8 +64,16 @@ def _build_attack_candidate(
         if rules.resource_weights is not None
         else float(total_res)
     )
+    specs = getattr(state, "specs", None)
+    is_inact = bool(entry.slot.status_color == "yellow" and not entry.slot.is_spacia)
     flight_s = float(rec.flight_seconds or 0.0) or estimate_fleet_flight_seconds(
-        origin.coords, entry.norm_coords, ships, researches=state.researches, round_trip=True
+        origin.coords,
+        entry.norm_coords,
+        ships,
+        researches=state.researches,
+        round_trip=True,
+        specs=specs,
+        is_inactive=is_inact,
     )
     rph = estimate_resource_per_hour(weighted_res, flight_s)
     if not ctx.tutorial_fight_pending and rules.min_rph > 0.0 and rph < rules.min_rph - 1e-6:
@@ -101,6 +109,43 @@ def _build_attack_candidate(
     )
     if held is not None:
         return held
+    return _finish_attack_candidate(
+        state,
+        ctx,
+        rules,
+        entry,
+        origin,
+        rec,
+        ships,
+        total_res=total_res,
+        flight_s=flight_s,
+        rph=rph,
+        can_exec=can_exec,
+        hold_tut=hold_tut,
+        weighted_res=weighted_res,
+        eff_priced=eff_priced,
+        stage0_target=stage0_target,
+    )
+
+
+def _finish_attack_candidate(
+    state: GameState,
+    ctx: _FleetContext,
+    rules: _RaidRules,
+    entry: _AttackEntry,
+    origin: PlanetState,
+    rec: RaidRecommendation,
+    ships: dict[str, int],
+    *,
+    total_res: int,
+    flight_s: float,
+    rph: float,
+    can_exec: bool,
+    hold_tut: bool,
+    weighted_res: float,
+    eff_priced: float,
+    stage0_target: bool,
+) -> _AttackCandidate:
     r_hi = extract_yardstick_r_hi_floor(state, origin.planet_id)
     hub_low = (
         is_hub_slot_pricing_active(state, origin.planet_id)
@@ -169,7 +214,8 @@ def score_raid_pair(
             return None
     else:
         eff_docked = docked
-    plunder_pct = plunder_percent_for_specs(getattr(state, "specs", None))
+    specs = getattr(state, "specs", None)
+    plunder_pct = plunder_percent_for_specs(specs)
     ships = select_raid_fleet(
         eff_docked,
         entry.report,
@@ -179,6 +225,8 @@ def score_raid_pair(
         plunder_percent=plunder_pct,
         allow_starbases=False if stage0_target else bool(getattr(cfg, "starbases_fly_missions", False)),
         resource_weights=rules.resource_weights,
+        specs=specs,
+        is_inactive=bool(entry.slot.status_color == "yellow" and not entry.slot.is_spacia),
     )
     if not ships and ctx.tutorial_fight_pending:
         ships = raid_hulls_docked(docked, allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)))
@@ -197,6 +245,7 @@ def score_raid_pair(
         timestamp=ctx.ref_now,
         plunder_percent=plunder_pct,
         resource_weights=rules.resource_weights,
+        specs=specs,
     )
     if rec is None:
         return None

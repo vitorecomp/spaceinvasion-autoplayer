@@ -272,6 +272,11 @@ def select_convoy_load_respecting_rubble(
         return None
     load_res, load_tot, chosen_ships = picked
     flight_s = estimate_fleet_flight_seconds(
-        norm_orig, norm_hub, chosen_ships, researches=state.researches, round_trip=True
+        norm_orig,
+        norm_hub,
+        chosen_ships,
+        researches=state.researches,
+        round_trip=True,
+        specs=getattr(state, "specs", None),
     )
     return load_res, load_tot, chosen_ships, flight_s

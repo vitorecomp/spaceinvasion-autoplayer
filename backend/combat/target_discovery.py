@@ -21,7 +21,7 @@ from backend.combat.flight import (
     fleet_effective_speed,
     normalize_coords,
 )
-from backend.combat.specs import plunder_percent_for_specs
+from backend.combat.specs import fleeter_inactive_speed_multiplier, plunder_percent_for_specs
 from backend.core.catalog import safe_finite_float, safe_int
 from backend.core.coords import extract_coords_parts, flight_time_factor_parts
 from backend.core.model import GameState, normalize_planet_type
@@ -47,11 +47,14 @@ def is_target_spied(raw: Mapping[str, object]) -> bool:
         return True
     if _row_resources_sum(raw) > 0:
         return True
-    raw_f = raw.get("fleet")
-    raw_d = raw.get("defense")
+    raw_f, raw_d = raw.get("fleet"), raw.get("defense")
     return bool(isinstance(raw_f, Mapping) and any(safe_int(v, 0) > 0 for v in raw_f.values())) or bool(
         isinstance(raw_d, Mapping) and any(safe_int(v, 0) > 0 for v in raw_d.values())
     )
+
+
+def _prior_median(samples: list[int], fallback: int) -> int:
+    return int(round(statistics.median(samples))) if len(samples) >= MIN_EMPIRICAL_PRIOR_SAMPLES else fallback
 
 
 def compute_unspied_loot_priors(
@@ -63,28 +66,17 @@ def compute_unspied_loot_priors(
     spacia_samples: list[int] = []
     yellow_samples: list[int] = []
     for raw in rows:
-        if not isinstance(raw, Mapping):
+        if not isinstance(raw, Mapping) or safe_finite_float(raw.get("last_spied_ts"), 0.0) <= 0.0:
             continue
-        if safe_finite_float(raw.get("last_spied_ts"), 0.0) <= 0.0:
-            continue
-        raw_sum = _row_resources_sum(raw)
-        if raw_sum <= 0:
+        if (raw_sum := _row_resources_sum(raw)) <= 0:
             continue
         if bool(raw.get("is_spacia", False)):
             spacia_samples.append(raw_sum)
         elif str(raw.get("status_color") or "").strip().lower() == "yellow" or bool(raw.get("is_inactive", False)):
             yellow_samples.append(raw_sum)
-    spacia_raw = (
-        int(round(statistics.median(spacia_samples)))
-        if len(spacia_samples) >= MIN_EMPIRICAL_PRIOR_SAMPLES
-        else DEFAULT_SPACIA_UNSPIED_RAW_PRIOR
-    )
-    yellow_raw = (
-        int(round(statistics.median(yellow_samples)))
-        if len(yellow_samples) >= MIN_EMPIRICAL_PRIOR_SAMPLES
-        else DEFAULT_YELLOW_UNSPIED_RAW_PRIOR
-    )
     pct = max(1, min(100, int(plunder_percent))) / 100.0
+    spacia_raw = _prior_median(spacia_samples, DEFAULT_SPACIA_UNSPIED_RAW_PRIOR)
+    yellow_raw = _prior_median(yellow_samples, DEFAULT_YELLOW_UNSPIED_RAW_PRIOR)
     return max(1, int(round(spacia_raw * pct))), max(1, int(round(yellow_raw * pct)))
 
 
@@ -94,9 +86,7 @@ def raid_origins_and_reference_ships(state: GameState | None) -> tuple[list[str]
         return [], {"s3": 1}
     origins: list[str] = []
     seen: set[str] = set()
-    has_s3 = False
-    has_s2 = False
-    has_s1 = False
+    has_s3 = has_s2 = has_s1 = False
     for p in state.planets or ():
         if normalize_planet_type(p) not in ("normal", "raid"):
             continue
@@ -105,12 +95,9 @@ def raid_origins_and_reference_ships(state: GameState | None) -> tuple[list[str]
             seen.add(nc)
             origins.append(nc)
         sh = p.ships or {}
-        if safe_int(sh.get("s3", 0), 0) > 0:
-            has_s3 = True
-        if safe_int(sh.get("s2", 0), 0) > 0:
-            has_s2 = True
-        if safe_int(sh.get("s1", 0), 0) > 0:
-            has_s1 = True
+        has_s3 = has_s3 or safe_int(sh.get("s3", 0), 0) > 0
+        has_s2 = has_s2 or safe_int(sh.get("s2", 0), 0) > 0
+        has_s1 = has_s1 or safe_int(sh.get("s1", 0), 0) > 0
     if has_s3 or safe_int((state.researches or {}).get("r6", 0), 0) >= 2:
         ref_ships = {"s3": 1}
     elif has_s2 or safe_int((state.researches or {}).get("r5", 0), 0) >= 1:
@@ -122,8 +109,14 @@ def raid_origins_and_reference_ships(state: GameState | None) -> tuple[list[str]
     return origins, ref_ships
 
 
-def _fleet_sqrt_speed(ships: Mapping[str, int], researches: Mapping[str, object] | None) -> float:
-    speed = fleet_effective_speed(ships, researches)
+def _fleet_sqrt_speed(
+    ships: Mapping[str, int],
+    researches: Mapping[str, object] | None,
+    *,
+    specs: Mapping[str, object] | None = None,
+    is_inactive: bool = False,
+) -> float:
+    speed = fleet_effective_speed(ships, researches, specs=specs, is_inactive=is_inactive)
     return math.sqrt(speed if speed > 0.0 else 3000.0)
 
 
@@ -147,18 +140,26 @@ def min_flight_times_seconds(
     *,
     ships: Mapping[str, int],
     researches: Mapping[str, object] | None = None,
+    specs: Mapping[str, object] | None = None,
+    is_inactive: bool = False,
 ) -> tuple[float, float]:
     """Return `(min_outbound_seconds, min_round_trip_seconds)` across `origin_coords`."""
     clean_origins = [nc for c in origin_coords if str(c or "").strip() and (nc := normalize_coords(c))]
     if not clean_origins:
         one = estimate_fleet_flight_seconds(
-            target_coords, target_coords, ships, researches=researches, round_trip=False
+            target_coords,
+            target_coords,
+            ships,
+            researches=researches,
+            round_trip=False,
+            specs=specs,
+            is_inactive=is_inactive,
         )
         return one, round(2.0 * one, 2)
     return _min_flight_from_parts(
         [extract_coords_parts(orig) for orig in clean_origins],
         extract_coords_parts(target_coords),
-        _fleet_sqrt_speed(ships, researches),
+        _fleet_sqrt_speed(ships, researches, specs=specs, is_inactive=is_inactive),
     )
 
 
@@ -216,7 +217,8 @@ def _append_ineligible_target_row(
     yellow_prior: int,
     plunder_pct: int,
 ) -> None:
-    if include_debris and has_debris:
+    is_debris_ok = include_debris and has_debris
+    if is_debris_ok:
         seen_coords.add(nc)
         _, rt_s = _min_flight_from_parts(origin_parts, t_parts, s11_sqrt)
         deb_tot = safe_int(raw.get("debris_total"), 0)
@@ -294,16 +296,18 @@ def rank_and_filter_raid_targets(
     clean_origins = [nc for c in origin_coords if (nc := normalize_coords(str(c or "")))]
     origin_set = set(clean_origins)
     origin_parts = tuple(extract_coords_parts(nc) for nc in clean_origins)
-    raid_sqrt = _fleet_sqrt_speed(raid_ships, researches)
-    s11_sqrt = _fleet_sqrt_speed({"s11": 1}, researches)
-    s10_sqrt = _fleet_sqrt_speed({"s10": 1}, researches)
+    raid_sqrt = _fleet_sqrt_speed(raid_ships, researches, specs=specs)
+    raid_inact_sqrt = raid_sqrt * math.sqrt(fleeter_inactive_speed_multiplier(specs))
+    s11_sqrt = _fleet_sqrt_speed({"s11": 1}, researches, specs=specs)
+    s10_sqrt = _fleet_sqrt_speed({"s10": 1}, researches, specs=specs)
     max_out = max(60.0, float(max_outbound_seconds))
 
     for raw in rows:
-        if not isinstance(raw, Mapping):
-            continue
-        nc = normalize_coords(str(raw.get("coords") or raw.get("target_coords") or ""))
-        if not nc or nc in seen_coords:
+        if (
+            not isinstance(raw, Mapping)
+            or not (nc := normalize_coords(str(raw.get("coords") or raw.get("target_coords") or "")))
+            or nc in seen_coords
+        ):
             continue
         t_parts = extract_coords_parts(nc)
         has_debris = bool(raw.get("has_debris", False))
@@ -355,20 +359,16 @@ def rank_and_filter_raid_targets(
             )
             continue
 
-        out_s, rt_s = _min_flight_from_parts(origin_parts, t_parts, raid_sqrt)
+        pair_sqrt = raid_inact_sqrt if (is_inactive and not is_spacia) else raid_sqrt
+        out_s, rt_s = _min_flight_from_parts(origin_parts, t_parts, pair_sqrt)
         if origin_coords and out_s > max_out + 1e-6 and not (include_debris and has_debris):
             continue
         seen_coords.add(nc)
         exp_loot = expected_target_loot(
-            raw,
-            spacia_prior_loot=spacia_prior,
-            yellow_prior_loot=yellow_prior,
-            plunder_percent=plunder_pct,
+            raw, spacia_prior_loot=spacia_prior, yellow_prior_loot=yellow_prior, plunder_percent=plunder_pct
         )
         exp_rph = estimate_resource_per_hour(exp_loot, rt_s)
-        item = dict(raw)
-        item["expected_loot_per_hour"] = round(exp_rph, 2)
-        item["expected_rt_seconds"] = rt_s
+        item = {**raw, "expected_loot_per_hour": round(exp_rph, 2), "expected_rt_seconds": rt_s}
         bucket = 0 if not (include_debris and has_debris and exp_loot <= 0) else 1
         ranked_rows.append(((bucket, -exp_rph, rt_s, nc), item))
 

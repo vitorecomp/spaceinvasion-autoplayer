@@ -11,7 +11,7 @@ from backend.combat._loot_split import available_loot_tuple, normalize_resource_
 from backend.combat.cargo import fleet_cargo_capacity
 from backend.combat.flight import ship_effective_speed
 from backend.combat.simulator import unit_combat_score
-from backend.combat.specs import plunder_percent_for_specs
+from backend.combat.specs import fleeter_fuel_multiplier, fleeter_inactive_speed_multiplier, plunder_percent_for_specs
 from backend.core.action_priority import extract_yardstick_r_hi_floor
 from backend.core.catalog import (
     MERCHANT_RATES_IN_SPICE,
@@ -91,14 +91,15 @@ class _RaidShipTable:
     power: dict[str, float]
     stealth: dict[str, float]
     base_fuel: dict[str, int]
+    inactive_sqrt_mult: float = 1.0
+    fuel_multiplier: float = 1.0
 
 
 def build_raid_ship_table(state: GameState, cfg: StrategyConfig, rules: _RaidRules) -> _RaidShipTable:
-    """Precompute per-ship cargo, speed, combat power, stealth, and fuel for `state.researches`."""
+    """Precompute per-ship cargo, speed, combat power, stealth, and fuel for `state.researches` & `state.specs`."""
     res = state.researches if isinstance(state.researches, Mapping) else {}
-    atk_lvl = max(0, safe_int(res.get("r8", 0), 0))
-    shd_lvl = max(0, safe_int(res.get("r9", 0), 0))
-    def_lvl = max(0, safe_int(res.get("r10", 0), 0))
+    specs = getattr(state, "specs", None)
+    atk_lvl, shd_lvl, def_lvl = (max(0, safe_int(res.get(k, 0), 0)) for k in ("r8", "r9", "r10"))
     cargo: dict[str, int] = {}
     speed: dict[str, float] = {}
     sqrt_speed: dict[str, float] = {}
@@ -107,7 +108,7 @@ def build_raid_ship_table(state: GameState, cfg: StrategyConfig, rules: _RaidRul
     base_fuel: dict[str, int] = {}
     for key, slug in SHIP_SLUG_BY_KEY.items():
         cargo[key] = fleet_cargo_capacity({key: 1})
-        spd = ship_effective_speed(key, res)
+        spd = ship_effective_speed(key, res, specs=specs)
         speed[key] = spd
         sqrt_speed[key] = math.sqrt(spd) if spd > 0.0 else _SQRT_3000
         pwr, stl = unit_combat_score("ships", {key: 1}, atk_lvl=atk_lvl, shd_lvl=shd_lvl, def_lvl=def_lvl)
@@ -120,7 +121,7 @@ def build_raid_ship_table(state: GameState, cfg: StrategyConfig, rules: _RaidRul
     s_margin = raw_m if (math.isfinite(raw_m) and raw_m >= 0.0) else 1.4
     weights = normalize_resource_weights(rules.resource_weights) if rules.resource_weights is not None else None
     return _RaidShipTable(
-        plunder_pct=plunder_percent_for_specs(getattr(state, "specs", None)),
+        plunder_pct=plunder_percent_for_specs(specs),
         safety_margin=s_margin,
         weights=weights,
         allow_starbases=bool(getattr(cfg, "starbases_fly_missions", False)),
@@ -130,6 +131,8 @@ def build_raid_ship_table(state: GameState, cfg: StrategyConfig, rules: _RaidRul
         power=power,
         stealth=stealth,
         base_fuel=base_fuel,
+        inactive_sqrt_mult=math.sqrt(fleeter_inactive_speed_multiplier(specs)),
+        fuel_multiplier=fleeter_fuel_multiplier(specs),
     )
 
 

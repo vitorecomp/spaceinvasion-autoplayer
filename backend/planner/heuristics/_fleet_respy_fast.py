@@ -102,8 +102,9 @@ def build_respy_fast_tables(
 ) -> _RespyFastTables:
     """Build per-plan ship, attack-origin, raid-origin, and probe speed tables once."""
     allow_sb = bool(getattr(cfg, "starbases_fly_missions", False))
+    specs = getattr(state, "specs", None)
     tbl = build_unweighted_ship_table(
-        state.researches, plunder_pct=plunder_pct, safety_margin=safety_margin, allow_starbases=allow_sb
+        state.researches, plunder_pct=plunder_pct, safety_margin=safety_margin, allow_starbases=allow_sb, specs=specs
     )
     origin_metas: list[_RespyOriginMeta] = []
     for orig_coords, avail_ships in attack_origins:
@@ -119,7 +120,7 @@ def build_respy_fast_tables(
             )
         )
     raid_parts = tuple(extract_coords_parts(normalize_coords(c)) for c in raid_origins if str(c or "").strip())
-    ref_spd = fleet_effective_speed(ref_raid_ships, state.researches)
+    ref_spd = fleet_effective_speed(ref_raid_ships, state.researches, specs=specs)
     return _RespyFastTables(
         ship_table=tbl,
         attack_origin_metas=tuple(origin_metas),
@@ -132,7 +133,7 @@ def build_respy_fast_tables(
 
 
 def _select_cargo_fleet_unweighted(
-    pool: _DockedPoolMeta, loot: int, factor: float, tbl: _RaidShipTable
+    pool: _DockedPoolMeta, loot: int, factor: float, tbl: _RaidShipTable, *, inact_sqrt: float = 1.0
 ) -> dict[str, int]:
     fastest_first = pool.fastest_cargo_keys
     if not fastest_first:
@@ -152,7 +153,7 @@ def _select_cargo_fleet_unweighted(
             full_cap += qty * room
             if qty > 0 and (spd := tbl.speed[key]) > 0.0 and (slow_spd == 0.0 or spd < slow_spd):
                 slow_spd, slow_sqrt = spd, tbl.sqrt_speed[key]
-        seconds = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2)
+        seconds = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (slow_sqrt * inact_sqrt))), 2)
         per_s = float(min(loot, min(full_cap, _RATE_CEILING))) / max(1.0, seconds)
         if per_s > best_per_second * (1.0 + 1e-9) or (
             best and abs(per_s - best_per_second) <= best_per_second * 1e-9 and full_cap < best_cap
@@ -241,7 +242,14 @@ def _prep_respy_target(
 
 
 def _pick_respy_ships(
-    om: _RespyOriginMeta, prep: _RespyTargetPrep, factor: float, tbl: _RaidShipTable, using_all: bool, hulls_def: float
+    om: _RespyOriginMeta,
+    prep: _RespyTargetPrep,
+    factor: float,
+    tbl: _RaidShipTable,
+    using_all: bool,
+    hulls_def: float,
+    *,
+    inact_sqrt: float = 1.0,
 ) -> tuple[dict[str, int], float, int, float, float] | None:
     """Select hull mix and combat/speed/cargo totals for a fast respy origin."""
     if prep.stage0_yellow:
@@ -253,7 +261,7 @@ def _pick_respy_ships(
     if using_all:
         p0 = om.pool
         return p0.hulls, p0.hulls_atk_power, p0.hulls_cap, p0.hulls_sqrt_speed, hulls_def
-    ships = _select_cargo_fleet_unweighted(om.pool, prep.loot, factor, tbl)
+    ships = _select_cargo_fleet_unweighted(om.pool, prep.loot, factor, tbl, inact_sqrt=inact_sqrt)
     if not ships:
         return None
     atk_p, stl_p, cap, slow_sqrt = fleet_stats_local(ships, tbl)
@@ -283,18 +291,19 @@ def _eval_respy_origin(
         if (using_all and not pool.hulls) or (not using_all and not pool.cargo):
             return None
         fast_sqrt, max_cap = (pool.hulls_sqrt_speed if using_all else pool.fastest_cargo_sqrt), pool.hulls_cap
-    if round(max(1.0, FLIGHT_SECONDS_SCALE * factor / fast_sqrt), 2) > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
+    inact_m = tbl.inactive_sqrt_mult if (prep.status_color == "yellow" and not prep.is_spacia) else 1.0
+    if round(max(1.0, FLIGHT_SECONDS_SCALE * factor / (fast_sqrt * inact_m)), 2) > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
         return None
     max_rph = estimate_resource_per_hour(
-        min(prep.loot, max_cap), round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / fast_sqrt)), 2)
+        min(prep.loot, max_cap), round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (fast_sqrt * inact_m))), 2)
     )
     if (meta.min_rph > 0.0 and max_rph < meta.min_rph - 1e-6) or (best_rph is not None and max_rph <= best_rph):
         return None
-    picked = _pick_respy_ships(om, prep, factor, tbl, using_all, hulls_def)
+    picked = _pick_respy_ships(om, prep, factor, tbl, using_all, hulls_def, inact_sqrt=inact_m)
     if picked is None:
         return None
     ships, atk_p, cap, slow_sqrt, def_p = picked
-    if round(max(1.0, FLIGHT_SECONDS_SCALE * factor / slow_sqrt), 2) > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
+    if round(max(1.0, FLIGHT_SECONDS_SCALE * factor / (slow_sqrt * inact_m)), 2) > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
         return None
     ratio = (atk_p / def_p) if def_p > 0.0 else (999.0 if atk_p > 0.0 else 0.0)
     if not (atk_p > 0.0 and cap > 0 and ratio >= tbl.safety_margin):
@@ -316,7 +325,7 @@ def _eval_respy_origin(
         > 0.0
     ):
         return None
-    rt_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / slow_sqrt)), 2)
+    rt_s = round(max(1.0, 2.0 * (FLIGHT_SECONDS_SCALE * factor / (slow_sqrt * inact_m))), 2)
     if (
         prep.is_spacia
         and not meta.full_events_mode

@@ -257,6 +257,7 @@ def score_raid_target(
     timestamp: float | None = None,
     plunder_percent: int | None = None,
     resource_weights: Mapping[str, float] | None = None,
+    specs: Mapping[str, object] | None = None,
 ) -> RaidRecommendation | None:
     """Score a scanned target for safe raiding (Yellow/Spacia default; PvP opt-in)."""
     is_inactive = slot.status_color == "yellow"
@@ -297,7 +298,13 @@ def score_raid_target(
         )
     )
     flight_s = estimate_fleet_flight_seconds(
-        origin_coords, slot.coords, attacker_ships, researches=attacker_researches, round_trip=True
+        origin_coords,
+        slot.coords,
+        attacker_ships,
+        researches=attacker_researches,
+        round_trip=True,
+        specs=specs,
+        is_inactive=bool(is_inactive and not is_spacia),
     )
     rph = estimate_resource_per_hour(total_plunder, flight_s)
     weighted_rph = rph if resource_weights is None else estimate_resource_per_hour(weighted_val, flight_s)
