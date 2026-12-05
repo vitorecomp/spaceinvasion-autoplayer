@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import contextlib
 from contextvars import ContextVar
 from typing import Final, Protocol, cast
@@ -18,27 +18,12 @@ from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
 from backend.parsing.galaxy import extract_galaxy_system_coords
+from backend.session.client import _galaxy_compact_dom as _gcd
+from backend.session.client import _galaxy_spy_poll as _gsp
 from backend.session.client._frames_focus import click_element_trusted_fast
-from backend.session.client._galaxy_compact_dom import (
-    CompactGalaxyProbe,
-    _HasRecordBoundsProto,
-    can_use_compact_galaxy_html,
-    parse_slot_planet_id_from_html,
-    parse_slot_planet_id_from_json,
-    probe_compact_galaxy_dom,
-    read_compact_or_full_galaxy_html,
-    synthesize_compact_galaxy_html,
-)
+from backend.session.client._galaxy_compact_dom import CompactGalaxyProbe
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_event_dom import html_has_fresh_system_json
-from backend.session.client._galaxy_spy_poll import (
-    capture_spy_dom_snapshot,
-    first_displayed,
-    has_2d_galaxy_dom,
-    is_non_2d_galaxy_page,
-    poll_spy_dom_outcome,
-    read_visible_text,
-)
 from backend.session.client._protocols import (
     SELENIUM_NAV_ERRORS,
     WebDriverLike,
@@ -49,6 +34,8 @@ from backend.session.client._state import ClientSessionState
 from backend.session.client.frames import FrameNavigator
 from backend.session.client.guards import PageGuardChecker
 
+type OpenGalaxyFn = Callable[..., tuple[str, int, int]]
+
 
 class _SupportsDriverExecute(Protocol):
     def execute(self, driver_command: str, params: dict[str, object] | None = None) -> object: ...
@@ -58,12 +45,7 @@ class StepGalaxyFn(Protocol):
     """Callable matching `GalaxyNavigator.step_galaxy_system`."""
 
     def __call__(
-        self,
-        *,
-        galaxy: int,
-        system: int,
-        pace: bool = True,
-        priority: str = "interactive",
+        self, *, galaxy: int, system: int, pace: bool = True, priority: str = "interactive"
     ) -> tuple[str, int, int]: ...
 
 
@@ -114,7 +96,7 @@ def _resolve_position_planet_id(driver: WebDriverLike, pos: int) -> int | None:
     with contextlib.suppress(*SELENIUM_NAV_ERRORS):
         for el in driver.find_elements(By.CSS_SELECTOR, "#json-element"):
             raw = str(el.get_attribute("value") or el.text or "").strip()
-            pid = parse_slot_planet_id_from_json(raw, pos)
+            pid = _gcd.parse_slot_planet_id_from_json(raw, pos)
             if pid is not None:
                 return pid
     return None
@@ -149,13 +131,26 @@ def preflight_2d_probe_scope(driver: object, probe: CompactGalaxyProbe | None, h
         _PREFLIGHT_2D_CACHE.reset(tok)
 
 
-def _consume_preflight_2d_probe(driver: object, *, galaxy: int, system: int) -> tuple[CompactGalaxyProbe, str] | None:
+def _origin_coords_mismatch(shown: str, expected: str) -> bool:
+    exp_n = normalize_coords(expected) if expected else ""
+    shown_n = normalize_coords(shown) if shown else ""
+    return bool(exp_n and shown_n and shown_n != exp_n)
+
+
+def _consume_preflight_2d_probe(
+    driver: object, *, galaxy: int, system: int, expected_origin_coords: str = ""
+) -> tuple[CompactGalaxyProbe, str] | None:
     entry = _PREFLIGHT_2D_CACHE.get()
     if entry is None:
         return None
     _PREFLIGHT_2D_CACHE.set(None)
     cached_driver, probe, html = entry
-    if cached_driver is driver and probe.is_2d and (probe.g, probe.s) == (galaxy, system):
+    if (
+        cached_driver is driver
+        and probe.is_2d
+        and (probe.g, probe.s) == (galaxy, system)
+        and not _origin_coords_mismatch(probe.origin_coords, expected_origin_coords)
+    ):
         return probe, html
     return None
 
@@ -186,7 +181,7 @@ def _click_planet_dot(driver: WebDriverLike, pos: int, *, planet_id: int | None 
             if isinstance(raw_cands, list):
                 js_cands = [c for c in raw_cands if isinstance(c, WebElement)]
                 use_js = True
-    cands = js_cands if use_js else (el for css in selectors if (el := first_displayed(driver, css)) is not None)
+    cands = js_cands if use_js else (el for css in selectors if (el := _gsp.first_displayed(driver, css)) is not None)
     seen_ids: set[int] = set()
     for dot_el in cands:
         if id(dot_el) in seen_ids:
@@ -208,7 +203,7 @@ def _configure_spy_controls(
     qty: int,
     is_asteroid: bool,
 ) -> WebElementLike | None:
-    qty_el = first_displayed(driver, "#fleet-spy")
+    qty_el = _gsp.first_displayed(driver, "#fleet-spy")
     if qty_el is None or not qty_el.is_enabled():
         return None
     if not _type_input_native(qty_el, str(qty)):
@@ -233,11 +228,11 @@ def _configure_spy_controls(
             if str(t_el.get_attribute("value") or "") != desired_target:
                 return None
 
-    return first_displayed(driver, "#flight-spy span.fa-search, #flight-spy [onclick*=\"startFlight('spy'\"]")
+    return _gsp.first_displayed(driver, "#flight-spy span.fa-search, #flight-spy [onclick*=\"startFlight('spy'\"]")
 
 
 def _record_probe_bounds(dom: GalaxyDomOps, probe: CompactGalaxyProbe) -> None:
-    if (probe.max_g is not None or probe.max_s is not None) and isinstance(dom, _HasRecordBoundsProto):
+    if (probe.max_g is not None or probe.max_s is not None) and isinstance(dom, _gcd._HasRecordBoundsProto):
         dom.record_universe_bounds(max_galaxies=probe.max_g, max_system=probe.max_s)
 
 
@@ -249,36 +244,51 @@ def _ensure_2d_system_ready(
     galaxy: int,
     system: int,
     priority: str,
+    expected_origin_coords: str = "",
+    open_galaxy_fn: OpenGalaxyFn | None = None,
 ) -> tuple[bool, str, int, int]:
-    cached = _consume_preflight_2d_probe(driver, galaxy=galaxy, system=system)
+    exp = expected_origin_coords
+
+    def _run_nav(fn: OpenGalaxyFn, **kw: object) -> tuple[bool, str, int, int]:
+        h_out, ag, asys = fn(galaxy=galaxy, system=system, priority=priority, **kw)
+        return _gsp.has_2d_galaxy_dom(driver, h_out), h_out, ag, asys
+
+    cached = _consume_preflight_2d_probe(driver, galaxy=galaxy, system=system, expected_origin_coords=exp)
     if cached is not None:
         _record_probe_bounds(dom, cached[0])
         return True, cached[1], cached[0].g, cached[0].s
-    probe = probe_compact_galaxy_dom(driver, include_hits=True)
+    probe = _gcd.probe_compact_galaxy_dom(driver, include_hits=True)
     if probe is not None:
         _record_probe_bounds(dom, probe)
         if not probe.is_2d and (probe.has_non_2d_table or "internalgalaxy" in probe.href.lower()):
             return False, (driver.page_source or ""), galaxy, system
-        if probe.is_2d and can_use_compact_galaxy_html(probe, require_json=True):
+        if probe.is_2d and _origin_coords_mismatch(probe.origin_coords, exp):
+            if open_galaxy_fn is not None:
+                return _run_nav(open_galaxy_fn)
+        elif probe.is_2d and _gcd.can_use_compact_galaxy_html(probe, require_json=True):
             if (probe.g, probe.s) == (galaxy, system):
-                return True, synthesize_compact_galaxy_html(probe), probe.g, probe.s
-            html, actual_g, actual_s = step_fn(galaxy=galaxy, system=system, pace=True, priority=priority)
-            return has_2d_galaxy_dom(driver, html), html, actual_g, actual_s
+                return True, _gcd.synthesize_compact_galaxy_html(probe), probe.g, probe.s
+            return _run_nav(step_fn, pace=True)
     cur_html = driver.page_source or ""
     cur_url = probe.href if probe is not None else ""
     if not cur_url:
         with contextlib.suppress(*SELENIUM_NAV_ERRORS):
             cur_url = str(driver.execute_script("return location.href;") or "")
-    if is_non_2d_galaxy_page(cur_url, cur_html, driver):
+    if _gsp.is_non_2d_galaxy_page(cur_url, cur_html, driver):
         return False, cur_html, galaxy, system
-    if has_2d_galaxy_dom(driver, cur_html):
+    if _gsp.has_2d_galaxy_dom(driver, cur_html):
+        if open_galaxy_fn is not None and exp:
+            dom_orig = (probe.origin_coords if probe is not None else "") or _gsp.read_visible_text(
+                driver, "#planet-coords"
+            )
+            if _origin_coords_mismatch(dom_orig, exp):
+                return _run_nav(open_galaxy_fn)
         dom.sync_galaxy_json_textarea()
         cur_html = driver.page_source or cur_html
         cur_g, cur_s = extract_galaxy_system_coords(cur_html, url=cur_url, default=(0, 0))
         if (cur_g, cur_s) == (galaxy, system):
             return True, cur_html, cur_g, cur_s
-    html, actual_g, actual_s = step_fn(galaxy=galaxy, system=system, pace=True, priority=priority)
-    return has_2d_galaxy_dom(driver, html), html, actual_g, actual_s
+    return _run_nav(step_fn, pace=True)
 
 
 def _spy_fail(actual_gal: int, actual_sys: int, html: str, msg: str, *, supported: bool = True) -> dict[str, object]:
@@ -295,7 +305,6 @@ def _spy_fail(actual_gal: int, actual_sys: int, html: str, msg: str, *, supporte
 
 def _precheck_spy_bar(
     driver: WebDriverLike,
-    *,
     actual_gal: int,
     actual_sys: int,
     position: int,
@@ -304,38 +313,24 @@ def _precheck_spy_bar(
     expected_origin_coords: str,
     html: str,
 ) -> tuple[WebElementLike | None, dict[str, object] | None]:
-    if expected_origin_coords:
-        shown, exp = (
-            normalize_coords(read_visible_text(driver, "#planet-coords")),
-            normalize_coords(expected_origin_coords),
-        )
-        if shown and exp and shown != exp:
-            return None, _spy_fail(
-                actual_gal, actual_sys, html, f"2D Galaxy active colony [{shown}] differs from requested [{exp}]"
-            )
-    gal_inps, sun_inps = (
-        driver.find_elements(By.CSS_SELECTOR, "#fa-gal"),
-        driver.find_elements(By.CSS_SELECTOR, "#fa-sun"),
-    )
+    shown = normalize_coords(_gsp.read_visible_text(driver, "#planet-coords")) if expected_origin_coords else ""
+    exp = normalize_coords(expected_origin_coords) if expected_origin_coords else ""
+    if shown and exp and shown != exp:
+        msg_o = f"2D Galaxy active colony [{shown}] differs from requested [{exp}]"
+        return None, _spy_fail(actual_gal, actual_sys, html, msg_o)
+    gal_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-gal")
+    sun_inps = driver.find_elements(By.CSS_SELECTOR, "#fa-sun")
     if (gal_inps and coerce_int(gal_inps[0].get_attribute("value"), -1) != actual_gal) or (
         sun_inps and coerce_int(sun_inps[0].get_attribute("value"), -1) != actual_sys
     ):
-        return None, _spy_fail(
-            actual_gal, actual_sys, html, f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}"
-        )
-    pid = (
-        parse_slot_planet_id_from_html(html, position)
-        if html_has_fresh_system_json(html, actual_gal, actual_sys)
-        else None
-    )
+        msg_h = f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}"
+        return None, _spy_fail(actual_gal, actual_sys, html, msg_h)
+    fresh = html_has_fresh_system_json(html, actual_gal, actual_sys)
+    pid = _gcd.parse_slot_planet_id_from_html(html, position) if fresh else None
     if not _click_planet_dot(driver, position, planet_id=pid):
-        return None, _spy_fail(
-            actual_gal,
-            actual_sys,
-            html,
-            f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable",
-        )
-    flight_spy_el = first_displayed(driver, "#flight-spy")
+        msg_d = f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable"
+        return None, _spy_fail(actual_gal, actual_sys, html, msg_d)
+    flight_spy_el = _gsp.first_displayed(driver, "#flight-spy")
     if flight_spy_el is None:
         return None, _spy_fail(actual_gal, actual_sys, html, "2D Galaxy #flight-spy bar hidden or unavailable")
     spy_icon = _configure_spy_controls(driver, flight_spy_el=flight_spy_el, qty=quantity, is_asteroid=is_asteroid)
@@ -358,32 +353,32 @@ def dispatch_galaxy_spy_via_ui(
     is_asteroid: bool,
     priority: str,
     expected_origin_coords: str = "",
+    open_galaxy_fn: OpenGalaxyFn | None = None,
 ) -> dict[str, object]:
     """Operate visible `#galaxy-bar` -> `#flight-spy` controls natively without injected dispatch scripts."""
     driver = state.driver
     frames.switch_frame("F_Hauptframe")
+    exp = expected_origin_coords
     ok_2d, html, actual_gal, actual_sys = _ensure_2d_system_ready(
-        driver, dom, step_fn, galaxy=galaxy, system=system, priority=priority
+        driver,
+        dom,
+        step_fn,
+        galaxy=galaxy,
+        system=system,
+        priority=priority,
+        expected_origin_coords=exp,
+        open_galaxy_fn=open_galaxy_fn,
     )
     frames.switch_frame("F_Hauptframe")
     if not ok_2d:
         return _spy_fail(actual_gal, actual_sys, html, "2D Galaxy controls unavailable", supported=False)
     if not html_has_fresh_system_json(html, actual_gal, actual_sys):
         dom.sync_galaxy_json_textarea()
-    spy_icon, err_dict = _precheck_spy_bar(
-        driver,
-        actual_gal=actual_gal,
-        actual_sys=actual_sys,
-        position=position,
-        quantity=quantity,
-        is_asteroid=is_asteroid,
-        expected_origin_coords=expected_origin_coords,
-        html=html,
-    )
+    spy_icon, err_dict = _precheck_spy_bar(driver, actual_gal, actual_sys, position, quantity, is_asteroid, exp, html)
     if err_dict is not None or spy_icon is None:
         return err_dict or {}
 
-    before_snap = capture_spy_dom_snapshot(driver)
+    before_snap = _gsp.capture_spy_dom_snapshot(driver)
     state.pace(priority=priority)
     frames.switch_frame("F_Hauptframe")
     try:
@@ -392,8 +387,8 @@ def dispatch_galaxy_spy_via_ui(
     except SELENIUM_NAV_ERRORS as exc:
         return _spy_fail(actual_gal, actual_sys, driver.page_source or html, str(exc))
 
-    outcome = poll_spy_dom_outcome(driver, guards, timeout_s=state.timeout, before=before_snap, qty=quantity)
+    outcome = _gsp.poll_spy_dom_outcome(driver, guards, timeout_s=state.timeout, before=before_snap, qty=quantity)
     frames.switch_frame("F_Hauptframe")
-    post_html, _ = read_compact_or_full_galaxy_html(driver, dom, guards, include_hits=True, require_json=True)
+    post_html, _ = _gcd.read_compact_or_full_galaxy_html(driver, dom, guards, include_hits=True, require_json=True)
     outcome.update({"html": post_html or html, "galaxy": actual_gal, "system": actual_sys})
     return outcome
