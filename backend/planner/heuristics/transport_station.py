@@ -30,6 +30,14 @@ from backend.planner.heuristics._station_dispatch import (
 from backend.planner.heuristics._station_rules import planet_rec_count
 from backend.planner.heuristics._transport_dispatch import _plan_pass1_trips, _top_up_trip_cargo
 from backend.planner.heuristics._transport_format import format_transport_action
+from backend.planner.heuristics._transport_guards import (
+    Pass1ResourceFlow,
+    consume_topup_free,
+    deduct_hub_loans_from_demands,
+    detect_busy_builders,
+    reserve_wave_dest_free,
+    trip_with_topup_free,
+)
 from backend.planner.heuristics._transport_helpers import (
     _build_donor_pools,
     _build_plan_order_context,
@@ -39,6 +47,7 @@ from backend.planner.heuristics._transport_helpers import (
     _DonorPools,
     _normalize_priority_needs,
     _PlanOrderContext,
+    _TransportDemand,
 )
 from backend.planner.heuristics._types import (
     _AI_PLAN_STEP_RANK_RE,
@@ -111,7 +120,7 @@ def _prepare_transport_pools(
 def _dispatch_regular_transports(
     state: GameState,
     normal_planets: Sequence[PlanetState],
-    rem_demands: Sequence[object],
+    rem_demands: Sequence[_TransportDemand],
     pools: _DonorPools,
     plan_ctx: _PlanOrderContext,
     *,
@@ -121,23 +130,29 @@ def _dispatch_regular_transports(
     raid_s3_map: Mapping[int, int],
     skip_spice_pid: int | None = None,
     now_ts: float | None = None,
+    flow: Pass1ResourceFlow | None = None,
+    exclude_donors_by_dest: Mapping[int, frozenset[int] | set[int]] | None = None,
 ) -> list[PlannedAction]:
     planet_by_id = {p.planet_id: p for p in normal_planets}
     planned_trips = _plan_pass1_trips(
         state,
-        rem_demands,  # type: ignore[arg-type]
+        rem_demands,
         pools,
         planet_by_id,
         plan_ctx,
         miner_spec=miner_spec,
         ready_rubble_rph=ready_rubble,
         raid_s3_by_pid=raid_s3_map,
+        flow=flow,
+        exclude_donors_by_dest=exclude_donors_by_dest,
     )
+    rem_free_by_pid = reserve_wave_dest_free(planned_trips)
     out: list[PlannedAction] = []
     for trip in planned_trips:
         skip_s = skip_spice_pid is not None and trip.dest.planet_id == skip_spice_pid
+        eff_trip = trip_with_topup_free(trip, rem_free_by_pid)
         cargo, chosen_ships, cargo_tot, extra_added = _top_up_trip_cargo(
-            trip,
+            eff_trip,
             pools,
             miner_spec=miner_spec,
             fuel_reserve=fuel_reserve,
@@ -145,9 +160,79 @@ def _dispatch_regular_transports(
             ready_rubble_rph=ready_rubble,
             skip_spice=skip_s,
             raid_s3_reserve=max(0, int(raid_s3_map.get(trip.donor.planet_id, 0))),
+            flow=flow,
         )
-        out.append(format_transport_action(state, trip, cargo, chosen_ships, cargo_tot, extra_added, now_ts=now_ts))
+        consume_topup_free(rem_free_by_pid, trip.dest.planet_id, trip.cargo, cargo)
+        out.append(format_transport_action(state, eff_trip, cargo, chosen_ships, cargo_tot, extra_added, now_ts=now_ts))
     return out
+
+
+def _run_hub_and_regular_transports(
+    state: GameState,
+    cfg: StrategyConfig,
+    normal_planets: Sequence[PlanetState],
+    eff_plan: Sequence[PlannedAction],
+    demands: Sequence[_TransportDemand],
+    pools: _DonorPools,
+    plan_ctx: _PlanOrderContext,
+    *,
+    hub_planet: PlanetState | None,
+    lender_active: bool,
+    hostile_locked: set[int] | frozenset[int],
+    inbound_coords: set[str],
+    blocked_pids: set[int] | frozenset[int],
+    miner_spec: int,
+    fuel_reserve: int,
+    ready_rubble: Mapping[int, float],
+    r_s3_map: Mapping[int, int],
+    norm_prio_needs: Mapping[int, Resources],
+    planned_research_rows: Sequence[Mapping[str, object]] | None,
+    now_ts: float | None,
+) -> list[PlannedAction]:
+    lender_loans: list[PlannedAction] = []
+    served_pids: set[int] = set()
+    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
+        if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
+            lender_loans, served_pids = plan_hub_lender_loans(
+                state,
+                cfg,
+                hub_planet,
+                normal_planets,
+                eff_plan,
+                pools,
+                inbound_coords=inbound_coords,
+                exclude_pids=blocked_pids,
+                miner_spec=miner_spec,
+                planned_research_rows=planned_research_rows,
+                now_ts=now_ts,
+                prefer_fast_before_recycler=bool(ready_rubble),
+                raid_s3_reserve=max(0, int(r_s3_map.get(hub_planet.planet_id, 0))),
+                plan_ctx=plan_ctx,
+                prio_need_pids=frozenset(norm_prio_needs),
+            )
+        rem_demands, excl_by_dest = deduct_hub_loans_from_demands(
+            demands, lender_loans, hub_planet.planet_id if hub_planet is not None else None, served_pids
+        )
+        flow = Pass1ResourceFlow.from_actions(lender_loans) if plan_ctx.plan_order_on else None
+        if not pools.ships_rem or not rem_demands:
+            return lender_loans
+        skip_hub_pid = resolve_hub_spice_skip_planet_id(state, cfg, existing_plan=eff_plan, now_ts=now_ts)
+        tr_acts = _dispatch_regular_transports(
+            state,
+            normal_planets,
+            rem_demands,
+            pools,
+            plan_ctx,
+            miner_spec=miner_spec,
+            fuel_reserve=fuel_reserve,
+            ready_rubble=ready_rubble,
+            raid_s3_map=r_s3_map,
+            skip_spice_pid=skip_hub_pid,
+            now_ts=now_ts,
+            flow=flow,
+            exclude_donors_by_dest=excl_by_dest,
+        )
+    return [*lender_loans, *tr_acts]
 
 
 def plan_interplanet_transports(
@@ -183,7 +268,16 @@ def plan_interplanet_transports(
     norm_prio_needs, norm_prio_meta = _normalize_priority_needs(priority_resource_need)
     inbound_coords = _collect_inbound_transport_coords(state)
     hub_planet, lender_active = is_hub_lender_qualified(state, cfg)
-    plan_ctx = _build_plan_order_context(cfg, eff_plan, norm_prio_needs, rem_end_h=rem_end_h)
+    busy_pids, build_rem_sec_by_pid, busy_long_pids = detect_busy_builders(state, eff_plan, now_ts=now_ts)
+    plan_ctx = _build_plan_order_context(
+        cfg,
+        eff_plan,
+        norm_prio_needs,
+        rem_end_h=rem_end_h,
+        busy_builder_pids=busy_pids,
+        build_rem_sec_by_pid=build_rem_sec_by_pid,
+        busy_long_donor_pids=busy_long_pids,
+    )
     demands = _collect_transport_demands(
         normal_planets, eff_plan, inbound_coords, norm_prio_needs, norm_prio_meta, plan_ctx, exclude_pids=blocked_pids
     )
@@ -203,44 +297,27 @@ def plan_interplanet_transports(
         now_ts,
         ready_rubble=ready_rubble,
     )
-    r_s3_map = raid_s3_by_pid or {}
-    lender_loans: list[PlannedAction] = []
-    served_pids: set[int] = set()
-    with open_price_night_pricing_scope(bool(cfg.open_price_night_pricing), full_boost=bool(cfg.full_boost_enabled)):
-        if lender_active and hub_planet is not None and hub_planet.planet_id not in hostile_locked:
-            lender_loans, served_pids = plan_hub_lender_loans(
-                state,
-                cfg,
-                hub_planet,
-                normal_planets,
-                eff_plan,
-                pools,
-                inbound_coords=inbound_coords,
-                exclude_pids=blocked_pids,
-                miner_spec=miner_spec,
-                planned_research_rows=planned_research_rows,
-                now_ts=now_ts,
-                prefer_fast_before_recycler=bool(ready_rubble),
-                raid_s3_reserve=max(0, int(r_s3_map.get(hub_planet.planet_id, 0))),
-            )
-        rem_demands = [d for d in demands if d.dest.planet_id not in served_pids] if served_pids else demands
-        if not pools.ships_rem or not rem_demands:
-            return lender_loans
-        skip_hub_pid = resolve_hub_spice_skip_planet_id(state, cfg, existing_plan=eff_plan, now_ts=now_ts)
-        tr_acts = _dispatch_regular_transports(
-            state,
-            normal_planets,
-            rem_demands,
-            pools,
-            plan_ctx,
-            miner_spec=miner_spec,
-            fuel_reserve=fuel_reserve,
-            ready_rubble=ready_rubble,
-            raid_s3_map=r_s3_map,
-            skip_spice_pid=skip_hub_pid,
-            now_ts=now_ts,
-        )
-    return [*lender_loans, *tr_acts]
+    return _run_hub_and_regular_transports(
+        state,
+        cfg,
+        normal_planets,
+        eff_plan,
+        demands,
+        pools,
+        plan_ctx,
+        hub_planet=hub_planet,
+        lender_active=lender_active,
+        hostile_locked=hostile_locked,
+        inbound_coords=inbound_coords,
+        blocked_pids=blocked_pids,
+        miner_spec=miner_spec,
+        fuel_reserve=fuel_reserve,
+        ready_rubble=ready_rubble,
+        r_s3_map=raid_s3_by_pid or {},
+        norm_prio_needs=norm_prio_needs,
+        planned_research_rows=planned_research_rows,
+        now_ts=now_ts,
+    )
 
 
 def plan_interplanet_stationing(
