@@ -280,7 +280,12 @@ def build_design_catalogues(
                 ):
                     grids[planet] = (grid, limits)
                     peaks[planet] = pk
-                shipyard_ceiling = float(np.sum([peaks[twin] for twin in model.twin_planets], axis=0).min())
+                res_peaks: FloatArray = np.asarray(
+                    np.sum([peaks[twin] for twin in model.twin_planets], axis=0), dtype=np.float64
+                )
+                if model.has_external_loot:
+                    res_peaks = res_peaks + model.external_limit_offset[: len(model.cost_resources)]
+                shipyard_ceiling = float(res_peaks.min())
                 catalogues: dict[int, IntArray] = {}
                 p2_tasks = [(p, grids[p][0], grids[p][1], priority_steps, shipyard_ceiling) for p in unique_planets]
                 for idx, (planet, cat) in enumerate(pool.imap(_eval_co_planet_phase2, p2_tasks)):
@@ -291,7 +296,12 @@ def build_design_catalogues(
 
     grids = {planet: coarse_designs(model, planet, grid_size) for planet in unique_planets}
     peaks = {planet: resource_peaks(model, planet, *grid, moves) for planet, grid in grids.items()}
-    shipyard_ceiling = float(np.sum([peaks[twin] for twin in model.twin_planets], axis=0).min())
+    res_peaks_seq: FloatArray = np.asarray(
+        np.sum([peaks[twin] for twin in model.twin_planets], axis=0), dtype=np.float64
+    )
+    if model.has_external_loot:
+        res_peaks_seq = res_peaks_seq + model.external_limit_offset[: len(model.cost_resources)]
+    shipyard_ceiling = float(res_peaks_seq.min())
     catalogues = {}
     for idx, planet in enumerate(unique_planets):
         catalogues[planet] = planet_design_catalogue(

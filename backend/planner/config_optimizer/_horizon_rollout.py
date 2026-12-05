@@ -146,6 +146,7 @@ class _ConstructiveRollout:
             sum_gmet=self.sum_gmet,
             sum_kry=self.sum_kry,
             sum_spi=self.sum_spi,
+            sum_b2=self.sum_b2,
         )
         mand = pick_mandatory_rollout(
             t,
@@ -200,14 +201,17 @@ class _ConstructiveRollout:
                 best=best,
             )
         if not self.res_busy:
+            mine_gm = (self.sum_gmet / 3600.0) if t.ext_loot4_s[1] > 0.0 or t.ext_loot4_s[0] > 0.0 else gm
+            mine_kr = (self.sum_kry / 3600.0) if t.ext_loot4_s[2] > 0.0 else kr
+            mine_sp = (max(0.0, self.sum_spi / 3600.0)) if t.ext_loot4_s[3] > 0.0 else sp
             best_sc, best = score_research_rollout(
                 t,
                 cur_b=self.cur_b,
                 cur_r=self.cur_r,
                 r1_m=self.r1_m,
-                gm=gm,
-                kr=kr,
-                sp=sp,
+                gm=mine_gm,
+                kr=mine_kr,
+                sp=mine_sp,
                 rem_s=rem_s,
                 wp=wp,
                 wm=wm,
@@ -312,10 +316,24 @@ class _ConstructiveRollout:
                     heapq.heappush(self.in_flight, (self.t_now + dur_s, self.ev_seq, pi, ki, n_l))
                     continue
                 gp, gm, kr, sp = rollout_econ_weights(
-                    t, sum_pig=self.sum_pig, sum_gmet=self.sum_gmet, sum_kry=self.sum_kry, sum_spi=self.sum_spi
+                    t,
+                    sum_pig=self.sum_pig,
+                    sum_gmet=self.sum_gmet,
+                    sum_kry=self.sum_kry,
+                    sum_spi=self.sum_spi,
+                    sum_b2=self.sum_b2,
                 )[:4]
                 t_aff = self.t_now + compute_afford_wait_s(
-                    cand[4], s0=self.s0, s1=self.s1, s2=self.s2, s3=self.s3, gp=gp, gm=gm, kr=kr, sp=sp
+                    cand[4],
+                    s0=self.s0,
+                    s1=self.s1,
+                    s2=self.s2,
+                    s3=self.s3,
+                    gp=gp,
+                    gm=gm,
+                    kr=kr,
+                    sp=sp,
+                    dm=t.ext_loot4_s[1],
                 )
             else:
                 t_aff = math.inf
@@ -332,8 +350,11 @@ class _ConstructiveRollout:
                 sum_gmet=self.sum_gmet,
                 sum_kry=self.sum_kry,
                 sum_spi=self.sum_spi,
+                sum_b2=self.sum_b2,
             )[:4]
             self.s0 += gp * dt
+            if t.ext_loot4_s[1] > 0.0:
+                self.s1 += t.ext_loot4_s[1] * dt
             self.s2 += kr * dt
             self.s3 += sp * dt
             rp = cand[4][0] if cand is not None else 0.0

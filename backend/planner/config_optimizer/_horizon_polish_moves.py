@@ -61,7 +61,7 @@ def steady_utilization(tables: HorizonTables, tb: IntArray, tr: IntArray) -> tup
     """Compute steady-state utilization ratios `(metal, kryptonite, spice, shipyards)` in `[0, 1]`."""
     r1_m = 1.0 + 0.02 * float(tr[tables.ri_r1])
     r2_m = 1.0 + 0.01 * float(tr[tables.ri_r2])
-    gm = kr = sp = yd = 0.0
+    gm = b2_tot = kr = sp = yd = 0.0
     res_u = all(int(tr[ri]) >= rl for ri, rl in tables.ship_r_reqs)
     for pi in range(tables.n_planets):
         bt = [0.0] * 8
@@ -81,6 +81,7 @@ def steady_utilization(tables: HorizonTables, tb: IntArray, tr: IntArray) -> tup
         eu = bt[7]
         pwr = (ep / eu) if (eu > 0.0 and ep < eu) else 1.0
         pg, b2c, pw = bt[0] * r1_m * pwr, bt[1] * pwr, bt[4] * pwr
+        b2_tot += b2c
         gm += b2c * ((pg / pw) if (pw > 0.0 and pg < pw) else 1.0)
         kr += bt[2] * r1_m * pwr
         sp += bt[3] * r1_m * pwr - bt[5]
@@ -88,6 +89,12 @@ def steady_utilization(tables: HorizonTables, tb: IntArray, tr: IntArray) -> tup
             b9c = min(MAX_B9_DIV, int(row[tables.bi_b9]))
             b17c = min(MAX_B17_DIV, int(row[tables.bi_b17]))
             yd += tables.s_div_per_s[b9c][b17c] * 3600.0
+    ep_s, em_s, ek_s, es_s = tables.ext_loot4_s
+    if ep_s > 0.0 or em_s > 0.0 or ek_s > 0.0 or es_s > 0.0:
+        spare_m_hr = max(0.0, b2_tot - gm)
+        gm += min(0.5 * ep_s * 3600.0, spare_m_hr) + em_s * 3600.0
+        kr += ek_s * 3600.0
+        sp += es_s * 3600.0
     m_sb, k_sb, s_sb = gm * tables.inv_ship_cost4[1], kr * tables.inv_ship_cost4[2], sp * tables.inv_ship_cost4[3]
     lim = min(m_sb, k_sb, s_sb, yd)
     return (

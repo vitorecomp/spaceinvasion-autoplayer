@@ -345,7 +345,7 @@ def assemble_optimizer_result(inp: ReportInputs) -> dict[str, object]:
     bm = inp.selection.model
     sim = bm.simulate(inp.selection.levels[None])
     limits = np.asarray(sim["planet_limits"], dtype=np.float64)[0]
-    limit_totals: FloatArray = np.asarray(limits.sum(axis=0), dtype=np.float64)
+    limit_totals: FloatArray = bm.empire_limits(sim)[0]
     ships, shipyard_col = float(limit_totals.min()), bm.limit_names.index("shipyards")
     out = _SingleOutcome(
         limits,

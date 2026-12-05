@@ -17,6 +17,7 @@ from backend.planner.config_optimizer._horizon_sim_scoring import (
     pick_planet_best_building,
     pick_planet_demolition,
     pick_sim_research_candidate,
+    try_pay_cost4,
 )
 from backend.planner.config_optimizer._horizon_tables import (
     MAX_B7_DIV,
@@ -171,6 +172,7 @@ class _HorizonSimState:
                 sum_spi=self.sum_spi,
                 sum_gmet=self.sum_gmet,
                 sum_ship=self.sum_ship,
+                sum_b2=self.sum_b2,
             )
             self._rates_dirty = False
         return self._cached_rates
@@ -180,7 +182,7 @@ class _HorizonSimState:
         gp, kr, sp, gm, _yd, _wk, bn = self.rates()
         im0, im1, im2, im3 = t.inv_merchant4
         ex_p = gp - 2.0 * gm
-        sp_s = max(1e-3, (ex_p * im0 if ex_p > 0.0 else 0.0) + gm * im1 + kr * im2 + sp * im3)
+        sp_s = max(1e-3, (ex_p * im0 if ex_p > 0.0 else 0.0) + (gm + t.ext_loot4_s[1]) * im1 + kr * im2 + sp * im3)
         inv_sp_s = 1.0 / sp_s
         rem_h = self.t_end - self.t_now
         if (
@@ -305,20 +307,9 @@ class _HorizonSimState:
         self.net_ships += n_add
 
     def _try_enqueue(self, cand: SimCandidate) -> bool:
-        c0, c1, c2, c3 = cand[4]
-        tol = max(1e-6, 1e-9 * max(c0, c1, c2, c3))
-        n0 = c0 - self.s0 if c0 > self.s0 else 0.0
-        n1 = c1 - self.s1 if c1 > self.s1 else 0.0
-        n2 = c2 - self.s2 if c2 > self.s2 else 0.0
-        n3 = c3 - self.s3 if c3 > self.s3 else 0.0
-        if n1 > tol and self.s0 - c0 >= 2.0 * n1 - max(1e-3, 2.0 * tol):
-            self.s0 = max(0.0, self.s0 - 2.0 * n1)
-            self.s1 += n1
-            n1 = 0.0
-        if n0 > tol or n1 > tol or n2 > tol or n3 > tol:
+        paid, self.s0, self.s1, self.s2, self.s3 = try_pay_cost4(cand[4], self.s0, self.s1, self.s2, self.s3)
+        if not paid:
             return False
-        self.s0, self.s1 = max(0.0, self.s0 - c0), max(0.0, self.s1 - c1)
-        self.s2, self.s3 = max(0.0, self.s2 - c2), max(0.0, self.s3 - c3)
         self.ev_seq += 1
         pi, ki, n_l, dur_s, _c4, is_dem = cand
         if pi < 0:
@@ -342,7 +333,16 @@ class _HorizonSimState:
                     continue
                 gp, kr, sp, gm, _yd, _wk, _bn = self.rates()
                 t_aff = self.t_now + compute_afford_wait_s(
-                    cand[4], s0=self.s0, s1=self.s1, s2=self.s2, s3=self.s3, gp=gp, gm=gm, kr=kr, sp=sp
+                    cand[4],
+                    s0=self.s0,
+                    s1=self.s1,
+                    s2=self.s2,
+                    s3=self.s3,
+                    gp=gp,
+                    gm=gm,
+                    kr=kr,
+                    sp=sp,
+                    dm=self.t.ext_loot4_s[1],
                 )
             else:
                 t_aff = math.inf

@@ -24,18 +24,24 @@ def rollout_econ_weights(
     sum_gmet: float,
     sum_kry: float,
     sum_spi: float,
+    sum_b2: float = 0.0,
 ) -> tuple[float, float, float, float, float, float, float, float, float, float]:
     """Return ``(gp, gm, kr, sp, lmin, wp, wm, wk, ws, inv_sp_s)`` dynamic marginal weights."""
-    gp = sum_pig / 3600.0
-    kr = sum_kry / 3600.0
-    sp = (sum_spi / 3600.0) if sum_spi > 0.0 else 0.0
-    gm = sum_gmet / 3600.0
-    if gp <= 0.0 or gm <= 0.0 or kr <= 0.0 or sp <= 0.0:
+    ep_s, em_s, ek_s, es_s = t.ext_loot4_s
+    gp = sum_pig / 3600.0 + ep_s
+    kr = sum_kry / 3600.0 + ek_s
+    sp = ((sum_spi / 3600.0) if sum_spi > 0.0 else 0.0) + es_s
+    spare_m_s = (sum_b2 - sum_gmet) / 3600.0 if sum_b2 > sum_gmet else 0.0
+    ext_smelt_m_s = min(0.5 * ep_s, spare_m_s) if (ep_s > 0.0 and spare_m_s > 0.0) else 0.0
+    gm = sum_gmet / 3600.0 + ext_smelt_m_s
+    tot_m = gm + em_s
+    if gp <= 0.0 or tot_m <= 0.0 or kr <= 0.0 or sp <= 0.0:
         base = float(t.n_planets) * t.speedup / 3600.0
         if gp <= 0.0:
             gp = 60.0 * base
-        if gm <= 0.0:
+        if tot_m <= 0.0:
             gm = 30.0 * base
+            tot_m = gm + em_s
         if kr <= 0.0:
             kr = 15.0 * base
         if sp <= 0.0:
@@ -44,14 +50,14 @@ def rollout_econ_weights(
     im_s = isc[1] if isc[1] > 0.0 else 1.0 / 3_000_000.0
     ik_s = isc[2] if isc[2] > 0.0 else 1.0 / 2_000_000.0
     is_s = isc[3] if isc[3] > 0.0 else 1.0 / 500_000.0
-    lm, lk, ls = max(gm * im_s, 1e-9), max(kr * ik_s, 1e-9), max(sp * is_s, 1e-9)
+    lm, lk, ls = max(tot_m * im_s, 1e-9), max(kr * ik_s, 1e-9), max(sp * is_s, 1e-9)
     lmin = min(lm, lk, ls)
     im, ik, isp = (lmin / lm) ** 2.5, (lmin / lk) ** 2.5, (lmin / ls) ** 2.5
     norm = 3.0 / (im + ik + isp + 1e-12)
     wm, wk, ws = im * norm * im_s, ik * norm * ik_s, isp * norm * is_s
     wp = 0.45 * wm
     im0, im1, im2, im3 = t.inv_merchant4
-    sp_s = max(1e-3, gm * im1 + kr * im2 + sp * im3 + max(0.0, gp - 2.0 * gm) * im0)
+    sp_s = max(1e-3, tot_m * im1 + kr * im2 + sp * im3 + max(0.0, gp - 2.0 * gm) * im0)
     return gp, gm, kr, sp, lmin, wp, wm, wk, ws, 1.0 / sp_s
 
 

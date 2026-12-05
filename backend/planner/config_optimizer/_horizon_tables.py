@@ -84,6 +84,7 @@ class HorizonTables:
     b_div: tuple[tuple[float, ...], ...]
     s_div_per_s: tuple[tuple[float, ...], ...]
     plan_diag: tuple[tuple[int, dict[str, str], bool], ...]
+    ext_loot4_s: Cost4 = (0.0, 0.0, 0.0, 0.0)
     num_b: int = field(init=False)
     num_r: int = field(init=False)
     n_planets: int = field(init=False)

@@ -7,9 +7,15 @@ import time
 
 import numpy as np
 
+from backend.planner.config_optimizer._external_loot import (
+    ZERO_EXTERNAL_LOOT,
+    ExternalLootRate,
+    attach_external_loot_summary,
+)
 from backend.planner.config_optimizer._horizon_tables import HorizonTables
 from backend.planner.config_optimizer._horizon_tables_build import build_horizon_tables
 from backend.planner.config_optimizer._protocols import as_int_dict, map_float, map_int, map_str
+from backend.planner.config_optimizer._rk_targets import attach_raid_colony_targets
 from backend.planner.config_optimizer._runner_report import (
     PreparedInputs,
     ReportInputs,
@@ -128,6 +134,8 @@ def execute_horizon_optimizer(
     required_research: Mapping[str, int],
     previous_result: Mapping[str, object] | None,
     progress_cb: Callable[[str, float], None] | None,
+    state: object | None = None,
+    external_loot_per_hour: ExternalLootRate = ZERO_EXTERNAL_LOOT,
 ) -> dict[str, object]:
     """Run the horizon-bounded Config Optimizer and assemble the canonical CO result payload."""
     horizon_years = map_int(cfg, "horizon_years", 15)
@@ -144,6 +152,7 @@ def execute_horizon_optimizer(
         required_research=required_research,
         uni_max=prepared.uni_max,
         allow_demolition=bool(cfg["allow_demolition"]),
+        external_loot_per_hour=external_loot_per_hour,
     )
     if progress_cb is not None:
         progress_cb("searching", 0.08)
@@ -178,6 +187,7 @@ def execute_horizon_optimizer(
         target_ship_key=target_ship_key,
         month_days=map_float(cfg, "production_month_days", 30.0),
         warehouse_hours=0.0,
+        external_loot_per_hour=external_loot_per_hour,
     )
     opt_levels: IntArray = np.array(
         [[int(hres.target_b[pi, tables.b_idx[ok]]) for ok in opt_keys] for pi in range(tables.n_planets)],
@@ -201,6 +211,8 @@ def execute_horizon_optimizer(
         )
     )
     attach_planned_solar_summary(result, report_model, opt_levels, planet_plans)
+    attach_external_loot_summary(result, report_model, opt_levels)
+    attach_raid_colony_targets(result, state)
     _annotate_horizon_metadata(result, hres, cfg, t0)
     return result
 
