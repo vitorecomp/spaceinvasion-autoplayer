@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from backend.core import catalog as game_data
 from backend.core.rank_watch import ToplistSample
-from backend.db.queries import query_rank_watch_own_window, query_toplist_watch_rows
+from backend.db.queries import query_rank_history_daily, query_rank_watch_own_window, query_toplist_watch_rows
 from backend.db.repos import ToplistEntryInput
 from backend.runtime.bridge._db_gateway_common import _clean_str, _GatewayCore, _safe_int
 
@@ -89,6 +89,34 @@ class _RankWatchGatewayMixin(_GatewayCore):
             }
             for r in rows
         ]
+
+    def get_rank_history_daily(
+        self,
+        *,
+        universe_id: int | None = None,
+        limit_days: int = 1095,
+    ) -> list[dict[str, object]]:
+        """Return one latest `rank_snapshots` dict per UTC day (oldest first, capped to `limit_days`)."""
+        with self._read_session() as session:
+            rows = query_rank_history_daily(session, universe_id=universe_id, limit_days=limit_days)
+        out: list[dict[str, object]] = []
+        for row in rows:
+            sp = row["server_points"]
+            sr = row["server_rank"]
+            pl = row["planets"]
+            out.append(
+                {
+                    "day_utc": str(row["day_utc"]),
+                    "ts": row["ts"],
+                    "server_points": game_data.cap_json_int(sp) if isinstance(sp, int) else None,
+                    "server_rank": game_data.cap_json_int(sr) if isinstance(sr, int) else None,
+                    "estimated_points": row["estimated_points"],
+                    "pts_per_hr": row["pts_per_hr"],
+                    "spice_value": row["spice_value"],
+                    "planets": game_data.cap_json_int(pl) if isinstance(pl, int) else 0,
+                }
+            )
+        return out
 
 
 __all__ = ["_RankWatchGatewayMixin"]

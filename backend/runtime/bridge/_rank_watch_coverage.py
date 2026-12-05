@@ -10,7 +10,7 @@ from weakref import WeakKeyDictionary
 
 from backend.core.coercion import coerce_optional_int
 from backend.core.model import GameState
-from backend.core.rank_watch import ToplistSample
+from backend.core.rank_watch import ToplistSample, utc_day_key
 from backend.parsing.toplist import ToplistPage, resolve_toplist_place_for_rank
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS, bounded_api_str, safe_api_float, safe_api_int
@@ -338,6 +338,32 @@ def open_toplist_page2(
     return raw if isinstance(raw, str) else ""
 
 
+def rollup_rank_samples_daily(
+    rank_samples: Sequence[object],
+    *,
+    universe_id: int | None = None,
+) -> list[dict[str, object]]:
+    """Roll up in-memory `rank_samples` to one latest snapshot per UTC day (oldest first)."""
+    f_uid = (
+        universe_id if (isinstance(universe_id, int) and not isinstance(universe_id, bool) and universe_id > 0) else 0
+    )
+    by_day: dict[str, tuple[float, dict[str, object]]] = {}
+    for row in rank_samples:
+        if not isinstance(row, Mapping):
+            continue
+        ts_v = safe_api_float(row.get("ts"), 0.0)
+        if ts_v <= 0.0 or ts_v > 32_503_680_000.0:
+            continue
+        r_uid = coerce_optional_int(row.get("universe_id"), None)
+        if f_uid > 0 and r_uid is not None and r_uid > 0 and r_uid != f_uid:
+            continue
+        day = utc_day_key(ts_v)
+        prev = by_day.get(day)
+        if prev is None or ts_v >= prev[0]:
+            by_day[day] = (ts_v, {"day_utc": day, **dict(row)})
+    return [by_day[d][1] for d in sorted(by_day)]
+
+
 __all__ = [
     "DAILY_RETRY_COOLDOWN_SECONDS",
     "DailyCoverage",
@@ -354,5 +380,6 @@ __all__ = [
     "required_daily_places",
     "resolve_own_rank_from_ctx",
     "resolve_stored_page_place",
+    "rollup_rank_samples_daily",
     "save_rank_watch_state",
 ]
