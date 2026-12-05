@@ -11,11 +11,8 @@ from typing import Any, Optional
 from bs4 import BeautifulSoup
 
 from backend.core.bounded_poll import WAIT_FRAME_MAX_TIMEOUT_SECONDS, run_bounded_poll
-from backend.session._browser_driver import (
-    By,
-    Keys,
-    _finite_bounded_timeout,
-)
+from backend.session import _browser_login_refresh as _blr
+from backend.session._browser_driver import By, Keys, _finite_bounded_timeout
 from backend.session._browser_tabs import (
     _element_if_visible,
     _is_portal_authenticated,
@@ -77,34 +74,11 @@ def _wait_for_landing_ready(
     driver: Any,
     config: BrowserConfigLike,
     wait_for_manual_gate: Optional[Callable[[str], None]],
+    *,
+    landing_url: str = "",
 ) -> bool:
-    """Wait for either authenticated portal or rendered `#bitmeup.login.email` input."""
-    wait_s = _finite_bounded_timeout(config.timeout, default=25.0, min_val=0.05, max_val=WAIT_FRAME_MAX_TIMEOUT_SECONDS)
-
-    def _step() -> tuple[bool, bool]:
-        _handle_antibot_or_raise(driver, config, wait_for_manual_gate)
-        if _is_portal_authenticated(driver):
-            return True, True
-        if (
-            _element_if_visible(driver, By.ID, "bitmeup.login.email") is not None
-            and _element_if_visible(driver, By.ID, "bitmeup.login.password") is not None
-        ):
-            return True, False
-        return False, False
-
-    val, timed_out = run_bounded_poll(
-        _step,
-        timeout_s=wait_s,
-        poll_s=0.25,
-        max_timeout_s=WAIT_FRAME_MAX_TIMEOUT_SECONDS,
-        wait_label="browser_portal.landing_ready",
-        clock_fn=lambda: time.monotonic(),
-        sleep_fn=lambda s: time.sleep(s),
-        emit_timeout_event=True,
-    )
-    if timed_out:
-        raise SpaceInvasionAuthError("Timed out waiting for SpaceInvasion login form or portal to render in Chrome.")
-    return bool(val)
+    """Wait for either authenticated portal or rendered `#bitmeup.login.email` input (with stuck-page refresh)."""
+    return _blr.wait_for_landing_ready_with_refresh(driver, config, wait_for_manual_gate, landing_url=landing_url)
 
 
 def _wait_for_login_outcome(
@@ -147,13 +121,7 @@ def _wait_for_login_outcome(
         raise SpaceInvasionAuthError("Timed out waiting for BitMeUp login to complete in Chrome.")
 
 
-def _submit_browser_login_form(
-    driver: Any,
-    creds: Credentials,
-    cfg: BrowserConfigLike,
-    two_factor_provider: Optional[Callable[[], str]],
-    wait_for_manual_gate: Optional[Callable[[str], None]],
-) -> None:
+def _fill_and_submit_login_form(driver: Any, creds: Credentials, cfg: BrowserConfigLike) -> None:
     email_el = driver.find_element(By.ID, "bitmeup.login.email")
     pass_el = driver.find_element(By.ID, "bitmeup.login.password")
     _type_naturally(email_el, creds.email, cfg.typing_delay_range)
@@ -169,7 +137,26 @@ def _submit_browser_login_form(
     else:
         pass_el.send_keys(Keys.RETURN)
 
-    _wait_for_login_outcome(driver, creds, cfg, two_factor_provider, wait_for_manual_gate)
+
+def _submit_browser_login_form(
+    driver: Any,
+    creds: Credentials,
+    cfg: BrowserConfigLike,
+    two_factor_provider: Optional[Callable[[], str]],
+    wait_for_manual_gate: Optional[Callable[[str], None]],
+    *,
+    landing_url: str = "",
+) -> None:
+    _blr.submit_login_and_wait_with_refresh(
+        driver,
+        creds,
+        cfg,
+        two_factor_provider,
+        wait_for_manual_gate,
+        landing_url=landing_url,
+        submit_fn=_fill_and_submit_login_form,
+        wait_outcome_fn=_wait_for_login_outcome,
+    )
 
 
 def _resolve_and_enter_universe(
@@ -187,6 +174,7 @@ def _resolve_and_enter_universe(
     sync_cookies_fn: Optional[Callable[[Any, Path, Credentials, str], tuple[Path, tuple[str, ...]]]],
     cookie_path: Path,
     cookie_names: tuple[str, ...],
+    landing_url: str = "",
 ) -> tuple[Optional[str], Path, tuple[str, ...]]:
     target_uni = enter_universe if enter_universe is not None else creds.universe
     if not target_uni and require_in_game and not in_game_already and universes:
@@ -214,11 +202,16 @@ def _resolve_and_enter_universe(
                 f"Universe '{matched.label}' has no active account yet ([JOIN]). "
                 "Pass --allow-join if you intend to create a planet there, or --portal-only to stay on the portal."
             )
-        handles_before = list(getattr(driver, "window_handles", None) or [])
-        driver.get(matched.url)
-        entered_ok = _wait_for_universe_entry(driver, cfg, wait_for_manual_gate, previous_handles=handles_before)
-        if not entered_ok and _is_portal_authenticated(driver) and _click_portal_universe_dom(driver, matched):
-            entered_ok = _wait_for_universe_entry(driver, cfg, wait_for_manual_gate, previous_handles=handles_before)
+        siblings = tuple(u.label for u in universes if u.label.strip().lower() != matched.label.strip().lower())
+        entered_ok, matched = _blr.enter_universe_with_refresh(
+            driver,
+            matched,
+            cfg,
+            wait_for_manual_gate,
+            landing_url=landing_url,
+            target_uni=target_uni,
+            sibling_labels=siblings,
+        )
         if require_in_game and not entered_ok:
             raise SpaceInvasionAuthError(
                 f"Could not enter universe '{matched.label}' (still at {driver.current_url}). "
@@ -247,9 +240,17 @@ def _collect_and_enter_universe(
     require_in_game: bool,
     eff_wait_gate: Optional[Callable[[str], None]],
     eff_sync_cookies: Optional[Callable[[Any, Path, Credentials, str], tuple[Path, tuple[str, ...]]]],
+    landing_url: str = "",
 ) -> tuple[tuple[UniverseOption, ...], Optional[str], Path, tuple[str, ...]]:
     in_game_now = is_in_game_tab(driver)
-    unis = () if in_game_now else _extract_portal_universes(driver)
+    unis = (
+        ()
+        if in_game_now
+        else _blr.extract_portal_universes_with_refresh(
+            driver, cfg, eff_wait_gate, landing_url=landing_url, require_in_game=require_in_game
+        )
+    )
+    in_game_now = in_game_now or is_in_game_tab(driver)
     c_path, c_names = (
         eff_sync_cookies(driver, session_dir, eff_creds, driver.current_url)
         if eff_sync_cookies is not None
@@ -269,6 +270,7 @@ def _collect_and_enter_universe(
         sync_cookies_fn=eff_sync_cookies,
         cookie_path=c_path,
         cookie_names=c_names,
+        landing_url=landing_url,
     )
     return unis, ent_u, c_path, c_names
 
@@ -312,7 +314,7 @@ def _resolve_initial_login_state(
             return False
     _reset_default_content(driver)
     driver.get(landing_url)
-    return _wait_for_landing_ready(driver, cfg, eff_wait_gate)
+    return _wait_for_landing_ready(driver, cfg, eff_wait_gate, landing_url=landing_url)
 
 
 def _execute_browser_login_flow(
@@ -346,7 +348,7 @@ def _execute_browser_login_flow(
         eff_wait_gate=eff_wait_gate,
     )
     if not already_logged_in:
-        _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate)
+        _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate, landing_url=landing_url)
 
     def _enter() -> tuple[tuple[UniverseOption, ...], Optional[str], Path, tuple[str, ...]]:
         return _collect_and_enter_universe(
@@ -359,6 +361,7 @@ def _execute_browser_login_flow(
             require_in_game=require_in_game,
             eff_wait_gate=eff_wait_gate,
             eff_sync_cookies=eff_sync_cookies,
+            landing_url=landing_url,
         )
 
     try:
@@ -366,17 +369,13 @@ def _execute_browser_login_flow(
     except SpaceInvasionAuthError as exc:
         if isinstance(exc, _NON_RETRY_AUTH_ERRORS) or not (already_logged_in and require_in_game):
             raise
-        _handle_antibot_or_raise(driver, cfg, eff_wait_gate)
-        if _element_if_visible(driver, By.ID, "2fa-bitmeup-code") is not None:
-            raise TwoFactorRequiredError(
-                "Account requires a 2FA code. Pass --2fa <code> or set SPACEINVASION_2FA_CODE."
-            ) from exc
+        _blr.assert_no_login_blocker(driver, cfg, eff_wait_gate)
         _wipe_browser_cookies(driver)
         _reset_default_content(driver)
         driver.get(landing_url)
-        already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate)
+        already_logged_in = _wait_for_landing_ready(driver, cfg, eff_wait_gate, landing_url=landing_url)
         if not already_logged_in:
-            _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate)
+            _submit_browser_login_form(driver, eff_creds, cfg, eff_two_factor, eff_wait_gate, landing_url=landing_url)
         universes, entered_universe, cookie_path, cookie_names = _enter()
 
     soup = BeautifulSoup(driver.page_source or "", "html.parser")

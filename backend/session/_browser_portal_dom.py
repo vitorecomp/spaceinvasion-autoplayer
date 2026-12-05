@@ -58,6 +58,14 @@ return (function(mode, needle, uidStr, extraSiblings) {
     if (!t && el.tagName === 'INPUT') t = el.value || '';
     return norm(t);
   }
+  function scopeText(el) {
+    var parts = [elText(el)];
+    var kids = el.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      if (isVis(kids[i])) parts.push(elText(kids[i]));
+    }
+    return norm(parts.join(' '));
+  }
   function elLabel(el) {
     var attr = el.getAttribute ? function(n) { return el.getAttribute(n) || ''; } : function() { return ''; };
     return norm([elText(el), attr('title'), attr('aria-label')].join(' '));
@@ -114,6 +122,7 @@ return (function(mode, needle, uidStr, extraSiblings) {
     for (var i = 0; i < toks.length; i++) {
       var t = toks[i];
       if (t === 'play' || t === 'btn-play' || t === 'play-btn' || t === 'sip-play' ||
+          t === 'sip-playbig' || t === 'sip-playsmall' ||
           t === 'play-button' || t === 'button-play' || t === 'start-play') return true;
     }
     return false;
@@ -173,7 +182,7 @@ return (function(mode, needle, uidStr, extraSiblings) {
     var host = listHosts[lh];
     var kids = host.children || [];
     if (kids.length < 2) continue;
-    var hostBtns = host.querySelectorAll ? host.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="button"]') : [];
+    var hostBtns = host.querySelectorAll ? host.querySelectorAll('a, button, [role="button"], input[type="submit"], input[type="button"], .sip-playbig, .sip-playsmall') : [];
     var hostHasPlay = false;
     for (var hb = 0; hb < hostBtns.length; hb++) {
       if (isPlayControl(hostBtns[hb])) { hostHasPlay = true; break; }
@@ -218,7 +227,7 @@ return (function(mode, needle, uidStr, extraSiblings) {
     };
   }
   if (mode === 'find_play') {
-    var sel = 'a, button, [role="button"], input[type="submit"], input[type="button"], .play, .btn-play, .play-btn, .sip-play, .play-button, .button-play, [onclick]';
+    var sel = 'a, button, [role="button"], input[type="submit"], input[type="button"], .play, .btn-play, .play-btn, .sip-play, .sip-playbig, .sip-playsmall, .play-button, .button-play, [onclick]';
     var btns = Array.from(document.querySelectorAll(sel));
     var matched = [];
     var unscoped = [];
@@ -237,13 +246,13 @@ return (function(mode, needle, uidStr, extraSiblings) {
       var anc = el.parentElement;
       var foundScope = false;
       for (var depth = 1; depth <= 10 && anc && anc !== document.body && anc !== document.documentElement; depth++) {
-        var atxt = elText(anc);
+        var atxt = scopeText(anc);
         var hasT = hasWord(atxt, needleNorm);
         var hasS = hasAnySib(atxt);
         var ancUid = hasDataUid(anc);
         if (hasS && !hasT) { sawWrongUni = true; foundScope = true; break; }
         if ((hasT || ancUid) && !hasS) {
-          var sc = 5000 - depth * 120 - Math.min(atxt.length, 1000) + (isPlayText(el) ? 200 : 0) + (ancUid ? 500 : 0) + (isExcludedText(atxt) ? 0 : 150);
+          var sc = 5000 - depth * 120 - Math.min(elText(anc).length, 1000) + (isPlayText(el) ? 200 : 0) + (ancUid ? 500 : 0) + (isExcludedText(atxt) ? 0 : 150);
           matched.push({el: el, reason: 'play_scoped_card', score: sc});
           foundScope = true;
           break;
