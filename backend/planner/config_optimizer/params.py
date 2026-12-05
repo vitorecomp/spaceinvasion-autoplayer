@@ -10,6 +10,10 @@ from backend.core.catalog import SHIP_SLUG_BY_KEY
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.model import EnergyBalance, PlanetState, Resources
+from backend.planner.config_optimizer._external_loot import (
+    normalize_external_raid_loot,
+    resolve_external_raid_loot_per_hour,
+)
 from backend.planner.config_optimizer._params_norm import (
     _apply_manual_planet_pins,
     _json_ready,
@@ -234,6 +238,7 @@ __all__ = [
     "_resolve_planet_specialization",
     "_safe_speedup",
     "check_optimizer_settings",
+    "normalize_external_raid_loot",
     "normalize_horizon_objective",
     "normalize_horizon_years",
     "normalize_manual_planet_configs_map",
@@ -242,5 +247,6 @@ __all__ = [
     "normalize_planet_specialization",
     "normalize_planet_specializations_map",
     "normalize_planet_target_buildings",
+    "resolve_external_raid_loot_per_hour",
     "resolve_planet_display_name",
 ]

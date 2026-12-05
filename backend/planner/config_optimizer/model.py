@@ -7,20 +7,26 @@ import copy
 
 import numpy as np
 
-from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.core.coercion import coerce_finite_float
+from backend.planner.config_optimizer._external_loot import (
+    ZERO_EXTERNAL_LOOT,
+    ExternalLootRate,
+    attach_sim_external_totals,
+    compute_external_limit_offset,
+    sanitize_external_loot_tuple,
+)
 from backend.planner.config_optimizer._model_plans import build_planet_plan, build_planet_plans, plan_research_levels
 from backend.planner.config_optimizer._pin_clamp import extract_plan_diagnostics, format_overfull_planet_error
 from backend.planner.config_optimizer._protocols import as_float_dict, as_int_dict, map_int
 from backend.planner.config_optimizer._solar_co import apply_virtual_solar_energy, compute_model_solar_arrays
 from backend.planner.config_optimizer.catalog_math import (
-    building_cost_map,
-    building_level_flows,
+    build_planet_flow_tables,
     catalog_top_level,
     full_cost,
     ship_info,
-    shipyard_time_divisor,
-    solar_cell_energy_per_unit,
-    technology_multiplier,
+    shipyard_ships_table,
+    upgrade_cost_table,
+    upgrade_cost_tables,
     warehouse_capacity,
 )
 from backend.planner.config_optimizer.constants import (
@@ -32,32 +38,6 @@ from backend.planner.config_optimizer.constants import (
     IntArray,
 )
 from backend.planner.config_optimizer.tech_graph import same_planet_building_requirements
-
-
-def upgrade_cost_table(key: str, built_level: int, top_level: int) -> FloatArray:
-    """``table[level, resource]``: largest single-level cost from ``built_level + 1`` to ``level``."""
-    table: FloatArray = np.zeros((top_level + 1, len(RESOURCE_KEYS)), dtype=np.float64)
-    for level in range(int(built_level) + 1, int(top_level) + 1):
-        cost = full_cost(building_cost_map(int(key[1:]), level))
-        table[level] = np.maximum(table[level - 1], [float(cost[resource]) for resource in RESOURCE_KEYS])
-    return table
-
-
-def upgrade_cost_tables(
-    planet_plans: Sequence[Mapping[str, object]],
-    keys: tuple[str, ...],
-    top_level: int,
-) -> FloatArray:
-    """``tables[planet, building, level, resource]`` across all planets and ``keys``."""
-    tables = {
-        (key, built_level): upgrade_cost_table(key, built_level, top_level)
-        for key in keys
-        for built_level in {as_int_dict(plan["built_levels"])[key] for plan in planet_plans}
-    }
-    return np.array(
-        [[tables[key, as_int_dict(plan["built_levels"])[key]] for key in keys] for plan in planet_plans],
-        dtype=np.float64,
-    )
 
 
 def _format_model_planet_label(plan: Mapping[str, object]) -> str:
@@ -78,14 +58,22 @@ class EmpireProductionModel:
         target_ship_key: str,
         month_days: float,
         warehouse_hours: float,
+        external_loot_per_hour: ExternalLootRate = ZERO_EXTERNAL_LOOT,
     ) -> None:
         self.optimized_keys: tuple[str, ...] = tuple(optimized_keys)
         self.target_ship_key: str = target_ship_key
+        self.external_loot_per_hour: ExternalLootRate = sanitize_external_loot_tuple(external_loot_per_hour)
+        self.has_external_loot: bool = any(v > 0.0 for v in self.external_loot_per_hour)
         self.building_index: dict[str, int] = {key: index for index, key in enumerate(self.optimized_keys)}
         self.planet_names: list[str] = [_format_model_planet_label(plan) for plan in planet_plans]
         top_level = self._init_plan_arrays(planet_plans)
-        self._init_flow_tables(planet_plans, planet_contexts, top_level)
+        self.flow_tables, self.fixed_flows = build_planet_flow_tables(
+            planet_plans, planet_contexts, self.optimized_keys, top_level
+        )
         self._init_warehouse_and_ship_tables(planet_plans, planet_contexts, top_level, month_days, warehouse_hours)
+        self.external_limit_offset: FloatArray = compute_external_limit_offset(
+            self.external_loot_per_hour, self.cost_resources, self.ship_cost, self.hours_per_month
+        )
         self.twin_planets: list[int] = self._compute_twin_planets(len(planet_plans))
         self.check_minimum_designs()
 
@@ -116,34 +104,6 @@ class EmpireProductionModel:
         )
         self._plan_diag = extract_plan_diagnostics(planet_plans)
         return int(self.max_levels.max()) if self.max_levels.size else 0
-
-    def _init_flow_tables(
-        self,
-        planet_plans: Sequence[Mapping[str, object]],
-        planet_contexts: Sequence[Mapping[str, object]],
-        top_level: int,
-    ) -> None:
-        raw_flows: FloatArray = np.array(
-            [
-                [
-                    [building_level_flows(key, level, context) for level in range(top_level + 1)]
-                    for key in self.optimized_keys
-                ]
-                for context in planet_contexts
-            ],
-            dtype=np.float64,
-        )
-        self.flow_tables: FloatArray = raw_flows.transpose(3, 0, 1, 2)
-        self.fixed_flows: FloatArray = np.zeros((len(PRODUCTION_FLOW_KEYS), len(planet_plans)), dtype=np.float64)
-        e_prod_idx = PRODUCTION_FLOW_KEYS.index("energy_produced")
-        for planet, (plan, context) in enumerate(zip(planet_plans, planet_contexts, strict=True)):
-            for key, level in as_int_dict(plan["fixed_levels"]).items():
-                self.fixed_flows[:, planet] += building_level_flows(key, level, context)
-            self.fixed_flows[e_prod_idx, planet] += (
-                map_int(plan, "solar_cells", 0)
-                * solar_cell_energy_per_unit(coerce_finite_float(context["planet_temperature_c"], 0.0))
-                * technology_multiplier("r2", coerce_int(context["r2_energy_tech"], 0))
-            )
 
     def _init_warehouse_and_ship_tables(
         self,
@@ -189,17 +149,13 @@ class EmpireProductionModel:
         factory_levels = max(top_level, int(b9_arr.max())) + 1
         microsystem_levels = max(top_level, int(b17_arr.max())) + 1
         speedup = coerce_finite_float(planet_contexts[0]["speedup_factor"], 1.0)
-        seconds_per_month = 3600.0 * self.hours_per_month
         base_build_s = coerce_finite_float(ship.get("base_build_time_s"), 1.0)
-        self.shipyard_ships: FloatArray = np.array(
-            [
-                [
-                    seconds_per_month * shipyard_time_divisor(factory, microsystem, speedup) / base_build_s
-                    for microsystem in range(microsystem_levels)
-                ]
-                for factory in range(factory_levels)
-            ],
-            dtype=np.float64,
+        self.shipyard_ships: FloatArray = shipyard_ships_table(
+            factory_levels,
+            microsystem_levels,
+            hours_per_month=self.hours_per_month,
+            speedup=speedup,
+            base_build_s=base_build_s,
         )
 
     def _compute_twin_planets(self, planet_count: int) -> list[int]:
@@ -265,6 +221,34 @@ class EmpireProductionModel:
         """Vectorized warehouse level lookup matching ``warehouse_level_for``."""
         return np.asarray(np.searchsorted(self.warehouse_capacities, capacity), dtype=np.int64)
 
+    def _solve_warehouses(
+        self,
+        levels: IntArray,
+        planets_idx: IntArray,
+        planet_axis: IntArray,
+        building_axis: IntArray,
+        net_per_hour: FloatArray,
+        can_build: BoolArray,
+    ) -> IntArray:
+        capacity: FloatArray = np.maximum(
+            self.warehouse_hours * np.maximum(net_per_hour, 0.0), self.capacity_needed[planets_idx]
+        )
+        capacity = np.maximum(capacity, self.cost_tables[planet_axis, building_axis, levels].max(axis=2))
+        capacity = np.maximum(capacity, np.where(can_build[:, :, None], self.ship_capacity, 0.0))
+        capacity = np.maximum(
+            capacity, np.where((planets_idx == self.central_planet)[:, None], self.central_reserve, 0.0)
+        )
+        warehouses: IntArray = np.maximum(self.warehouse_levels_for(capacity), self.min_warehouse_levels[planets_idx])
+        warehouse_axis = np.arange(len(WAREHOUSE_KEYS), dtype=np.int64)[None, None, :]
+        while True:
+            own_cost: FloatArray = self.warehouse_cost_tables[
+                planet_axis, warehouse_axis, np.minimum(warehouses, self.top_warehouse_level)
+            ].max(axis=2)
+            raised: IntArray = np.maximum(warehouses, self.warehouse_levels_for(own_cost))
+            if bool((raised == warehouses).all()):
+                return warehouses
+            warehouses = raised
+
     def simulate(
         self, levels: IntArray, planets: Iterable[int] | None = None
     ) -> dict[str, FloatArray | IntArray | BoolArray]:
@@ -321,32 +305,13 @@ class EmpireProductionModel:
             ],
             axis=2,
         )
-
-        capacity: FloatArray = np.maximum(
-            self.warehouse_hours * np.maximum(net_per_hour, 0.0), self.capacity_needed[planets_idx]
-        )
-        capacity = np.maximum(capacity, self.cost_tables[planet_axis, building_axis, levels].max(axis=2))
-        capacity = np.maximum(capacity, np.where(can_build[:, :, None], self.ship_capacity, 0.0))
-        capacity = np.maximum(
-            capacity, np.where((planets_idx == self.central_planet)[:, None], self.central_reserve, 0.0)
-        )
-        warehouses: IntArray = np.maximum(self.warehouse_levels_for(capacity), self.min_warehouse_levels[planets_idx])
-        warehouse_axis = np.arange(len(WAREHOUSE_KEYS), dtype=np.int64)[None, None, :]
-        while True:
-            own_cost: FloatArray = self.warehouse_cost_tables[
-                planet_axis, warehouse_axis, np.minimum(warehouses, self.top_warehouse_level)
-            ].max(axis=2)
-            raised: IntArray = np.maximum(warehouses, self.warehouse_levels_for(own_cost))
-            if bool((raised == warehouses).all()):
-                break
-            warehouses = raised
-
+        warehouses = self._solve_warehouses(levels, planets_idx, planet_axis, building_axis, net_per_hour, can_build)
         fields_needed: IntArray = np.asarray(levels.sum(axis=2) + warehouses.sum(axis=2), dtype=np.int64)
         planet_fits: BoolArray = np.asarray(
             (fields_needed <= self.free_fields[planets_idx]) & (warehouses <= self.top_warehouse_level).all(axis=2),
             dtype=bool,
         )
-        return {
+        outcome: dict[str, FloatArray | IntArray | BoolArray] = {
             "planet_limits": planet_limits,
             "planet_net_per_hour": net_per_hour,
             "planet_energy_produced": flows["energy_produced"],
@@ -358,11 +323,37 @@ class EmpireProductionModel:
             "planet_fits": planet_fits,
             **({"planet_virtual_solar_energy": virtual_solar} if virtual_solar is not None else {}),
         }
+        if self.has_external_loot and planets is None:
+            attach_sim_external_totals(
+                outcome,
+                self.external_loot_per_hour,
+                pig_iron_wanted=pig_iron_wanted,
+                smelting_ratio=smelting_ratio,
+                metal_cap=flows["metal"] * power_ratio,
+                net_metal=net["metal"],
+                cost_resources=self.cost_resources,
+                ship_cost=self.ship_cost,
+                hours_per_month=self.hours_per_month,
+            )
+        return outcome
+
+    def empire_limits(self, outcome: Mapping[str, FloatArray | IntArray | BoolArray]) -> FloatArray:
+        """Return ``(batch, limits)`` whole-empire ship limits including any external raid loot."""
+        raw = outcome.get("empire_limits")
+        if raw is not None:
+            return np.asarray(raw, dtype=np.float64)
+        return np.asarray(outcome["planet_limits"], dtype=np.float64).sum(axis=1)
+
+    def empire_net_per_hour(self, outcome: Mapping[str, FloatArray | IntArray | BoolArray]) -> FloatArray:
+        """Return ``(batch, 4)`` whole-empire net hourly resources including any external raid loot."""
+        raw = outcome.get("empire_net_per_hour")
+        if raw is not None:
+            return np.asarray(raw, dtype=np.float64)
+        return np.asarray(outcome["planet_net_per_hour"], dtype=np.float64).sum(axis=1)
 
     def ships_per_month(self, levels: IntArray) -> FloatArray:
         """Return bottleneck ships-per-month scalar for each batch element."""
-        limits = np.asarray(self.simulate(levels)["planet_limits"], dtype=np.float64)
-        return np.asarray(limits.sum(axis=1).min(axis=1), dtype=np.float64)
+        return np.asarray(self.empire_limits(self.simulate(levels)).min(axis=1), dtype=np.float64)
 
     def in_range(self, levels: IntArray, planets: Iterable[int] | None = None) -> BoolArray:
         """Return boolean mask of batch elements whose levels stay within ``[min_levels, max_levels]``."""

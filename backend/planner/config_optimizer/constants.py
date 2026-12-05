@@ -177,4 +177,6 @@ _UPPER_PARAM_ALIASES: dict[str, str] = {
     "HORIZON_YEARS": "horizon_years",
     "HORIZON_OBJECTIVE": "horizon_objective",
     "TELEPORTER_ALL_PLANETS": "teleporter_all_planets",
+    "EXTERNAL_RAID_LOOT_PER_HOUR": "external_raid_loot_per_hour",
+    "INCLUDE_TRAILING_RAID_LOOT": "include_trailing_raid_loot",
 }

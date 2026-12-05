@@ -73,6 +73,8 @@ def _best_reserve_planet_step(
     own_wh = np.asarray(out["planet_warehouse_levels"], dtype=np.int64)[fits, 0]
 
     tot_limits = other_limits[None, :] + own_limits
+    if model.has_external_loot:
+        tot_limits = tot_limits + model.external_limit_offset
     tot_net = other_net[None, :] + own_net
     needed = model.warehouse_hours * np.maximum(tot_net, 0.0)
     held: FloatArray = (
@@ -101,7 +103,8 @@ def _best_reserve_planet_step(
     cur_needed = model.warehouse_hours * np.maximum(other_net + cur_net, 0.0)
     cur_held = model.warehouse_capacities[cp_wh_fixed]
     cur_rel_ex = float((np.maximum(0.0, cur_needed - cur_held) / np.maximum(cur_held, 1.0)).sum())
-    cur_ships = float((other_limits + cur_limits).min())
+    cur_tot_lim = other_limits + cur_limits + (model.external_limit_offset if model.has_external_loot else 0.0)
+    cur_ships = float(cur_tot_lim.min())
     cur_score = cur_ships if cur_rel_ex <= 1e-12 else (-1e12 * cur_rel_ex + 1e-6 * cur_ships)
     cur_rank = (cur_score, -int(np.abs(cur_planet - built_vec).sum()), -int(cur_planet.sum()))
 
@@ -190,8 +193,7 @@ def _finalize_self_consistent_round(
     )
     if bool((needed_final > held_final).any()):
         return None
-    limits_final = np.asarray(sim_f["planet_limits"], dtype=np.float64)
-    ships_final = float(limits_final[0].sum(axis=0).min())
+    ships_final = float(final_model.empire_limits(sim_f)[0].min())
     return final_model, (cats, gd, gh, gl, pol_h), ships_final, needed_final, held_final
 
 

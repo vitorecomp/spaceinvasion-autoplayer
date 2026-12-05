@@ -52,6 +52,7 @@ def run_genetic_algorithm(
     mutation_rate: float,
     elite_count: int,
     seed: int,
+    limit_offset: FloatArray | None = None,
     progress_cb: ProgressCallback | None = None,
     progress_range: tuple[float, float] = (0.5, 0.8),
 ) -> tuple[IntArray, list[GAHistoryRow]]:
@@ -67,7 +68,10 @@ def run_genetic_algorithm(
     stride = max(1, generations // 15) if generations > 0 else 1
     ranking = np.arange(population_size)
     for generation in range(generations + 1):
-        fitness: FloatArray = np.asarray(design_limits[planets, population].sum(axis=1).min(axis=1), dtype=np.float64)
+        totals: FloatArray = np.asarray(design_limits[planets, population].sum(axis=1), dtype=np.float64)
+        if limit_offset is not None:
+            totals = totals + limit_offset
+        fitness: FloatArray = np.asarray(totals.min(axis=1), dtype=np.float64)
         ranking = np.argsort(-fitness, kind="stable")
         history.append(
             {
@@ -111,6 +115,8 @@ def polish_configuration(
         changed = False
         for planet in range(len(cur)):
             others: FloatArray = np.asarray(planet_limits.sum(axis=0) - planet_limits[planet], dtype=np.float64)
+            if model.has_external_loot:
+                others = others + model.external_limit_offset
 
             def empire_score(own: FloatArray, others: FloatArray = others) -> FloatArray:
                 return score(np.asarray(others + own, dtype=np.float64))
@@ -188,6 +194,7 @@ def search_best_configuration(
         mutation_rate=mutation_rate,
         elite_count=elite_count,
         seed=seed,
+        limit_offset=model.external_limit_offset if model.has_external_loot else None,
         progress_cb=progress_cb,
         progress_range=(p_cat_end, p_ga_end),
     )
