@@ -29,6 +29,7 @@ from backend.runtime.bridge._advent_state import get_advent_calendar_status
 from backend.runtime.bridge._context import BridgeContext
 from backend.runtime.bridge._gold_shop_state import get_gold_shop_status
 from backend.runtime.bridge._helpers import BRIDGE_RUNTIME_ERRORS
+from backend.runtime.bridge._shop_purchase_counts import enrich_gold_shop_offers_with_purchases
 
 _LOGGER = logging.getLogger(__name__)
 _BERLIN_TZ = ZoneInfo("Europe/Berlin")
@@ -214,7 +215,7 @@ def assemble_dashboard_event_statuses(ctx: BridgeContext) -> dict[str, object]:
     """Return read-only Advent Calendar and Gold Shop status payloads for `/dashboard`."""
     return {
         "advent_calendar": get_advent_calendar_status(ctx),
-        "gold_shop": get_gold_shop_status(ctx),
+        "gold_shop": enrich_gold_shop_offers_with_purchases(ctx, get_gold_shop_status(ctx)),
     }
 
 

@@ -20,6 +20,9 @@ class GoldShopOfferData:
     input_id: str = field(default="", metadata=OPT)
     tier: int = field(default=0, metadata=OPT)
     forbidden: bool = field(default=False, metadata=OPT)
+    bought_count: int = field(default=0, metadata=OPT)
+    bought_orders: int = field(default=0, metadata=OPT)
+    bought_gold: int = field(default=0, metadata=OPT)
 
 
 @dataclass(frozen=True)

@@ -12,7 +12,7 @@ import type {
   SpacePassStatusPayload,
   SpacePassTaskPayload,
 } from "../../types/api";
-import { finiteNum, fmtHms, fmtShortDateTime, formatNotifAge } from "../../utils/formatters";
+import { finiteNum, fmtHms, fmtInt, fmtShortDateTime, formatNotifAge } from "../../utils/formatters";
 import { deriveSpecialEventsForDashboard, type DashboardSpecialEventItem } from "../dashboard/dashboardDerivations";
 import { cleanQueueJobTitle, isOngoingFleetFlight } from "../operations/planActions";
 
@@ -472,4 +472,39 @@ export function sortSpecialEventsForTab(
   nowEpochSec: number
 ): DashboardSpecialEventItem[] {
   return deriveSpecialEventsForDashboard(cal, nowEpochSec);
+}
+
+export function formatOfferBoughtCell(
+  boughtCountRaw: number | null | undefined,
+  boughtOrdersRaw: number | null | undefined,
+  options?: { forbidden?: boolean }
+): string {
+  const boughtCount = Math.max(0, Math.round(finiteNum(boughtCountRaw, 0) ?? 0));
+  const boughtOrders = Math.max(0, Math.round(finiteNum(boughtOrdersRaw, 0) ?? 0));
+  if (boughtCount === 0) {
+    return options?.forbidden ? "—" : "0";
+  }
+  if (boughtOrders > 0 && boughtOrders !== boughtCount) {
+    return `${fmtInt(boughtCount)} (${fmtInt(boughtOrders)}\u00d7)`;
+  }
+  return fmtInt(boughtCount);
+}
+
+export function formatOfferBoughtTitle(
+  boughtCountRaw: number | null | undefined,
+  boughtOrdersRaw: number | null | undefined,
+  spentCostRaw: number | null | undefined,
+  costUnitLabel: string,
+  options?: { forbidden?: boolean }
+): string {
+  const boughtCount = Math.max(0, Math.round(finiteNum(boughtCountRaw, 0) ?? 0));
+  const boughtOrders = Math.max(0, Math.round(finiteNum(boughtOrdersRaw, 0) ?? 0));
+  const spentCost = Math.max(0, Math.round(finiteNum(spentCostRaw, 0) ?? 0));
+  if (boughtCount === 0) {
+    return options?.forbidden
+      ? "Forbidden offer — purchases blocked"
+      : `0 item(s) bought · 0 ${costUnitLabel} spent`;
+  }
+  const ordersPart = boughtOrders > 0 ? ` across ${fmtInt(boughtOrders)} purchase(s)` : "";
+  return `${fmtInt(boughtCount)} item(s) bought${ordersPart} · ${fmtInt(spentCost)} ${costUnitLabel} spent`;
 }

@@ -90,8 +90,26 @@ function makeFullEventsDashboard(): DashboardPayload {
       shop_last_seen_ts: NOW_SEC - 60,
       treasure_hunt: { count: 68, max: 700 },
       offers: [
-        { name: "Multi-Production (24h)", cost: 100, idx: 1, tier: 1, forbidden: false },
-        { name: "Planet Move Voucher", cost: 200, idx: 2, tier: 2, forbidden: false },
+        {
+          name: "Multi-Production (24h)",
+          cost: 100,
+          idx: 1,
+          tier: 1,
+          forbidden: false,
+          bought_count: 326,
+          bought_orders: 41,
+          bought_gold: 1630,
+        },
+        {
+          name: "Planet Move Voucher",
+          cost: 200,
+          idx: 2,
+          tier: 2,
+          forbidden: false,
+          bought_count: 0,
+          bought_orders: 0,
+          bought_gold: 0,
+        },
       ],
     },
     christmas_event: {
@@ -115,8 +133,26 @@ function makeFullEventsDashboard(): DashboardPayload {
       treasure_hunt: { weekly_count: 9, weekly_max: 1400 },
       global_collect: { target_name: "Global Gift Tree", already_collected: 450, max_amount: 1000 },
       offers: [
-        { tier: 2, tier_color: "blue", name: "Research Accelerator", cost: 10, idx: 1 },
-        { tier: 4, tier_color: "red", name: "Spice Pack", cost: 2, idx: 2 },
+        {
+          tier: 2,
+          tier_color: "blue",
+          name: "Research Accelerator",
+          cost: 10,
+          idx: 1,
+          bought_count: 3,
+          bought_orders: 1,
+          bought_cost: 900,
+        },
+        {
+          tier: 4,
+          tier_color: "red",
+          name: "Spice Pack",
+          cost: 2,
+          idx: 2,
+          bought_count: 0,
+          bought_orders: 0,
+          bought_cost: 0,
+        },
       ],
     },
     advent_calendar: {
@@ -402,11 +438,12 @@ describe("Events Progress view (#view-events)", () => {
       }
     }
 
-    // 1. Treasure Chests tab + Inspect Gold Shop command contract
+    // 1. Treasure Chests tab + Inspect Gold Shop command contract + Bought column
     expect(view.querySelector("#events-pane-treasure_chests")).not.toBeNull();
     expect(view.textContent).toContain("68/700");
     expect(view.textContent).toContain("FORBIDDEN");
     expect(view.textContent).toContain("Planet Move Voucher");
+    expect(view.querySelector("#events-gold-offers-table")?.textContent).toContain("326 (41\u00d7)");
     const inspectBtn = view.querySelector("#btn-events-inspect-gold-shop") as HTMLButtonElement;
     expect(inspectBtn).not.toBeNull();
     fireEvent.click(inspectBtn);
@@ -417,12 +454,13 @@ describe("Events Progress view (#view-events)", () => {
       });
     });
 
-    // 2. Christmas tab + simultaneous active buffs
+    // 2. Christmas tab + simultaneous active buffs + Bought column
     fireEvent.click(view.querySelector("#events-tab-christmas") as HTMLButtonElement);
     expect(view.querySelector("#events-pane-christmas")).not.toBeNull();
     expect(view.textContent).toContain("9/1,400");
     expect(view.textContent).toContain("Global Gift Tree");
     expect(view.textContent).toContain("Research Accelerator");
+    expect(view.querySelector("#events-xmas-offers-table")?.textContent).toContain("3 (1\u00d7)");
     expect(view.textContent).toContain("Flights ");
     expect(view.textContent).toContain("Farmer ");
     expect(view.textContent).toContain(" · ");
