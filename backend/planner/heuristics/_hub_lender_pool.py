@@ -29,6 +29,7 @@ from backend.planner.heuristics._hub_lender_reserve import (
     compute_hub_reserve_snapshot,
     resolve_now_ts,
 )
+from backend.planner.heuristics._transport_guards import is_qualifying_hub_wait_step
 from backend.planner.heuristics._transport_helpers import _collect_p01_reserved_by_planet
 from backend.planner.starbase_program import plan_starbase_program_actions, program_unlock_active
 
@@ -126,12 +127,14 @@ def compute_hub_lendable_resources(
     state: GameState | None = None,
     planned_research_rows: Sequence[Mapping[str, object]] | None = None,
     now_ts: float | None = None,
+    exclude_wait_step: bool = False,
 ) -> Resources:
     """Return `stock - P0/P1/research needs - listed s16 orders - horizon_reserve - cushion - fuel`."""
     filtered_plan = [
         act
         for act in existing_plan
         if not (act.kind == "RESEARCH" and "running" in _safe_strategy_str(act.reason).lower())
+        and not (exclude_wait_step and is_qualifying_hub_wait_step(hub.planet_id, act))
     ]
     resv = list(_collect_p01_reserved_by_planet(filtered_plan).get(hub.planet_id, [0, 0, 0, 0]))
     withhold_sb = hub_lender_withholds_starbase_reserve(cfg)

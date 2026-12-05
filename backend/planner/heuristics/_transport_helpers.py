@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import re
 
 from backend.combat.flight import normalize_coords
@@ -14,16 +14,8 @@ from backend.core.model import GameState, PlanetState, Resources, is_in_flight_f
 from backend.core.open_price import RESEARCH_SUPPLY_TAG
 from backend.core.transport_hulls import RECYCLER_TRANSPORT_RESERVE, transport_hulls_available
 from backend.planner.heuristics._cargo_helpers import _adaptive_execution_enabled
-from backend.planner.heuristics._common import (
-    _resources_from_dict,
-    _safe_strategy_int,
-    _safe_strategy_str,
-)
-from backend.planner.heuristics._types import (
-    _AI_PLAN_STEP_RANK_RE,
-    _PLAN_ORDER_NO_RANK,
-    PlannedAction,
-)
+from backend.planner.heuristics._common import _resources_from_dict, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._types import _AI_PLAN_STEP_RANK_RE, _PLAN_ORDER_NO_RANK, PlannedAction
 
 _NON_RESOURCE_ACTION_KINDS: frozenset[str] = frozenset({"TRANSPORT", "STATION", "ATTACK", "RECYCLE", "SPY", "COLONIZE"})
 _DEMAND_ACTION_KINDS: frozenset[str] = frozenset({"BUILD", "WAIT_RESOURCES", "BUILD_SHIP", "RESEARCH"})
@@ -45,6 +37,9 @@ class _PlanOrderContext:
     waiting_step_by_pid: dict[int, PlannedAction]
     lendable_cost_by_pid: dict[int, list[int]]
     rem_end_h: float | None = None
+    busy_builder_pids: frozenset[int] = field(default_factory=frozenset)
+    build_rem_sec_by_pid: dict[int, float] = field(default_factory=dict)
+    busy_long_donor_pids: frozenset[int] = field(default_factory=frozenset)
 
 
 @dataclass(frozen=True)
@@ -55,6 +50,7 @@ class _TransportDemand:
     need_res: Resources
     need_label: str
     cap_ratio: float
+    pre_covered: Resources = Resources()
 
 
 @dataclass(frozen=True)
@@ -175,43 +171,54 @@ def _build_plan_order_context(
     norm_prio_needs: Mapping[int, Resources],
     *,
     rem_end_h: float | None = None,
+    busy_builder_pids: frozenset[int] = frozenset(),
+    build_rem_sec_by_pid: Mapping[int, float] | None = None,
+    busy_long_donor_pids: frozenset[int] = frozenset(),
 ) -> _PlanOrderContext:
     """Compute Plan v4 plan-order step ranks, waiting steps, and lendable step reservations."""
     plan_order_on = _adaptive_execution_enabled(cfg)
     step_rank_by_pid: dict[int, int] = {}
     waiting_step_by_pid: dict[int, PlannedAction] = {}
     lendable_cost_by_pid: dict[int, list[int]] = {}
-    if not plan_order_on:
-        return _PlanOrderContext(
-            False, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid, rem_end_h=rem_end_h
-        )
-    for act in existing_plan:
-        if (
-            act.priority != "P1"
-            or act.kind not in ("BUILD", "WAIT_RESOURCES", "BUILD_SHIP")
-            or act.planet_id in step_rank_by_pid
-        ):
-            continue
-        m_rank = _AI_PLAN_STEP_RANK_RE.match(_safe_strategy_str(act.reason))
-        if m_rank is None:
-            continue
-        step_rank_by_pid[act.planet_id] = int(m_rank.group(1))
-        if act.kind != "WAIT_RESOURCES" or act.executable_now or act.missing.is_zero():
-            continue
-        waiting_step_by_pid[act.planet_id] = act
-        own_need = norm_prio_needs.get(act.planet_id)
-        if own_need is not None and any(
-            _safe_strategy_int(getattr(act.missing, rk, 0), 0) > 0
-            and _safe_strategy_int(getattr(own_need, rk, 0), 0) > 0
-            for rk in _RES_KEYS
-        ):
-            lendable_cost_by_pid[act.planet_id] = [
-                max(0, _safe_strategy_int(act.cost.pig_iron, 0)),
-                max(0, _safe_strategy_int(act.cost.metal, 0)),
-                max(0, _safe_strategy_int(act.cost.kryptonite, 0)),
-                max(0, _safe_strategy_int(act.cost.spice, 0)),
-            ]
-    return _PlanOrderContext(True, step_rank_by_pid, waiting_step_by_pid, lendable_cost_by_pid, rem_end_h=rem_end_h)
+    if plan_order_on:
+        for act in existing_plan:
+            if (
+                act.priority != "P1"
+                or act.kind not in ("BUILD", "WAIT_RESOURCES", "BUILD_SHIP")
+                or act.planet_id in step_rank_by_pid
+            ):
+                continue
+            m_rank = _AI_PLAN_STEP_RANK_RE.match(_safe_strategy_str(act.reason))
+            if m_rank is None:
+                continue
+            step_rank_by_pid[act.planet_id] = int(m_rank.group(1))
+            if (
+                act.kind != "WAIT_RESOURCES"
+                or act.executable_now
+                or act.missing.is_zero()
+                or act.manual_queue_id is not None
+            ):
+                continue
+            waiting_step_by_pid[act.planet_id] = act
+            own_need = norm_prio_needs.get(act.planet_id)
+            if own_need is not None and any(
+                _safe_strategy_int(getattr(act.missing, rk, 0), 0) > 0
+                and _safe_strategy_int(getattr(own_need, rk, 0), 0) > 0
+                for rk in _RES_KEYS
+            ):
+                lendable_cost_by_pid[act.planet_id] = [
+                    max(0, _safe_strategy_int(getattr(act.cost, rk, 0), 0)) for rk in _RES_KEYS
+                ]
+    return _PlanOrderContext(
+        plan_order_on,
+        step_rank_by_pid,
+        waiting_step_by_pid,
+        lendable_cost_by_pid,
+        rem_end_h=rem_end_h,
+        busy_builder_pids=busy_builder_pids,
+        build_rem_sec_by_pid=dict(build_rem_sec_by_pid or {}),
+        busy_long_donor_pids=busy_long_donor_pids,
+    )
 
 
 def _compute_colony_demand(
@@ -290,20 +297,8 @@ def _compute_colony_demand(
 
 def _dest_free_for_demand(dest: PlanetState, need_res: Resources, cap_ratio: float) -> Resources:
     """Compute destination free storage headroom capped by ``cap_ratio``."""
-    return Resources(
-        pig_iron=max(0, int(dest.storage.pig_iron * cap_ratio) - max(0, dest.resources.pig_iron))
-        if dest.storage.pig_iron > 0
-        else need_res.pig_iron,
-        metal=max(0, int(dest.storage.metal * cap_ratio) - max(0, dest.resources.metal))
-        if dest.storage.metal > 0
-        else need_res.metal,
-        kryptonite=max(0, int(dest.storage.kryptonite * cap_ratio) - max(0, dest.resources.kryptonite))
-        if dest.storage.kryptonite > 0
-        else need_res.kryptonite,
-        spice=max(0, int(dest.storage.spice * cap_ratio) - max(0, dest.resources.spice))
-        if dest.storage.spice > 0
-        else need_res.spice,
-    )
+    cur, sto, req = _res_vec(dest.resources), _res_vec(dest.storage), _res_vec(need_res)
+    return Resources(*[max(0, int(sto[i] * cap_ratio) - cur[i]) if sto[i] > 0 else req[i] for i in range(4)])
 
 
 def _collect_transport_demands(
@@ -330,6 +325,7 @@ def _collect_transport_demands(
     demands.sort(
         key=lambda item: (
             item.urgency,
+            1 if (item.urgency == -1 and item.dest.planet_id in plan_ctx.busy_builder_pids) else 0,
             item.need_by_sec,
             plan_ctx.step_rank_by_pid.get(item.dest.planet_id, _PLAN_ORDER_NO_RANK) if plan_ctx.plan_order_on else 0,
             -(item.need_res.pig_iron + item.need_res.metal + item.need_res.kryptonite + item.need_res.spice),

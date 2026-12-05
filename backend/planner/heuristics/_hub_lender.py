@@ -15,11 +15,7 @@ from backend.core.model import GameState, PlanetState, PlannedAction, Resources
 from backend.core.open_price import open_price_night_pricing_scope
 from backend.core.transport_hulls import transport_hulls_available
 from backend.planner.eta import compute_action_eta
-from backend.planner.heuristics._end_date import (
-    arrives_before_end,
-    lender_end_date_limits,
-    pick_eligible_lender_step,
-)
+from backend.planner.heuristics._end_date import arrives_before_end, lender_end_date_limits, pick_eligible_lender_step
 from backend.planner.heuristics._fleet_open_price import format_and_gate_hub_loan
 from backend.planner.heuristics._hub_lender_pool import (
     HUB_LOAN_PREFIX as HUB_LOAN_PREFIX,
@@ -52,9 +48,17 @@ from backend.planner.heuristics._hub_lender_pool import (
 from backend.planner.heuristics._hub_lender_reserve import _builder_ready_within
 from backend.planner.heuristics._rubble_fleet_avail import configured_recycler_reserve
 from backend.planner.heuristics._transport_format import pack_and_select_loan_ships
-from backend.planner.heuristics._transport_helpers import _DonorPools
-
-_LOAN_BUFFER_MULT: float = 1.03
+from backend.planner.heuristics._transport_guards import (
+    hub_loan_dest_free_storage as _dest_free_storage,
+)
+from backend.planner.heuristics._transport_guards import (
+    hub_loan_want as _loan_want,
+)
+from backend.planner.heuristics._transport_guards import (
+    should_defer_hub_loan_to_pass1,
+    sync_hub_pools_for_loans,
+)
+from backend.planner.heuristics._transport_helpers import _DonorPools, _PlanOrderContext
 
 
 @dataclass(frozen=True)
@@ -70,34 +74,6 @@ class _LenderCandidate:
     infinite_wait: bool
     saved_hours: float
     cargo_tot: int
-
-
-def _dest_free_storage(dest: PlanetState, step: PlannedAction) -> Resources:
-    cap_ratio = 0.85
-    cost_vals = (step.cost.pig_iron, step.cost.metal, step.cost.kryptonite, step.cost.spice)
-    sto_vals = (dest.storage.pig_iron, dest.storage.metal, dest.storage.kryptonite, dest.storage.spice)
-    cur_vals = (dest.resources.pig_iron, dest.resources.metal, dest.resources.kryptonite, dest.resources.spice)
-    for pos in range(4):
-        cap = max(0, sto_vals[pos])
-        if cap > 0 and cost_vals[pos] > cap * 0.85 and cost_vals[pos] <= cap:
-            cap_ratio = max(cap_ratio, min(0.98, (cost_vals[pos] / float(cap)) + 0.02))
-    miss_vals = (step.missing.pig_iron, step.missing.metal, step.missing.kryptonite, step.missing.spice)
-    free: list[int] = []
-    for pos in range(4):
-        if sto_vals[pos] > 0:
-            free.append(max(0, int(sto_vals[pos] * cap_ratio) - max(0, cur_vals[pos])))
-        else:
-            free.append(max(0, math.ceil(miss_vals[pos] * _LOAN_BUFFER_MULT)))
-    return Resources(*free)
-
-
-def _loan_want(missing: Resources) -> Resources:
-    return Resources(
-        pig_iron=math.ceil(missing.pig_iron * _LOAN_BUFFER_MULT) if missing.pig_iron > 0 else 0,
-        metal=math.ceil(missing.metal * _LOAN_BUFFER_MULT) if missing.metal > 0 else 0,
-        kryptonite=math.ceil(missing.kryptonite * _LOAN_BUFFER_MULT) if missing.kryptonite > 0 else 0,
-        spice=math.ceil(missing.spice * _LOAN_BUFFER_MULT) if missing.spice > 0 else 0,
-    )
 
 
 def _evaluate_lender_candidate(
@@ -226,8 +202,9 @@ def _collect_sorted_lender_candidates(
     rs = getattr(state, "raid_stats", None)
     raw_starved = rs.get("economy_focus_starved_pid") if isinstance(rs, Mapping) else None
     starved_pid = int(raw_starved) if isinstance(raw_starved, int) and not isinstance(raw_starved, bool) else 0
-    candidates.sort(
-        key=lambda c: (
+
+    def _cand_key(c: _LenderCandidate) -> tuple[int, int, float, float, int, int]:
+        return (
             0 if (starved_pid > 0 and c.dest.planet_id == starved_pid) else 1,
             0 if c.is_capacity else 1,
             c.payback_days if c.payback_days is not None else float("inf"),
@@ -235,7 +212,8 @@ def _collect_sorted_lender_candidates(
             -c.cargo_tot,
             c.dest.planet_id,
         )
-    )
+
+    candidates.sort(key=_cand_key)
     return candidates
 
 
@@ -312,6 +290,8 @@ def plan_hub_lender_loans(
     now_ts: float | None = None,
     prefer_fast_before_recycler: bool = False,
     raid_s3_reserve: int = 0,
+    plan_ctx: _PlanOrderContext | None = None,
+    prio_need_pids: frozenset[int] | set[int] | None = None,
 ) -> tuple[list[PlannedAction], set[int]]:
     """Plan prioritized `P1 TRANSPORT` hub loans and deduct used cargo/hulls from `pools`."""
     reserve_s16, horizon_reserve = (
@@ -319,28 +299,34 @@ def plan_hub_lender_loans(
         if hub_lender_withholds_starbase_reserve(cfg)
         else (0, Resources())
     )
-    lendable = compute_hub_lendable_resources(
-        hub,
-        cfg,
-        existing_plan=existing_plan,
-        horizon_reserve=horizon_reserve,
-        state=state,
-        planned_research_rows=planned_research_rows,
-        now_ts=now_ts,
-    )
+
+    def _calc_lend(excl: bool = False) -> Resources:
+        return compute_hub_lendable_resources(
+            hub,
+            cfg,
+            existing_plan=existing_plan,
+            horizon_reserve=horizon_reserve,
+            state=state,
+            planned_research_rows=planned_research_rows,
+            now_ts=now_ts,
+            exclude_wait_step=excl,
+        )
+
+    lendable = _calc_lend()
     min_page_cargo = hub_loan_min_cargo_by_page_cost(state, cfg)
     hub_ships = transport_hulls_available(
         hub.ships,
         reserved_s3=compute_colony_escape_reserves(state, cfg, now_ts=now_ts).reserved_docked_on(hub.planet_id),
         recycler_reserve=configured_recycler_reserve(cfg),
     )
-    pools.lend_rem.pop(hub.planet_id, None)
-    if hub_ships and not lendable.is_zero():
-        pools.ships_rem[hub.planet_id] = dict(hub_ships)
-        pools.surplus_rem[hub.planet_id] = [lendable.pig_iron, lendable.metal, lendable.kryptonite, lendable.spice]
-    else:
-        pools.ships_rem.pop(hub.planet_id, None)
-        pools.surplus_rem.pop(hub.planet_id, None)
+    if not sync_hub_pools_for_loans(
+        hub,
+        cfg,
+        pools,
+        lendable=lendable,
+        hub_ships=hub_ships,
+        compute_max_with_wait_fn=lambda: _calc_lend(True),
+    ):
         return [], set()
     candidates = _collect_sorted_lender_candidates(
         state,
@@ -366,6 +352,10 @@ def plan_hub_lender_loans(
         for cand in candidates:
             if not rem_ships or sum(rem_surp) <= 0:
                 break
+            if should_defer_hub_loan_to_pass1(
+                hub.planet_id, cand.dest.planet_id, rem_surp, pools, plan_ctx, prio_need_pids=prio_need_pids
+            ):
+                continue
             act = _build_single_hub_loan(
                 state,
                 hub,
