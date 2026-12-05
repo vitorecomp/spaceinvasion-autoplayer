@@ -6,10 +6,17 @@ from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 
 from backend.combat.cargo import fleet_cargo_capacity
+from backend.combat.flight import estimate_fleet_flight_seconds, format_flight_duration, format_station_ships_spec
 from backend.combat.fuel import compute_planet_escape_fuel_floor
+from backend.core import catalog
 from backend.core.account_end import resolve_remaining_end_hours
-from backend.core.colony_escape_reserve import ColonyEscapeReservePlan, ColonyReserveEntry
+from backend.core.colony_escape_reserve import (
+    COLONY_ESCAPE_RESERVE_TAG,
+    ColonyEscapeReservePlan,
+    ColonyReserveEntry,
+)
 from backend.core.config import StrategyConfig
+from backend.core.coords import normalize_coords
 from backend.core.economy_focus import effective_payback_window_days
 from backend.core.event_rules import resolve_rubblefields_event_state
 from backend.core.hostile_alerts import is_hostile_attack_alert
@@ -19,8 +26,8 @@ from backend.planner._late_game_policy import colony_reserve_max_wait_seconds
 from backend.planner._starbase_counts import program_unlock_active, select_hub_planet
 from backend.planner._starbase_gather import idle_colony_shipyard_pids
 from backend.planner._starbase_value_state import hub_convoy_starbase_policy
-from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _safe_strategy_int
-from backend.planner.heuristics._end_date import filter_plan_for_end_date
+from backend.planner.heuristics._common import _resolve_storage_warn_ratio, _safe_strategy_int, _safe_strategy_str
+from backend.planner.heuristics._end_date import arrives_before_end, filter_plan_for_end_date
 from backend.planner.heuristics._hub_convoy import _colony_surplus_and_reserve
 from backend.planner.heuristics._hub_convoy_helpers import (
     _collect_p1_transport_commitments,
@@ -60,7 +67,7 @@ def compute_colony_waiting_cargo_needs(
         existing_plan, rem_end_h=rem_end_h, teleporter_auto=bool(getattr(cfg, "teleporter_pair_auto", True))
     )
     skip_spice, _ = hub_convoy_starbase_policy(state, cfg, hub, existing_plan=eff_plan, now_ts=now_ts)
-    rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("active"))
+    rubble_week = bool(resolve_rubblefields_event_state(state, cfg, now_ts=now_ts).get("event_active"))
     warn_ratio = _resolve_storage_warn_ratio(cfg, None)
     max_wait_s = colony_reserve_max_wait_seconds(
         payback_window_days=effective_payback_window_days(cfg, default=14.0),
@@ -202,8 +209,73 @@ def compute_unbacked_escape_deficits(
     return deficits, unbacked_by_pid
 
 
+def build_hub_escape_station_actions(
+    state: GameState,
+    plan: ColonyEscapeReservePlan,
+    hub: PlanetState,
+    eligible: Sequence[ColonyReserveEntry],
+    *,
+    waiting_by_pid: Mapping[int, int],
+    extra_cargo_by_pid: Mapping[int, int],
+    hub_committed_s3: int,
+    rem_end_h: float | None,
+) -> list[PlannedAction]:
+    """Emit Hub one-way `STATION` deliveries for colony P0 escape deficits and waiting cargo top-ups."""
+    hub_docked = max(0, _safe_strategy_int((hub.ships or {}).get("s3", 0), 0))
+    ordered_pids, esc_alloc, cargo_alloc = allocate_escape_and_cargo_stationing(
+        eligible,
+        plan=plan,
+        hub_docked_s3=hub_docked,
+        hub_committed_s3=hub_committed_s3,
+        waiting_by_pid=waiting_by_pid,
+        extra_cargo_by_pid=extra_cargo_by_pid,
+    )
+    entry_by_pid = {e.planet_id: e for e in eligible}
+    out: list[PlannedAction] = []
+    for pid in ordered_pids:
+        entry = entry_by_pid[pid]
+        q1, q2 = esc_alloc.get(pid, 0), cargo_alloc.get(pid, 0)
+        if (qty := q1 + q2) <= 0:
+            continue
+        flight_s = estimate_fleet_flight_seconds(
+            hub.coords, entry.coords, {"s3": qty}, researches=state.researches, round_trip=False
+        )
+        if not arrives_before_end(flight_s, rem_end_h, round_trip=False):
+            continue
+        ships_spec = format_station_ships_spec({"s3": qty})
+        dur_txt = format_flight_duration(flight_s) if flight_s > 0.0 else "in-system"
+        w_mks = waiting_by_pid.get(pid, 0)
+        w_note = f", +{q2} cargo s3 for {catalog.fmt_compact_int(w_mks)} waiting" if q2 > 0 else ""
+        detail_note = (
+            f"deficit {entry.deficit}/{entry.target}{w_note}"
+            if q1 > 0
+            else f"+{q2} cargo s3 for {catalog.fmt_compact_int(w_mks)} waiting"
+        )
+        under_alert = any(
+            (is_hostile_attack_alert(fa) or bool(getattr(fa, "hostile", False)))
+            and normalize_coords(getattr(fa, "target_coords", "")) == entry.coords
+            for fa in (state.fleet_alerts or ())
+        )
+        escape_cap_mks = max(0, entry.docked_s3 + entry.inbound_station_s3) * max(1, plan.cap_per_s3)
+        prio = "P1" if (q1 > 0 and (under_alert or entry.cur_mks > escape_cap_mks)) else "P2"
+        out.append(
+            PlannedAction(
+                priority=prio,
+                kind="STATION",
+                planet_id=hub.planet_id,
+                planet_coords=_safe_strategy_str(hub.coords),
+                target_id=entry.planet_id,
+                target_name=f"Station -> {entry.coords} {ships_spec}",
+                reason=f"{COLONY_ESCAPE_RESERVE_TAG} Station {qty}x s3 -> [{entry.coords}] ({entry.name}; {detail_note}, {dur_txt} one-way)",
+                executable_now=True,
+            )
+        )
+    return out
+
+
 __all__ = [
     "allocate_escape_and_cargo_stationing",
+    "build_hub_escape_station_actions",
     "compute_colony_waiting_cargo_needs",
     "compute_unbacked_escape_deficits",
 ]
