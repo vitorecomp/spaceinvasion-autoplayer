@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -17,6 +18,7 @@ from selenium.common.exceptions import NoSuchElementException, StaleElementRefer
 from selenium.webdriver.common.by import By
 
 from backend.core.christmas_spend_policy import resolve_reducible_active_research_remaining_seconds
+from backend.core.config import StrategyConfig
 from backend.core.model import EnergyBalance, GameState, PlanetState, QueueJob, ResearchOffer, Resources
 from backend.core.research_queue_state import (
     URPLASMA_EXTRACTION_RESEARCH_ID,
@@ -356,8 +358,8 @@ def _make_research_state(
     )
 
 
-def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_to_idt_in_both_shops() -> None:
-    """Urplasma-extraction (id=16 / EN & DE names / active offer) skips research-cut and falls through to IDT."""
+def test_urplasma_extraction_excluded_from_reducible_research_and_holds_currency_in_both_shops() -> None:
+    """Urplasma-extraction skips research cuts and HOLDS currency when allow_research=True (buffs/chests still run)."""
     assert URPLASMA_EXTRACTION_RESEARCH_ID == 16
     for non_red in ("Urplasma-extraction", "Urplasma-Extraktion", "Urplasma-Abbau", "URPLASMA extraction"):
         assert is_non_reducible_research_name(non_red) is True
@@ -424,7 +426,7 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
         advent_calendar={"daily_login_bonus_present": False},
     )
 
-    # Gold Shop: Urplasma-extraction active -> skips idx=2 research cut, buys idx=1 IDT Free Game!
+    # 1. Gold Shop with allow_research=True (default): Urplasma-extraction active -> HOLDS Gold (0 IDT buys)!
     sent.clear()
     ok_g_ur = maybe_run_gold_shop_maintenance(
         _CmdApi(),  # type: ignore[arg-type]
@@ -437,10 +439,45 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
         gold_shop=gold_shop,
         now_ts=now,
     )
-    assert ok_g_ur is True
+    assert ok_g_ur is False
+    assert sent == []
+
+    # 1b. Gold chests STILL open cleanly during Urplasma-extraction (Gold safely banked)!
+    sent.clear()
+    ok_g_chest = maybe_run_gold_shop_maintenance(
+        _CmdApi(),  # type: ignore[arg-type]
+        snapshot=snap_gold,
+        state=st_en,
+        next_action=None,
+        effective_live=True,
+        probation_active=False,
+        logger=lgr,
+        gold_shop={**gold_shop, "unopened_chests": 10, "loot_batches": [1, 5, 10]},
+        now_ts=now,
+    )
+    assert ok_g_chest is True
+    assert sent == [{"command": "open_gold_chests", "batch_size": 10, "dry_run": False}]
+
+    # 1c. Gold Shop with allow_research=False (StrategyConfig or raw snapshot) -> IDT fallback allowed!
+    sent.clear()
+    ok_g_no_res = maybe_run_gold_shop_maintenance(
+        _CmdApi(),  # type: ignore[arg-type]
+        snapshot=snap_gold,
+        state=st_en,
+        next_action=None,
+        strategy_cfg=StrategyConfig(
+            christmas_auto_spend_auto=True, allow_raids=True, allow_research=False, operator_quiet_hours_utc=""
+        ),
+        effective_live=True,
+        probation_active=False,
+        logger=lgr,
+        gold_shop=gold_shop,
+        now_ts=now,
+    )
+    assert ok_g_no_res is True
     assert sent == [{"command": "buy_gold_market_offer", "idx": 1, "amount": 5, "dry_run": False}]
 
-    # Gold Shop: normal research active -> still buys idx=2 research cut!
+    # 1d. Gold Shop: normal reducible research active -> immediately buys idx=2 research cut!
     sent.clear()
     ok_g_norm = maybe_run_gold_shop_maintenance(
         _CmdApi(),  # type: ignore[arg-type]
@@ -456,12 +493,14 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
     assert ok_g_norm is True
     assert sent == [{"command": "buy_gold_market_offer", "idx": 2, "amount": 5, "dry_run": False}]
 
-    # Christmas Shop: Urplasma-extraction active -> skips 4h/10h research cut, buys IDT Free Game!
+    # 2. Christmas Shop with allow_research=True (default): Urplasma-extraction active -> HOLDS gifts (0 IDT buys)!
     xmas_offers = [
         {"tier": 1, "idx": 2, "cost": 100, "name": "4 hours research time reduction"},
         {"tier": 1, "idx": 3, "cost": 100, "name": "Interdimensional Transmitter free-game"},
         {"tier": 2, "idx": 4, "cost": 200, "name": "10 hours research time reduction"},
         {"tier": 2, "idx": 5, "cost": 150, "name": "Interdimensional Transmitter free-game"},
+        {"tier": 2, "idx": 6, "cost": 300, "name": "20% faster flights (24 hours)"},
+        {"tier": 2, "idx": 7, "cost": 500, "name": "Inactive Farmer (+50% steal) (24 hours)"},
     ]
     snap_xmas = BotControlSnapshot(
         paused=False,
@@ -471,7 +510,7 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
             "enabled": True,
             "due": False,
             "offers": xmas_offers,
-            "gifts": {"green": 400, "blue": 400, "yellow": 0, "red": 0},
+            "gifts": {"green": 400, "blue": 600, "yellow": 0, "red": 0},
             "faster_flights_until_ts": now + 20.0 * 3600.0,
             "inactive_farmer_until_ts": now + 20.0 * 3600.0,
         },
@@ -487,10 +526,55 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
         logger=lgr,
         now_ts=now,
     )
-    assert ok_x_ur is True
-    assert sent == [{"command": "buy_christmas_offer", "tier": 2, "idx": 5, "amount": 2, "dry_run": False}]
+    assert ok_x_ur is False
+    assert sent == []
 
-    # Christmas Shop: normal research active -> buys tier-2 10h research cut!
+    # 2b. Christmas 24h buffs STILL renew cleanly during Urplasma-extraction!
+    snap_xmas_buff = BotControlSnapshot(
+        paused=False,
+        strategy_config_raw={"christmas_auto_spend_auto": True, "allow_raids": True},
+        advent_calendar={"daily_login_bonus_present": False},
+        christmas_event={
+            **dict(snap_xmas.christmas_event or {}),
+            "faster_flights_until_ts": 0.0,
+        },
+    )
+    sent.clear()
+    ok_x_buff = maybe_auto_spend_christmas_gifts_in_batch(
+        _CmdApi(),  # type: ignore[arg-type]
+        snapshot=snap_xmas_buff,
+        state=st_en,
+        next_action=None,
+        effective_live=True,
+        probation_active=False,
+        logger=lgr,
+        now_ts=now,
+    )
+    assert ok_x_buff is True
+    assert sent == [{"command": "buy_christmas_offer", "tier": 2, "idx": 6, "amount": 1, "dry_run": False}]
+
+    # 2c. Christmas Shop with allow_research=False -> IDT fallback allowed!
+    snap_xmas_no_res = BotControlSnapshot(
+        paused=False,
+        strategy_config_raw={"christmas_auto_spend_auto": True, "allow_raids": True, "allow_research": False},
+        advent_calendar={"daily_login_bonus_present": False},
+        christmas_event=dict(snap_xmas.christmas_event or {}),
+    )
+    sent.clear()
+    ok_x_no_res = maybe_auto_spend_christmas_gifts_in_batch(
+        _CmdApi(),  # type: ignore[arg-type]
+        snapshot=snap_xmas_no_res,
+        state=st_en,
+        next_action=None,
+        effective_live=True,
+        probation_active=False,
+        logger=lgr,
+        now_ts=now,
+    )
+    assert ok_x_no_res is True
+    assert sent == [{"command": "buy_christmas_offer", "tier": 2, "idx": 5, "amount": 4, "dry_run": False}]
+
+    # 2d. Christmas Shop: normal reducible research active -> immediately buys tier-2 10h research cut!
     sent.clear()
     ok_x_norm = maybe_auto_spend_christmas_gifts_in_batch(
         _CmdApi(),  # type: ignore[arg-type]
@@ -503,7 +587,50 @@ def test_urplasma_extraction_excluded_from_reducible_research_and_falls_through_
         now_ts=now,
     )
     assert ok_x_norm is True
-    assert sent == [{"command": "buy_christmas_offer", "tier": 2, "idx": 4, "amount": 2, "dry_run": False}]
+    assert sent == [{"command": "buy_christmas_offer", "tier": 2, "idx": 4, "amount": 3, "dry_run": False}]
+
+    # 3. Minimal strategy_cfg stub without `allow_research` attribute defaults safely to hold=True!
+    stub_cfg = SimpleNamespace(
+        christmas_auto_spend_auto=True,
+        allow_raids=True,
+        boost_day_start_utc="",
+        operator_quiet_hours_utc="",
+    )
+    sent.clear()
+    assert (
+        maybe_run_gold_shop_maintenance(
+            _CmdApi(),  # type: ignore[arg-type]
+            snapshot=BotControlSnapshot(paused=False, advent_calendar={"daily_login_bonus_present": False}),
+            state=st_en,
+            next_action=None,
+            strategy_cfg=stub_cfg,
+            effective_live=True,
+            probation_active=False,
+            logger=lgr,
+            gold_shop=gold_shop,
+            now_ts=now,
+        )
+        is False
+    )
+    assert (
+        maybe_auto_spend_christmas_gifts_in_batch(
+            _CmdApi(),  # type: ignore[arg-type]
+            snapshot=BotControlSnapshot(
+                paused=False,
+                advent_calendar={"daily_login_bonus_present": False},
+                christmas_event=dict(snap_xmas.christmas_event or {}),
+            ),
+            state=st_en,
+            next_action=None,
+            strategy_cfg=stub_cfg,
+            effective_live=True,
+            probation_active=False,
+            logger=lgr,
+            now_ts=now,
+        )
+        is False
+    )
+    assert sent == []
 
 
 def test_gold_shop_parser_excludes_chest_loot_banners_and_gold_log_and_formats_deduction_hint() -> None:

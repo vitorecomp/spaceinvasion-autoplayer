@@ -40,6 +40,11 @@ class _GoldAutoCfgProto(Protocol):
 
 
 @runtime_checkable
+class _AllowResearchProto(Protocol):
+    allow_research: bool
+
+
+@runtime_checkable
 class _SpeedupStateProto(Protocol):
     speedup_factor: object
 
@@ -69,6 +74,15 @@ def _set_refresh_attempt_ts(api: object, ts: float) -> None:
         if len(_LAST_REFRESH_BY_ID) >= 256:
             _LAST_REFRESH_BY_ID.clear()
         _LAST_REFRESH_BY_ID[id(api)] = ts
+
+
+def _resolve_allow_research(snapshot: BotControlSnapshot, strategy_cfg: object | None) -> bool:
+    if isinstance(strategy_cfg, _AllowResearchProto):
+        return bool(strategy_cfg.allow_research)
+    raw = snapshot.strategy_config_raw
+    if isinstance(raw, Mapping):
+        return bool(raw.get("allow_research", True))
+    return True
 
 
 def _resolve_cfg(snapshot: BotControlSnapshot, strategy_cfg: object | None) -> tuple[bool, bool, str]:
@@ -176,6 +190,7 @@ def _try_spend_gold(
     *,
     state: GameState | object,
     allow_raids: bool,
+    allow_research: bool,
     eff_now: float,
     logger: logging.Logger,
 ) -> bool:
@@ -187,6 +202,7 @@ def _try_spend_gold(
         allow_raids=allow_raids,
         speedup_factor=sp_val,
         active_research_remaining_seconds=rem_res,
+        hold_for_research_reduction=allow_research,
         now_ts=eff_now,
     )
     if decision is None:
@@ -258,7 +274,16 @@ def maybe_run_gold_shop_maintenance(
         return True
     if refreshed:
         return True
-    return _try_spend_gold(api, gs, state=state, allow_raids=allow_raids, eff_now=eff_now, logger=logger)
+    allow_research = _resolve_allow_research(snapshot, strategy_cfg)
+    return _try_spend_gold(
+        api,
+        gs,
+        state=state,
+        allow_raids=allow_raids,
+        allow_research=allow_research,
+        eff_now=eff_now,
+        logger=logger,
+    )
 
 
 __all__ = [

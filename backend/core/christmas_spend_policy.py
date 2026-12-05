@@ -222,6 +222,7 @@ def choose_christmas_shop_auto_spend(
     allow_raids: bool,
     speedup_factor: float | None = None,
     active_research_remaining_seconds: float | None = None,
+    hold_for_research_reduction: bool = True,
     boost_day_start_utc: str = "",
     stacking_state: Mapping[str, object] | None = None,
     now_ts: float | None = None,
@@ -272,6 +273,9 @@ def choose_christmas_shop_auto_spend(
     res_pick, any_res_q = _pick_research(offers, spendable, rem_s=active_research_remaining_seconds)
     if res_pick is not None:
         return res_pick
+    has_research_cut_offer = any(o.kind == "research_cut" and o.cut_h > 0 for o in offers)
+    if hold_for_research_reduction and has_research_cut_offer:
+        return None
     if not any_res_q:
         for tier in (2, 1):
             for o in offers:

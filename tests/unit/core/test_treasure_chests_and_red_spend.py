@@ -184,6 +184,29 @@ def test_christmas_red_96h_research_cut_priority_and_no_overburn() -> None:
     )
     assert d_short_red_only is None
 
+    # No reducible research -> default hold_for_research_reduction=True banks Red/Yellow/Blue/Green (0 IDT drain).
+    assert (
+        choose_christmas_shop_auto_spend(
+            {"offers": offers, "gifts": {"green": 600, "blue": 600, "yellow": 600, "red": 600}, **healthy},
+            enabled=True,
+            allow_raids=True,
+            speedup_factor=20.0,
+            active_research_remaining_seconds=None,
+            now_ts=_NOW,
+        )
+        is None
+    )
+    d_allow_idt = choose_christmas_shop_auto_spend(
+        {"offers": offers, "gifts": {"green": 600, "blue": 600, "yellow": 600, "red": 600}, **healthy},
+        enabled=True,
+        allow_raids=True,
+        speedup_factor=20.0,
+        active_research_remaining_seconds=None,
+        hold_for_research_reduction=False,
+        now_ts=_NOW,
+    )
+    assert d_allow_idt is not None and d_allow_idt.category == "transmitter_free_game" and d_allow_idt.idx == 20
+
 
 def test_christmas_buff_renewal_order_yellow_blue_green_then_red_fallback() -> None:
     offers = _red_enabled_offers()
