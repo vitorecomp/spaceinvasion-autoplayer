@@ -33,6 +33,7 @@ from backend.runtime.bridge.merchant_status import get_merchant_public_status, g
 from backend.runtime.bridge.planet_names import PlanetNameService
 from backend.runtime.bridge.rank_watch import (
     get_rank_watch_cache_sig,
+    load_rank_daily_history_for_ctx,
     load_rank_watch_inputs_for_ctx,
 )
 
@@ -229,6 +230,7 @@ def resolve_cached_static_for_dashboard(
             build_ranking_evolution(
                 display_state,
                 rank_samples_snap,
+                daily_history=load_rank_daily_history_for_ctx(ctx, universe_id=display_state.universe_id),
                 toplist_rows=top_rows,
                 rank_watch_samples=(merged_own if merged_own is not None else rank_samples_snap),
                 rank_watch_sync_status=watch_status,

@@ -35,6 +35,7 @@ from backend.runtime.bridge._rank_watch_coverage import (
     persist_sync_outcome,
     resolve_own_rank_from_ctx,
     resolve_stored_page_place,
+    rollup_rank_samples_daily,
 )
 from backend.runtime.bridge.universe_guard import is_universe_mismatch_blocked
 from backend.session.auth import AntiBotChallengeError, SpaceInvasionAuthError
@@ -357,6 +358,22 @@ def load_rank_watch_inputs_for_ctx(
     return top_rows, merged_own, status
 
 
+def load_rank_daily_history_for_ctx(
+    ctx: BridgeContext,
+    *,
+    universe_id: int | None = None,
+) -> list[dict[str, object]]:
+    """Load full UTC-daily rank history from DB, falling back to `ctx.rank_samples` rollup."""
+    if ctx.db is not None:
+        try:
+            rows = ctx.db.get_rank_history_daily(universe_id=universe_id)
+        except BRIDGE_RUNTIME_ERRORS:
+            rows = []
+        if rows:
+            return rows
+    return rollup_rank_samples_daily(ctx.rank_samples, universe_id=universe_id)
+
+
 __all__ = [
     "DAILY_RETRY_COOLDOWN_SECONDS",
     "MAX_DAILY_SYNC_ATTEMPTS",
@@ -366,6 +383,7 @@ __all__ = [
     "get_rank_watch_cache_sig",
     "get_rank_watch_status",
     "is_rank_watch_sync_due",
+    "load_rank_daily_history_for_ctx",
     "load_rank_watch_inputs_for_ctx",
     "store_parsed_toplist_page",
     "sync_rank_watch_if_due",

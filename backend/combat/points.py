@@ -44,6 +44,9 @@ from backend.combat._rank_history import (
 from backend.combat._rank_history import (
     record_rank_snapshot as _record_rank_snapshot_impl,
 )
+from backend.combat._ranking_forecast import (
+    build_ranking_progression as build_ranking_progression,
+)
 from backend.core.catalog import (
     DEFENSE_SLUG_BY_KEY,
     DEFENSES,
@@ -211,17 +214,11 @@ def _build_ranking_milestones(
     rate_hr: float,
     az: Mapping[str, object],
 ) -> list[dict[str, object]]:
-    milestone_targets = [
-        ("AZ 2 Entry", 1_000),
-        ("AZ 3 Entry", 5_000),
-        ("Newbie Shield End", NEWBIE_PROTECTION_POINTS),
-        ("AZ 4 Entry", 25_000),
-        ("AZ 5 Entry", 50_000),
-        ("AZ 6 Entry", 100_000),
-        ("AZ 7 Entry", 250_000),
-        ("AZ 8 Entry", 500_000),
-        ("AZ 9 Entry", 1_000_000),
+    milestone_targets: list[tuple[str, int]] = [
+        (f"{band.label} Entry", band.min_pts) for band in ATTACK_ZONES if band.zone >= 2
     ]
+    milestone_targets.append(("Newbie Shield End", NEWBIE_PROTECTION_POINTS))
+    milestone_targets.sort(key=lambda item: item[1])
     upcoming = [(name, target) for name, target in milestone_targets if target > baseline_pts]
     if not upcoming:
         nxt_zone_pts = az.get("next_zone_pts")
@@ -229,7 +226,7 @@ def _build_ranking_milestones(
             upcoming = [(f"{az['next_zone']} Entry", nxt_zone_pts)]
 
     milestones: list[dict[str, object]] = []
-    for name, target in upcoming[:4]:
+    for name, target in upcoming[:6]:
         missing_pts = round(cap_eta_float(max(0.0, target - baseline_pts)), 1)
         steady_h = cap_eta_float(missing_pts / rate_hr) if rate_hr > 0 else None
         comp_h = solve_compound_eta_hours(baseline_pts, rate_hr, float(target))
@@ -249,6 +246,7 @@ def build_ranking_evolution(
     state: GameState,
     history: Sequence[Mapping[str, object]] | None = None,
     *,
+    daily_history: Sequence[Mapping[str, object]] | None = None,
     toplist_rows: Sequence[Mapping[str, object] | ToplistSample] | None = None,
     rank_watch_samples: Sequence[Mapping[str, object]] | None = None,
     rank_watch_sync_status: Mapping[str, object] | None = None,
@@ -267,6 +265,7 @@ def build_ranking_evolution(
 
     az = attack_zone_for_points(baseline_pts)
     rate_hr = cap_eta_float(safe_finite_float(econ["pts_per_hr_steady"], 0.0))
+    speedup_val = safe_finite_float(econ.get("speedup_factor"), 1.0)
     newbie_rem = cap_eta_float(max(0.0, NEWBIE_PROTECTION_POINTS - baseline_pts))
     watch_history = rank_watch_samples if rank_watch_samples is not None else history
 
@@ -294,6 +293,16 @@ def build_ranking_evolution(
             toplist_rows,
             now_ts=now_ts,
             sync_status=rank_watch_sync_status,
+        ),
+        "progression": build_ranking_progression(
+            state,
+            baseline_pts=baseline_pts,
+            rate_hr=rate_hr,
+            speedup_factor=speedup_val,
+            daily_history=daily_history,
+            history=history,
+            toplist_rows=toplist_rows,
+            now_ts=now_ts,
         ),
     }
 
