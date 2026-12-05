@@ -24,6 +24,7 @@ from backend.runtime.bridge._hostile_history import get_hostile_attack_history
 from backend.runtime.bridge._ledgers_universe import get_universe_status
 from backend.runtime.bridge._lifecycle_gates import get_latest_gate_event, sync_gate_resuming_state
 from backend.runtime.bridge._research_queue_view import build_research_queue_list
+from backend.runtime.bridge._shop_purchase_counts import enrich_christmas_offers_with_purchases
 from backend.runtime.bridge._space_pass import get_space_pass_status
 from backend.runtime.bridge._space_pass_hold import attach_space_pass_claim_hold
 from backend.runtime.bridge._views_cache import (
@@ -55,11 +56,11 @@ _SNAPSHOT_SECTION_KEYS: tuple[str, ...] = tuple(
     (
         "state config plan action_graph building_resource_requests manual_queue notifications transmitter_status "
         "building_upgrades synth_status universe_status urplasma game_statistics starbases pad_reserve "
-        "space_pass_status specialization christmas_event advent_calendar gold_shop merchant_status teleporter operator_alerts latest_gate "
-        "galaxy_sweep hostile_attack_history universe_research_max current_hourly_production "
-        "loot_recycle_summary optimizer_summary config_optimizer_goals buildings_eta planet_economies "
-        "furnace_toggles_24h commander_flow combat ranking db_summary planner_status custom_planet_names "
-        "browser_restart boost_prep research_queue"
+        "space_pass_status specialization christmas_event advent_calendar gold_shop merchant_status teleporter "
+        "operator_alerts latest_gate galaxy_sweep hostile_attack_history universe_research_max "
+        "current_hourly_production loot_recycle_summary optimizer_summary config_optimizer_goals "
+        "buildings_eta planet_economies furnace_toggles_24h commander_flow combat ranking db_summary "
+        "planner_status custom_planet_names browser_restart boost_prep research_queue"
     ).split()
 )
 
@@ -130,7 +131,7 @@ def _assemble_dashboard_envelope(
         "starbases": summarize_starbases(dash_state, ctx.strategy_config, ai_planner_summary=ai_sum),
         "space_pass_status": sp_status,
         "specialization": get_specialization_dashboard_status(ctx),
-        "christmas_event": get_christmas_event_status(ctx),
+        "christmas_event": enrich_christmas_offers_with_purchases(ctx, get_christmas_event_status(ctx)),
         **assemble_dashboard_event_statuses(ctx),
         "teleporter": get_teleporter_status(ctx),
         "operator_alerts": get_operator_alerts_status(ctx),

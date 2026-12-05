@@ -10,7 +10,9 @@ from backend.runtime.api.registry import CommandRegistry
 from backend.runtime.api.validation import ApiRequestError, FieldBounds
 from backend.runtime.bridge._christmas import run_gift_o_mat_locked
 from backend.runtime.bridge._christmas_shop import buy_christmas_offer_locked
+from backend.runtime.bridge._christmas_state import get_christmas_event_status
 from backend.runtime.bridge._helpers import parse_command_int
+from backend.runtime.bridge._shop_purchase_counts import enrich_christmas_offers_with_purchases
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,14 @@ def _cmd_buy_christmas_offer(bridge: BrowserBridgeFacade, params: BuyChristmasOf
         if bool(res.get("executed")) or not bool(params.dry_run):
             bridge.ctx.invalidate_dashboard_cache()
             bridge.refresh_bot_control_status_snapshot()
+            if bridge.ctx.snapshot_publisher.current() is not None:
+                bridge.publish_section_snapshot(
+                    {
+                        "christmas_event": enrich_christmas_offers_with_purchases(
+                            bridge.ctx, get_christmas_event_status(bridge.ctx)
+                        )
+                    }
+                )
         return res
 
     return run_browser_command(
