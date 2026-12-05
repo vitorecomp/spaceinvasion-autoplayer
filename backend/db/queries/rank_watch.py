@@ -72,4 +72,68 @@ def query_rank_watch_own_window(
     return tuple(rank_to_dto(r) for r in rows)
 
 
-__all__ = ["query_rank_watch_own_window", "query_toplist_watch_rows"]
+def query_rank_history_daily(
+    session: Session,
+    *,
+    universe_id: int | None = None,
+    limit_days: int = 1095,
+) -> tuple[dict[str, object], ...]:
+    """Read the latest `rank_snapshots` row per UTC day, ordered oldest-first, capped to `limit_days`."""
+    lim = clamp_limit(limit_days, 1095, max_limit=3650)
+    filter_uid = (
+        universe_id if (isinstance(universe_id, int) and not isinstance(universe_id, bool) and universe_id > 0) else 0
+    )
+    day_col = func.to_char(func.timezone("UTC", func.to_timestamp(RankSnapshot.ts)), "YYYY-MM-DD")
+    row_num = (
+        func.row_number()
+        .over(
+            partition_by=day_col,
+            order_by=(RankSnapshot.ts.desc(), RankSnapshot.id.desc()),
+        )
+        .label("rn")
+    )
+    base_stmt = select(
+        day_col.label("day_utc"),
+        RankSnapshot.ts,
+        RankSnapshot.server_points,
+        RankSnapshot.server_rank,
+        RankSnapshot.estimated_points,
+        RankSnapshot.pts_per_hr,
+        RankSnapshot.spice_value,
+        RankSnapshot.planets,
+        row_num,
+    ).where(RankSnapshot.ts > 0.0, RankSnapshot.ts < 32_503_680_000.0)
+    if filter_uid > 0:
+        base_stmt = base_stmt.where(RankSnapshot.universe_id.in_((filter_uid, 0)))
+    ranked = base_stmt.subquery("rank_daily_latest")
+    rows = session.execute(
+        select(
+            ranked.c.day_utc,
+            ranked.c.ts,
+            ranked.c.server_points,
+            ranked.c.server_rank,
+            ranked.c.estimated_points,
+            ranked.c.pts_per_hr,
+            ranked.c.spice_value,
+            ranked.c.planets,
+        )
+        .where(ranked.c.rn == 1)
+        .order_by(ranked.c.day_utc.desc())
+        .limit(lim)
+    ).all()
+    return tuple(
+        {
+            "day_utc": str(row[0]),
+            "ts": float(row[1]),
+            "server_points": int(row[2]) if row[2] is not None else None,
+            "server_rank": int(row[3]) if row[3] is not None else None,
+            "estimated_points": float(row[4]),
+            "pts_per_hr": float(row[5]),
+            "spice_value": float(row[6]),
+            "planets": int(row[7]),
+        }
+        for row in reversed(rows)
+    )
+
+
+__all__ = ["query_rank_history_daily", "query_rank_watch_own_window", "query_toplist_watch_rows"]

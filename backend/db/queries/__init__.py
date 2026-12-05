@@ -95,7 +95,11 @@ from backend.db.queries.raid_risk import (
     query_target_spy_intel_flags,
 )
 from backend.db.queries.raids import query_bash_window, query_raid_stats
-from backend.db.queries.rank_watch import query_rank_watch_own_window, query_toplist_watch_rows
+from backend.db.queries.rank_watch import (
+    query_rank_history_daily,
+    query_rank_watch_own_window,
+    query_toplist_watch_rows,
+)
 from backend.db.queries.ship_ledger import build_empty_ship_ledger, query_ship_ledger
 from backend.db.queries.startup_repair import (
     SPY_TARGETS_REPAIR_META_KEY,
@@ -182,6 +186,7 @@ __all__ = [
     "query_raid_stats",
     "query_raid_stats_detailed",
     "query_raids_24h_count",
+    "query_rank_history_daily",
     "query_rank_watch_own_window",
     "query_realized_furnace_duty",
     "query_recent_executed_action_kinds",
