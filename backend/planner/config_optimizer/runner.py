@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-import math
 import time
-from typing import Protocol, runtime_checkable
 
-from backend.core.coercion import coerce_finite_float, coerce_int, coerce_optional_int
+from backend.core.coercion import coerce_int, coerce_optional_int
 from backend.core.model import normalize_planet_type
 from backend.planner._slot_saturation import is_slot_saturation_enabled
+from backend.planner.config_optimizer._external_loot import (
+    ExternalLootRate,
+    attach_external_loot_summary,
+    resolve_external_raid_loot_per_hour,
+)
 from backend.planner.config_optimizer._horizon_report import execute_horizon_optimizer
 from backend.planner.config_optimizer._plan_b10_payback import resolve_co_payback_context
 from backend.planner.config_optimizer._protocols import (
+    GameStateLike,
     PlanetLike,
     as_int_dict,
     as_mapping,
@@ -23,6 +27,7 @@ from backend.planner.config_optimizer._protocols import (
     map_int,
     map_str,
 )
+from backend.planner.config_optimizer._rk_targets import attach_raid_colony_targets, is_raid_colony_planet
 from backend.planner.config_optimizer._runner_report import (
     PreparedInputs,
     ReportInputs,
@@ -40,6 +45,7 @@ from backend.planner.config_optimizer.params import (
     _apply_manual_planet_pins,
     _empty_colony_slot,
     _normalize_params,
+    _safe_speedup,
     check_optimizer_settings,
     normalize_planet_names_map,
 )
@@ -52,29 +58,8 @@ from backend.planner.config_optimizer.stability import (
 )
 from backend.planner.config_optimizer.tech_graph import research_requirements, research_upgrade_costs
 
-
-@runtime_checkable
-class OptimizerStateLike(Protocol):
-    """Read-only game state contract satisfied by both ``core.model.GameState`` and ``core.state.GameState``."""
-
-    @property
-    def planets(self) -> Sequence[PlanetLike]: ...
-
-    @property
-    def researches(self) -> Mapping[str, int]: ...
-
-    @property
-    def speedup_factor(self) -> float | None: ...
-
-
-def _resolve_speedup(state: OptimizerStateLike, params: Mapping[str, object]) -> float:
-    for candidate in (state.speedup_factor, params.get("speedup_factor")):
-        if candidate is None or isinstance(candidate, bool):
-            continue
-        val = coerce_finite_float(candidate, 0.0)
-        if math.isfinite(val) and val > 0.0:
-            return val
-    return 1.0
+OptimizerStateLike = GameStateLike
+_resolve_speedup = _safe_speedup
 
 
 def _prepare_normalized_config(
@@ -119,7 +104,9 @@ def _build_roster_and_research(
     universe_research_max: Mapping[str, int] | None,
 ) -> tuple[PreparedInputs, dict[str, int]]:
     owned_normal: list[PlanetLike] = [
-        p for p in (state.planets or ()) if normalize_planet_type(p.planet_type) == "normal"
+        p
+        for p in (state.planets or ())
+        if normalize_planet_type(p.planet_type) == "normal" and not is_raid_colony_planet(p)
     ]
     roster_planets: list[PlanetLike] = list(owned_normal)
     max_planets = map_int(cfg, "max_planets", 11)
@@ -207,6 +194,7 @@ def _build_production_model(
     cfg: Mapping[str, object],
     misc_by_slot_int: Mapping[int, Mapping[str, int]],
     prepared: PreparedInputs,
+    external_loot_per_hour: ExternalLootRate,
 ) -> tuple[float, list[dict[str, object]], EmpireProductionModel]:
     speedup, acct_ctx, planet_plans = _build_planet_plans_for_run(state, cfg, misc_by_slot_int, prepared)
     opt_max = as_int_dict(cfg["optimized_building_max_levels"])
@@ -228,6 +216,7 @@ def _build_production_model(
         target_ship_key=map_str(cfg, "target_ship_key", "s16"),
         month_days=map_float(cfg, "production_month_days", 30.0),
         warehouse_hours=map_float(cfg, "warehouse_hours_of_production", 24.0),
+        external_loot_per_hour=external_loot_per_hour,
     )
     return speedup, planet_plans, model
 
@@ -328,6 +317,7 @@ def run_config_optimizer(
         progress_cb("preparing", 0.02)
 
     cfg, misc_by_slot_int = _prepare_normalized_config(params, planet_names)
+    ext_loot = resolve_external_raid_loot_per_hour(state, cfg)
     prepared, required_research = _build_roster_and_research(state, cfg, misc_by_slot_int, universe_research_max)
     if cfg.get("horizon_years") is not None:
         speedup, _acct_ctx, planet_plans = _build_planet_plans_for_run(state, cfg, misc_by_slot_int, prepared)
@@ -340,12 +330,14 @@ def run_config_optimizer(
             required_research=required_research,
             previous_result=previous_result,
             progress_cb=progress_cb,
+            state=state,
+            external_loot_per_hour=ext_loot,
         )
         if progress_cb is not None:
             progress_cb("completed", 1.0)
         return result
 
-    speedup, planet_plans, production_model = _build_production_model(state, cfg, misc_by_slot_int, prepared)
+    speedup, planet_plans, production_model = _build_production_model(state, cfg, misc_by_slot_int, prepared, ext_loot)
 
     if progress_cb is not None:
         progress_cb("searching", 0.08)
@@ -384,6 +376,8 @@ def run_config_optimizer(
         )
     )
     attach_planned_solar_summary(result, selection.model, selection.levels, planet_plans)
+    attach_external_loot_summary(result, selection.model, selection.levels)
+    attach_raid_colony_targets(result, state)
     if progress_cb is not None:
         progress_cb("completed", 1.0)
     return result

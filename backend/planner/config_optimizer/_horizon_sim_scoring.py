@@ -23,19 +23,25 @@ def compute_sim_rates(
     sum_spi: float,
     sum_gmet: float,
     sum_ship: float,
+    sum_b2: float = 0.0,
 ) -> tuple[float, float, float, float, float, float, int]:
     """Return ``(gp_s, kr_s, sp_s, gm_s, yd_s, ships_per_wk, bn_idx)``."""
-    gp = sum_pig / 3600.0
-    kr = sum_kry / 3600.0
-    sp = (sum_spi / 3600.0) if sum_spi > 0.0 else 0.0
-    gm = sum_gmet / 3600.0
+    ep_s, em_s, ek_s, es_s = t.ext_loot4_s
+    gp = sum_pig / 3600.0 + ep_s
+    kr = sum_kry / 3600.0 + ek_s
+    sp = ((sum_spi / 3600.0) if sum_spi > 0.0 else 0.0) + es_s
+    spare_m_s = (sum_b2 - sum_gmet) / 3600.0 if sum_b2 > sum_gmet else 0.0
+    ext_smelt_m_s = min(0.5 * ep_s, spare_m_s) if (ep_s > 0.0 and spare_m_s > 0.0) else 0.0
+    gm = sum_gmet / 3600.0 + ext_smelt_m_s
+    tot_m = gm + em_s
     yd = sum_ship
-    if gp <= 0.0 or gm <= 0.0 or kr <= 0.0 or sp <= 0.0:
+    if gp <= 0.0 or tot_m <= 0.0 or kr <= 0.0 or sp <= 0.0:
         base = float(t.n_planets) * t.speedup / 3600.0
         if gp <= 0.0:
             gp = 60.0 * base
-        if gm <= 0.0:
+        if tot_m <= 0.0:
             gm = 30.0 * base
+            tot_m = gm + em_s
         if kr <= 0.0:
             kr = 15.0 * base
         if sp <= 0.0:
@@ -46,8 +52,8 @@ def compute_sim_rates(
     net_pig = gp - 2.0 * gm if gp > 2.0 * gm else 0.0
     if isc[0] > 0.0 and net_pig * isc[0] < bl:
         bl, bn = net_pig * isc[0], 0
-    if isc[1] > 0.0 and gm * isc[1] < bl:
-        bl, bn = gm * isc[1], 1
+    if isc[1] > 0.0 and tot_m * isc[1] < bl:
+        bl, bn = tot_m * isc[1], 1
     if isc[2] > 0.0 and kr * isc[2] < bl:
         bl, bn = kr * isc[2], 2
     if isc[3] > 0.0 and sp * isc[3] < bl:
@@ -255,8 +261,9 @@ def compute_afford_wait_s(
     gm: float,
     kr: float,
     sp: float,
+    dm: float = 0.0,
 ) -> float:
-    """Return seconds to wait until stocks + per-planet smelting can pay ``cost4``."""
+    """Return seconds to wait until stocks + per-planet smelting + direct external Metal can pay ``cost4``."""
     c0, c1, c2, c3 = cost4
     n1 = c1 - s1 if c1 > s1 else 0.0
     n2 = c2 - s2 if c2 > s2 else 0.0
@@ -270,15 +277,29 @@ def compute_afford_wait_s(
         w3 = n3 / sp if sp > 1e-9 else math.inf
         if w3 > tw:
             tw = w3
+    tot_m = gm + dm if dm > 0.0 else gm
     if n1 > 0.0 and tw < math.inf:
-        w1 = n1 / gm if gm > 1e-9 else math.inf
+        w1 = n1 / tot_m if tot_m > 1e-9 else math.inf
         if w1 > tw:
             tw = w1
-    tp = c0 + 2.0 * n1 - s0
-    if tp > 1e-6 and tw < math.inf:
-        w0 = tp / gp if gp > 1e-9 else math.inf
-        if w0 > tw:
-            tw = w0
+    if dm > 0.0:
+        tp0 = c0 - s0
+        if tp0 > 1e-6 and tw < math.inf:
+            w0a = tp0 / gp if gp > 1e-9 else math.inf
+            if w0a > tw:
+                tw = w0a
+        tp = c0 + 2.0 * n1 - s0
+        if tp > 1e-6 and tw < math.inf:
+            denom = gp + 2.0 * dm
+            w0 = tp / denom if denom > 1e-9 else math.inf
+            if w0 > tw:
+                tw = w0
+    else:
+        tp = c0 + 2.0 * n1 - s0
+        if tp > 1e-6 and tw < math.inf:
+            w0 = tp / gp if gp > 1e-9 else math.inf
+            if w0 > tw:
+                tw = w0
     if not math.isfinite(tw):
         return tw
     return tw * (1.0 + 1e-11) + 1e-4 if tw > 0.0 else 1e-4
@@ -300,9 +321,12 @@ def advance_economy_step(
     yd: float,
     wk: float,
 ) -> tuple[float, float, float, float, float, float]:
-    """Advance stocks, per-planet smelting cap, and net ships built over ``dt`` seconds."""
+    """Advance stocks, per-planet smelting cap, direct external Metal, and net ships built over ``dt`` seconds."""
+    dm = t.ext_loot4_s[1]
     gross_add = (wk / SEC_PER_WEEK) * dt
     s0 += gp * dt
+    if dm > 0.0:
+        s1 += dm * dt
     s2 += kr * dt
     s3 += sp * dt
     rp = cand[4][0] if cand is not None else 0.0
@@ -337,6 +361,23 @@ def advance_economy_step(
     return s0, s1, s2, s3, gross_add, net_add
 
 
+def try_pay_cost4(cost4: Cost4, s0: float, s1: float, s2: float, s3: float) -> tuple[bool, float, float, float, float]:
+    """Pay ``cost4`` from stocks (smelting Pig iron at 2:1 if needed); return ``(paid, s0, s1, s2, s3)``."""
+    c0, c1, c2, c3 = cost4
+    tol = max(1e-6, 1e-9 * max(c0, c1, c2, c3))
+    n0 = c0 - s0 if c0 > s0 else 0.0
+    n1 = c1 - s1 if c1 > s1 else 0.0
+    n2 = c2 - s2 if c2 > s2 else 0.0
+    n3 = c3 - s3 if c3 > s3 else 0.0
+    if n1 > tol and s0 - c0 >= 2.0 * n1 - max(1e-3, 2.0 * tol):
+        s0 = max(0.0, s0 - 2.0 * n1)
+        s1 += n1
+        n1 = 0.0
+    if n0 > tol or n1 > tol or n2 > tol or n3 > tol:
+        return False, s0, s1, s2, s3
+    return True, max(0.0, s0 - c0), max(0.0, s1 - c1), max(0.0, s2 - c2), max(0.0, s3 - c3)
+
+
 __all__ = [
     "SimCandidate",
     "advance_economy_step",
@@ -345,4 +386,5 @@ __all__ = [
     "pick_planet_best_building",
     "pick_planet_demolition",
     "pick_sim_research_candidate",
+    "try_pay_cost4",
 ]

@@ -196,7 +196,7 @@ def _evaluate_stability_metrics(
     outcome = model.simulate(levels[None])
     planet_limits = np.asarray(outcome["planet_limits"], dtype=np.float64)
     planet_wh = np.asarray(outcome["planet_warehouse_levels"], dtype=np.int64)
-    limit_totals = planet_limits[0].sum(axis=0)
+    limit_totals = model.empire_limits(outcome)[0]
     ships = float(limit_totals.min())
     shipyard_col = model.limit_names.index("shipyards")
 
@@ -253,6 +253,8 @@ def _polish_pair_in_place(
         changed = False
         for planet in pair:
             others: FloatArray = np.asarray(planet_limits.sum(axis=0) - planet_limits[planet], dtype=np.float64)
+            if model.has_external_loot:
+                others = others + model.external_limit_offset
 
             def empire_score(own: FloatArray, others: FloatArray = others) -> FloatArray:
                 return smallest_limit(np.asarray(others + own, dtype=np.float64))
@@ -379,8 +381,7 @@ def _build_sticky_candidate(
     final_out = sticky_model.simulate(sticky_levels[None])
     if not _central_reserve_holds(sticky_model, final_out):
         return None, None, None
-    sticky_limits = np.asarray(final_out["planet_limits"], dtype=np.float64)
-    sticky_ships = float(sticky_limits[0].sum(axis=0).min())
+    sticky_ships = float(sticky_model.empire_limits(final_out)[0].min())
     return sticky_model, sticky_levels, sticky_ships
 
 

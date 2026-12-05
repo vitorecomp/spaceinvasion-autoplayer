@@ -13,6 +13,10 @@ from backend.core.coercion import coerce_finite_float, coerce_int, coerce_option
 from backend.core.config import safe_cfg_bool
 from backend.core.coords import normalize_coords
 from backend.core.model import is_building_allowed_on_planet_type
+from backend.planner.config_optimizer._external_loot import (
+    EXTERNAL_LOOT_PARAM_KEYS,
+    normalize_external_raid_loot,
+)
 from backend.planner.config_optimizer._pin_clamp import apply_pin_to_planet_plan
 from backend.planner.config_optimizer._protocols import GameStateLike, as_int_dict, map_int, map_str
 from backend.planner.config_optimizer._solar_co import SOLAR_OPT_PARAM_KEYS
@@ -261,6 +265,10 @@ def _apply_param_override(merged: dict[str, object], key: str, raw_val: object) 
     elif key == "hill_climb_step_sizes" and isinstance(raw_val, (list, tuple)):
         steps = [max(1, coerce_int(x, 1)) for x in raw_val]
         merged[key] = steps if steps else [1, 2, 4, 8]
+    elif key == "external_raid_loot_per_hour":
+        merged[key] = normalize_external_raid_loot(raw_val)
+    elif key == "include_trailing_raid_loot":
+        merged[key] = safe_cfg_bool(raw_val, False)
     else:
         merged[key] = raw_val
 
@@ -371,4 +379,18 @@ def _normalize_params(raw_params: Mapping[str, object] | None) -> dict[str, obje
             merged["solar_cells_trial_planet_id"] = solar_cfg.trial_planet_id
             merged["solar_vs_fusion_cost_ratio"] = solar_cfg.vs_fusion_cost_ratio
             merged["solar_cells_max_per_planet"] = solar_cfg.max_per_planet
+    explicit_ext = isinstance(raw_params, Mapping) and any(
+        _UPPER_PARAM_ALIASES.get(str(k), str(k)) in EXTERNAL_LOOT_PARAM_KEYS for k in raw_params
+    )
+    if explicit_ext or any(k in merged for k in EXTERNAL_LOOT_PARAM_KEYS):
+        ext_loot = normalize_external_raid_loot(merged.get("external_raid_loot_per_hour"))
+        inc_trailing = safe_cfg_bool(merged.get("include_trailing_raid_loot"), False)
+        if not ext_loot and not inc_trailing and not explicit_ext:
+            for e_key in EXTERNAL_LOOT_PARAM_KEYS:
+                merged.pop(e_key, None)
+        else:
+            if "external_raid_loot_per_hour" in merged or ext_loot:
+                merged["external_raid_loot_per_hour"] = ext_loot
+            if "include_trailing_raid_loot" in merged or inc_trailing:
+                merged["include_trailing_raid_loot"] = inc_trailing
     return merged

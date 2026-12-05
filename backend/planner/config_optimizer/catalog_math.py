@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 import math
+
+import numpy as np
 
 from backend.core import catalog as game_data
 from backend.core.catalog import (
@@ -43,10 +45,13 @@ from backend.core.catalog import (
     solar_crossover_fusion_level as solar_crossover_fusion_level,
 )
 from backend.core.coercion import coerce_finite_float, coerce_int
+from backend.planner.config_optimizer._protocols import as_int_dict, map_int
 from backend.planner.config_optimizer.constants import (
     _MINE_BUILDING_TO_RESOURCE,
     _TECH_BONUS_PCT_BY_KEY,
+    PRODUCTION_FLOW_KEYS,
     RESOURCE_KEYS,
+    FloatArray,
 )
 
 
@@ -293,3 +298,79 @@ def last_level_build_time(
     dev_center_level = max(0, int(planned_levels.get("b7", 0)) - (1 if key == "b7" else 0))
     microsystem_level = max(0, int(planned_levels.get("b17", 0)) - (1 if key == "b17" else 0))
     return float(base_times[level]) / building_time_divisor(dev_center_level, microsystem_level, speedup_factor)
+
+
+def upgrade_cost_table(key: str, built_level: int, top_level: int) -> FloatArray:
+    """``table[level, resource]``: largest single-level cost from ``built_level + 1`` to ``level``."""
+    table: FloatArray = np.zeros((top_level + 1, len(RESOURCE_KEYS)), dtype=np.float64)
+    for level in range(int(built_level) + 1, int(top_level) + 1):
+        cost = full_cost(building_cost_map(int(key[1:]), level))
+        table[level] = np.maximum(table[level - 1], [float(cost[resource]) for resource in RESOURCE_KEYS])
+    return table
+
+
+def upgrade_cost_tables(
+    planet_plans: Sequence[Mapping[str, object]],
+    keys: tuple[str, ...],
+    top_level: int,
+) -> FloatArray:
+    """``tables[planet, building, level, resource]`` across all planets and ``keys``."""
+    tables = {
+        (key, built_level): upgrade_cost_table(key, built_level, top_level)
+        for key in keys
+        for built_level in {as_int_dict(plan["built_levels"])[key] for plan in planet_plans}
+    }
+    return np.array(
+        [[tables[key, as_int_dict(plan["built_levels"])[key]] for key in keys] for plan in planet_plans],
+        dtype=np.float64,
+    )
+
+
+def shipyard_ships_table(
+    factory_levels: int,
+    microsystem_levels: int,
+    *,
+    hours_per_month: float,
+    speedup: float,
+    base_build_s: float,
+) -> FloatArray:
+    """Precompute monthly shipyard throughput matrix indexed by ``[b9, b17]``."""
+    seconds_per_month = 3600.0 * float(hours_per_month)
+    return np.array(
+        [
+            [
+                seconds_per_month * shipyard_time_divisor(factory, microsystem, speedup) / base_build_s
+                for microsystem in range(microsystem_levels)
+            ]
+            for factory in range(factory_levels)
+        ],
+        dtype=np.float64,
+    )
+
+
+def build_planet_flow_tables(
+    planet_plans: Sequence[Mapping[str, object]],
+    planet_contexts: Sequence[Mapping[str, object]],
+    optimized_keys: tuple[str, ...],
+    top_level: int,
+) -> tuple[FloatArray, FloatArray]:
+    """Precompute ``(flow_tables, fixed_flows)`` hourly matrices for ``EmpireProductionModel``."""
+    raw_flows: FloatArray = np.array(
+        [
+            [[building_level_flows(key, level, context) for level in range(top_level + 1)] for key in optimized_keys]
+            for context in planet_contexts
+        ],
+        dtype=np.float64,
+    )
+    flow_tables: FloatArray = raw_flows.transpose(3, 0, 1, 2)
+    fixed_flows: FloatArray = np.zeros((len(PRODUCTION_FLOW_KEYS), len(planet_plans)), dtype=np.float64)
+    e_prod_idx = PRODUCTION_FLOW_KEYS.index("energy_produced")
+    for planet, (plan, context) in enumerate(zip(planet_plans, planet_contexts, strict=True)):
+        for key, level in as_int_dict(plan["fixed_levels"]).items():
+            fixed_flows[:, planet] += building_level_flows(key, level, context)
+        fixed_flows[e_prod_idx, planet] += (
+            map_int(plan, "solar_cells", 0)
+            * solar_cell_energy_per_unit(coerce_finite_float(context["planet_temperature_c"], 0.0))
+            * technology_multiplier("r2", coerce_int(context["r2_energy_tech"], 0))
+        )
+    return flow_tables, fixed_flows

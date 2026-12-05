@@ -303,6 +303,7 @@ def build_horizon_tables(
     required_research: Mapping[str, int],
     uni_max: Mapping[str, int],
     allow_demolition: bool = False,
+    external_loot_per_hour: Cost4 = (0.0, 0.0, 0.0, 0.0),
 ) -> HorizonTables:
     """Build immutable precomputed tables for the horizon optimizer and validate hard feasibility."""
     all_bids = tuple(sorted(int(bid) for bid in game_data.BUILDING_BY_ID))
@@ -381,6 +382,12 @@ def build_horizon_tables(
         b_div,
         s_div,
         tuple(extract_plan_diagnostics(planet_plans)),
+        (
+            max(0.0, float(external_loot_per_hour[0])) / 3600.0,
+            max(0.0, float(external_loot_per_hour[1])) / 3600.0,
+            max(0.0, float(external_loot_per_hour[2])) / 3600.0,
+            max(0.0, float(external_loot_per_hour[3])) / 3600.0,
+        ),
     )
     tables.check_minimum_feasibility()
     return tables

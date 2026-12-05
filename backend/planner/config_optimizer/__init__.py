@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
+from backend.planner.config_optimizer._external_loot import (
+    TRAILING_RAID_LOOT_DISCOUNT,
+    ZERO_EXTERNAL_LOOT,
+    extract_trailing_raid_loot_per_hour,
+    normalize_external_raid_loot,
+    resolve_external_raid_loot_per_hour,
+)
 from backend.planner.config_optimizer._horizon_tables import HorizonTables
 from backend.planner.config_optimizer._horizon_tables_build import build_horizon_tables
+from backend.planner.config_optimizer._rk_targets import build_raid_colony_targets
 from backend.planner.config_optimizer._search_catalogue import (
     balanced_score,
     build_design_catalogues,
@@ -149,10 +157,12 @@ __all__ = [
     "SolarSettings",
     "SolarVsFusionComparison",
     "TECH_GRAPH",
+    "TRAILING_RAID_LOOT_DISCOUNT",
     "TechnologyRequirementGraph",
     "VALID_HORIZON_OBJECTIVES",
     "VALID_PLANET_SPECIALIZATIONS",
     "WAREHOUSE_KEYS",
+    "ZERO_EXTERNAL_LOOT",
     "_MINE_BUILDING_TO_RESOURCE",
     "_SPECIALIZATION_ALIASES",
     "_TECH_BONUS_PCT_BY_KEY",
@@ -187,6 +197,7 @@ __all__ = [
     "build_monotonic_base_times",
     "build_planet_plan",
     "build_planet_plans",
+    "build_raid_colony_targets",
     "building_level_economy",
     "building_level_flows",
     "building_time_divisor",
@@ -200,11 +211,13 @@ __all__ = [
     "compare_solar_vs_fusion",
     "compute_yearly_ships_per_week_projection",
     "detect_planet_specialization",
+    "extract_trailing_raid_loot_per_hour",
     "fmt_duration",
     "full_cost",
     "improve_design",
     "largest_costs",
     "last_level_build_time",
+    "normalize_external_raid_loot",
     "normalize_horizon_objective",
     "normalize_horizon_years",
     "normalize_manual_planet_configs_map",
@@ -224,6 +237,7 @@ __all__ = [
     "research_requirements",
     "research_upgrade_cost_spice_eq",
     "research_upgrade_costs",
+    "resolve_external_raid_loot_per_hour",
     "resolve_planet_display_name",
     "resolve_solar_params",
     "resource_peaks",
