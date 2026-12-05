@@ -10,7 +10,7 @@ import threading
 from typing import Any
 
 import pytest
-from selenium.common.exceptions import NoSuchElementException, WebDriverException
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, WebDriverException
 from selenium.webdriver.common.by import By
 
 from backend.session._browser_login_refresh import (
@@ -18,12 +18,15 @@ from backend.session._browser_login_refresh import (
     assert_no_login_blocker,
     enter_universe_with_refresh,
     extract_portal_universes_with_refresh,
+    fill_and_submit_login_form,
     is_clean_login_form_visible,
+    read_visible_login_error,
     reload_stuck_login_page,
     submit_login_and_wait_with_refresh,
     wait_for_landing_ready_with_refresh,
 )
 from backend.session._browser_portal_dom import PORTAL_DOM_PROBE_JS
+from backend.session._browser_tabs import element_if_visible, is_in_game_tab
 from backend.session.auth import (
     AntiBotChallengeError,
     Credentials,
@@ -690,3 +693,248 @@ def test_real_chrome_stuck_portal_refresh_clicks_sip_playbig_and_respects_antibo
         driver.quit()
         server.shutdown()
         server.server_close()
+
+
+class _StaleEl:
+    """Fake WebElement whose selected methods raise StaleElementReferenceException."""
+
+    def __init__(
+        self,
+        *,
+        stale_displayed: bool = False,
+        stale_text: bool = False,
+        stale_click: bool = False,
+        stale_selected: bool = False,
+        stale_send_keys: bool = False,
+        text: str = "",
+        selected: bool = True,
+        on_stale: Any = None,
+    ) -> None:
+        self._stale_displayed = stale_displayed
+        self._stale_text = stale_text
+        self._stale_click = stale_click
+        self._stale_selected = stale_selected
+        self._stale_send_keys = stale_send_keys
+        self._text = text
+        self._selected = selected
+        self._on_stale = on_stale
+
+    def _boom(self) -> StaleElementReferenceException:
+        if callable(self._on_stale):
+            self._on_stale()
+        return StaleElementReferenceException("stale element not found")
+
+    def is_displayed(self) -> bool:
+        if self._stale_displayed:
+            raise self._boom()
+        return True
+
+    @property
+    def text(self) -> str:
+        if self._stale_text:
+            raise self._boom()
+        return self._text
+
+    def is_selected(self) -> bool:
+        if self._stale_selected:
+            raise self._boom()
+        return self._selected
+
+    def click(self) -> None:
+        if self._stale_click:
+            raise self._boom()
+
+    def clear(self) -> None:
+        return None
+
+    def send_keys(self, _val: str) -> None:
+        if self._stale_send_keys:
+            raise self._boom()
+
+
+def test_element_if_visible_and_is_in_game_tab_survive_stale_element_detach() -> None:
+    """`element_if_visible` returns `None` and `is_in_game_tab` returns `False` on detached stale nodes."""
+
+    class _StaleSwitch:
+        def default_content(self) -> None:
+            return None
+
+        def frame(self, _el: object) -> None:
+            raise StaleElementReferenceException("frame detached")
+
+    class _StaleQueryDriver:
+        current_url = "https://uni31.spaceinvasion.bitmeup.com/indexGame.es"
+        switch_to = _StaleSwitch()
+
+        def __init__(self, *, stale_on_find: bool = False) -> None:
+            self._stale_on_find = stale_on_find
+
+        def find_element(self, _by: str, _value: str) -> _StaleEl:
+            if self._stale_on_find:
+                raise StaleElementReferenceException("find detached")
+            return _StaleEl(stale_displayed=True)
+
+    assert element_if_visible(_StaleQueryDriver(stale_on_find=False), By.ID, "bitmeup-login") is None
+    assert element_if_visible(_StaleQueryDriver(stale_on_find=True), By.ID, "bitmeup-login") is None
+    assert is_in_game_tab(_StaleQueryDriver(stale_on_find=False)) is False
+    assert is_in_game_tab(_StaleQueryDriver(stale_on_find=True)) is False
+
+
+def test_login_transition_stale_bitmeup_login_and_error_text_complete_cleanly_without_refresh(tmp_path: Path) -> None:
+    """Stale `bitmeup-login` / `form.error.login` during fresh-login transition never trip login failure or refresh."""
+
+    class _TransitionStaleDriver(_StuckLoginFakeDriver):
+        def __init__(self) -> None:
+            super().__init__(scenario="post_submit_stuck_then_portal")
+            self.stale_polls_remaining = 0
+
+        def _on_submit(self) -> None:
+            self.login_submissions += 1
+            # Simulate mid-navigation DOM: bitmeup-login + form.error.login detach on tick 1, portal ready on tick 2.
+            self.stale_polls_remaining = 1
+            self.current_url = f"https://spaceinvasion.bitmeup.com/?sid={_FRESH_SID}"
+            self.page_source = _SPINNER_HTML
+            self.elements = {}
+
+        def find_element(self, by: str, value: str) -> Any:
+            if self.stale_polls_remaining > 0 and by == By.ID:
+                if value == "bitmeup-login":
+                    return _StaleEl(stale_displayed=True)
+                if value == "form.error.login":
+                    self.stale_polls_remaining -= 1
+                    self._set_portal(_FRESH_SID, include_instances=True, play_visible=True)
+                    return _StaleEl(stale_text=True)
+            return super().find_element(by, value)
+
+    drv = _TransitionStaleDriver()
+    res = login_with_browser(
+        creds=_creds(),
+        config=_cfg(tmp_path, timeout=1.0),
+        session_dir=tmp_path / "s_stale_trans",
+        enter_universe="RETRO",
+        require_in_game=True,
+        fresh_login=True,
+        driver_factory=lambda _c: drv,
+    )
+    assert res.entered_universe == "RETRO"
+    assert drv.login_submissions == 1
+    assert drv.refresh_calls == 0
+
+    # Direct `assert_no_login_blocker` & `read_visible_login_error` survive detached `form.error.login.text`.
+    drv_err = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_err.elements[(By.ID, "form.error.login")] = _StaleEl(stale_text=True)  # type: ignore[assignment]
+    assert read_visible_login_error(drv_err) == ""
+    assert_no_login_blocker(drv_err, _cfg(tmp_path), None)
+
+
+def test_fill_and_submit_login_form_stale_retry_authed_skip_and_post_click_detach(tmp_path: Path) -> None:
+    """`fill_and_submit_login_form` survives 1 stale re-render, skips if authed, and tolerates post-click detach."""
+    cfg = _cfg(tmp_path, timeout=0.6)
+
+    # (a) Single mid-fill stale element on email -> cleanly re-finds & submits once.
+    drv_rerender = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_rerender._set_login_form()
+    fresh_email = drv_rerender.elements[(By.ID, "bitmeup.login.email")]
+    orig_find = drv_rerender.find_element
+    stale_returned = [False]
+
+    def _find_stale_once(by: str, value: str) -> Any:
+        if by == By.ID and value == "bitmeup.login.email" and not stale_returned[0]:
+            stale_returned[0] = True
+            return _StaleEl(stale_click=True)
+        return orig_find(by, value)
+
+    drv_rerender.find_element = _find_stale_once  # type: ignore[method-assign]
+    fill_and_submit_login_form(drv_rerender, _creds(), cfg)
+    assert fresh_email.clicks == 1
+    assert drv_rerender.login_submissions == 1
+
+    # (b) Mid-fill stale when browser ALREADY reached authenticated portal -> 0 submissions!
+    drv_authed = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_authed._set_login_form()
+    drv_authed.elements[(By.ID, "bitmeup.login.email")] = _StaleEl(  # type: ignore[assignment]
+        stale_click=True,
+        on_stale=lambda: drv_authed._set_portal(_FRESH_SID, include_instances=True, play_visible=True),
+    )
+    fill_and_submit_login_form(drv_authed, _creds(), cfg)
+    assert drv_authed.login_submissions == 0
+
+    # (c) Stale `slideLoggedIn` once -> re-finds & unchecks properly (`stay_logged_in=False`), submits once.
+    drv_stay = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_stay._set_login_form()
+    fresh_stay = drv_stay.elements[(By.ID, "slideLoggedIn")]
+    stay_calls = [0]
+    orig_stay_find = drv_stay.find_element
+
+    def _find_stay_stale_once(by: str, value: str) -> Any:
+        if by == By.ID and value == "slideLoggedIn":
+            stay_calls[0] += 1
+            if stay_calls[0] == 1:
+                return _StaleEl(stale_selected=True)
+            return fresh_stay
+        return orig_stay_find(by, value)
+
+    drv_stay.find_element = _find_stay_stale_once  # type: ignore[method-assign]
+    fill_and_submit_login_form(
+        drv_stay, Credentials(email="pilot@example.com", password="secret", stay_logged_in=False), cfg
+    )
+    assert stay_calls[0] == 2
+    assert drv_stay.stay_uncheck_clicks == 1
+    assert drv_stay.login_submissions == 1
+
+    # (d) `submit_btn.click()` triggers navigation immediately & raises StaleElementReferenceException -> 0 re-submits!
+    drv_post_click = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_post_click._set_login_form()
+
+    def _submit_nav_detach() -> None:
+        drv_post_click.login_submissions += 1
+        drv_post_click._set_portal(_FRESH_SID, include_instances=True, play_visible=True)
+
+    drv_post_click.elements[(By.CSS_SELECTOR, ".loginbutton")] = _StaleEl(  # type: ignore[assignment]
+        stale_click=True, on_stale=_submit_nav_detach
+    )
+    fill_and_submit_login_form(drv_post_click, _creds(), cfg)
+    assert drv_post_click.login_submissions == 1
+
+    # (e) Persistently stale submit button while clean login form stays visible -> capped at 1 retry & raises!
+    drv_perm_stale = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv_perm_stale._set_login_form()
+    submit_tries = [0]
+    drv_perm_stale.elements[(By.CSS_SELECTOR, ".loginbutton")] = _StaleEl(  # type: ignore[assignment]
+        stale_click=True, on_stale=lambda: submit_tries.__setitem__(0, submit_tries[0] + 1)
+    )
+    with pytest.raises(SpaceInvasionAuthError, match="stale"):
+        fill_and_submit_login_form(drv_perm_stale, _creds(), cfg)
+    assert submit_tries[0] == 2
+
+
+@pytest.mark.parametrize(
+    ("blocker", "exc_cls"),
+    [
+        ("captcha", AntiBotChallengeError),
+        ("2fa", TwoFactorRequiredError),
+        ("login_error", LoginRejectedError),
+    ],
+)
+def test_stale_fill_never_retries_past_real_captcha_2fa_or_login_rejected(
+    tmp_path: Path, blocker: str, exc_cls: type[Exception]
+) -> None:
+    """When a real CAPTCHA/2FA/login-error replaces the form mid-fill, raise immediately with 0 retries/refreshes."""
+    drv = _StuckLoginFakeDriver(scenario="landing_stuck_then_login")
+    drv._set_login_form()
+    email_clicks = [0]
+    pass_el = drv.elements[(By.ID, "bitmeup.login.password")]
+
+    def _on_stale_click() -> None:
+        email_clicks[0] += 1
+        drv._set_blocker(blocker)
+
+    drv.elements[(By.ID, "bitmeup.login.email")] = _StaleEl(  # type: ignore[assignment]
+        stale_click=True, on_stale=_on_stale_click
+    )
+    with pytest.raises(exc_cls):
+        fill_and_submit_login_form(drv, _creds(), _cfg(tmp_path))
+    assert email_clicks[0] == 1
+    assert pass_el.clicks == 0
+    assert drv.refresh_calls == 0
+    assert drv.login_submissions == 0
