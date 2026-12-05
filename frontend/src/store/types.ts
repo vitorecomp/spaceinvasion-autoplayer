@@ -38,6 +38,7 @@ export interface UiPrefs {
   agEdgeFilter: "all" | "deps";
   agParamTab: "core" | "scope";
   eventsTab: string;
+  rankingTab: string;
   sectorFilter: string;
   sectorGalaxy: number;
   espTab: "targets" | "reports";
@@ -68,6 +69,7 @@ export const DEFAULT_UI_PREFS: UiPrefs = Object.freeze({
   agEdgeFilter: "all",
   agParamTab: "core",
   eventsTab: "",
+  rankingTab: "",
   sectorFilter: "all",
   sectorGalaxy: 0,
   espTab: "targets",
