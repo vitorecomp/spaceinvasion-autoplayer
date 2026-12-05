@@ -6,6 +6,12 @@ from collections.abc import Mapping
 import math
 
 from backend.core.coercion import coerce_int
+from backend.core.flight_math import (
+    fleeter_engine_level_bonus,
+    fleeter_fuel_multiplier,
+    fleeter_inactive_speed_multiplier,
+    fleeter_tier_from_specs,
+)
 
 BASE_PLUNDER_PERCENT: int = 50
 _FLEETER_PLUNDER_PERCENT: tuple[int, ...] = (50, 53, 57, 65, 70)
@@ -89,6 +95,10 @@ __all__ = [
     "BASE_ACTIVE_ATTACKS_24H",
     "BASE_PLUNDER_PERCENT",
     "BASE_SPACIA_ATTACKS_24H",
+    "fleeter_engine_level_bonus",
+    "fleeter_fuel_multiplier",
+    "fleeter_inactive_speed_multiplier",
+    "fleeter_tier_from_specs",
     "plunder_percent_for_specs",
     "raid_colony_allowance_for_specs",
     "raid_colony_allowance_from_internal_specs",

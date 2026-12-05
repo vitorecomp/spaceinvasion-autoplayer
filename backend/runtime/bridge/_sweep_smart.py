@@ -14,7 +14,7 @@ from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
-    own_sweep_coords_for_ctx,
+    own_sweep_coords_including_raid_for_ctx,
     sweep_target_galaxies_for_ctx,
 )
 from backend.runtime.bridge._ledgers_universe import effective_max_planets
@@ -162,7 +162,7 @@ def plan_smart_galaxy_sweep_for_ctx(
     eff_refresh_pct = max(0, min(100, safe_api_int(eff_ref_raw, 0)))
     try:
         plan = select_smart_galaxy_scan_batch(
-            own_coords=own_sweep_coords_for_ctx(ctx, state_override=st_ref),
+            own_coords=own_sweep_coords_including_raid_for_ctx(ctx, state_override=st_ref),
             sector_intel=intel,
             galaxies=gal_list or None,
             scanned_systems=scanned_sys,

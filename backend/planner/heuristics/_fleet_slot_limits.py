@@ -9,10 +9,11 @@ level + 1, which is also what the bridge assumes, so the two always count the sa
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from typing import cast
 
 from backend.core.coercion import coerce_int
 from backend.core.config import StrategyConfig
-from backend.core.coords import extract_coords_from_text
+from backend.core.coords import extract_coords_from_text, extract_coords_parts
 from backend.core.hostile_alerts import effective_non_escape_slots
 from backend.core.model import (
     FLEET_SLOTS_FILLED_KEY,
@@ -191,11 +192,95 @@ def pick_probe_planet_by_free_slots(
         unique_probes,
         key=lambda p: (
             1 if free_by_pid[p.planet_id] > 0 else 0,
+            1 if _norm_planet_type(p) != "raid" else 0,
             free_by_pid[p.planet_id],
             1 if p.planet_id == active_planet_id else 0,
             _safe_strategy_int((p.ships or {}).get("s10", 0), 0),
             -p.planet_id,
         ),
+    )
+
+
+def pick_probe_origin_for_target(
+    candidates: Sequence[PlanetState],
+    target_coords: str,
+    *,
+    state: GameState,
+    active_planet_id: int,
+    slot_limits: Mapping[int, int],
+    colony_reserved_slots: int,
+    used_map: dict[int, int] | None = None,
+    spy_map: dict[int, int] | None = None,
+    cfg: StrategyConfig | None = None,
+    save_res_by_pid: Mapping[int, int] | None = None,
+    locked_pids: frozenset[int] = frozenset(),
+) -> PlanetState | None:
+    """Pick closest-galaxy probe origin with free non-escape slots and `s10 > 0` for `target_coords`."""
+    t_parts = extract_coords_parts(target_coords)
+    t_gal = t_parts[0] if t_parts is not None else 0
+    unique_probes: list[PlanetState] = []
+    seen_pids: set[int] = set()
+    for p in candidates:
+        pid = p.planet_id
+        if pid in seen_pids or pid in locked_pids or _norm_planet_type(p) == "asteroid":
+            continue
+        if _safe_strategy_int((p.ships or {}).get("s10", 0), 0) <= 0:
+            continue
+        seen_pids.add(pid)
+        unique_probes.append(p)
+    if not unique_probes:
+        return None
+    eff_used = {} if used_map is None else used_map
+    eff_spy = {} if spy_map is None else spy_map
+    eff_save = save_res_by_pid if save_res_by_pid is not None else {}
+
+    def _free_slots(p_obj: PlanetState) -> int:
+        phys = slot_limits.get(p_obj.planet_id, default_fleet_slot_limit(p_obj))
+        cap = effective_non_escape_slots(phys, p_obj, state=state, colony_reserved=colony_reserved_slots)
+        used = cached_slot_count(state, p_obj, eff_used, eff_spy, spy=False)
+        return max(0, cap - eff_save.get(p_obj.planet_id, 0) - used)
+
+    def _gal_dist(p_obj: PlanetState) -> int:
+        p_parts = extract_coords_parts(p_obj.coords)
+        return abs(p_parts[0] - t_gal) if (t_gal > 0 and p_parts is not None) else 99
+
+    return max(
+        unique_probes,
+        key=lambda p: (
+            1 if (free_s := _free_slots(p)) > 0 else 0,
+            -_gal_dist(p),
+            1 if _norm_planet_type(p) != "raid" else 0,
+            free_s,
+            1 if p.planet_id == active_planet_id else 0,
+            _safe_strategy_int((p.ships or {}).get("s10", 0), 0),
+            -p.planet_id,
+        ),
+    )
+
+
+def resolve_probe_origin_from_ctx(ctx: object, norm_coords: str, cfg: StrategyConfig) -> PlanetState | None:
+    """Resolve best probe origin (`ctx.pools.probe_planet` fallback or closest galaxy `[RK]`/colony)."""
+    pools = ctx.pools  # type: ignore[attr-defined]
+    probe_planet = cast(PlanetState | None, pools.probe_planet)
+    if probe_planet is None or pools.designated_spy_planet is not None:
+        return probe_planet
+    state = cast(GameState, ctx.state)  # type: ignore[attr-defined]
+    active = state.active_planet() or probe_planet
+    return (
+        pick_probe_origin_for_target(
+            (probe_planet, active, *(state.planets or ())),
+            norm_coords,
+            state=state,
+            active_planet_id=active.planet_id,
+            slot_limits=ctx.slot_limit_by_pid,  # type: ignore[attr-defined]
+            colony_reserved_slots=ctx.colony_escape_reserved_slots,  # type: ignore[attr-defined]
+            used_map=ctx.used_slots_by_pid,  # type: ignore[attr-defined]
+            spy_map=ctx.used_spy_slots_by_pid,  # type: ignore[attr-defined]
+            cfg=cfg,
+            save_res_by_pid=ctx.save_res_by_pid,  # type: ignore[attr-defined]
+            locked_pids=ctx.hostile_locked_pids,  # type: ignore[attr-defined]
+        )
+        or probe_planet
     )
 
 
@@ -214,7 +299,7 @@ def select_probe_planet(
     """Resolve designated spy colony or pick best probe-carrying colony sorted by free non-escape slots."""
     req_spy_pid = max(0, _safe_strategy_int(getattr(cfg, "spy_dispatch_planet_id", 0), 0))
     designated = (
-        next((p for p in state.planets if p.planet_id == req_spy_pid and _norm_planet_type(p) != "raid"), None)
+        next((p for p in state.planets if p.planet_id == req_spy_pid and _norm_planet_type(p) != "asteroid"), None)
         if req_spy_pid > 0
         else None
     )
@@ -223,7 +308,9 @@ def select_probe_planet(
             return designated, None, False, False
         has_probes = _safe_strategy_int(designated.ships.get("s10", 0), 0) > 0
         return designated, designated, has_probes, not has_probes
-    cands = [p for p in (active, *state.planets) if _norm_planet_type(p) != "raid" and p.planet_id not in locked_pids]
+    cands = [
+        p for p in (active, *state.planets) if _norm_planet_type(p) != "asteroid" and p.planet_id not in locked_pids
+    ]
     eff_col_res = (
         colony_reserved_slots
         if colony_reserved_slots is not None
@@ -278,6 +365,8 @@ __all__ = [
     "default_fleet_slot_limit",
     "fleet_slot_limit",
     "fleet_slot_limits",
+    "pick_probe_origin_for_target",
     "pick_probe_planet_by_free_slots",
+    "resolve_probe_origin_from_ctx",
     "select_probe_planet",
 ]

@@ -7,9 +7,10 @@ import logging
 import re
 import time
 
+from backend.combat.scanner import collect_sweep_coords, collect_sweep_galaxies
 from backend.core.config import StrategyConfig
 from backend.core.coords import normalize_coords
-from backend.core.model import GameState, normalize_planet_type
+from backend.core.model import GameState
 from backend.core.target_blocks import (
     did_slot_change_on_scan,
     is_attack_zone_reason,
@@ -243,36 +244,30 @@ def call_get_galaxy_sector_intel(
 
 def own_sweep_coords_for_ctx(ctx: BridgeContext, *, state_override: GameState | None = None) -> list[str]:
     """Return owned non-raid planet coordinates ordered with active planet first."""
-    out: list[str] = []
     st = state_override if state_override is not None else ctx.last_state
-    if st is None:
-        return out
-    ap = st.active_planet()
-    ordered = ([ap] if ap is not None else []) + [p for p in st.planets if ap is None or p.planet_id != ap.planet_id]
-    for planet in ordered:
-        if normalize_planet_type(planet) == "raid":
-            continue
-        coords = str(planet.coords or "").strip()
-        if coords and coords not in out:
-            out.append(coords)
-    return out
+    return collect_sweep_coords(st, include_raid=False)
+
+
+def own_sweep_coords_including_raid_for_ctx(
+    ctx: BridgeContext, *, state_override: GameState | None = None
+) -> list[str]:
+    """Return owned planet coordinates (including active `[RK]` raid colonies) ordered active-first."""
+    st = state_override if state_override is not None else ctx.last_state
+    return collect_sweep_coords(st, include_raid=True)
 
 
 def owned_sweep_galaxies_for_ctx(ctx: BridgeContext, *, state_override: GameState | None = None) -> list[int]:
     """Return unique galaxies hosting owned non-raid planets (default `[1]`)."""
-    gals: list[int] = []
-    max_g = max_galaxies_for_ctx(ctx)
     st = state_override if state_override is not None else ctx.last_state
-    if st is not None:
-        for planet in st.planets:
-            if normalize_planet_type(planet) == "raid":
-                continue
-            match = _GAL_SYS_RE.search(str(planet.coords or ""))
-            if match:
-                gal = max(1, min(max_g, int(match.group(1))))
-                if gal not in gals:
-                    gals.append(gal)
-    return gals or [1]
+    return collect_sweep_galaxies(st, max_galaxies=max_galaxies_for_ctx(ctx), include_raid=False)
+
+
+def owned_sweep_galaxies_including_raid_for_ctx(
+    ctx: BridgeContext, *, state_override: GameState | None = None
+) -> list[int]:
+    """Return unique galaxies hosting owned planets including active `[RK]` raid colonies (default `[1]`)."""
+    st = state_override if state_override is not None else ctx.last_state
+    return collect_sweep_galaxies(st, max_galaxies=max_galaxies_for_ctx(ctx), include_raid=True)
 
 
 def sweep_target_galaxies_for_ctx(
@@ -292,7 +287,7 @@ def sweep_target_galaxies_for_ctx(
     scan_all = bool(all_galaxies_override) if all_galaxies_override is not None else bool(cfg.galaxy_scan_all_galaxies)
     if scan_all:
         return list(range(1, max_g + 1))
-    owned = owned_sweep_galaxies_for_ctx(ctx, state_override=state_override)
+    owned = owned_sweep_galaxies_including_raid_for_ctx(ctx, state_override=state_override)
     raw_ref = refresh_pct_override if refresh_pct_override is not None else cfg.galaxy_scan_refresh_pct
     refresh_pct_cfg = max(0, min(100, safe_api_int(raw_ref, 0)))
     if 0 < refresh_pct_cfg < 100:

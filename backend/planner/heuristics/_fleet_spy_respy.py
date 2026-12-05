@@ -148,13 +148,14 @@ def _respy_cand_passes_floors(
         loot = rec.combat.expected_loot  # type: ignore[attr-defined]
         total_res = max(0, loot.pig_iron) + max(0, loot.metal) + max(0, loot.kryptonite) + max(0, loot.spice)
     fuel_spice = estimate_escape_fuel_spice(
-        ships, origin_coords=orig_coords, dest_coords=norm_coords, researches=ctx.state.researches
+        ships,
+        origin_coords=orig_coords,
+        dest_coords=norm_coords,
+        researches=ctx.state.researches,
+        specs=getattr(ctx.state, "specs", None),
     )
-    eff_threshold = (
-        meta.page_cost_threshold
-        if meta.page_cost_threshold > 0.0
-        else (meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0)
-    )
+    fallback_th = meta.page_price_res if (stage0_yellow and meta.page_cost_enabled) else 0.0
+    eff_threshold = meta.page_cost_threshold if meta.page_cost_threshold > 0.0 else fallback_th
     if (
         should_hold_attack_candidate(
             expected_loot=total_res,
@@ -191,14 +192,11 @@ def _respy_cand_passes_floors(
     rph = estimate_resource_per_hour(total_res, rt_s)
     if meta.min_rph > 0.0 and rph < meta.min_rph - 1e-6:
         return None
-    if (
-        not stage0_yellow
-        and not (meta.full_events_mode and is_spacia)
-        and meta.recycle_floor_48h > 0.0
-        and rph < meta.recycle_floor_48h - 1e-6
-        and _respy_competes_with_harvest(ctx, meta, orig_coords, ships, rph)
-    ):
-        return None
+    if meta.recycle_floor_48h > 0.0 and rph < meta.recycle_floor_48h - 1e-6 and not stage0_yellow:
+        if not (meta.full_events_mode and is_spacia) and _respy_competes_with_harvest(
+            ctx, meta, orig_coords, ships, rph
+        ):
+            return None
     return rph
 
 
@@ -220,6 +218,8 @@ def _respy_eval_candidate(
     miner_spec: int,
 ) -> float | None:
     norm_coords = slot.coords
+    specs = getattr(ctx.state, "specs", None)
+    is_inact = bool(slot.status_color == "yellow" and not slot.is_spacia)
     cand_pool = {"s3": max(0, _safe_strategy_int(avail_ships.get("s3", 0), 0))} if stage0_yellow else avail_ships
     ships = select_raid_fleet(
         cand_pool,
@@ -229,11 +229,19 @@ def _respy_eval_candidate(
         researches=ctx.state.researches,
         plunder_percent=meta.plunder_pct,
         allow_starbases=False if stage0_yellow else allow_sb,
+        specs=specs,
+        is_inactive=is_inact,
     )
     if not ships:
         return None
     out_s = estimate_fleet_flight_seconds(
-        orig_coords, norm_coords, ships, researches=ctx.state.researches, round_trip=False
+        orig_coords,
+        norm_coords,
+        ships,
+        researches=ctx.state.researches,
+        round_trip=False,
+        specs=specs,
+        is_inactive=is_inact,
     )
     if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
         return None
@@ -249,13 +257,14 @@ def _respy_eval_candidate(
         allow_pvp_in_az=cfg.allow_pvp_in_az,
         timestamp=ctx.ref_now,
         plunder_percent=meta.plunder_pct,
+        specs=specs,
     )
     if rec is None or not rec.combat.safe_to_attack:
         return None
     if (
         capped
-        and too_small_for_capped_target(ships, report, meta.capped_floor, plunder_percent=meta.plunder_pct)
         and atk_24h > 0
+        and too_small_for_capped_target(ships, report, meta.capped_floor, plunder_percent=meta.plunder_pct)
     ):
         return None
     return _respy_cand_passes_floors(
@@ -316,12 +325,8 @@ def _best_respy_rph_for_report(
     spacia_refill = extract_spacia_refill_map(ctx.stats_sources) if is_spacia else None
     atk_24h = ctx.bash_tracker.attacks_last_24h(norm_coords, timestamp=ctx.ref_now) if capped else 0
     latest_atk_ts = max((r.launched_ts for r in ctx.own_raids.get(norm_coords, ())), default=0.0) if is_spacia else 0.0
-    needs_post_battle_probe = bool(
-        is_spacia
-        and atk_24h == 1
-        and latest_atk_ts > spied_ts
-        and (spacia_refill is None or norm_coords not in spacia_refill)
-    )
+    refill_miss = spacia_refill is None or norm_coords not in spacia_refill
+    needs_post_battle_probe = is_spacia and atk_24h == 1 and latest_atk_ts > spied_ts and refill_miss
     miner_spec = _safe_strategy_int((getattr(ctx.state, "specs", None) or {}).get("miner", 0), 0)
     best_rph: float | None = None
     for orig_coords, avail_ships in meta.attack_origins:
@@ -382,19 +387,13 @@ def _should_respy_stale_target(
     if defence_hidden and not clean_fleet and not clean_defense:
         if spied_ts <= 0.0 or (ctx.ref_now - spied_ts) < SPY_HIDDEN_COOLDOWN_SECONDS:
             return None
-    report = _respy_eval_report(
-        slot,
-        CombatReport(
-            target_coords=slot.coords,
-            owner=slot.owner,
-            resources=res,
-            fleet=clean_fleet,
-            defense=clean_defense,
-            is_spacia=slot.is_spacia,
-        ),
-        meta,
-        ctx,
-        spied_ts=spied_ts,
-        spied_res=spied_res,
+    base_rep = CombatReport(
+        target_coords=slot.coords,
+        owner=slot.owner,
+        resources=res,
+        fleet=clean_fleet,
+        defense=clean_defense,
+        is_spacia=slot.is_spacia,
     )
+    report = _respy_eval_report(slot, base_rep, meta, ctx, spied_ts=spied_ts, spied_res=spied_res)
     return _best_respy_rph_for_report(slot, report, cfg, ctx, meta, spied_ts=spied_ts)

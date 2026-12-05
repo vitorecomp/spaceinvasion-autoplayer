@@ -13,11 +13,12 @@ from backend.core.coercion import coerce_finite_float, coerce_int
 from backend.core.config import StrategyConfig
 from backend.core.coords import extract_coords_from_text, normalize_coords
 from backend.core.coords import flight_distance as flight_distance_units
-from backend.core.flight_math import estimate_fleet_flight_seconds, ship_effective_speed
+from backend.core.flight_math import estimate_fleet_flight_seconds, fleeter_fuel_multiplier, ship_effective_speed
 from backend.core.hostile_alerts import effective_now_ts, pick_escape_destination, resolve_hostile_locked_planet_ids
-from backend.core.model import GameState, PlanetState
+from backend.core.model import GameState, PlanetState, normalize_planet_type
 
 DEFAULT_ESCAPE_FUEL_PAD_FLOOR_SPICE: int = 500
+RAID_COLONY_ESCAPE_FUEL_PAD_FLOOR_SPICE: int = 10_000
 DEFAULT_ESCAPE_FUEL_LOOKAHEAD_MINUTES: int = 60
 ESCAPE_FUEL_PAD_MULTIPLIER: float = 1.5
 ESCAPE_FUEL_DISTANCE_DIVISOR: float = 1500.0
@@ -69,25 +70,31 @@ def _ship_base_fuel(ship_key: str) -> int:
     return max(0, safe_int(stats.get("fuel", 0), 0))
 
 
+def is_raid_colony_planet(planet: PlanetState | None) -> bool:
+    """Return True when ``planet`` is a raid colony (`planet_type=='raid'` or `[RK]` marker)."""
+    return planet is not None and (normalize_planet_type(planet) == "raid" or "[rk]" in str(planet.name or "").lower())
+
+
 def estimate_escape_fuel_spice(
     ships: Mapping[str, object] | None,
     *,
     origin_coords: object,
     dest_coords: object,
     researches: Mapping[str, object] | None = None,
+    specs: Mapping[str, object] | None = None,
 ) -> int:
     """Estimate round-trip escape Spice fuel at 100% speed from the ship catalog and coordinate distance.
 
-    Uses ``sum(qty * base_fuel * (flight_distance / 1500.0) * (v_fleet / v_ship))`` where ``v_fleet``
-    is the slowest effective mobile ship speed under ``researches``. For pure Imperial starbase saves
-    from Hub ``02:380:12 -> 02:380:08`` (``fd=1020``), ``74 * 250 * 1020 / 1500 = 12,580`` exact.
+    Uses ``sum(qty * base_fuel * (flight_distance / 1500.0) * (v_fleet / v_ship))`` scaled by
+    ``fleeter_fuel_multiplier(specs)``. For pure Imperial starbase saves from Hub
+    ``02:380:12 -> 02:380:08`` (``fd=1020``), ``74 * 250 * 1020 / 1500 = 12,580`` exact at Fleeter T0.
     """
     mobile = _mobile_ship_counts(ships)
     if not mobile:
         return 0
     speeds: dict[str, float] = {}
     for sk in mobile:
-        spd = ship_effective_speed(sk, researches)
+        spd = ship_effective_speed(sk, researches, specs=specs)
         speeds[sk] = spd if spd > 0.0 else 1.0
     v_fleet = min(speeds.values())
     orig_n = normalize_coords(origin_coords)
@@ -103,6 +110,7 @@ def estimate_escape_fuel_spice(
             continue
         ratio = v_fleet / speeds[sk] if speeds[sk] > 0.0 else 1.0
         total += float(qty) * float(bf) * (fd / ESCAPE_FUEL_DISTANCE_DIVISOR) * ratio
+    total *= fleeter_fuel_multiplier(specs)
     if not math.isfinite(total) or total <= 0.0:
         return 0
     return int(cap_json_int(math.ceil(total)))
@@ -151,6 +159,7 @@ def collect_due_to_land_fleet_cohorts(
     *,
     lookahead_minutes: float = DEFAULT_ESCAPE_FUEL_LOOKAHEAD_MINUTES,
     now_ts: float | None = None,
+    specs: Mapping[str, object] | None = None,
 ) -> list[dict[str, int]]:
     """Return per-fleet mobile ship dicts for own fleets due to land on `planet` within lookahead window."""
     if state is None or planet is None or lookahead_minutes <= 0.0:
@@ -207,7 +216,7 @@ def collect_due_to_land_fleet_cohorts(
             dest_c = normalize_coords(extract_coords_from_text(name_s) or extract_coords_from_text(det_s))
             if dest_c and dest_c != p_coords:
                 one_way_s = estimate_fleet_flight_seconds(
-                    p_coords, dest_c, ships, researches=state.researches, round_trip=False
+                    p_coords, dest_c, ships, researches=state.researches, round_trip=False, specs=specs
                 )
                 if (rem_s + one_way_s) <= lookahead_s:
                     cohorts.append(ships)
@@ -229,6 +238,8 @@ def compute_planet_escape_fuel_floor(
     cfg_floor, lookahead_min = resolve_escape_fuel_settings(state, cfg)
     if configured_floor_override is not None:
         cfg_floor = max(0, coerce_int(configured_floor_override, cfg_floor))
+    elif is_raid_colony_planet(planet):
+        cfg_floor = max(cfg_floor, RAID_COLONY_ESCAPE_FUEL_PAD_FLOOR_SPICE)
     if lookahead_minutes_override is not None:
         lookahead_min = max(0, coerce_int(lookahead_minutes_override, lookahead_min))
 
@@ -267,18 +278,21 @@ def compute_planet_escape_fuel_floor(
         docked = {k: rem for k, cnt in docked.items() if (rem := cnt - excl.get(k, 0)) > 0}
 
     researches = state.researches if state is not None else None
+    specs = getattr(state, "specs", None) if state is not None else None
     docked_fuel = estimate_escape_fuel_spice(
-        docked, origin_coords=p_coords, dest_coords=eff_dest, researches=researches
+        docked, origin_coords=p_coords, dest_coords=eff_dest, researches=researches, specs=specs
     )
 
-    cohorts = collect_due_to_land_fleet_cohorts(state, planet, lookahead_minutes=float(lookahead_min), now_ts=eff_now)
+    cohorts = collect_due_to_land_fleet_cohorts(
+        state, planet, lookahead_minutes=float(lookahead_min), now_ts=eff_now, specs=specs
+    )
     arriving_tot: dict[str, int] = {}
     arriving_fuel = 0
     for cohort in cohorts:
         for sk, cnt in cohort.items():
             arriving_tot[sk] = arriving_tot.get(sk, 0) + cnt
         arriving_fuel += estimate_escape_fuel_spice(
-            cohort, origin_coords=p_coords, dest_coords=eff_dest, researches=researches
+            cohort, origin_coords=p_coords, dest_coords=eff_dest, researches=researches, specs=specs
         )
 
     raw_fuel = docked_fuel + arriving_fuel
@@ -325,9 +339,11 @@ __all__ = [
     "ESCAPE_FUEL_PAD_FLOOR_META_KEY",
     "ESCAPE_FUEL_PAD_MULTIPLIER",
     "EscapeFuelFloorBreakdown",
+    "RAID_COLONY_ESCAPE_FUEL_PAD_FLOOR_SPICE",
     "collect_due_to_land_fleet_cohorts",
     "compute_planet_escape_fuel_floor",
     "estimate_escape_fuel_spice",
+    "is_raid_colony_planet",
     "resolve_escape_fuel_settings",
     "resolve_pad_fuel_floor_spice",
 ]

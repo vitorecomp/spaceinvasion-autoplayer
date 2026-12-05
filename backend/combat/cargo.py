@@ -8,13 +8,7 @@ import math
 from typing import Protocol
 
 from backend.combat.fuel import estimate_escape_fuel_spice
-from backend.core.catalog import (
-    SHIP_SLUG_BY_KEY,
-    fmt_compact_int,
-    resolve_unit,
-    safe_int,
-    safe_key,
-)
+from backend.core.catalog import SHIP_SLUG_BY_KEY, fmt_compact_int, resolve_unit, safe_int, safe_key
 from backend.core.hostile_alerts import pack_escape_cargo
 from backend.core.model import PlanetState, Resources
 from backend.core.transport_hulls import load_transport_hulls
@@ -117,6 +111,8 @@ def plan_escape_flight(
     duration_hint: str = "next_login",
     save_solar_cells: bool = False,
     resource_weights: object = None,
+    specs: Mapping[str, object] | None = None,
+    ships_override: Mapping[str, int] | None = None,
 ) -> EscapeFlightPlan:
     """Pack saved resources in priority order: Metal -> Kryptonite -> Spice -> Pig iron.
 
@@ -126,7 +122,15 @@ def plan_escape_flight(
     p_coords_s = safe_key(planet.coords)
     t_coords_s = safe_key(target_coords)
     dur_hint_s = safe_key(duration_hint)
-    ships_to_save = _collect_escape_ships(planet, save_solar_cells=save_solar_cells)
+    ships_to_save = (
+        {
+            k_s: int(v)
+            for k, v in ships_override.items()
+            if _safe_fleet_int(v, 0) > 0 and (k_s := safe_key(k).strip().lower()) != "s9"
+        }
+        if ships_override is not None
+        else _collect_escape_ships(planet, save_solar_cells=save_solar_cells)
+    )
     cap = fleet_cargo_capacity(ships_to_save)
     if not ships_to_save or cap <= 0:
         return EscapeFlightPlan(
@@ -142,7 +146,7 @@ def plan_escape_flight(
             reason="No mobile ships with cargo capacity stationed on planet",
         )
     est_fuel = estimate_escape_fuel_spice(
-        ships_to_save, origin_coords=p_coords_s, dest_coords=t_coords_s, researches=researches
+        ships_to_save, origin_coords=p_coords_s, dest_coords=t_coords_s, researches=researches, specs=specs
     )
     eff_pad_floor = (
         max(0, _safe_fleet_int(pad_fuel_floor_spice, 0)) if pad_fuel_floor_spice is not None else fuel_reserve
@@ -309,10 +313,13 @@ def pack_weighted_resource_budget(
 
 def _res_to_dict(bundle: ResourcesLike) -> dict[str, int]:
     return {
-        "pig_iron": max(0, int(bundle.pig_iron)),
-        "metal": max(0, int(bundle.metal)),
-        "kryptonite": max(0, int(bundle.kryptonite)),
-        "spice": max(0, int(bundle.spice)),
+        rk: max(0, int(val))
+        for rk, val in (
+            ("pig_iron", bundle.pig_iron),
+            ("metal", bundle.metal),
+            ("kryptonite", bundle.kryptonite),
+            ("spice", bundle.spice),
+        )
     }
 
 
@@ -373,21 +380,19 @@ def pack_transport_cargo(
     surplus_d = _res_to_dict(surplus)
     dest_d = _res_to_dict(dest_free_storage) if dest_free_storage is not None else None
 
-    avail_by_res: dict[str, int] = {}
-    for rk in RESOURCE_KEYS:
-        bound = min(need_d[rk], surplus_d[rk])
-        if dest_d is not None:
-            bound = min(bound, dest_d[rk])
-        avail_by_res[rk] = bound
+    avail_by_res = {
+        rk: min(need_d[rk], surplus_d[rk], dest_d[rk]) if dest_d is not None else min(need_d[rk], surplus_d[rk])
+        for rk in RESOURCE_KEYS
+    }
 
     packed_map = _pack_resource_budget(avail_by_res, cap_left)
     packed_res = Resources(**packed_map)
     if fill_to_capacity and packed_res.total() < cap_left:
         rem_surplus = Resources(
-            pig_iron=max(0, surplus_d["pig_iron"] - packed_res.pig_iron),
-            metal=max(0, surplus_d["metal"] - packed_res.metal),
-            kryptonite=max(0, surplus_d["kryptonite"] - packed_res.kryptonite),
-            spice=max(0, surplus_d["spice"] - packed_res.spice),
+            max(0, surplus_d["pig_iron"] - packed_res.pig_iron),
+            max(0, surplus_d["metal"] - packed_res.metal),
+            max(0, surplus_d["kryptonite"] - packed_res.kryptonite),
+            max(0, surplus_d["spice"] - packed_res.spice),
         )
         return top_up_transport_cargo(packed_res, need, rem_surplus, dest_free_storage, cap_left)
     return packed_res

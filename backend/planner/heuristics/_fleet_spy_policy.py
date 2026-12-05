@@ -47,6 +47,7 @@ from backend.planner.heuristics._fleet_respy_math import (
     extract_spy_budget_counts as _extract_spy_budget_counts,
 )
 from backend.planner.heuristics._fleet_respy_math import min_flight_times_from_parts, s10_rt_seconds_fast
+from backend.planner.heuristics._fleet_slot_limits import resolve_probe_origin_from_ctx
 from backend.planner.heuristics._fleet_spy_hygiene import merge_spy_entries_with_budget
 from backend.planner.heuristics._fleet_spy_respy import (
     _should_respy_stale_target,
@@ -166,24 +167,29 @@ def _enqueue_raid_spy_action(
     s10_flight_s_override: float | None = None,
 ) -> None:
     probe_planet = ctx.pools.probe_planet
-    if probe_planet is None:
+    eff_probe = resolve_probe_origin_from_ctx(ctx, norm_coords, cfg)
+    if probe_planet is None or eff_probe is None:
         return
     t_gal, t_sys, _ = _parse_gal_sys_pos(norm_coords)
-    max_spy_slots = ctx.max_slots_for(probe_planet)
-    save_res = ctx.save_res_for(probe_planet)
+    max_spy_slots = ctx.max_slots_for(eff_probe)
+    save_res = ctx.save_res_for(eff_probe)
     max_non_save_spy = max(0, max_spy_slots - save_res)
-    used_spy = ctx.used_slots_for(probe_planet)
+    used_spy = ctx.used_slots_for(eff_probe)
+    specs = getattr(ctx.state, "specs", None)
     s10_flight_s = (
         s10_flight_s_override
-        if s10_flight_s_override is not None
+        if (s10_flight_s_override is not None and eff_probe.planet_id == probe_planet.planet_id)
         else estimate_fleet_flight_seconds(
-            probe_planet.coords, norm_coords, {"s10": 1}, researches=ctx.state.researches, round_trip=True
+            eff_probe.coords, norm_coords, {"s10": 1}, researches=ctx.state.researches, round_trip=True, specs=specs
         )
     )
     open_blocked = bool(open_price_verdict is not None and not open_price_verdict.allowed)
-    can_exec_spy = bool(
-        cfg.allow_galaxy_scan and ctx.pools.has_probes and used_spy < max_non_save_spy and not open_blocked
+    has_eff_probes = (
+        ctx.pools.has_probes
+        if eff_probe.planet_id == probe_planet.planet_id
+        else _safe_strategy_int((eff_probe.ships or {}).get("s10", 0), 0) > 0
     )
+    can_exec_spy = bool(cfg.allow_galaxy_scan and has_eff_probes and used_spy < max_non_save_spy and not open_blocked)
     spy_reason = (
         f"{'Tutorial spy: ' if ctx.tutorial_spy_pending else ''}Send Spy probe (s10) to scout {tag} {coords}"
         + (" (refresh stale intel)" if (stale_intel and not ctx.tutorial_spy_pending) else f" before raiding{ev_note}")
@@ -201,8 +207,8 @@ def _enqueue_raid_spy_action(
     act = PlannedAction(
         priority="P1",
         kind="SPY",
-        planet_id=probe_planet.planet_id,
-        planet_coords=_safe_strategy_str(probe_planet.coords),
+        planet_id=eff_probe.planet_id,
+        planet_coords=_safe_strategy_str(eff_probe.coords),
         target_id=10,
         target_level=1,
         target_name=target_label,
@@ -303,7 +309,12 @@ def _handle_occupied_spy(
             )
         else:
             out_s, pre_rt_s = min_flight_times_seconds(
-                meta.raid_origins, norm_coords, ships=meta.ref_raid_ships, researches=ctx.state.researches
+                meta.raid_origins,
+                norm_coords,
+                ships=meta.ref_raid_ships,
+                researches=ctx.state.researches,
+                specs=getattr(ctx.state, "specs", None),
+                is_inactive=bool(status_color == "yellow" and not is_spacia),
             )
         if out_s > MAX_RAID_OUTBOUND_SECONDS + 1e-6:
             return is_unspied_or_tut

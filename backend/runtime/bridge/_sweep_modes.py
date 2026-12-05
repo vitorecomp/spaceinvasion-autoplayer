@@ -17,6 +17,7 @@ from backend.runtime.bridge._intel_sectors import (
     call_get_galaxy_sector_intel,
     get_scanned_systems_for_ctx,
     max_galaxies_for_ctx,
+    owned_sweep_galaxies_including_raid_for_ctx,
 )
 from backend.runtime.bridge._sweep_format import (
     count_scanned_in_galaxy,
@@ -96,6 +97,7 @@ def query_strategic_plan_for_ctx(
     )
     plan = select_strategic_spacia_sectors(
         home_galaxy=home_gal,
+        owned_galaxies=owned_sweep_galaxies_including_raid_for_ctx(ctx, state_override=state_override),
         sector_intel=intel,
         scanned_systems=scanned,
         raid_targets=raids,
