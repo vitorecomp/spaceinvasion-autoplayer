@@ -370,6 +370,7 @@ __all__ = [
     "ElementClickInterceptedException",
     "Keys",
     "NoSuchElementException",
+    "StaleElementReferenceException",
     "WebDriverException",
     "_SELENIUM_AVAILABLE",
     "_close_driver_executor",

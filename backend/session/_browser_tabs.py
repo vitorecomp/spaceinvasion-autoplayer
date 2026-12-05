@@ -28,13 +28,16 @@ def _type_naturally(element: Any, text: str, delay_range: tuple[float, float]) -
             time.sleep(random.uniform(low, high))
 
 
-def _element_if_visible(driver: Any, by: Any, selector: str) -> Any:
+def element_if_visible(driver: Any, by: Any, selector: str) -> Any:
     """Return matching element if present and displayed, else `None`."""
     try:
         el = driver.find_element(by, selector)
         return el if el.is_displayed() else None
-    except NoSuchElementException:
+    except BROWSER_DOM_ERRORS:
         return None
+
+
+_element_if_visible = element_if_visible
 
 
 def _is_portal_authenticated(driver: Any) -> bool:
@@ -84,8 +87,11 @@ def is_in_game_tab(driver: Any) -> bool:
             except BROWSER_DOM_ERRORS as exc:
                 _LOGGER.debug("default_content restore failed in is_in_game_tab: %s", exc)
     except NoSuchElementException:
-        cur = (getattr(driver, "current_url", "") or "").lower()
-        return "indexgame.es" in cur and _element_if_visible(driver, By.ID, "F_Hauptframe") is not None
+        try:
+            cur = (getattr(driver, "current_url", "") or "").lower()
+        except BROWSER_DOM_ERRORS:
+            return False
+        return "indexgame.es" in cur and element_if_visible(driver, By.ID, "F_Hauptframe") is not None
     except BROWSER_DOM_ERRORS:
         return False
 
@@ -156,7 +162,8 @@ def _select_spaceinvasion_tab(driver: Any, *, allow_new_tab: bool = True) -> Non
         portal_candidates[0] if portal_candidates else (login_candidates[0] if login_candidates else None)
     )
     if chosen is not None:
-        driver.switch_to.window(chosen)
+        with contextlib.suppress(*BROWSER_DOM_ERRORS):
+            driver.switch_to.window(chosen)
         return
 
     if current_handle in handles:
@@ -200,6 +207,7 @@ __all__ = [
     "_select_spaceinvasion_tab",
     "_type_naturally",
     "_wipe_browser_cookies",
+    "element_if_visible",
     "find_and_switch_game_tab",
     "is_in_game_tab",
 ]

@@ -98,11 +98,9 @@ def _wait_for_login_outcome(
         _handle_antibot_or_raise(driver, config, wait_for_manual_gate)
         if _is_portal_authenticated(driver):
             return True, None
-        err_el = _element_if_visible(driver, By.ID, "form.error.login")
-        if err_el is not None:
-            err_text = " ".join(err_el.text.split())
-            if err_text:
-                raise LoginRejectedError(err_text)
+        err_text = _blr.read_visible_login_error(driver)
+        if err_text:
+            raise LoginRejectedError(err_text)
         if not tfa_submitted[0] and _submit_two_factor_if_requested(driver, creds, two_factor_provider, config):
             tfa_submitted[0] = True
         return False, None
@@ -121,21 +119,13 @@ def _wait_for_login_outcome(
         raise SpaceInvasionAuthError("Timed out waiting for BitMeUp login to complete in Chrome.")
 
 
-def _fill_and_submit_login_form(driver: Any, creds: Credentials, cfg: BrowserConfigLike) -> None:
-    email_el = driver.find_element(By.ID, "bitmeup.login.email")
-    pass_el = driver.find_element(By.ID, "bitmeup.login.password")
-    _type_naturally(email_el, creds.email, cfg.typing_delay_range)
-    _type_naturally(pass_el, creds.password, cfg.typing_delay_range)
-
-    stay_el = _element_if_visible(driver, By.ID, "slideLoggedIn")
-    if stay_el is not None and stay_el.is_selected() != creds.stay_logged_in:
-        stay_el.click()
-
-    submit_btn = _element_if_visible(driver, By.CSS_SELECTOR, ".loginbutton")
-    if submit_btn is not None:
-        submit_btn.click()
-    else:
-        pass_el.send_keys(Keys.RETURN)
+def _fill_and_submit_login_form(
+    driver: Any,
+    creds: Credentials,
+    cfg: BrowserConfigLike,
+    wait_for_manual_gate: Optional[Callable[[str], None]] = None,
+) -> None:
+    _blr.fill_and_submit_login_form(driver, creds, cfg, wait_for_manual_gate)
 
 
 def _submit_browser_login_form(
@@ -154,7 +144,7 @@ def _submit_browser_login_form(
         two_factor_provider,
         wait_for_manual_gate,
         landing_url=landing_url,
-        submit_fn=_fill_and_submit_login_form,
+        submit_fn=lambda drv, cr, c: _fill_and_submit_login_form(drv, cr, c, wait_for_manual_gate),
         wait_outcome_fn=_wait_for_login_outcome,
     )
 
