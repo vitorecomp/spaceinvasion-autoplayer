@@ -87,8 +87,6 @@ class _SlotReservations:
     event_res_by_planet: Mapping[int, int] = field(default_factory=dict)
 
     def event_res_for(self, p_obj: PlanetState) -> int:
-        if not self.full_events_mode:
-            return 0
         return max(0, int(self.event_res_by_planet.get(p_obj.planet_id, 0)))
 
     def spy_res_for(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
@@ -103,7 +101,10 @@ class _SlotReservations:
         return max(0, base_res - ctx.used_spy_slots_for(p_obj)) if self.spy_only_res else base_res
 
     def free_event_slots(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
-        return max(0, ctx.max_slots_for(p_obj) - ctx.used_slots_for(p_obj) - ctx.save_res_for(p_obj))
+        return max(
+            0,
+            ctx.max_slots_for(p_obj) - ctx.used_slots_for(p_obj) - ctx.save_res_for(p_obj) - self.event_res_for(p_obj),
+        )
 
     def free_harvest_slots(self, ctx: _FleetContext, p_obj: PlanetState) -> int:
         return max(
@@ -153,7 +154,7 @@ class _SlotReservations:
         col_res = self.col_res_by_planet.get(p_obj.planet_id, 0)
         st_res = self.st_res_by_planet.get(p_obj.planet_id, 0)
         is_ev = self.full_events_mode and is_full_events_priority_action(act, state=ctx.state, now_ts=ctx.ref_now)
-        ev_res = 0 if is_ev else self.event_res_for(p_obj)
+        ev_res = self.event_res_for(p_obj)
         if is_ev:
             eff_res = tr_res = col_res = st_res = 0
         elif is_large_raid(act):

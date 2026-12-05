@@ -48,7 +48,7 @@ from backend.session.executor._types import ExecutionResult, call_with_interacti
 _TARGET_COORDS_RE = re.compile(r"(\d{1,2}):(\d{1,3}):(\d{1,2})", re.ASCII)
 _ASTEROID_MARKER_RE = re.compile(r"\[\s*a\s*\]|\basteroid\b", re.IGNORECASE)
 _PLANET_COORDS_SPAN_RE = re.compile(
-    r'id=["\']planet-coords["\'][^>]*>\s*(\d{1,2}:\d{1,3}:\d{1,2})\s*<',
+    r'id=["\']planet-coords["\'][^>]*>\s*\[?\s*(\d{1,2}:\d{1,3}:\d{1,2})\s*\]?\s*<',
     re.IGNORECASE,
 )
 _FRAME_INSPECT_ERRORS: tuple[type[BaseException], ...] = SELENIUM_NAV_ERRORS + (AttributeError,)
@@ -332,12 +332,12 @@ def prepare_planet_for_2d_dispatch(
         return False, None
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
     if mismatch_pid is not None:
-        return False, mismatch_abort_result(action, mismatch_pid)
+        return False, mismatch_abort_result(action, mismatch_pid, ctx=ctx)
     navigate_and_select_fn(
         client, state, "internalHome", action.planet_id, active_planet_confirmed=active_planet_confirmed
     )
     mismatch_pid = confirmed_mismatch_pid(ctx, action.planet_id)
-    return (False, mismatch_abort_result(action, mismatch_pid)) if mismatch_pid is not None else (False, None)
+    return (False, mismatch_abort_result(action, mismatch_pid, ctx=ctx)) if mismatch_pid is not None else (False, None)
 
 
 def try_quick_galaxy_spy(
@@ -376,7 +376,7 @@ def try_quick_galaxy_spy(
     if abort_res is not None:
         return abort_res, None
     is_ast = bool(_ASTEROID_MARKER_RE.search(f"{tname_s} {reason_s}"))
-    with preflight_2d_probe_scope(client.driver, cur_probe if stayed else None, cur_html):
+    with preflight_2d_probe_scope(client.driver, cur_probe if stayed else None, cur_html if stayed else ""):
         qspy = client.dispatch_galaxy_spy(
             galaxy=t_gal, system=t_sys, position=t_pos, quantity=probe_count, is_asteroid=is_ast, priority="interactive"
         )

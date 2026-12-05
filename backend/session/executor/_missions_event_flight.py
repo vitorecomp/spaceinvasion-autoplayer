@@ -203,7 +203,7 @@ def _validate_and_prepare_event_flight(
         qty,
         expected_orig,
         cur_probe if stayed_on_planet else None,
-        cur_html,
+        cur_html if stayed_on_planet else "",
     ), None
 
 

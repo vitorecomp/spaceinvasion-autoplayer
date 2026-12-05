@@ -12,23 +12,14 @@ from backend.core.bounded_poll import run_bounded_poll
 from backend.core.coercion import coerce_int
 from backend.core.coords import normalize_coords
 from backend.core.page_purpose import note_galaxy_views
+from backend.session.client import _galaxy_spy as _gs
 from backend.session.client._frames_focus import click_element_trusted_fast
-from backend.session.client._galaxy_compact_dom import (
-    parse_slot_event_flag_from_json,
-    read_compact_or_full_galaxy_html,
-)
+from backend.session.client._galaxy_compact_dom import parse_slot_event_flag_from_json, read_compact_or_full_galaxy_html
 from backend.session.client._galaxy_dom import GalaxyDomOps
 from backend.session.client._galaxy_event_dom import (
     EventDomSnapshot,
     html_has_fresh_system_json,
     inspect_event_dom_snapshot,
-)
-from backend.session.client._galaxy_spy import (
-    _JS_IS_VIS_FN,
-    StepGalaxyFn,
-    _click_planet_dot,
-    _ensure_2d_system_ready,
-    _type_input_native,
 )
 from backend.session.client._galaxy_spy_poll import first_displayed
 from backend.session.client._protocols import (
@@ -49,7 +40,7 @@ _LAUNCH_BTN_CSS = "#flight-event span.fa-space-shuttle, #flight-event [onclick*=
 _SLOW_INFO_THRESHOLD_S: float = 4.0
 _SLOW_WARN_THRESHOLD_S: float = 8.0
 _PROBE_EVENT_CONTROLS_JS: Final[str] = (
-    f"{_JS_IS_VIS_FN}"
+    f"{_gs._JS_IS_VIS_FN}"
     "function fv(sel){var l=document.querySelectorAll(sel);"
     "for(var i=0;i<l.length;i++){if(_siVis(l[i]))return l[i];}return null;}"
     "var q=fv(arguments[0]),b=fv(arguments[1]);"
@@ -209,7 +200,7 @@ def _prepare_event_qty(
             qty_val = str(qty_el.get_attribute("value") or "").strip()
     if qty_val == str(quantity):
         return None, bar_snap
-    if not _type_input_native(qty_el, str(quantity)):
+    if not _gs._type_input_native(qty_el, str(quantity)):
         msg = "Failed to enter quantity into #fleet-event"
         return _event_fail(driver, html, actual_gal, actual_sys, msg, rem=bar_snap.ships), None
     return None, None
@@ -284,7 +275,7 @@ def _precheck_event_bar(
     ):
         return _abort(f"Galaxy view header mismatch for {actual_gal:02d}:{actual_sys:03d}")
     t_dot0 = client_monotonic()
-    dot_ok = _click_planet_dot(driver, position, planet_id=pre_snap.planet_id)
+    dot_ok = _gs._click_planet_dot(driver, position, planet_id=pre_snap.planet_id)
     dot_ms = round((client_monotonic() - t_dot0) * 1000)
     if not dot_ok:
         return _abort(f"2D Galaxy planet dot [{actual_gal:02d}:{actual_sys:03d}:{position:02d}] unavailable")
@@ -317,7 +308,7 @@ def dispatch_galaxy_event_via_ui(
     frames: FrameNavigator,
     guards: PageGuardChecker,
     dom: GalaxyDomOps,
-    step_fn: StepGalaxyFn,
+    step_fn: _gs.StepGalaxyFn,
     *,
     galaxy: int,
     system: int,
@@ -326,14 +317,22 @@ def dispatch_galaxy_event_via_ui(
     priority: str = "interactive",
     expected_origin_coords: str = "",
     dry_run: bool = False,
+    open_galaxy_fn: _gs.OpenGalaxyFn | None = None,
 ) -> dict[str, object]:
     """Operate visible `#galaxy-bar` -> `#flight-event` controls natively without injected dispatch scripts."""
     t0 = client_monotonic()
     qty_clamped = max(1, min(9, coerce_int(quantity, 1)))
     driver = state.driver
     frames.switch_frame("F_Hauptframe")
-    ok_2d, html, actual_gal, actual_sys = _ensure_2d_system_ready(
-        driver, dom, step_fn, galaxy=galaxy, system=system, priority=priority
+    ok_2d, html, actual_gal, actual_sys = _gs._ensure_2d_system_ready(
+        driver,
+        dom,
+        step_fn,
+        galaxy=galaxy,
+        system=system,
+        priority=priority,
+        expected_origin_coords=expected_origin_coords,
+        open_galaxy_fn=open_galaxy_fn,
     )
     frames.switch_frame("F_Hauptframe")
     if not ok_2d:

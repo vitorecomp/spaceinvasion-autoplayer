@@ -351,6 +351,7 @@ class GalaxyNavigator:
             is_asteroid=is_asteroid,
             priority=priority,
             expected_origin_coords=expected_origin_coords,
+            open_galaxy_fn=self.open_galaxy_with_coords,
         )
 
     def dispatch_galaxy_event(
@@ -383,4 +384,5 @@ class GalaxyNavigator:
             priority=priority,
             expected_origin_coords=expected_origin_coords,
             dry_run=dry_run,
+            open_galaxy_fn=self.open_galaxy_with_coords,
         )
