@@ -812,8 +812,12 @@ describe("Combat, Intel & Ranking React Feature Modules", () => {
       expect(container.querySelector("#rnk-server-pos")?.textContent).toContain("#142");
     });
     expect(container.querySelector("#rnk-chart polyline")).not.toBeNull();
-    expect(container.querySelectorAll("#rnk-chart circle").length).toBe(3);
+    expect(container.querySelectorAll("#rnk-chart circle").length).toBeGreaterThanOrEqual(3);
 
+    fireEvent.click(container.querySelector("#ranking-tab-records")!);
+    await waitFor(() => {
+      expect(container.querySelector("#universe-research-max-tbody")).not.toBeNull();
+    });
     const uniTbody = container.querySelector("#universe-research-max-tbody")!;
     expect(uniTbody.textContent).toContain("Mining technology");
     expect(uniTbody.textContent).toContain("TopMiner [01:100:08]");

@@ -1,17 +1,25 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { feedbackKindForError } from "../../api/httpClient";
 import {
   useActivePage,
   useApiOnline,
   useConsoleActions,
   useDashboard,
+  useUiPrefs,
 } from "../../store";
 import type { UniverseResearchMaxRow } from "../../types/api";
 import { clampPct, finiteNum, fmtInt } from "../../utils/formatters";
 import { RankingForecastTables } from "./RankingForecastTables";
+import { RankingProgressionTab } from "./RankingProgressionTab";
 import { RankingRankWatchCard } from "./RankingRankWatchCard";
 import { RankingUniverseResearchCard } from "./RankingUniverseResearchCard";
-import { RankTrajectorySvg } from "./RankTrajectorySvg";
+import {
+  RANKING_TABS,
+  type RankingTabKey,
+  fmtCompactPts,
+  normalizeRankingTab,
+  resolveProgressionData,
+} from "./rankingHelpers";
 
 export interface RankingViewProps {
   hidden?: boolean;
@@ -21,13 +29,19 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
   const apiOnline = useApiOnline();
   const dashboard = useDashboard();
   const activePage = useActivePage();
-  const { apiCommand, loadDashboard, showFeedback } = useConsoleActions();
+  const uiPrefs = useUiPrefs();
+  const { apiCommand, loadDashboard, setUiPref, showFeedback } = useConsoleActions();
 
   const [localUniRows, setLocalUniRows] = useState<UniverseResearchMaxRow[] | null>(null);
   const [syncingUniRes, setSyncingUniRes] = useState<boolean>(false);
 
   const isHidden = hidden ?? activePage !== "ranking";
   const rnk = dashboard?.ranking || null;
+  const activeTab: RankingTabKey = normalizeRankingTab(uiPrefs?.rankingTab) ?? "progression";
+
+  const handleSelectTab = (tab: RankingTabKey) => {
+    setUiPref("rankingTab", tab);
+  };
 
   useEffect(() => {
     const dashRows = dashboard?.universe_research_max;
@@ -92,6 +106,8 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
     }
   };
 
+  const progression = useMemo(() => resolveProgressionData(rnk), [rnk]);
+
   const cur = rnk?.current || {};
   const az = cur.attack_zone || {};
   const rates = rnk?.rates || {};
@@ -152,7 +168,8 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
     breakdownTxt = `Bld ${bPct}% · Res ${rPct}% · Flt ${fPct}%`;
 
     const spiceVal = finiteNum(cur.spice_value, 0);
-    spiceValTxt = `${fmtInt(Math.round(spiceVal))} Spice Eq`;
+    const w42Txt = fmtCompactPts(progression.summary.w42_compound_points);
+    spiceValTxt = `${fmtInt(Math.round(spiceVal))} Spice Eq · 42w ~${w42Txt}`;
   }
 
   const count = Math.max(0, Math.round(finiteNum(trend.sample_count, 0)));
@@ -164,7 +181,7 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
   let observedRateTxt = rnk ? "Collecting samples..." : "Trend collecting...";
   let observedSummaryTxt = rnk
     ? "Rate delta activates automatically after 2 distinct observations."
-    : "Snapshots recorded in SQLite (rank_snapshots).";
+    : "Snapshots recorded in PostgreSQL (rank_snapshots).";
 
   if (rnk && count >= 2 && deltaPts !== null) {
     const cleanDelta = deltaPts === 0 ? 0 : deltaPts;
@@ -197,6 +214,33 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
   const uniRows: UniverseResearchMaxRow[] =
     localUniRows ??
     (Array.isArray(dashboard?.universe_research_max) ? dashboard!.universe_research_max! : []);
+
+  const watchTargets = Array.isArray(rnk?.rank_watch?.targets) ? rnk!.rank_watch.targets : [];
+  const nextMilestoneLabel =
+    progression.az_ladder[0]?.label ||
+    (milestones[0]?.label ? String(milestones[0].label) : "AZ 20");
+
+  const tabBadges: Record<RankingTabKey, { text: string; tone: "mint" | "cyan" | "amber" | "muted" }> = {
+    progression: {
+      text: `${Math.max(42, progression.summary.forecast_weeks)}w+`,
+      tone: "cyan",
+    },
+    milestones: {
+      text: nextMilestoneLabel,
+      tone: "mint",
+    },
+    watch: {
+      text:
+        srvRank !== null && srvRank > 0
+          ? `#${fmtInt(srvRank)} · ${watchTargets.length}`
+          : `${watchTargets.length} rivals`,
+      tone: watchTargets.length > 0 ? "amber" : "muted",
+    },
+    records: {
+      text: `${uniRows.length} synced`,
+      tone: uniRows.length > 0 ? "mint" : "muted",
+    },
+  };
 
   return (
     <section
@@ -256,30 +300,72 @@ export const RankingView: React.FC<RankingViewProps> = ({ hidden }) => {
             </div>
           </div>
 
-          <div className="ranking-grid">
-            <div className="ranking-chart-card">
-              <div className="card-subhead">
-                <h3>Trajectory Curve</h3>
-                <span className="tabular" id="rnk-observed-rate">
-                  {observedRateTxt}
-                </span>
-              </div>
-              <RankTrajectorySvg samples={trend.samples || []} />
-              <p className="action-sub tabular" id="rnk-observed-summary">
-                {observedSummaryTxt}
-              </p>
+          <div className="ag-subtab-bar rnk-tab-bar">
+            <div
+              className="ag-subtab-tabs"
+              id="ranking-tab-bar"
+              role="tablist"
+              aria-label="Ranking workspace tabs"
+            >
+              {RANKING_TABS.map((tab) => {
+                const isSelected = activeTab === tab.key;
+                const badge = tabBadges[tab.key];
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    id={`ranking-tab-${tab.key}`}
+                    data-ranking-tab={tab.key}
+                    aria-selected={isSelected ? "true" : "false"}
+                    aria-controls={`ranking-panel-${tab.key}`}
+                    className={`ag-subtab-btn${isSelected ? " active" : ""}`}
+                    onClick={() => handleSelectTab(tab.key)}
+                  >
+                    <span className="ag-subtab-label">{tab.label}</span>
+                    <span className={`ev-tab-pill is-${badge.tone} tabular`}>{badge.text}</span>
+                  </button>
+                );
+              })}
             </div>
-
-            <RankingForecastTables horizons={horizons} milestones={milestones} />
           </div>
 
-          <RankingRankWatchCard rankWatch={rnk?.rank_watch} />
+          <div
+            className="rnk-panel-scroll"
+            id={`ranking-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`ranking-tab-${activeTab}`}
+          >
+            {activeTab === "progression" ? (
+              <RankingProgressionTab
+                progression={progression}
+                samples={trend.samples || []}
+                observedRateTxt={observedRateTxt}
+                observedSummaryTxt={observedSummaryTxt}
+              />
+            ) : null}
 
-          <RankingUniverseResearchCard
-            uniRows={uniRows}
-            syncingUniRes={syncingUniRes}
-            onSyncUniverseResearch={handleSyncUniverseResearch}
-          />
+            {activeTab === "milestones" ? (
+              <RankingForecastTables
+                horizons={horizons}
+                milestones={milestones}
+                longHorizons={progression.long_horizons}
+                azLadder={progression.az_ladder}
+              />
+            ) : null}
+
+            {activeTab === "watch" ? (
+              <RankingRankWatchCard rankWatch={rnk?.rank_watch} />
+            ) : null}
+
+            {activeTab === "records" ? (
+              <RankingUniverseResearchCard
+                uniRows={uniRows}
+                syncingUniRes={syncingUniRes}
+                onSyncUniverseResearch={handleSyncUniverseResearch}
+              />
+            ) : null}
+          </div>
         </div>
       </article>
     </section>
