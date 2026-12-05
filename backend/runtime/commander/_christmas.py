@@ -33,6 +33,11 @@ class _AutoSpendCfgProto(Protocol):
 
 
 @runtime_checkable
+class _AllowResearchProto(Protocol):
+    allow_research: bool
+
+
+@runtime_checkable
 class _SpeedupStateProto(Protocol):
     speedup_factor: object
 
@@ -91,6 +96,15 @@ def maybe_trigger_gift_o_mat(
         )
         return True
     return False
+
+
+def _resolve_allow_research(snapshot: BotControlSnapshot, strategy_cfg: object | None) -> bool:
+    if isinstance(strategy_cfg, _AllowResearchProto):
+        return bool(strategy_cfg.allow_research)
+    raw = snapshot.strategy_config_raw
+    if isinstance(raw, Mapping):
+        return bool(raw.get("allow_research", True))
+    return True
 
 
 def _resolve_auto_spend_cfg(
@@ -163,12 +177,14 @@ def maybe_auto_spend_christmas_gifts_in_batch(
     raw_stacking = raw_rs.get("economy_stacking_state") if isinstance(raw_rs, Mapping) else None
     stacking_state = raw_stacking if isinstance(raw_stacking, Mapping) else None
     rem_res = resolve_reducible_active_research_remaining_seconds(state, now_ts=eff_now)
+    allow_research = _resolve_allow_research(snapshot, strategy_cfg)
     decision = choose_christmas_shop_auto_spend(
         ch,
         enabled=enabled,
         allow_raids=allow_raids,
         speedup_factor=sp_val,
         active_research_remaining_seconds=rem_res,
+        hold_for_research_reduction=allow_research,
         boost_day_start_utc=boost_day,
         stacking_state=stacking_state,
         now_ts=eff_now,

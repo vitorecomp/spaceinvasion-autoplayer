@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime, timezone
 import logging
 from pathlib import Path
 import time
@@ -187,12 +188,25 @@ def test_policy_priority_1_and_2_buffs_prefer_yellow_blue_green_and_respect_allo
         "faster_flights_until_ts": _NOW + 1801.0,
         "inactive_farmer_until_ts": _NOW + 1800.0,
     }
+    # Default hold_for_research_reduction=True skips Inactive Farmer (allow_raids=False) and HOLDS gifts for research.
+    d_no_raids_hold = choose_christmas_shop_auto_spend(
+        ch_farmer,
+        enabled=True,
+        allow_raids=False,
+        speedup_factor=20.0,
+        active_research_remaining_seconds=None,
+        now_ts=_NOW,
+    )
+    assert d_no_raids_hold is None
+
+    # With hold_for_research_reduction=False, allow_raids=False still skips Farmer and falls back to IDT.
     d_no_raids = choose_christmas_shop_auto_spend(
         ch_farmer,
         enabled=True,
         allow_raids=False,
         speedup_factor=20.0,
         active_research_remaining_seconds=None,
+        hold_for_research_reduction=False,
         now_ts=_NOW,
     )
     assert d_no_raids is not None and d_no_raids.category == "transmitter_free_game"
@@ -292,7 +306,23 @@ def test_policy_priority_3_research_cuts_buff_reserves_and_batch_caps() -> None:
     )
     assert d_b2 is not None and d_b2.tier == 2 and d_b2.idx == 25 and d_b2.amount == 2
 
-    # 4h*3600 + 599s fails 600s buffer -> does NOT cut; since no research cut qualifies, falls through to IDT!
+    # 4h*3600 + 599s fails 600s buffer -> does NOT cut; default hold_for_research_reduction=True HOLDS gifts!
+    d_short_hold = choose_christmas_shop_auto_spend(
+        {
+            "offers": offers,
+            "gifts": {"green": 350, "blue": 150, "yellow": 0, "red": 0},
+            "faster_flights_until_ts": _NOW + 13 * 3600.0,
+            "inactive_farmer_until_ts": _NOW + 13 * 3600.0,
+        },
+        enabled=True,
+        allow_raids=True,
+        speedup_factor=20.0,
+        active_research_remaining_seconds=4 * 3600.0 + 599.0,
+        now_ts=_NOW,
+    )
+    assert d_short_hold is None
+
+    # With hold_for_research_reduction=False, falls through cleanly to IDT!
     d_short = choose_christmas_shop_auto_spend(
         {
             "offers": offers,
@@ -304,6 +334,7 @@ def test_policy_priority_3_research_cuts_buff_reserves_and_batch_caps() -> None:
         allow_raids=True,
         speedup_factor=20.0,
         active_research_remaining_seconds=4 * 3600.0 + 599.0,
+        hold_for_research_reduction=False,
         now_ts=_NOW,
     )
     assert d_short is not None and d_short.category == "transmitter_free_game"
@@ -346,7 +377,26 @@ def test_policy_priority_4_holds_for_qualifying_research_and_priority_5_multi_pr
     )
     assert d_20x is None
 
-    # speedup_factor=1.0 -> Multi-Production allowed, prefers 3x @ 250Y over 5x @ 1000Y, and respects boost-day hold!
+    # Default hold_for_research_reduction=True holds gifts instead of multi-prod when research-cut offers exist.
+    assert (
+        choose_christmas_shop_auto_spend(
+            {
+                "offers": no_idt_offers,
+                "gifts": {"green": 2000, "blue": 2000, "yellow": 1000, "red": 0},
+                "faster_flights_until_ts": _NOW + 13 * 3600.0,
+                "inactive_farmer_until_ts": _NOW + 13 * 3600.0,
+            },
+            enabled=True,
+            allow_raids=True,
+            speedup_factor=1.0,
+            active_research_remaining_seconds=None,
+            now_ts=_NOW,
+        )
+        is None
+    )
+
+    # speedup_factor=1.0 with hold_for_research_reduction=False (or no research-cut offers) -> Multi-Prod allowed,
+    # prefers 3x @ 250Y over 5x @ 1000Y, and respects boost-day hold!
     d_1x_y = choose_christmas_shop_auto_spend(
         {
             "offers": no_idt_offers,
@@ -358,9 +408,27 @@ def test_policy_priority_4_holds_for_qualifying_research_and_priority_5_multi_pr
         allow_raids=True,
         speedup_factor=1.0,
         active_research_remaining_seconds=None,
+        hold_for_research_reduction=False,
         now_ts=_NOW,
     )
     assert d_1x_y is not None and d_1x_y.tier == 3 and d_1x_y.idx == 30 and "3x" in d_1x_y.offer_name
+
+    no_res_or_idt_offers = [o for o in no_idt_offers if "research" not in str(o["name"]).lower()]
+    d_1x_no_res = choose_christmas_shop_auto_spend(
+        {
+            "offers": no_res_or_idt_offers,
+            "gifts": {"green": 2000, "blue": 2000, "yellow": 1000, "red": 0},
+            "faster_flights_until_ts": _NOW + 13 * 3600.0,
+            "inactive_farmer_until_ts": _NOW + 13 * 3600.0,
+        },
+        enabled=True,
+        allow_raids=True,
+        speedup_factor=1.0,
+        active_research_remaining_seconds=None,
+        hold_for_research_reduction=True,
+        now_ts=_NOW,
+    )
+    assert d_1x_no_res is not None and d_1x_no_res.tier == 3 and d_1x_no_res.idx == 30
 
     # Inside boost_day_start_utc hold window (within +-24h of 2026-12-01T18:00Z) -> blocked!
     d_held_bd = choose_christmas_shop_auto_spend(
@@ -374,6 +442,7 @@ def test_policy_priority_4_holds_for_qualifying_research_and_priority_5_multi_pr
         allow_raids=True,
         speedup_factor=1.0,
         active_research_remaining_seconds=None,
+        hold_for_research_reduction=False,
         boost_day_start_utc="2026-12-01T18:00Z",
         now_ts=_NOW,
     )
@@ -629,11 +698,16 @@ def test_commander_auto_spend_hook_guards_and_execution() -> None:
 
     lgr = logging.getLogger("test_auto_spend_cmd")
     offers = _shuffled_live_offers()
-    wall_now = time.time()
-    st_res = _make_state(speedup_factor=20.0, research_finish_ts=wall_now + 240.0 * 3600.0, now_ts=wall_now)
-    assert resolve_active_research_remaining_seconds(st_res, now_ts=wall_now) == pytest.approx(240.0 * 3600.0)
+    # Deterministic non-23:59 UTC timestamp for blocked_cases so quiet-hours guard ("00:00-23:59") never flakes at 23:59 UTC.
+    blocked_now = datetime(2026, 12, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    st_res_blocked = _make_state(
+        speedup_factor=20.0, research_finish_ts=blocked_now + 240.0 * 3600.0, now_ts=blocked_now
+    )
+    assert resolve_active_research_remaining_seconds(st_res_blocked, now_ts=blocked_now) == pytest.approx(
+        240.0 * 3600.0
+    )
 
-    snap_ok = BotControlSnapshot(
+    snap_blocked_base = BotControlSnapshot(
         paused=False,
         strategy_config_raw={"christmas_auto_spend_auto": True, "allow_raids": True},
         christmas_event={
@@ -641,30 +715,30 @@ def test_commander_auto_spend_hook_guards_and_execution() -> None:
             "due": False,
             "offers": offers,
             "gifts": {"green": 1000, "blue": 600, "yellow": 0, "red": 0},
-            "faster_flights_until_ts": wall_now + 3600.0 * 14.0,
-            "inactive_farmer_until_ts": wall_now + 3600.0 * 14.0,
+            "faster_flights_until_ts": blocked_now + 3600.0 * 14.0,
+            "inactive_farmer_until_ts": blocked_now + 3600.0 * 14.0,
         },
         advent_calendar={"enabled": True, "due": False, "daily_login_bonus_present": False},
     )
 
     # All blocking guards -> 0 browser calls:
     blocked_cases = [
-        (replace(snap_ok, strategy_config_raw={"christmas_auto_spend_auto": False}), {}),
-        (replace(snap_ok, paused=True), {}),
-        (replace(snap_ok, captcha_blocked=True), {}),
-        (replace(snap_ok, login_blocked=True), {}),
-        (snap_ok, {"probation_active": True}),
-        (replace(snap_ok, hostile_alert_active=True), {}),
-        (replace(snap_ok, advent_calendar={"daily_login_bonus_present": True}), {}),
+        (replace(snap_blocked_base, strategy_config_raw={"christmas_auto_spend_auto": False}), {}),
+        (replace(snap_blocked_base, paused=True), {}),
+        (replace(snap_blocked_base, captcha_blocked=True), {}),
+        (replace(snap_blocked_base, login_blocked=True), {}),
+        (snap_blocked_base, {"probation_active": True}),
+        (replace(snap_blocked_base, hostile_alert_active=True), {}),
+        (replace(snap_blocked_base, advent_calendar={"daily_login_bonus_present": True}), {}),
         (
             replace(
-                snap_ok,
+                snap_blocked_base,
                 strategy_config_raw={"christmas_auto_spend_auto": True, "operator_quiet_hours_utc": "00:00-23:59"},
             ),
             {},
         ),
         (
-            snap_ok,
+            snap_blocked_base,
             {
                 "next_action": PlannedAction(
                     priority="P1",
@@ -683,16 +757,32 @@ def test_commander_auto_spend_hook_guards_and_execution() -> None:
             maybe_auto_spend_christmas_gifts_in_batch(
                 _CmdApi(),  # type: ignore[arg-type]
                 snapshot=s_case,
-                state=st_res,
+                state=st_res_blocked,
                 next_action=kw.get("next_action"),  # type: ignore[arg-type]
                 effective_live=True,
                 probation_active=bool(kw.get("probation_active", False)),
                 logger=lgr,
-                now_ts=wall_now,
+                now_ts=blocked_now,
             )
             is False
         )
     assert sent_cmds == []
+
+    wall_now = time.time()
+    st_res = _make_state(speedup_factor=20.0, research_finish_ts=wall_now + 240.0 * 3600.0, now_ts=wall_now)
+    snap_ok = BotControlSnapshot(
+        paused=False,
+        strategy_config_raw={"christmas_auto_spend_auto": True, "allow_raids": True},
+        christmas_event={
+            "enabled": True,
+            "due": False,
+            "offers": offers,
+            "gifts": {"green": 1000, "blue": 600, "yellow": 0, "red": 0},
+            "faster_flights_until_ts": wall_now + 3600.0 * 14.0,
+            "inactive_farmer_until_ts": wall_now + 3600.0 * 14.0,
+        },
+        advent_calendar={"enabled": True, "due": False, "daily_login_bonus_present": False},
+    )
 
     # When Gift-O-Mat runs on a tick (`due=True`), auto-spend yields until next tick so stale offers aren't spent.
     snap_due = replace(snap_ok, christmas_event={**dict(snap_ok.christmas_event or {}), "due": True})
