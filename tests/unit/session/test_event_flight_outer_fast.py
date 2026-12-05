@@ -98,10 +98,13 @@ def _sample_json() -> str:
 
 
 class _WarmGalaxyDriver:
-    def __init__(self, *, mode: str = "event", gal: int = 2, sys_num: int = 314) -> None:
+    def __init__(
+        self, *, mode: str = "event", gal: int = 2, sys_num: int = 314, origin_coords: str = "02:314:01"
+    ) -> None:
         self.mode = mode
         self.gal = gal
         self.sys_num = sys_num
+        self.origin_coords = origin_coords
         self.compact_probe_calls = 0
         self.page_source_reads = 0
         self.bar_visible = False
@@ -155,7 +158,7 @@ class _WarmGalaxyDriver:
         if value in ("#galaxy-bar", "#galaxy-2d"):
             return [_El()]
         if value == "#planet-coords":
-            return [_El(text="02:314:01")]
+            return [_El(text=self.origin_coords)]
         return []
 
     def execute_script(self, script: str, *args: object) -> object:
@@ -176,7 +179,7 @@ class _WarmGalaxyDriver:
                 "s": self.sys_num,
                 "max_g": 14,
                 "max_s": 400,
-                "origin_coords": "02:314:01",
+                "origin_coords": self.origin_coords,
                 "captcha_visible": False,
                 "throttled": False,
                 "portal_redirect": False,
@@ -200,7 +203,7 @@ class _WarmGalaxyDriver:
                 "json_present": True,
                 "is_event_planet": True,
                 "planet_id": 30007,
-                "origin_coords": "02:314:01",
+                "origin_coords": self.origin_coords,
                 "fa_gal": self.gal,
                 "fa_sun": self.sys_num,
             }
@@ -220,7 +223,7 @@ class _WarmGalaxyDriver:
                 "json_present": True,
                 "is_asteroid": False,
                 "planet_id": 30014,
-                "origin_coords": "02:314:01",
+                "origin_coords": self.origin_coords,
                 "fa_gal": self.gal,
                 "fa_sun": self.sys_num,
             }
@@ -418,7 +421,9 @@ def test_execute_event_flight_slow_outer_breakdown_log(
         read_planets_overview=lambda **_kw: state,
         dispatch_galaxy_event=nav.dispatch_galaxy_event,
     )
-    executor = ActionExecutor(dry_run=False, action_delay_range=(0.0, 0.0), page_limiter=cs.page_limiter)
+    executor = ActionExecutor(
+        dry_run=False, action_delay_range=(0.0, 0.0), page_limiter=cs.page_limiter, spy_via_galaxy_bar=True
+    )
     ev_act = PlannedAction(
         priority="P1",
         kind="EVENT_FLIGHT",
@@ -445,3 +450,165 @@ def test_execute_event_flight_slow_outer_breakdown_log(
         "execute_event_flight.slow target=02:314:07 total_ms=6600 prep_ms=1200 dispatch_ms=5300 finalize_ms=100 started=True"
         == recs[0].message
     )
+
+
+def test_execute_event_flight_colony_switch_clears_stale_html_and_reloads_2d_origin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Colony switch never passes stale pre-switch `cur_html` and reloads 2D Galaxy when `#planet-coords` mismatches."""
+    p_old = PlanetState(
+        planet_id=101,
+        name="Colony Old",
+        coords="02:380:12",
+        planet_type="normal",
+        temperature=20,
+        fields_used=50,
+        fields_max=300,
+        resources=Resources(100_000, 100_000, 100_000, 50_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 100),
+        buildings={"b1": 10},
+        ships={"s10": 10},
+    )
+    p_new = PlanetState(
+        planet_id=102,
+        name="Colony New",
+        coords="02:379:06",
+        planet_type="normal",
+        temperature=20,
+        fields_used=50,
+        fields_max=300,
+        resources=Resources(100_000, 100_000, 100_000, 50_000),
+        storage=Resources(5_000_000, 5_000_000, 5_000_000, 5_000_000),
+        energy=EnergyBalance(500, 100),
+        buildings={"b1": 10},
+        ships={"s10": 15},
+    )
+    state = GameState(
+        universe_id=31,
+        user_id=1,
+        nickname="Hero",
+        active_planet_id=101,
+        planets=(p_old, p_new),
+        researches={"r4": 8},
+        timestamp=datetime(2026, 12, 5, 14, 0, 0, tzinfo=timezone.utc).timestamp(),
+    )
+
+    # 1. Colony switch on EVENT_FLIGHT: stale pre-switch cur_html (02:380:12) is NOT passed into preflight_2d_probe_scope;
+    #    even if 2D Galaxy DOM still momentarily shows 02:380:12, _ensure_2d_system_ready triggers full open_galaxy_with_coords
+    #    so #planet-coords updates to 02:379:06 and dispatch succeeds cleanly.
+    drv = _WarmGalaxyDriver(mode="event", gal=2, sys_num=314, origin_coords="02:380:12")
+    cs, _, _, _, nav = _make_nav(drv)
+    open_calls: list[tuple[int | None, int | None]] = []
+
+    def _reload_galaxy(
+        *, galaxy: int | None = None, system: int | None = None, priority: str = "interactive"
+    ) -> tuple[str, int, int]:
+        _ = priority
+        open_calls.append((galaxy, system))
+        drv.origin_coords = "02:379:06"
+        return drv.page_source, int(galaxy or 2), int(system or 314)
+
+    nav.open_galaxy_with_coords = _reload_galaxy  # type: ignore[method-assign]
+    scope_seen: list[tuple[object, str]] = []
+    real_scope = preflight_2d_probe_scope
+
+    def _spy_scope(driver: object, probe: CompactGalaxyProbe | None, html: str) -> object:
+        scope_seen.append((probe, html))
+        return real_scope(driver, probe, html)
+
+    monkeypatch.setattr("backend.session.executor._missions_event_flight.preflight_2d_probe_scope", _spy_scope)
+
+    switch_calls: list[int] = []
+
+    def _nav_menu(menu_action: str, **_kw: object) -> str:
+        if menu_action == "internalHome":
+            switch_calls.append(102)
+            return '<select name="planet"><option value="indexInternal.es?newplanet=102" selected>Colony New</option></select>'
+        return ""
+
+    cli = SimpleNamespace(
+        driver=drv,
+        page_limiter=cs.page_limiter,
+        timeout=5.0,
+        max_limiter_wait=5.0,
+        last_galaxy_coords=(2, 314),
+        last_home_daily_bonus_present=None,
+        _switch_frame=lambda _fid: None,
+        ensure_in_game=lambda **_kw: None,
+        navigate_menu=_nav_menu,
+        read_planets_overview=lambda **_kw: state,
+        dispatch_galaxy_event=nav.dispatch_galaxy_event,
+    )
+    executor = ActionExecutor(
+        dry_run=False, action_delay_range=(0.0, 0.0), page_limiter=cs.page_limiter, spy_via_galaxy_bar=True
+    )
+    ev_act = PlannedAction(
+        priority="P2",
+        kind="EVENT_FLIGHT",
+        planet_id=102,
+        planet_coords="02:379:06",
+        target_id=10,
+        target_level=1,
+        target_name="02:314:07 (Event Planet)",
+        reason="Santa/Event flight",
+        executable_now=True,
+    )
+    res = executor.execute_action(cli, state, ev_act)  # type: ignore[arg-type]
+    assert res.executed is True
+    assert switch_calls == [102]
+    assert scope_seen == [(None, "")]
+    assert open_calls == [(2, 314)]
+    assert drv.origin_coords == "02:379:06"
+
+    # 2. Quick-spy colony switch also clears stale cur_html in preflight_2d_probe_scope (incl. bracketed #planet-coords).
+    drv_sp = _WarmGalaxyDriver(mode="spy", gal=2, sys_num=314, origin_coords="[02:380:12]")
+    cs_sp, _, _, _, nav_sp = _make_nav(drv_sp)
+    spy_scope_seen: list[tuple[object, str]] = []
+
+    def _spy_qscope(driver: object, probe: CompactGalaxyProbe | None, html: str) -> object:
+        spy_scope_seen.append((probe, html))
+        return real_scope(driver, probe, html)
+
+    monkeypatch.setattr("backend.session.executor._missions_quick_spy.preflight_2d_probe_scope", _spy_qscope)
+    cli_sp = SimpleNamespace(
+        driver=drv_sp,
+        page_limiter=cs_sp.page_limiter,
+        timeout=5.0,
+        max_limiter_wait=5.0,
+        last_galaxy_coords=(2, 314),
+        last_home_daily_bonus_present=None,
+        _switch_frame=lambda _fid: None,
+        ensure_in_game=lambda **_kw: None,
+        navigate_menu=_nav_menu,
+        read_planets_overview=lambda **_kw: state,
+        dispatch_galaxy_spy=nav_sp.dispatch_galaxy_spy,
+    )
+    spy_act = PlannedAction(
+        priority="P2",
+        kind="SPY",
+        planet_id=102,
+        planet_coords="02:379:06",
+        target_id=10,
+        target_level=1,
+        target_name="02:314:14",
+        reason="Spy target",
+        executable_now=True,
+    )
+    res_sp = executor.execute_action(cli_sp, state, spy_act)  # type: ignore[arg-type]
+    assert res_sp.executed is True
+    assert spy_scope_seen == [(None, "")]
+
+    # 3. Direct mismatch safety preserved: if full reload STILL shows wrong colony 02:380:12, abort cleanly!
+    drv_bad = _WarmGalaxyDriver(mode="event", gal=2, sys_num=314, origin_coords="02:380:12")
+    _, _, _, _, nav_bad = _make_nav(drv_bad)
+    reloads_bad: list[int] = []
+    nav_bad.open_galaxy_with_coords = lambda *, galaxy=None, system=None, priority="interactive": (  # type: ignore[method-assign]
+        reloads_bad.append(1) or (drv_bad.page_source, int(galaxy or 2), int(system or 314))
+    )
+    out_bad = nav_bad.dispatch_galaxy_event(
+        galaxy=2, system=314, position=7, quantity=1, expected_origin_coords="02:379:06"
+    )
+    assert out_bad["started"] is False
+    assert reloads_bad == [1]
+    assert "02:380:12" in str(out_bad["error"]) and "02:379:06" in str(out_bad["error"])
