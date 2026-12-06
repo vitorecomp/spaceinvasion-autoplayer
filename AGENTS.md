@@ -18,6 +18,7 @@ Guide for coding agents working in `spaceinvasion-autoplayer`. Read [docs/README
 - **`frontend/` — Modular React + TypeScript + Vite Operator Console**:
   - `frontend/src/` (`store/`, `api/`, `hooks/`, `components/`, `features/`, `styles/`) + `frontend/scripts/prerender.mjs`, built via `npm --prefix frontend run build` into `backend/ui/` (or `/opt/spaceinvasion-ui` in Podman).
 - **`scripts/` — Maintenance, Quality Gates & Generators**:
+  - `scripts/backup.py` (invoked via root `./backup` wrapper) — Archives all non-git state (secrets/configs, browser profile/sessions, `data/`, and PostgreSQL logical/cold dumps) into a `0600` `.tar.gz` outside the repository (`~/spaceinvasion-backups/`), excluding regenerable caches (`--dry-run`, `--verify`, `--extra-pg-dump-dir`).
   - `scripts/check.py` — Unified `ruff`, `mypy`, and AST engineering-standards check command.
   - `scripts/test_parallel.py` — Duration-balanced parallel hermetic pytest runner (`podman unshare unshare -n` per shard + merged JUnit XML, calibrated by `scripts/test_durations.json`).
   - `scripts/generate_docs.py` — Deterministic `--write` / `--check` generator for `docs/api-commands.md` and `docs/settings-reference.md`.
