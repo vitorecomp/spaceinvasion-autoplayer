@@ -6,6 +6,7 @@ import base64
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import re
 import time
 
@@ -751,7 +752,16 @@ def test_shop_claim_free_dry_run_default_clicks_offers_only_and_never_claims(pg_
             assert rows == []
 
 
-def test_shop_claim_free_live_claims_both_items_and_logs_telemetry(pg_dsn: str) -> None:
+def test_shop_claim_free_live_claims_both_items_and_logs_telemetry(
+    pg_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Pin wall clock to Wednesday 2026-12-02 12:00 UTC (before the 24h flush window for
+    # TRANSMITTER_HOLD_DEFAULT_DEADLINE_UTC="2026-12-06T22:59Z") so weekday hold behavior
+    # is deterministic regardless of run date, then explicitly check Sunday deadline_flush.
+    weekday_ts = datetime(2026, 12, 2, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    sunday_flush_ts = datetime(2026, 12, 6, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(time, "time", lambda: weekday_ts)
     registry = build_command_registry()
 
     # 1) Live black_friday_gift claim (anchor click -> 25 Transmitter games + frame reload + planet switch 12472->12476->12472).
@@ -789,10 +799,21 @@ def test_shop_claim_free_live_claims_both_items_and_logs_telemetry(pg_dsn: str) 
         assert "se-thanks" in str(acts[0]["details_json"])
         notifs = br.ctx.db.get_notifications(limit=10)
         assert any(n["category"] == "shop_claim_free" and n["severity"] == "info" for n in notifs)
-        tm_after = br.ledgers.get_transmitter_status_locked()
+        tm_after = br.ledgers.get_transmitter_status_locked(now_ts=weekday_ts)
         assert tm_after["free_spins_remaining"] == 25
         assert tm_after["transmitter_hold_reserve_spins"] == 25
         assert tm_after["held_spins"] == 25
+        assert tm_after["spendable_spins"] == 0
+        assert tm_after["hold_active"] is True
+        assert tm_after["hold_release_reason"] == ""
+
+        tm_flush = br.ledgers.get_transmitter_status_locked(now_ts=sunday_flush_ts)
+        assert tm_flush["free_spins_remaining"] == 25
+        assert tm_flush["transmitter_hold_reserve_spins"] == 25
+        assert tm_flush["held_spins"] == 0
+        assert tm_flush["spendable_spins"] == 25
+        assert tm_flush["hold_active"] is False
+        assert tm_flush["hold_release_reason"] == "deadline_flush"
 
     # 1b) If today already spun on a (x3) multiplier day, shop_claim_free wakes due=True the same day.
     drv_bf_3x = _ShopClaimDriver(
@@ -809,18 +830,20 @@ def test_shop_claim_free_live_claims_both_items_and_logs_telemetry(pg_dsn: str) 
                 reward="906360 Spice (x3)",
                 daily_bonus_checked=True,
                 daily_bonus_collected=True,
+                ts=weekday_ts,
             )
-        assert br3x.ledgers.get_transmitter_status_locked()["due"] is False
+        assert br3x.ledgers.get_transmitter_status_locked(now_ts=weekday_ts)["due"] is False
         res_3x = registry.dispatch(
             br3x._facade,
             {"command": "shop_claim_free", "item": "black_friday_gift", "dry_run": False},
             browser_lock=_TrackingLock(),
         )
         assert res_3x["ok"] is True and res_3x["received"]["transmitter_games"] == 25  # type: ignore[index]
-        tm_3x = br3x.ledgers.get_transmitter_status_locked()
+        tm_3x = br3x.ledgers.get_transmitter_status_locked(now_ts=weekday_ts)
         assert tm_3x["free_spins_remaining"] == 25
         assert tm_3x["spendable_spins"] == 25
         assert tm_3x["held_spins"] == 0
+        assert tm_3x["hold_release_reason"] == "multiplier_day"
         assert tm_3x["due"] is True
 
     # 2) Live expansion_tier_1 claim (expShopBuy(1, 0, '') -> #se-modal confirming Free -> claim + cleanup).
